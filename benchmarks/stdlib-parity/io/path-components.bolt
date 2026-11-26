@@ -1,0 +1,31 @@
+import System.IO
+
+static class Program {
+public:
+    int Main() {
+#ifdef Windows
+        string[] roots = ["assets\\models\\lod0", "..\\cache\\frames", "C:\\engine\\scenes", "D:\\exports\\textures"];
+#else
+        string[] roots = ["assets/models/lod0", "../cache/frames", "/engine/scenes", "/exports/textures"];
+#endif
+        string[] names = ["albedo.png", "car.body.mesh", "LICENSE", ".editorconfig",
+                          "scene-17.json", "terrain.data.bin", "report.csv", "notes."];
+        string[] suffixes = [".bin", ".cache", ".bak", ".log"];
+        uint state = 123u;
+        long sum = 0l;
+        for (int i = 0; i < 65536; i++) {
+            state = (uint)(((ulong)state * 1664525ul + 1013904223ul) & 4294967295ul);
+            int root = (int)((state >> 26) & 3u), name = (int)((state >> 21) & 7u);
+            string path = Path.Combine(roots[root], names[name]);
+            string file = Path.GetFileName(path);
+            string stem = Path.GetFileNameWithoutExtension(path), ext = Path.GetExtension(path);
+            string parent = Path.GetFileName(Path.GetDirectoryName(path));
+            string changed = Path.GetFileName(Path.ChangeExtension(path, suffixes[(int)((state >> 18) & 3u)]));
+            if (file != names[name] || Path.IsPathRooted(path) != (root >= 2)) return 1;
+            sum += stem.ByteLength * 17 + ext.ByteLength * 31 + parent.ByteLength * 43
+                 + changed.ByteLength * 59 + (int)parent[0] + (int)changed[changed.ByteLength - 1];
+        }
+        Print(sum);
+        return 0;
+    }
+}

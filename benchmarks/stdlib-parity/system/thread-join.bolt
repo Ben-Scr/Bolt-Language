@@ -1,0 +1,24 @@
+import System.Threading
+
+struct Job {
+public:
+    int Seed;
+    int* Result;
+    Job(int seed, int* result) { Seed = seed; Result = result; }
+    void Run() { *Result = (Seed * 31 + 17) & 1023; }
+}
+
+static class Program {
+public:
+    int Main() {
+        long checksum = 0l;
+        for (int i = 0; i < 1536; i++) {
+            int result = -1;
+            Thread worker = Thread.Start(Job(i, &result));
+            if (!worker.Join() || result < 0) return 1;
+            checksum += (long)(i + 1) * result;
+        }
+        Print(checksum);
+        return 0;
+    }
+}

@@ -8,7 +8,7 @@ private:
     string Separators(const string& path)
     {
 #ifdef Windows
-        return path.Contains('\\') ? path.Replace('\\', '/') : path;
+        return path.Contains("\\") ? path.Replace("\\", "/") : path;
 #else
         return path;
 #endif
@@ -24,20 +24,28 @@ private:
 #endif
     }
 
-    // Input uses forward slashes. Drive-relative and UNC paths have root names.
+    bool Slash(char value)
+    {
+#ifdef Windows
+        return value == '/' || value == '\\';
+#else
+        return value == '/';
+#endif
+    }
+    // A root name may be a drive, a device prefix, or a UNC server.
     int RootNameEnd(const string& path)
     {
 #ifdef Windows
         int length = path.Length;
         if (length < 2) return 0;
         char first = path[0];
-        if (path[1] == ':' && ((first >= 'A' && first <= 'Z') || (first >= 'a' && first <= 'z'))) return 2;
-        if (first != '/') return 0;
-        if (length >= 4 && path[3] == '/' && (length == 4 || path[4] != '/') &&
-            ((path[1] == '/' && (path[2] == '?' || path[2] == '.')) || (path[1] == '?' && path[2] == '?'))) return 3;
-        if (length >= 3 && path[1] == '/' && path[2] != '/')
+        if (!Slash(first)) return ((first >= 'A' && first <= 'Z') || (first >= 'a' && first <= 'z')) && path[1] == ':' ? 2 : 0;
+        if (length >= 4 && Slash(path[3]) && (length == 4 || !Slash(path[4])) &&
+            ((Slash(path[1]) && (path[2] == '?' || path[2] == '.')) || (path[1] == '?' && path[2] == '?'))) return 3;
+        if (length >= 3 && Slash(path[1]) && !Slash(path[2]))
         {
-            int end = path.IndexOf('/', 2);
+            int end = path.IndexOf("/", 2), backslash = path.IndexOf("\\", 2);
+            if (backslash >= 0 && (end < 0 || backslash < end)) end = backslash;
             return end < 0 ? length : end;
         }
 #endif
@@ -46,29 +54,41 @@ private:
     bool Absolute(const string& path, int root)
     {
 #ifdef Windows
-        return root == 2 ? path.Length > 2 && path[2] == '/' : root != 0;
+        return root == 2 ? path.Length > 2 && Slash(path[2]) : root != 0;
 #else
         return path.StartsWith("/");
 #endif
     }
-    int FilenameStart(const string& path, int root)
+    int FilenameStart(const string& path)
     {
-        int afterSlash = path.LastIndexOf('/') + 1;
-        return afterSlash > root ? afterSlash : root;
-    }
-    string BaseName(const string& path)
-    {
-        string filename = GetFileName(path);
+        int slash = path.LastIndexOf("/");
 #ifdef Windows
-        int stream = filename.IndexOf(':');
-        if (stream >= 0) return filename.Substring(0, stream);
+        int backslash = path.LastIndexOf("\\");
+        if (backslash > slash) slash = backslash;
+        // A bare drive or UNC server may have no separator after its root name.
+        if (slash <= 1) {
+            int root = RootNameEnd(path);
+            if (root > slash + 1) return root;
+        }
 #endif
-        return filename;
+        return slash + 1;
     }
-    int ExtensionStart(const string& filename)
+    int ExtensionStart(const string& path, int start, int& end)
     {
-        int dot = filename.LastIndexOf('.');
-        return dot <= 0 || filename == ".." ? filename.Length : dot;
+        end = path.Length;
+        int dot = path.LastIndexOf(".");
+#ifdef Windows
+        int stream = path.IndexOf(":", start);
+        if (stream >= 0) {
+            end = stream;
+            if (dot >= end) {
+                int localDot = path.Substring(start, end - start).LastIndexOf(".");
+                dot = localDot < 0 ? -1 : start + localDot;
+            }
+        }
+#endif
+        if (dot <= start || (end - start == 2 && dot == start + 1 && path[start] == '.')) return end;
+        return dot;
     }
     string NormalizeAbsolute(const string& path)
     {
@@ -95,8 +115,7 @@ private:
 public:
     bool IsPathRooted(string path)
     {
-        string value = Separators(path);
-        return Absolute(value, RootNameEnd(value));
+        return Absolute(path, RootNameEnd(path));
     }
     string Combine(string left, string right)
     {
@@ -106,38 +125,42 @@ public:
             (rightRoot != 0 && left.Substring(0, leftRoot) != right.Substring(0, rightRoot))) return Generic(b);
         if (rightRoot < b.Length && b[rightRoot] == '/') a = a.Substring(0, leftRoot);
         else if ((a.Length > leftRoot && !a.EndsWith("/")) || (a.Length == leftRoot && leftRoot >= 3)) a += "/";
-        return Generic(a + b.Substring(rightRoot));
+        return Generic(a + (rightRoot == 0 ? b : b.Substring(rightRoot)));
     }
     string GetFileName(string path)
     {
-        string value = Separators(path);
-        return value.Substring(FilenameStart(value, RootNameEnd(value)));
+        int start = FilenameStart(path);
+        return start == 0 ? path : path.Substring(start);
     }
     string GetFileNameWithoutExtension(string path)
     {
-        string filename = BaseName(path);
-        return filename.Substring(0, ExtensionStart(filename));
+        int start = FilenameStart(path), end = 0;
+        int ext = ExtensionStart(path, start, end);
+        return path.Substring(start, ext - start);
     }
     string GetExtension(string path)
     {
-        string filename = BaseName(path);
-        return filename.Substring(ExtensionStart(filename));
+        int start = FilenameStart(path), end = 0;
+        int ext = ExtensionStart(path, start, end);
+        return ext == end ? "" : path.Substring(ext, end - ext);
     }
     string ChangeExtension(string path, string extension)
     {
-        string value = Separators(path);
-        int end = FilenameStart(value, RootNameEnd(value)) + ExtensionStart(BaseName(path));
-        string dot = extension != "" && !extension.StartsWith(".") ? "." : "";
-        return Generic(value.Substring(0, end) + dot + Separators(extension));
+        int start = FilenameStart(path), end = 0;
+        int ext = ExtensionStart(path, start, end);
+        string prefix = Separators(path.Substring(0, ext));
+        if (extension == "") return Generic(prefix);
+        string suffix = Separators(extension);
+        return Generic(prefix + (suffix.StartsWith(".") ? suffix : "." + suffix));
     }
     string GetDirectoryName(string path)
     {
-        string value = Separators(path);
-        int root = RootNameEnd(value);
-        int end = FilenameStart(value, root);
-        while (root < end && value[root] == '/') root++;
-        while (end > root && value[end - 1] == '/') end--;
-        return Generic(value.Substring(0, end));
+        int end = FilenameStart(path);
+        if (end == 0) return "";
+        int root = RootNameEnd(path);
+        while (root < end && Slash(path[root])) root++;
+        while (end > root && Slash(path[end - 1])) end--;
+        return Generic(Separators(path.Substring(0, end)));
     }
     string GetTempPath() { return Environment.TemporaryDirectory; }
     string GetFullPath(string path)

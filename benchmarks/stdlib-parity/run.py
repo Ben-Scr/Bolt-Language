@@ -3,6 +3,7 @@
 
 import argparse
 from contextlib import contextmanager
+import ctypes
 from datetime import datetime, timezone
 import json
 import os
@@ -23,6 +24,7 @@ from suite import CASES as EXISTING, cpu_info, paired_median_interval
 
 EXPECTED = {
     "latin1-roundtrip": "7271056", "directory": "3504",
+    "thread-join": "598796544", "span-slice": "674774601431", "path-components": "94823569",
     "clock-monotonic": "6000000", "atomic-add-load": "32000004000000",
     "small-text": "22", "text-stream": "86016",
     "write-text": "147456", "read-text": "37761024",
@@ -96,25 +98,50 @@ def build(case, label, compiler, work):
                 "/I" + str(src.parent), local.name, "/Fe:" + exe.name]
     else:
         args = ["-std=c++20", "-O3", "-DNDEBUG", "-I", str(src.parent), local.name, "-o", exe.name]
+        if case == "thread-join" and os.name == "posix":
+            args.insert(0, "-pthread")
     if label == "cpp" and case == "print-lines-flush":
         args.insert(0, "/DFLUSH_EACH_LINE" if compiler.stem.lower() in {"cl", "clang-cl"} else "-DFLUSH_EACH_LINE")
     built = subprocess.run([compiler, *args], cwd=work, capture_output=True, timeout=180)
     if built.returncode:
         raise RuntimeError(f"{case}/{label}: {(built.stdout + built.stderr).decode(errors='replace')}")
-    return exe, {"args": args, "source_sha256": sha256_file(src), "exe_sha256": sha256_file(exe),
-                 "build_output": (built.stdout + built.stderr).decode(errors="replace").strip()}
+    metadata = {"args": args, "source_sha256": sha256_file(src), "exe_sha256": sha256_file(exe),
+                "build_output": (built.stdout + built.stderr).decode(errors="replace").strip()}
+    if label == "cpp" and case in {"write-text", "read-text"}:
+        metadata["header_sha256"] = {"text-fixture.hpp": sha256_file(src.parent / "text-fixture.hpp")}
+    return exe, metadata
 
 
 def checked_run(exe, case, artifact, timeout):
     output = exe.parent / "stdout.bin"
     if artifact:
         (exe.parent / artifact[0]).unlink(missing_ok=True)
+    if os.name == "posix":
+        import resource
+        previous = resource.getrusage(resource.RUSAGE_CHILDREN)
     with output.open("wb") as stream:
         start = time.perf_counter_ns()
-        proc = subprocess.run([exe], cwd=exe.parent, stdout=stream, stderr=subprocess.PIPE, timeout=timeout)
-        elapsed = time.perf_counter_ns() - start
+        with subprocess.Popen([exe], cwd=exe.parent, stdout=stream, stderr=subprocess.PIPE) as proc:
+            try:
+                _, stderr = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate()
+                raise
+            elapsed = time.perf_counter_ns() - start
+            if os.name == "nt":
+                # GetProcessTimes remains available until Popen releases the process handle.
+                clocks = [ctypes.c_uint64() for _ in range(4)]
+                if not ctypes.windll.kernel32.GetProcessTimes(
+                    ctypes.c_void_p(int(proc._handle)), *(ctypes.byref(clock) for clock in clocks)
+                ):
+                    raise ctypes.WinError()
+                cpu_ns = 100 * (clocks[2].value + clocks[3].value)
+            else:
+                used = resource.getrusage(resource.RUSAGE_CHILDREN)
+                cpu_ns = round(((used.ru_utime - previous.ru_utime) + (used.ru_stime - previous.ru_stime)) * 1e9)
     if proc.returncode:
-        raise RuntimeError(f"{case}: exit {proc.returncode}: {proc.stderr.decode(errors='replace')}")
+        raise RuntimeError(f"{case}: exit {proc.returncode}: {stderr.decode(errors='replace')}")
     if case in {"print-lines", "print-lines-flush"}:
         if output.stat().st_size != 2541668 or sha256_file(output) != PRINT_SHA256:
             raise ValueError(f"{case}: incorrect binary stdout from {exe}")
@@ -124,7 +151,7 @@ def checked_run(exe, case, artifact, timeout):
             raise ValueError(f"{case}: unexpected stdout from {exe}: {text[:180]!r}")
     if artifact and (exe.parent / artifact[0]).read_bytes() != artifact[1]:
         raise ValueError(f"{case}: incorrect file contents from {exe}")
-    return elapsed
+    return elapsed, cpu_ns
 
 
 def main():
@@ -154,7 +181,8 @@ def main():
         if label != "cpp":
             tools[label]["runtime_sha256"] = {
                 name: sha256_file(compiler.parent / name)
-                for name in ("BoltAotRuntime.lib", "BoltRuntime.dll", "BoltAotRuntime.o", "libBoltRuntime.so", "libBoltRuntime.dylib")
+                for name in ("BoltAotRuntime.lib", "BoltRuntime.dll", "BoltRuntime.lib", "BoltAotRuntime.o",
+                             "libBoltCore.a", "libBoltRuntime.so", "libBoltRuntime.dylib")
                 if (compiler.parent / name).is_file()
             }
     report = {"metric": "whole-process wall time including process startup, stdout and close",
@@ -172,6 +200,7 @@ def main():
                 builds = {label: build(case, label, compilers[label], Path(temp) / case / label)
                           for label in labels}
                 samples = {label: [] for label in labels}
+                cpu_samples = {label: [] for label in labels}
                 artifact = expected_file(case)
                 record["expected_stdout"] = ("sha256:" + PRINT_SHA256 if case.startswith("print-lines")
                                              else EXPECTED[case])
@@ -185,11 +214,12 @@ def main():
                         record["order"].append(order)
                     for label in order:
                         with run_cpu(args.cpu):
-                            elapsed = checked_run(builds[label][0], case, artifact, args.timeout)
+                            elapsed, cpu_ns = checked_run(builds[label][0], case, artifact, args.timeout)
                         if index >= 0:
                             samples[label].append(elapsed)
+                            cpu_samples[label].append(cpu_ns)
                 for label, values in samples.items():
-                    record[label] = {**builds[label][1], **describe(values)}
+                    record[label] = {**builds[label][1], **describe(values), "process_cpu": describe(cpu_samples[label])}
                 ratio = statistics.median(samples["bolt"]) / statistics.median(samples["cpp"])
                 record["bolt_over_cpp"] = ratio
                 if args.runs >= 15:

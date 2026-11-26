@@ -463,12 +463,15 @@ public:
 
     byte[] Decode(const string& value)
     {
-        if ((value.Length & 1) != 0) throw FormatException("Hex text must contain an even number of characters.");
-        byte[] result = new byte[value.Length / 2];
+        int length = value.Length;
+        if ((length & 1) != 0) throw FormatException("Hex text must contain an even number of characters.");
+        if (length != value.ByteLength) throw FormatException("Invalid hexadecimal character.");
+        byte[] ascii = value.ToUtf8();
+        byte[] result = new byte[length / 2];
         for (int i = 0; i < result.Length; i++)
         {
-            int high = EncodingPrimitives.HexValue(value[i * 2]);
-            int low = EncodingPrimitives.HexValue(value[i * 2 + 1]);
+            int high = EncodingPrimitives.HexValue((char)ascii[i * 2]);
+            int low = EncodingPrimitives.HexValue((char)ascii[i * 2 + 1]);
             if (high < 0 || low < 0) throw FormatException("Invalid hexadecimal character.");
             result[i] = (byte)((high << 4) | low);
         }

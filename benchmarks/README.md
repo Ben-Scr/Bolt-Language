@@ -1,3 +1,7 @@
+# Standard library performance against C++20
+
+The [standard-library comparison](stdlib-parity/README.md) measures native Bolt and optimized C++20 on file I/O, streams, printing, strings, collections, math, random generation, memory, clocks and atomics.
+
 # Arena allocation microbenchmark
 
 `Arena.cpp` compares heap root allocation with the C++ arena support used by emitted programs. It allocates and reads 100,000 objects of 64 bytes, then 5,000 objects of 4 KiB. Each case reports seven-sample median timings after a warm-up. Setup, allocation/reading, cleanup, and final arena disposal are measured separately. Arena cleanup retains backing for reuse; disposal releases it.

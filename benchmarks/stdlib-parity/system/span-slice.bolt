@@ -1,0 +1,22 @@
+import System
+
+static class Program {
+public:
+    void Main() {
+        int[] storage = new int[4136];
+        for (int i = 0; i < storage.Length; i++) storage[i] = (i * 7) & 65535;
+        Span<int> values = Span<int>(storage);
+        int previous = 0;
+        long checksum = 0l;
+        for (int i = 0; i < 12000000; i++) {
+            int start = (i * 17 + previous) & 4095;
+            int length = 8 + (i & 31);
+            Span<int> window = values.Slice(start, length);
+            previous = (window[0] + window[window.Length - 1] + i) & 65535;
+            window[0] = previous;
+            checksum += previous;
+        }
+        for (int i = 0; i < storage.Length; i++) checksum += (long)(i + 1) * storage[i];
+        Print(checksum);
+    }
+}

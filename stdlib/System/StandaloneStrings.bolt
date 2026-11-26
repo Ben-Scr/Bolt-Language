@@ -96,7 +96,9 @@ public:
     bool Match(byte* data, ulong length, ulong at, byte* pattern, ulong size) { if (size > length - at) return false; for (ulong i = 0ul; i < size; i++) if (data[at + i] != pattern[i]) return false; return true; }
     // Eight ASCII bytes with no copy of the first pattern byte can be skipped
     // together. Other bytes still pass through the checked scalar decoder.
-    bool FindNext(byte* data, ulong length, byte* token, ulong size, ulong& at, int& index) {
+    // Public search indices are checked int values. Byte-only consumers can
+    // scan the full string without narrowing their position to that API type.
+    bool FindNext<T>(byte* data, ulong length, byte* token, ulong size, ulong& at, T& index) : Integer<T> {
         if (size == 0ul) return true;
         ulong ones = 72340172838076673ul, highBits = 9259542123273814144ul;
         ulong repeated = (ulong)token[0] * ones;
@@ -105,7 +107,7 @@ public:
                 ulong word = StandaloneCore.Word(data, at), diff = word ^ repeated;
                 if (((word | (Bits.Add64(diff, ~ones + 1ul) & ~diff)) & highBits) != 0ul) break;
                 at += 8ul;
-                index += 8;
+                index += (T)8;
             }
             if (at == length) break;
             if (data[at] == token[0] && Match(data, length, at, token, size)) return true;
@@ -117,7 +119,7 @@ public:
     }
     int IndexOf(const string& text, const string& pattern, int start) {
         ulong length = 0ul, size = 0ul; byte* data = NativeString.Bytes(text, length), token = NativeString.Bytes(pattern, size); ulong at = Offset(data, length, start); int index = start;
-        return FindNext(data, length, token, size, at, index) ? index : -1;
+        return FindNext<int>(data, length, token, size, at, index) ? index : -1;
     }
     int IndexOf(const string& text, const string& pattern) { return IndexOf(text, pattern, 0); }
     int IndexOf(const string& text, char pattern, int start) { return IndexOf(text, (string)pattern, start); }
@@ -125,7 +127,7 @@ public:
     int LastIndexOf(const string& text, const string& pattern) {
         ulong length = 0ul, size = 0ul, at = 0ul; byte* data = NativeString.Bytes(text, length), token = NativeString.Bytes(pattern, size); int index = 0, result = -1;
         if (size == 0ul) return Length(text);
-        while (FindNext(data, length, token, size, at, index)) {
+        while (FindNext<int>(data, length, token, size, at, index)) {
             result = index;
             Decode(data, length, at);
             index++;
@@ -156,9 +158,8 @@ public:
         ulong length = 0ul, size = 0ul;
         byte* data = NativeString.Bytes(text, length), token = NativeString.Bytes(oldValue, size);
         if (size == 0ul) throw ArgumentException("Replace needs a nonempty old value.");
-        ulong at = 0ul, matches = 0ul;
-        int index = 0;
-        while (FindNext(data, length, token, size, at, index)) {
+        ulong at = 0ul, matches = 0ul, index = 0ul;
+        while (FindNext<ulong>(data, length, token, size, at, index)) {
             matches++;
             at += size;
         }
@@ -175,8 +176,8 @@ public:
         try {
             ulong start = 0ul, written = 0ul;
             at = 0ul;
-            index = 0;
-            while (FindNext(data, length, token, size, at, index)) {
+            index = 0ul;
+            while (FindNext<ulong>(data, length, token, size, at, index)) {
                 StandaloneCore.Bytes(&output[written], &data[start], at - start);
                 written += at - start;
                 StandaloneCore.Bytes(&output[written], replacement, replacementSize);

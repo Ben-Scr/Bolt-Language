@@ -1,6 +1,6 @@
 {
   "metric": "whole-process wall time including process startup, stdout and close",
-  "date_utc": "2026-11-26T21:05:34.649061+00:00",
+  "date_utc": "2026-11-26T21:13:59.286836+00:00",
   "host": {
     "platform": "Windows-11-10.0.26300-SP0",
     "machine": "AMD64",
@@ -41,14 +41,22 @@
       "version": "clang version 23.1.2 (https://github.com/llvm/llvm-project 85ac560262434c9ccfc0c183ec22d4138ed647fb)\nTarget: x86_64-pc-windows-msvc\nThread model: posix\nInstalledDir: C:\\Program Files\\LLVM\\bin\nBuild config: +alloc:rpmalloc"
     },
     "bolt": {
-      "path": "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\measured\\bolt.exe",
-      "sha256": "f02811c714e3236e9ee1dd20b8e7097c258b3d4d8f25f2546c3f68ebef3e15ec",
-      "version": "Bolt 0.1.0 (x86_64-pc-windows-msvc)"
+      "path": "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\verified\\bolt.exe",
+      "sha256": "4fafe77e2403546b5850eab612e78feeaf54e9971981a438712fd41a9b372b82",
+      "version": "Bolt 0.1.0 (x86_64-pc-windows-msvc)",
+      "runtime_sha256": {
+        "BoltAotRuntime.lib": "d2b6edb434190a1bb803a99053056d08b10a0fc5698db164b7a4ab648b691b9d",
+        "BoltRuntime.dll": "34c97d2d1ca2f09baa1655ac50a2fab855c3bc7c24b50bdfc1c2c65a8ab5b835"
+      }
     },
     "before": {
       "path": "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\before\\bolt.exe",
       "sha256": "0435ebc2d916da32abb0004a1fa30e6fd7e0d4725034073d31f3d33168bd9862",
-      "version": "Bolt 0.1.0 (x86_64-pc-windows-msvc)"
+      "version": "Bolt 0.1.0 (x86_64-pc-windows-msvc)",
+      "runtime_sha256": {
+        "BoltAotRuntime.lib": "d8af72797725d3754cec7adf01a5630835dd22d814bcb4cbee3419a89e8b3b94",
+        "BoltRuntime.dll": "cb3b553c38c75e8d97fe5ffe20001575231b8554bf2eb95f5bd06424b3b4260b"
+      }
     }
   },
   "runs": 15,
@@ -56,6 +64,7 @@
   "run_cpu": 10,
   "cases": {
     "atomic-add-load": {
+      "expected_stdout": "32000004000000",
       "order": [
         [
           "cpp",
@@ -147,30 +156,54 @@
           "program.exe"
         ],
         "source_sha256": "487bee19e42d1bdbb08614c5f489dc109261fb171a746494fdf691be20fc006c",
-        "exe_sha256": "532551265698402748cf1b02cc5fb7ec75f200d4ddc580d0ca097692de0caf4f",
-        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-5uy3udho/atomic-add-load/before/program.exe\r\n[bolt] Release compilation: 767.08 ms",
+        "exe_sha256": "7f763afb413a04df3649630d6974277e0e79870ed8b9c939d5789e39a5b4faaa",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/atomic-add-load/before/program.exe\r\n[bolt] Release compilation: 573.09 ms",
         "n": 15,
-        "median_ms": 53.7775,
-        "p95_ms": 56.1027,
-        "min_ms": 49.4794,
-        "max_ms": 56.1027,
+        "median_ms": 49.7027,
+        "p95_ms": 56.0324,
+        "min_ms": 48.3747,
+        "max_ms": 56.0324,
         "raw_ms": [
-          54.246,
-          55.9524,
-          53.3765,
-          51.8955,
-          51.2424,
-          54.9067,
-          55.1615,
-          53.7775,
-          50.5612,
-          56.1027,
-          49.4794,
-          52.0071,
-          50.6123,
-          54.3454,
-          54.0106
-        ]
+          49.1153,
+          55.2259,
+          48.7466,
+          48.7673,
+          50.981,
+          49.7027,
+          48.587,
+          51.4163,
+          52.6308,
+          50.4913,
+          56.0324,
+          51.515,
+          48.9929,
+          48.3747,
+          48.6634
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 46.875,
+          "p95_ms": 62.5,
+          "min_ms": 46.875,
+          "max_ms": 62.5,
+          "raw_ms": [
+            46.875,
+            62.5,
+            46.875,
+            46.875,
+            46.875,
+            46.875,
+            46.875,
+            46.875,
+            46.875,
+            46.875,
+            46.875,
+            46.875,
+            46.875,
+            46.875,
+            46.875
+          ]
+        }
       },
       "bolt": {
         "args": [
@@ -181,35 +214,59 @@
           "llvm",
           "--require-native",
           "--runtime-dir",
-          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\measured",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\verified",
           "-o",
           "program.exe"
         ],
         "source_sha256": "487bee19e42d1bdbb08614c5f489dc109261fb171a746494fdf691be20fc006c",
-        "exe_sha256": "b68397054e1fa2507ffe39d56f24502e27b7f01e56b9ddd0cd61d9bc5a0393f9",
-        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-5uy3udho/atomic-add-load/bolt/program.exe\r\n[bolt] Release compilation: 702.45 ms",
+        "exe_sha256": "271ac2b087d133f11c0e6afc866eea9ea71bfadd2e300b89224b038625fa9d13",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/atomic-add-load/bolt/program.exe\r\n[bolt] Release compilation: 583.48 ms",
         "n": 15,
-        "median_ms": 54.0824,
-        "p95_ms": 55.7335,
-        "min_ms": 50.4446,
-        "max_ms": 55.7335,
+        "median_ms": 49.6103,
+        "p95_ms": 57.4325,
+        "min_ms": 46.9299,
+        "max_ms": 57.4325,
         "raw_ms": [
-          52.162,
-          53.8457,
-          54.8127,
-          55.5727,
-          54.3138,
-          54.8667,
-          55.517,
-          54.498,
-          54.0824,
-          51.8891,
-          51.2724,
-          53.4677,
-          52.6662,
-          55.7335,
-          50.4446
-        ]
+          49.0043,
+          49.7524,
+          49.6103,
+          46.9299,
+          49.2135,
+          47.842,
+          51.8856,
+          57.4325,
+          49.4208,
+          52.679,
+          52.2542,
+          50.2841,
+          48.0885,
+          49.9885,
+          49.5811
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 46.875,
+          "p95_ms": 62.5,
+          "min_ms": 46.875,
+          "max_ms": 62.5,
+          "raw_ms": [
+            46.875,
+            46.875,
+            46.875,
+            46.875,
+            46.875,
+            46.875,
+            46.875,
+            46.875,
+            46.875,
+            62.5,
+            46.875,
+            46.875,
+            46.875,
+            46.875,
+            62.5
+          ]
+        }
       },
       "cpp": {
         "args": [
@@ -223,42 +280,345 @@
           "program.exe"
         ],
         "source_sha256": "ba3b6ba4b8e2711679282ac639e9f62086b91250fa8ef58e6f00bb2148253d4c",
-        "exe_sha256": "862ab84c7bdbf01f9eaca69ec7f09a61b86b8cd85a7fb74d75c0bc94788db32f",
+        "exe_sha256": "0bf8a8ada60f2e85ff9ea7b78d7304775dab28a8862d6ab0dfc0f9cca9dee6cf",
         "build_output": "",
         "n": 15,
-        "median_ms": 26.3115,
-        "p95_ms": 32.9964,
-        "min_ms": 23.9016,
-        "max_ms": 32.9964,
+        "median_ms": 24.454,
+        "p95_ms": 26.2298,
+        "min_ms": 22.6251,
+        "max_ms": 26.2298,
         "raw_ms": [
-          26.3146,
-          25.1333,
-          26.118,
-          25.577,
-          27.9908,
-          26.3115,
-          26.8989,
-          24.4668,
-          27.4555,
-          25.5496,
-          23.9016,
-          24.7256,
-          31.1783,
-          32.9964,
-          28.6226
-        ]
+          25.4489,
+          25.1398,
+          23.7954,
+          24.0591,
+          22.6251,
+          24.8204,
+          24.435,
+          24.7715,
+          24.454,
+          24.4793,
+          25.5982,
+          26.2298,
+          23.5208,
+          23.7654,
+          24.1475
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 15.625,
+          "p95_ms": 31.25,
+          "min_ms": 15.625,
+          "max_ms": 31.25,
+          "raw_ms": [
+            15.625,
+            31.25,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            31.25,
+            31.25,
+            15.625,
+            31.25,
+            31.25,
+            31.25,
+            15.625,
+            15.625
+          ]
+        }
       },
-      "bolt_over_cpp": 2.0554662409972826,
+      "bolt_over_cpp": 2.02871922793817,
       "ratio_ci95": [
-        1.94041613673064,
-        2.142404698149467
+        1.9790292683314903,
+        2.0945683547625293
       ],
-      "before_over_bolt": 0.9943623064065205
+      "before_over_bolt": 1.0018625164532364,
+      "before_over_bolt_ci95": [
+        0.9751562859457675,
+        1.0359149420382618
+      ]
     },
     "clock-monotonic": {
-      "error": "clock-monotonic/bolt: [bolt] Build/preparation failed after: 43.20 ms\r\n<bolt-stdlib>/System/DesktopClock.bolt:9:10: error BLT2000 [semantics]: field initializers must be pure literal/cast/arithmetic/constructor expressions\r\n  9 |     long counterFrequency = ReadFrequency();\r\n    |          ^~~~~~~~~~~~~~~~\r\n"
+      "expected_stdout": "6000000",
+      "order": [
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ]
+      ],
+      "bolt": {
+        "args": [
+          "compile",
+          "clock-monotonic.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\verified",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "1980526350df7e37be891e60b62b19c9c2da99744801323f539c54a249ee6541",
+        "exe_sha256": "2a49a7696de19902611b6a8a3e3cce23846851bb0f451090d74374481e448612",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/clock-monotonic/bolt/program.exe\r\n[bolt] Release compilation: 570.13 ms",
+        "n": 15,
+        "median_ms": 104.5572,
+        "p95_ms": 120.3357,
+        "min_ms": 101.7775,
+        "max_ms": 120.3357,
+        "raw_ms": [
+          104.5572,
+          102.493,
+          103.3895,
+          102.6886,
+          104.9188,
+          101.7775,
+          103.2716,
+          102.5467,
+          110.9267,
+          108.0219,
+          104.8968,
+          106.8608,
+          104.0385,
+          120.3357,
+          110.9615
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 93.75,
+          "p95_ms": 109.375,
+          "min_ms": 93.75,
+          "max_ms": 109.375,
+          "raw_ms": [
+            109.375,
+            109.375,
+            109.375,
+            109.375,
+            109.375,
+            93.75,
+            93.75,
+            93.75,
+            109.375,
+            109.375,
+            93.75,
+            93.75,
+            93.75,
+            93.75,
+            93.75
+          ]
+        }
+      },
+      "before": {
+        "args": [
+          "compile",
+          "clock-monotonic.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\before",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "1980526350df7e37be891e60b62b19c9c2da99744801323f539c54a249ee6541",
+        "exe_sha256": "a363aab5f233dac1a662788c11e8eaf39e36f2ac9d5d9684c19ae700c4856ed1",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/clock-monotonic/before/program.exe\r\n[bolt] Release compilation: 584.21 ms",
+        "n": 15,
+        "median_ms": 133.9156,
+        "p95_ms": 158.9979,
+        "min_ms": 131.2376,
+        "max_ms": 158.9979,
+        "raw_ms": [
+          139.1715,
+          131.2376,
+          132.1233,
+          132.8551,
+          132.6168,
+          132.0368,
+          141.0963,
+          132.0545,
+          158.9979,
+          139.262,
+          134.4846,
+          141.8451,
+          133.9156,
+          133.7744,
+          140.2964
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 125.0,
+          "p95_ms": 140.625,
+          "min_ms": 125.0,
+          "max_ms": 140.625,
+          "raw_ms": [
+            125.0,
+            140.625,
+            125.0,
+            140.625,
+            125.0,
+            140.625,
+            125.0,
+            125.0,
+            140.625,
+            125.0,
+            125.0,
+            125.0,
+            140.625,
+            140.625,
+            140.625
+          ]
+        }
+      },
+      "cpp": {
+        "args": [
+          "-std=c++20",
+          "-O3",
+          "-DNDEBUG",
+          "-I",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\benchmarks\\stdlib-parity\\numeric",
+          "clock-monotonic.cpp",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "b14d3e8de184fc2ccf6056670fb5ce4a4eb1cd12c7f798be84d7e716e020f72d",
+        "exe_sha256": "b532077b8db89911e9cbbd02f524daa2f4dcc754a9698a9e9a97e04003a07f9e",
+        "build_output": "",
+        "n": 15,
+        "median_ms": 113.7232,
+        "p95_ms": 140.3849,
+        "min_ms": 110.757,
+        "max_ms": 140.3849,
+        "raw_ms": [
+          111.058,
+          111.1315,
+          112.8619,
+          112.7409,
+          113.7232,
+          110.8964,
+          110.757,
+          116.1002,
+          120.0883,
+          125.8984,
+          113.5945,
+          116.8468,
+          114.757,
+          114.13,
+          140.3849
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 109.375,
+          "p95_ms": 125.0,
+          "min_ms": 109.375,
+          "max_ms": 125.0,
+          "raw_ms": [
+            109.375,
+            109.375,
+            109.375,
+            109.375,
+            109.375,
+            109.375,
+            109.375,
+            109.375,
+            109.375,
+            125.0,
+            109.375,
+            109.375,
+            109.375,
+            109.375,
+            109.375
+          ]
+        }
+      },
+      "bolt_over_cpp": 0.9194007906917849,
+      "ratio_ci95": [
+        0.8999154735658826,
+        0.936307719267502
+      ],
+      "before_over_bolt": 1.280787932347079,
+      "before_over_bolt_ci95": [
+        1.2585026501766785,
+        1.3376922966017388
+      ]
     },
     "dictionary-string": {
+      "expected_stdout": "3757572096",
       "order": [
         [
           "cpp",
@@ -348,30 +708,54 @@
           "program.exe"
         ],
         "source_sha256": "9d4900b6ec087cbfc1c71350de9164cd967f9c1ecd54cc58299f1c6506a4611f",
-        "exe_sha256": "6aa9478a259a58f6467a3935da8718dcc19d0227ab94311886f6d408ab3162ea",
+        "exe_sha256": "ee0c46dd1bd87d9c76f82cbf2599b4ec0c1f9fc4fc750d090d94a598b4e94c65",
         "build_output": "",
         "n": 15,
-        "median_ms": 33.7463,
-        "p95_ms": 35.7626,
-        "min_ms": 31.3388,
-        "max_ms": 35.7626,
+        "median_ms": 28.1679,
+        "p95_ms": 31.3498,
+        "min_ms": 26.1714,
+        "max_ms": 31.3498,
         "raw_ms": [
-          33.9975,
-          34.0611,
-          35.3268,
-          33.7463,
-          32.8085,
-          33.4016,
-          31.9194,
-          32.4512,
-          31.3388,
-          35.7626,
-          31.7015,
-          33.1095,
-          34.8024,
-          34.1709,
-          34.4553
-        ]
+          31.3498,
+          26.1714,
+          28.197,
+          28.8285,
+          26.8775,
+          26.2682,
+          26.9965,
+          29.7114,
+          27.4867,
+          26.5592,
+          28.1679,
+          30.8416,
+          28.2573,
+          27.6422,
+          28.3813
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 31.25,
+          "p95_ms": 31.25,
+          "min_ms": 15.625,
+          "max_ms": 31.25,
+          "raw_ms": [
+            31.25,
+            15.625,
+            15.625,
+            31.25,
+            15.625,
+            31.25,
+            31.25,
+            31.25,
+            15.625,
+            15.625,
+            31.25,
+            31.25,
+            15.625,
+            31.25,
+            31.25
+          ]
+        }
       },
       "bolt": {
         "args": [
@@ -382,35 +766,59 @@
           "llvm",
           "--require-native",
           "--runtime-dir",
-          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\measured",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\verified",
           "-o",
           "program.exe"
         ],
         "source_sha256": "2be50af70359f59134bb199f511f60924dd1d422be3938679dab8916a2627c32",
-        "exe_sha256": "eb1d178d1c383df688cf5dc8e892d87298bac591c85d5f0b23e66ee43b90dfdc",
-        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-5uy3udho/dictionary-string/bolt/program.exe\r\n[bolt] Release compilation: 719.04 ms",
+        "exe_sha256": "680dd042e1576840f4f9107f0812eaae15dfa05b489f1747953e2ab9e7862ee1",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/dictionary-string/bolt/program.exe\r\n[bolt] Release compilation: 734.48 ms",
         "n": 15,
-        "median_ms": 18.6431,
-        "p95_ms": 23.7468,
-        "min_ms": 16.5627,
-        "max_ms": 23.7468,
+        "median_ms": 13.3623,
+        "p95_ms": 17.1038,
+        "min_ms": 11.1963,
+        "max_ms": 17.1038,
         "raw_ms": [
-          19.606,
-          19.495,
-          18.65,
-          20.5726,
-          18.1061,
-          19.5006,
-          16.956,
-          17.045,
-          16.5627,
-          17.0504,
-          23.7468,
-          17.7064,
-          18.6386,
-          19.8133,
-          18.6431
-        ]
+          13.1088,
+          13.0057,
+          13.7522,
+          11.1963,
+          13.2018,
+          13.3623,
+          17.1038,
+          15.9827,
+          12.7833,
+          14.9702,
+          15.3764,
+          14.6183,
+          14.2273,
+          12.5092,
+          13.1897
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 15.625,
+          "p95_ms": 15.625,
+          "min_ms": 0.0,
+          "max_ms": 15.625,
+          "raw_ms": [
+            15.625,
+            15.625,
+            0.0,
+            15.625,
+            0.0,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            0.0,
+            0.0,
+            15.625
+          ]
+        }
       },
       "before": {
         "args": [
@@ -426,39 +834,68 @@
           "program.exe"
         ],
         "source_sha256": "2be50af70359f59134bb199f511f60924dd1d422be3938679dab8916a2627c32",
-        "exe_sha256": "7388ffc131048a3dad13ec8ef7d36e4c7952f02d2e2c41c11c945b546629f0f9",
-        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-5uy3udho/dictionary-string/before/program.exe\r\n[bolt] Release compilation: 756.33 ms",
+        "exe_sha256": "684cb79f13e7adbe2ad79735bc54e9816a29fd994544c7d2701cb046d5f911fd",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/dictionary-string/before/program.exe\r\n[bolt] Release compilation: 771.92 ms",
         "n": 15,
-        "median_ms": 17.5269,
-        "p95_ms": 19.6199,
-        "min_ms": 15.7803,
-        "max_ms": 19.6199,
+        "median_ms": 13.3835,
+        "p95_ms": 16.7641,
+        "min_ms": 10.7463,
+        "max_ms": 16.7641,
         "raw_ms": [
-          19.6199,
-          18.6834,
-          19.5316,
-          17.5269,
-          16.5699,
-          17.3415,
-          17.19,
-          16.1959,
-          16.4309,
-          16.3877,
-          15.7803,
-          17.5923,
-          18.2533,
-          18.0055,
-          18.7504
-        ]
+          12.725,
+          13.0933,
+          13.5562,
+          10.7463,
+          13.607,
+          12.5756,
+          11.6514,
+          14.5579,
+          10.9318,
+          13.3835,
+          14.5952,
+          16.7641,
+          12.2831,
+          14.9274,
+          13.9202
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 15.625,
+          "p95_ms": 15.625,
+          "min_ms": 0.0,
+          "max_ms": 15.625,
+          "raw_ms": [
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            0.0,
+            15.625,
+            15.625
+          ]
+        }
       },
-      "bolt_over_cpp": 0.5524487128959323,
+      "bolt_over_cpp": 0.4743804117452845,
       "ratio_ci95": [
-        0.5202543502746937,
-        0.5838223318643418
+        0.4639084413585162,
+        0.5314631193663709
       ],
-      "before_over_bolt": 0.9401279830071179
+      "before_over_bolt": 1.0015865532131445,
+      "before_over_bolt_ci95": [
+        0.8839062928313876,
+        1.0544168219485222
+      ]
     },
     "directory": {
+      "expected_stdout": "3504",
       "order": [
         [
           "cpp",
@@ -548,30 +985,54 @@
           "program.exe"
         ],
         "source_sha256": "2923d5617ca8b4d16d73fe36873136f164ebd450f173cf5c562b1e09f339095d",
-        "exe_sha256": "6fbf4ac65fbe1a9245d15819abe9481cf5c72ea61a3c674c0c8d4ec740a4c118",
+        "exe_sha256": "55c28e566759e1617bd6e425ce937a834baa735c3fe78b5f16aa6c9bd71a9b42",
         "build_output": "",
         "n": 15,
-        "median_ms": 83.3776,
-        "p95_ms": 277.43,
-        "min_ms": 62.3236,
-        "max_ms": 277.43,
+        "median_ms": 86.433,
+        "p95_ms": 150.1475,
+        "min_ms": 65.1322,
+        "max_ms": 150.1475,
         "raw_ms": [
-          78.2626,
-          84.7091,
-          81.6867,
-          90.1118,
-          80.0033,
-          80.4658,
-          90.7815,
-          82.1082,
-          83.6827,
-          93.6207,
-          62.3236,
-          277.43,
-          169.1882,
-          83.3776,
-          69.1978
-        ]
+          66.2742,
+          105.8769,
+          147.8021,
+          103.2415,
+          71.3971,
+          65.1995,
+          86.433,
+          74.1005,
+          116.6888,
+          80.3625,
+          78.1804,
+          65.1322,
+          150.1475,
+          97.6657,
+          109.4682
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 78.125,
+          "p95_ms": 140.625,
+          "min_ms": 62.5,
+          "max_ms": 140.625,
+          "raw_ms": [
+            62.5,
+            109.375,
+            140.625,
+            93.75,
+            78.125,
+            62.5,
+            78.125,
+            62.5,
+            109.375,
+            62.5,
+            78.125,
+            62.5,
+            140.625,
+            93.75,
+            109.375
+          ]
+        }
       },
       "bolt": {
         "args": [
@@ -582,35 +1043,59 @@
           "llvm",
           "--require-native",
           "--runtime-dir",
-          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\measured",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\verified",
           "-o",
           "program.exe"
         ],
         "source_sha256": "d70d02ba99cef2596792f90723a942dda1d2af0097881f0f8a7235b07b09de7a",
-        "exe_sha256": "e3a8ec2ee9556d5aa0597d30eb50165333627e07b644b1a925afdedf1990a8d0",
-        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-5uy3udho/directory/bolt/program.exe\r\n[bolt] Release compilation: 1319.48 ms",
+        "exe_sha256": "c22fc56bd6294de966c1d0b440878ce96453e1cd80a70dde5bfef0d157b1c174",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/directory/bolt/program.exe\r\n[bolt] Release compilation: 1183.54 ms",
         "n": 15,
-        "median_ms": 148.9736,
-        "p95_ms": 296.9364,
-        "min_ms": 127.3564,
-        "max_ms": 296.9364,
+        "median_ms": 176.773,
+        "p95_ms": 391.1924,
+        "min_ms": 119.3838,
+        "max_ms": 391.1924,
         "raw_ms": [
-          174.8033,
-          148.9736,
-          143.7275,
-          175.5524,
-          136.3199,
-          171.7812,
-          146.9738,
-          127.3564,
-          127.5133,
-          142.5284,
-          164.1326,
-          251.6276,
-          254.9711,
-          296.9364,
-          130.7707
-        ]
+          140.8306,
+          123.9691,
+          240.8758,
+          190.9028,
+          125.1105,
+          119.3838,
+          206.3223,
+          143.5017,
+          176.773,
+          210.2232,
+          155.9766,
+          172.1317,
+          276.7508,
+          391.1924,
+          217.27
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 171.875,
+          "p95_ms": 234.375,
+          "min_ms": 125.0,
+          "max_ms": 234.375,
+          "raw_ms": [
+            125.0,
+            125.0,
+            234.375,
+            187.5,
+            125.0,
+            125.0,
+            203.125,
+            156.25,
+            171.875,
+            203.125,
+            125.0,
+            171.875,
+            218.75,
+            203.125,
+            187.5
+          ]
+        }
       },
       "before": {
         "args": [
@@ -626,39 +1111,68 @@
           "program.exe"
         ],
         "source_sha256": "d70d02ba99cef2596792f90723a942dda1d2af0097881f0f8a7235b07b09de7a",
-        "exe_sha256": "f76701773911895a688bb6d2bc511fb890e84ad500b42819721cdc249d1ff0ee",
-        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-5uy3udho/directory/before/program.exe\r\n[bolt] Release compilation: 1337.15 ms",
+        "exe_sha256": "dcda42d5112a51135b10fc78404689f610f0ff3b5938fa9104d71934185eb6b5",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/directory/before/program.exe\r\n[bolt] Release compilation: 1318.80 ms",
         "n": 15,
-        "median_ms": 183.9544,
-        "p95_ms": 419.1521,
-        "min_ms": 154.7516,
-        "max_ms": 419.1521,
+        "median_ms": 208.8344,
+        "p95_ms": 591.3908,
+        "min_ms": 149.9805,
+        "max_ms": 591.3908,
         "raw_ms": [
-          163.0101,
-          170.9979,
-          155.7082,
-          176.93,
-          189.4436,
-          186.4807,
-          183.9544,
-          154.7516,
-          168.8052,
-          206.613,
-          251.7617,
-          295.4335,
-          419.1521,
-          208.5326,
-          163.2212
-        ]
+          183.8175,
+          206.3931,
+          305.1241,
+          296.3777,
+          157.9009,
+          149.9805,
+          208.8344,
+          196.7292,
+          210.1589,
+          261.7086,
+          161.5009,
+          208.548,
+          591.3908,
+          235.3016,
+          250.5074
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 187.5,
+          "p95_ms": 281.25,
+          "min_ms": 140.625,
+          "max_ms": 281.25,
+          "raw_ms": [
+            187.5,
+            203.125,
+            187.5,
+            281.25,
+            156.25,
+            140.625,
+            203.125,
+            187.5,
+            187.5,
+            250.0,
+            171.875,
+            218.75,
+            171.875,
+            203.125,
+            250.0
+          ]
+        }
       },
-      "bolt_over_cpp": 1.7867340868530637,
+      "bolt_over_cpp": 2.045202642509227,
       "ratio_ci95": [
-        1.6310161377311296,
-        2.134834923657007
+        1.5568268782081194,
+        2.567395240317312
       ],
-      "before_over_bolt": 1.23481207408561
+      "before_over_bolt": 1.181370458158203,
+      "before_over_bolt_ci95": [
+        1.0121756106828976,
+        1.438262403860024
+      ]
     },
     "file-stream": {
+      "expected_stdout": "780288",
       "order": [
         [
           "cpp",
@@ -748,30 +1262,54 @@
           "program.exe"
         ],
         "source_sha256": "9b1cf92df6d32c102f144df66282e08745324130c73ce016a126fa964215dd35",
-        "exe_sha256": "b676a4bde0512c76b714b29e71d2cc1e53df58df0c3b501fc0da4c8236764f87",
+        "exe_sha256": "4139599a4c83154030ce22461e479736c778e55c088a0625d731aa9d46f8b2d6",
         "build_output": "",
         "n": 15,
-        "median_ms": 219.6521,
-        "p95_ms": 483.527,
-        "min_ms": 173.6093,
-        "max_ms": 483.527,
+        "median_ms": 281.6828,
+        "p95_ms": 1077.8531,
+        "min_ms": 164.6975,
+        "max_ms": 1077.8531,
         "raw_ms": [
-          250.7889,
-          212.7538,
-          219.6521,
-          219.599,
-          173.6093,
-          189.6176,
-          203.8287,
-          263.3782,
-          185.6692,
-          415.1803,
-          483.527,
-          436.3349,
-          257.7934,
-          293.4501,
-          174.1807
-        ]
+          320.3137,
+          289.3275,
+          281.6828,
+          168.9784,
+          257.7647,
+          692.075,
+          318.4314,
+          206.0037,
+          185.0527,
+          188.7687,
+          164.6975,
+          398.3473,
+          307.401,
+          1077.8531,
+          254.9602
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 46.875,
+          "p95_ms": 109.375,
+          "min_ms": 15.625,
+          "max_ms": 109.375,
+          "raw_ms": [
+            109.375,
+            46.875,
+            46.875,
+            31.25,
+            62.5,
+            31.25,
+            93.75,
+            93.75,
+            15.625,
+            15.625,
+            62.5,
+            78.125,
+            46.875,
+            46.875,
+            31.25
+          ]
+        }
       },
       "before": {
         "args": [
@@ -787,30 +1325,54 @@
           "program.exe"
         ],
         "source_sha256": "d88d400aba8fe2ada85c4d7735c25c82aca1e657aed31c5051e5508eeabb1517",
-        "exe_sha256": "0e9e31c527c5f9dcf2082af6c7c9ee03a3db9bb183a1f931f87a481a61646441",
-        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-5uy3udho/file-stream/before/program.exe\r\n[bolt] Release compilation: 489.68 ms",
+        "exe_sha256": "93bc9326a1e3b764e1cf5a17dce6973096cd9cadd5fa2717f9a8306819693b27",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/file-stream/before/program.exe\r\n[bolt] Release compilation: 512.23 ms",
         "n": 15,
-        "median_ms": 213.2283,
-        "p95_ms": 742.7982,
-        "min_ms": 166.4754,
-        "max_ms": 742.7982,
+        "median_ms": 241.5464,
+        "p95_ms": 671.0238,
+        "min_ms": 169.6838,
+        "max_ms": 671.0238,
         "raw_ms": [
-          228.6497,
-          231.7704,
-          166.4754,
-          205.205,
-          198.1715,
-          173.3661,
-          296.9523,
-          254.1718,
-          213.2283,
-          190.8125,
-          386.7169,
-          289.6274,
-          742.7982,
-          174.0376,
-          180.6034
-        ]
+          441.1808,
+          223.2114,
+          271.2824,
+          209.7581,
+          408.146,
+          452.256,
+          241.5464,
+          180.6518,
+          169.6838,
+          204.6849,
+          171.1694,
+          185.6059,
+          338.203,
+          671.0238,
+          267.2333
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 62.5,
+          "p95_ms": 109.375,
+          "min_ms": 15.625,
+          "max_ms": 109.375,
+          "raw_ms": [
+            46.875,
+            62.5,
+            46.875,
+            78.125,
+            78.125,
+            15.625,
+            93.75,
+            31.25,
+            78.125,
+            109.375,
+            78.125,
+            62.5,
+            62.5,
+            78.125,
+            62.5
+          ]
+        }
       },
       "bolt": {
         "args": [
@@ -821,44 +1383,73 @@
           "llvm",
           "--require-native",
           "--runtime-dir",
-          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\measured",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\verified",
           "-o",
           "program.exe"
         ],
         "source_sha256": "d88d400aba8fe2ada85c4d7735c25c82aca1e657aed31c5051e5508eeabb1517",
-        "exe_sha256": "28f91f845a1ca2c9c91d509274d661911e658c532e74d7fe27e3c49771e30e64",
-        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-5uy3udho/file-stream/bolt/program.exe\r\n[bolt] Release compilation: 620.14 ms",
+        "exe_sha256": "89670fa1c2325092d789fb23abacc5eca10c9345d68301a2d04d9756e13aae9d",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/file-stream/bolt/program.exe\r\n[bolt] Release compilation: 694.89 ms",
         "n": 15,
-        "median_ms": 219.4972,
-        "p95_ms": 413.8614,
-        "min_ms": 166.0234,
-        "max_ms": 413.8614,
+        "median_ms": 252.1352,
+        "p95_ms": 472.0956,
+        "min_ms": 167.0657,
+        "max_ms": 472.0956,
         "raw_ms": [
-          231.272,
-          202.1402,
-          219.4972,
-          166.0234,
-          211.7421,
-          167.5643,
-          172.2437,
-          318.8708,
-          188.438,
-          378.61,
-          303.8116,
-          413.8614,
-          199.5638,
-          258.0493,
-          222.5655
-        ]
+          342.9675,
+          270.3353,
+          252.1352,
+          174.4383,
+          411.6136,
+          472.0956,
+          386.647,
+          167.0657,
+          180.0357,
+          195.7647,
+          193.4024,
+          235.9529,
+          422.3222,
+          268.0377,
+          216.9651
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 62.5,
+          "p95_ms": 109.375,
+          "min_ms": 31.25,
+          "max_ms": 109.375,
+          "raw_ms": [
+            93.75,
+            62.5,
+            78.125,
+            78.125,
+            46.875,
+            109.375,
+            46.875,
+            109.375,
+            46.875,
+            93.75,
+            62.5,
+            62.5,
+            46.875,
+            46.875,
+            31.25
+          ]
+        }
       },
-      "bolt_over_cpp": 0.9992947939036322,
+      "bolt_over_cpp": 0.8951032863916434,
       "ratio_ci95": [
-        0.7957441497610142,
-        1.1404266297264167
+        0.767573625329781,
+        1.257793566058666
       ],
-      "before_over_bolt": 0.9714397267937814
+      "before_over_bolt": 0.9580034838451751,
+      "before_over_bolt_ci95": [
+        0.704283642036053,
+        1.261773996717626
+      ]
     },
     "float-parse": {
+      "expected_stdout": "14337334190765761419",
       "order": [
         [
           "before",
@@ -945,35 +1536,59 @@
           "llvm",
           "--require-native",
           "--runtime-dir",
-          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\measured",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\verified",
           "-o",
           "program.exe"
         ],
         "source_sha256": "9d5b629b2d54aa82402e7a089e2207d96c5e7216111576bd6cd26ba84b4719ae",
-        "exe_sha256": "6300df6486344c6f447fa1b097caba42999b4086225582889243de3e115bdb44",
-        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-5uy3udho/float-parse/bolt/program.exe\r\n[bolt] Release compilation: 530.33 ms",
+        "exe_sha256": "10e6a4747a9eb4d4fa50c2e1762feef08b28d7e73b8ab50b4a4da54617529aa4",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/float-parse/bolt/program.exe\r\n[bolt] Release compilation: 555.35 ms",
         "n": 15,
-        "median_ms": 948.2818,
-        "p95_ms": 1791.0419,
-        "min_ms": 894.4148,
-        "max_ms": 1791.0419,
+        "median_ms": 644.2693,
+        "p95_ms": 777.1154,
+        "min_ms": 625.119,
+        "max_ms": 777.1154,
         "raw_ms": [
-          948.2818,
-          1019.2678,
-          985.1208,
-          1791.0419,
-          1281.79,
-          926.9938,
-          1115.9592,
-          1488.7544,
-          986.0995,
-          896.2043,
-          898.6221,
-          913.1448,
-          894.4148,
-          899.9503,
-          912.6469
-        ]
+          648.0496,
+          638.743,
+          657.237,
+          777.1154,
+          644.2693,
+          643.9932,
+          653.4442,
+          655.4131,
+          648.4605,
+          644.6414,
+          635.9512,
+          642.1589,
+          644.1099,
+          639.7767,
+          625.119
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 640.625,
+          "p95_ms": 750.0,
+          "min_ms": 625.0,
+          "max_ms": 750.0,
+          "raw_ms": [
+            640.625,
+            640.625,
+            656.25,
+            750.0,
+            625.0,
+            640.625,
+            656.25,
+            656.25,
+            656.25,
+            640.625,
+            625.0,
+            640.625,
+            640.625,
+            640.625,
+            625.0
+          ]
+        }
       },
       "before": {
         "args": [
@@ -989,30 +1604,54 @@
           "program.exe"
         ],
         "source_sha256": "9d5b629b2d54aa82402e7a089e2207d96c5e7216111576bd6cd26ba84b4719ae",
-        "exe_sha256": "b9aece87b2a84b3ee34e5f3b4e29cbb9923b38320ae3af4196bb4359a00b7861",
-        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-5uy3udho/float-parse/before/program.exe\r\n[bolt] Release compilation: 1147.64 ms",
+        "exe_sha256": "317d2146657eb4cd030835dbfa5a783e77750ae2be9c71d7d3c2f972adaab374",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/float-parse/before/program.exe\r\n[bolt] Release compilation: 1510.89 ms",
         "n": 15,
-        "median_ms": 1083.7034,
-        "p95_ms": 1907.0142,
-        "min_ms": 1020.005,
-        "max_ms": 1907.0142,
+        "median_ms": 1069.4657,
+        "p95_ms": 1314.6119,
+        "min_ms": 1018.0279,
+        "max_ms": 1314.6119,
         "raw_ms": [
-          1079.8346,
-          1104.5428,
-          1346.8865,
-          1101.0676,
-          1033.1633,
-          1037.7123,
-          1907.0142,
-          1621.1758,
-          1301.2401,
-          1064.85,
-          1083.7034,
-          1064.7817,
-          1029.3473,
-          1020.005,
-          1507.5285
-        ]
+          1314.6119,
+          1069.4657,
+          1079.1544,
+          1206.6684,
+          1137.4045,
+          1066.1026,
+          1248.6298,
+          1067.2714,
+          1050.0332,
+          1117.3951,
+          1110.8722,
+          1047.4978,
+          1045.581,
+          1033.6118,
+          1018.0279
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 1078.125,
+          "p95_ms": 1218.75,
+          "min_ms": 1015.625,
+          "max_ms": 1218.75,
+          "raw_ms": [
+            1187.5,
+            1078.125,
+            1046.875,
+            1187.5,
+            1109.375,
+            1078.125,
+            1218.75,
+            1062.5,
+            1046.875,
+            1125.0,
+            1093.75,
+            1046.875,
+            1046.875,
+            1031.25,
+            1015.625
+          ]
+        }
       },
       "cpp": {
         "args": [
@@ -1026,39 +1665,68 @@
           "program.exe"
         ],
         "source_sha256": "15d6f04db588195d1c7dbea9486c8aab41a8dc248a7504015418b8fca42672ef",
-        "exe_sha256": "e892465c746d835c3cdb94b6b6c1bb286cf08b120971a0a4c5bcbff477dd204a",
+        "exe_sha256": "d8c7ddcb743853dda1ffa6d2b3e99bbdbc5d40745e11579aac2cba96d73640e1",
         "build_output": "",
         "n": 15,
-        "median_ms": 128.8688,
-        "p95_ms": 288.4154,
-        "min_ms": 117.2201,
-        "max_ms": 288.4154,
+        "median_ms": 123.1891,
+        "p95_ms": 147.0786,
+        "min_ms": 115.068,
+        "max_ms": 147.0786,
         "raw_ms": [
-          128.8688,
-          131.2272,
-          267.4751,
-          288.4154,
-          131.7681,
-          122.2107,
-          129.9685,
-          183.6734,
-          141.4565,
-          118.4572,
-          124.9592,
-          121.6294,
-          120.3839,
-          117.2201,
-          118.6435
-        ]
+          147.0786,
+          121.0772,
+          124.8393,
+          125.8629,
+          121.5,
+          123.2385,
+          125.6732,
+          123.1891,
+          122.4625,
+          128.52,
+          118.6676,
+          133.4756,
+          115.068,
+          118.5678,
+          119.6981
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 125.0,
+          "p95_ms": 140.625,
+          "min_ms": 109.375,
+          "max_ms": 140.625,
+          "raw_ms": [
+            140.625,
+            109.375,
+            125.0,
+            125.0,
+            125.0,
+            125.0,
+            109.375,
+            125.0,
+            125.0,
+            125.0,
+            125.0,
+            140.625,
+            125.0,
+            125.0,
+            125.0
+          ]
+        }
       },
-      "bolt_over_cpp": 7.358505705027128,
+      "bolt_over_cpp": 5.229921316090466,
       "ratio_ci95": [
-        7.201953117497551,
-        7.842421817594263
+        5.126544879894839,
+        5.344919426457062
       ],
-      "before_over_bolt": 1.142807338493684
+      "before_over_bolt": 1.6599668803092122,
+      "before_over_bolt_ci95": [
+        1.6288640475154093,
+        1.73915361890463
+      ]
     },
     "integer-format": {
+      "expected_stdout": "105851386",
       "order": [
         [
           "bolt",
@@ -1148,30 +1816,54 @@
           "program.exe"
         ],
         "source_sha256": "b7896641936cbe62ba6c9870e51f1ce4b0eb3b095444957a392a6e8a2212e8d1",
-        "exe_sha256": "2281558f8eaeb627467f221474730c372543253e451f5dbb872b35319c2af8db",
+        "exe_sha256": "01f2a49dcfb409cef74999e84eabf386e96a61e596b39acc77cf4be95c06d1f9",
         "build_output": "",
         "n": 15,
-        "median_ms": 99.5788,
-        "p95_ms": 299.9346,
-        "min_ms": 65.218,
-        "max_ms": 299.9346,
+        "median_ms": 64.9279,
+        "p95_ms": 74.2062,
+        "min_ms": 62.4739,
+        "max_ms": 74.2062,
         "raw_ms": [
-          200.8496,
-          174.2916,
-          247.4171,
-          130.2386,
-          212.4231,
-          267.2225,
-          299.9346,
-          99.5788,
-          81.1797,
-          65.218,
-          74.3667,
-          73.5814,
-          71.1086,
-          68.1769,
-          69.7247
-        ]
+          74.2062,
+          71.6796,
+          73.5749,
+          64.9279,
+          62.4739,
+          63.1097,
+          66.4141,
+          66.6137,
+          63.9729,
+          69.0329,
+          62.8385,
+          63.687,
+          64.1997,
+          64.4106,
+          74.0427
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 62.5,
+          "p95_ms": 78.125,
+          "min_ms": 46.875,
+          "max_ms": 78.125,
+          "raw_ms": [
+            78.125,
+            78.125,
+            62.5,
+            62.5,
+            62.5,
+            46.875,
+            46.875,
+            62.5,
+            62.5,
+            62.5,
+            62.5,
+            62.5,
+            62.5,
+            62.5,
+            78.125
+          ]
+        }
       },
       "before": {
         "args": [
@@ -1187,30 +1879,54 @@
           "program.exe"
         ],
         "source_sha256": "e4d7bf9444d6814d0c356f041838af4cc2b3ded0494edb66347d4807ccf222b3",
-        "exe_sha256": "3571d55eb65a1d34116061e9df67d9fecb40d87232e0520975386958d453a6e1",
-        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-5uy3udho/integer-format/before/program.exe\r\n[bolt] Release compilation: 596.44 ms",
+        "exe_sha256": "275d66c1b4e5576f2f9a9bda6e476be35586f58468eded21ea101a2bb8c8919d",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/integer-format/before/program.exe\r\n[bolt] Release compilation: 450.57 ms",
         "n": 15,
-        "median_ms": 658.3,
-        "p95_ms": 961.5576,
-        "min_ms": 266.6532,
-        "max_ms": 961.5576,
+        "median_ms": 266.7472,
+        "p95_ms": 322.7107,
+        "min_ms": 255.51,
+        "max_ms": 322.7107,
         "raw_ms": [
-          961.5576,
-          750.9098,
-          787.9911,
-          915.8184,
-          722.9999,
-          840.6739,
-          658.3,
-          726.4282,
-          359.0098,
-          500.1026,
-          289.9173,
-          296.2629,
-          269.3767,
-          266.6532,
-          303.4909
-        ]
+          322.7107,
+          297.8958,
+          267.6568,
+          260.9968,
+          259.4771,
+          256.2786,
+          266.7472,
+          258.649,
+          260.9841,
+          300.8179,
+          255.51,
+          262.8916,
+          266.8727,
+          277.6631,
+          274.7012
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 265.625,
+          "p95_ms": 312.5,
+          "min_ms": 250.0,
+          "max_ms": 312.5,
+          "raw_ms": [
+            312.5,
+            281.25,
+            265.625,
+            250.0,
+            250.0,
+            250.0,
+            265.625,
+            250.0,
+            265.625,
+            296.875,
+            250.0,
+            265.625,
+            265.625,
+            265.625,
+            265.625
+          ]
+        }
       },
       "bolt": {
         "args": [
@@ -1221,44 +1937,73 @@
           "llvm",
           "--require-native",
           "--runtime-dir",
-          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\measured",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\verified",
           "-o",
           "program.exe"
         ],
         "source_sha256": "e4d7bf9444d6814d0c356f041838af4cc2b3ded0494edb66347d4807ccf222b3",
-        "exe_sha256": "e63dd10e0703e545aeca7f69e0ccdd12aece449cf06ff83fcab798bc0698a93e",
-        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-5uy3udho/integer-format/bolt/program.exe\r\n[bolt] Release compilation: 1056.80 ms",
+        "exe_sha256": "e3f966890a43b5da71002c15b7c75599b88e768632b53c5d9cc2c035baaf68a4",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/integer-format/bolt/program.exe\r\n[bolt] Release compilation: 951.25 ms",
         "n": 15,
-        "median_ms": 647.6241,
-        "p95_ms": 961.2397,
-        "min_ms": 244.3415,
-        "max_ms": 961.2397,
+        "median_ms": 247.4727,
+        "p95_ms": 364.9605,
+        "min_ms": 239.1846,
+        "max_ms": 364.9605,
         "raw_ms": [
-          733.7799,
-          905.5326,
-          937.1629,
-          801.8124,
-          961.2397,
-          769.2217,
-          690.6543,
-          647.6241,
-          349.0768,
-          333.8717,
-          279.0189,
-          248.6691,
-          244.3415,
-          257.3998,
-          259.2551
-        ]
+          310.9543,
+          242.0778,
+          252.7914,
+          273.6948,
+          247.4727,
+          254.6818,
+          245.6557,
+          239.1846,
+          240.5051,
+          364.9605,
+          239.3826,
+          242.7967,
+          244.9541,
+          261.8675,
+          282.6438
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 250.0,
+          "p95_ms": 343.75,
+          "min_ms": 218.75,
+          "max_ms": 343.75,
+          "raw_ms": [
+            296.875,
+            250.0,
+            234.375,
+            281.25,
+            218.75,
+            250.0,
+            234.375,
+            218.75,
+            234.375,
+            343.75,
+            234.375,
+            250.0,
+            250.0,
+            265.625,
+            281.25
+          ]
+        }
       },
-      "bolt_over_cpp": 6.50363430770405,
+      "bolt_over_cpp": 3.8115001409255496,
       "ratio_ci95": [
-        3.4386640550939607,
-        6.50363430770405
+        3.5530583317987268,
+        4.065596345943059
       ],
-      "before_over_bolt": 1.0164847169832005
+      "before_over_bolt": 1.077885358667845,
+      "before_over_bolt_ci95": [
+        1.003910756393978,
+        1.0991611500485798
+      ]
     },
     "latin1-roundtrip": {
+      "expected_stdout": "7271056",
       "order": [
         [
           "before",
@@ -1350,30 +2095,54 @@
           "program.exe"
         ],
         "source_sha256": "d3ad819becd8b9138896acd72c267d01d4b77e218bd53e667d01ebeb06a114ae",
-        "exe_sha256": "7653fc260aa7f2bdcccc658b44f79bda2636544d43a521b82029e9e986c7ab4e",
-        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-5uy3udho/latin1-roundtrip/before/program.exe\r\n[bolt] Release compilation: 636.88 ms",
+        "exe_sha256": "e9f9a61109e503ce3af665300a76f4fc8b6ff31c08d7a323cd8628b81bee3a42",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/latin1-roundtrip/before/program.exe\r\n[bolt] Release compilation: 573.89 ms",
         "n": 15,
-        "median_ms": 1165.121,
-        "p95_ms": 1523.929,
-        "min_ms": 1090.0382,
-        "max_ms": 1523.929,
+        "median_ms": 1237.0649,
+        "p95_ms": 2030.5526,
+        "min_ms": 1090.655,
+        "max_ms": 2030.5526,
         "raw_ms": [
-          1090.0382,
-          1180.686,
-          1147.1562,
-          1171.6859,
-          1342.3408,
-          1523.929,
-          1138.7253,
-          1116.2146,
-          1148.3373,
-          1319.3532,
-          1219.792,
-          1170.0504,
-          1158.4302,
-          1165.121,
-          1153.089
-        ]
+          1126.9984,
+          1101.1179,
+          1106.0568,
+          1091.9814,
+          1237.0649,
+          1090.655,
+          1129.8781,
+          1290.2769,
+          1388.335,
+          2030.5526,
+          1402.9031,
+          1191.2111,
+          1357.3548,
+          1453.3476,
+          1807.4485
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 1171.875,
+          "p95_ms": 1578.125,
+          "min_ms": 1078.125,
+          "max_ms": 1578.125,
+          "raw_ms": [
+            1125.0,
+            1093.75,
+            1109.375,
+            1078.125,
+            1093.75,
+            1078.125,
+            1125.0,
+            1250.0,
+            1234.375,
+            1578.125,
+            1265.625,
+            1171.875,
+            1328.125,
+            1343.75,
+            1562.5
+          ]
+        }
       },
       "bolt": {
         "args": [
@@ -1384,35 +2153,59 @@
           "llvm",
           "--require-native",
           "--runtime-dir",
-          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\measured",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\verified",
           "-o",
           "program.exe"
         ],
         "source_sha256": "d3ad819becd8b9138896acd72c267d01d4b77e218bd53e667d01ebeb06a114ae",
-        "exe_sha256": "6247589fe0947a3f211f706c5af8385a333be999f4a9ad824f92411c542a9b21",
-        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-5uy3udho/latin1-roundtrip/bolt/program.exe\r\n[bolt] Release compilation: 678.70 ms",
+        "exe_sha256": "2b561b43ba200f41357108e5c3b9f835e847d1b7c8661bca9304fd192b81cc6d",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/latin1-roundtrip/bolt/program.exe\r\n[bolt] Release compilation: 535.87 ms",
         "n": 15,
-        "median_ms": 74.1676,
-        "p95_ms": 121.3289,
-        "min_ms": 70.3917,
-        "max_ms": 121.3289,
+        "median_ms": 87.903,
+        "p95_ms": 216.598,
+        "min_ms": 73.3078,
+        "max_ms": 216.598,
         "raw_ms": [
-          73.1104,
-          71.4181,
-          74.1676,
-          72.41,
-          100.2056,
-          121.3289,
-          77.2807,
-          70.3917,
-          76.8714,
-          73.0172,
-          72.6427,
-          111.8941,
-          87.3224,
-          76.7865,
-          73.6376
-        ]
+          74.9081,
+          75.4444,
+          77.8181,
+          73.4519,
+          206.8034,
+          74.9176,
+          73.3345,
+          73.3078,
+          152.5087,
+          216.598,
+          188.8807,
+          100.4179,
+          107.916,
+          87.903,
+          99.3621
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 78.125,
+          "p95_ms": 125.0,
+          "min_ms": 46.875,
+          "max_ms": 125.0,
+          "raw_ms": [
+            62.5,
+            78.125,
+            78.125,
+            62.5,
+            62.5,
+            62.5,
+            62.5,
+            46.875,
+            109.375,
+            125.0,
+            93.75,
+            78.125,
+            109.375,
+            93.75,
+            78.125
+          ]
+        }
       },
       "cpp": {
         "args": [
@@ -1426,39 +2219,68 @@
           "program.exe"
         ],
         "source_sha256": "b0067f509d2d09de5f679af0d3b3b3fbc990f6460c6eb2c4ae6f0553b9dbf6de",
-        "exe_sha256": "bd7715eb7f54d2ea6817be3e2aba2b68f5e57cbf5fdb65f0c0188a439e7bac5e",
+        "exe_sha256": "a3399124c66a48ca28fd3729de7c5f58128d9dc2e0e0cab7ecae741b609bb276",
         "build_output": "",
         "n": 15,
-        "median_ms": 22.5157,
-        "p95_ms": 45.7963,
-        "min_ms": 20.5028,
-        "max_ms": 45.7963,
+        "median_ms": 27.3218,
+        "p95_ms": 101.3745,
+        "min_ms": 19.03,
+        "max_ms": 101.3745,
         "raw_ms": [
-          22.5157,
-          20.7363,
-          20.5028,
-          21.3969,
-          39.8381,
-          45.7963,
-          32.6761,
-          21.0227,
-          25.8814,
-          22.1138,
-          20.6612,
-          24.0109,
-          35.4835,
-          23.4538,
-          20.7833
-        ]
+          20.6228,
+          20.7709,
+          20.4663,
+          101.3745,
+          19.6979,
+          19.03,
+          20.2399,
+          27.3218,
+          57.6093,
+          50.2511,
+          63.3141,
+          20.3858,
+          72.7731,
+          30.9078,
+          32.2004
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 15.625,
+          "p95_ms": 31.25,
+          "min_ms": 15.625,
+          "max_ms": 31.25,
+          "raw_ms": [
+            15.625,
+            31.25,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            31.25,
+            31.25,
+            15.625,
+            31.25,
+            31.25,
+            15.625,
+            15.625,
+            31.25,
+            31.25
+          ]
+        }
       },
-      "bolt_over_cpp": 3.2940392703757824,
+      "bolt_over_cpp": 3.217320967139793,
       "ratio_ci95": [
-        2.6723629808942926,
-        3.5431139424441738
+        1.749275140245686,
+        4.90649995358223
       ],
-      "before_over_bolt": 15.709298939159417
+      "before_over_bolt": 14.073068040908728,
+      "before_over_bolt_ci95": [
+        11.46322046777123,
+        17.102354846748067
+      ]
     },
     "list-edit": {
+      "expected_stdout": "173240731\n9176763356425",
       "order": [
         [
           "before",
@@ -1545,35 +2367,59 @@
           "llvm",
           "--require-native",
           "--runtime-dir",
-          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\measured",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\verified",
           "-o",
           "program.exe"
         ],
         "source_sha256": "7c0fff639cf84f573105cfd807c5b03bc5068eef838efb03f412532405364630",
-        "exe_sha256": "4e4794e4a095b3f24787d36cb945774c5ac60c2606f71af4b30ac59c49b34964",
-        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-5uy3udho/list-edit/bolt/program.exe\r\n[bolt] Release compilation: 737.68 ms",
+        "exe_sha256": "1e2244c25991ab0a163c8328d8030011d3b9947df2cd18ada3b6a83e91d46db5",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/list-edit/bolt/program.exe\r\n[bolt] Release compilation: 880.37 ms",
         "n": 15,
-        "median_ms": 16.5939,
-        "p95_ms": 32.5124,
-        "min_ms": 12.6486,
-        "max_ms": 32.5124,
+        "median_ms": 17.9255,
+        "p95_ms": 31.1672,
+        "min_ms": 14.3715,
+        "max_ms": 31.1672,
         "raw_ms": [
-          16.2908,
-          25.4526,
-          16.5939,
-          18.6573,
-          15.7224,
-          32.5124,
-          16.6415,
-          26.1789,
-          16.3187,
-          16.5721,
-          15.6207,
-          23.9152,
-          12.6486,
-          18.0463,
-          14.0056
-        ]
+          18.4399,
+          16.8527,
+          14.8379,
+          18.0388,
+          17.9255,
+          21.4292,
+          31.1672,
+          16.2662,
+          16.6865,
+          22.6745,
+          19.5575,
+          28.6701,
+          16.2483,
+          15.6214,
+          14.3715
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 15.625,
+          "p95_ms": 31.25,
+          "min_ms": 0.0,
+          "max_ms": 31.25,
+          "raw_ms": [
+            0.0,
+            15.625,
+            0.0,
+            15.625,
+            15.625,
+            31.25,
+            31.25,
+            15.625,
+            0.0,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625
+          ]
+        }
       },
       "cpp": {
         "args": [
@@ -1587,30 +2433,54 @@
           "program.exe"
         ],
         "source_sha256": "ea4feae49960bb860f7e504872a9e88e4345115e8987589846cb1d4f7164434d",
-        "exe_sha256": "880da55e6ba9118c50a041954eab4de30f2ca93821fdc3a0f1c21542350d1e31",
+        "exe_sha256": "3c7b31c2dd5cccfd9a148ed84bd802d55ae059775685757ad51889312f10e130",
         "build_output": "",
         "n": 15,
-        "median_ms": 30.6765,
-        "p95_ms": 36.0188,
-        "min_ms": 27.0047,
-        "max_ms": 36.0188,
+        "median_ms": 32.1921,
+        "p95_ms": 39.3421,
+        "min_ms": 28.8414,
+        "max_ms": 39.3421,
         "raw_ms": [
-          29.3498,
-          28.8832,
-          30.6765,
-          33.234,
-          33.6538,
-          36.0188,
-          30.9313,
-          29.3399,
-          29.4681,
-          27.8779,
-          29.4517,
-          31.4203,
-          30.8512,
-          30.7362,
-          27.0047
-        ]
+          39.3421,
+          29.4665,
+          28.8414,
+          31.2711,
+          32.1921,
+          39.1491,
+          36.8607,
+          30.5574,
+          36.4306,
+          36.4801,
+          36.2857,
+          32.1621,
+          38.0572,
+          29.5545,
+          29.6558
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 31.25,
+          "p95_ms": 46.875,
+          "min_ms": 15.625,
+          "max_ms": 46.875,
+          "raw_ms": [
+            31.25,
+            31.25,
+            31.25,
+            15.625,
+            31.25,
+            31.25,
+            46.875,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            46.875,
+            31.25,
+            31.25
+          ]
+        }
       },
       "before": {
         "args": [
@@ -1626,39 +2496,68 @@
           "program.exe"
         ],
         "source_sha256": "7c0fff639cf84f573105cfd807c5b03bc5068eef838efb03f412532405364630",
-        "exe_sha256": "46a75ec775c1cd43407332cb3f5ea114330f120ff36a2a839171bccc4b7351d6",
-        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-5uy3udho/list-edit/before/program.exe\r\n[bolt] Release compilation: 773.62 ms",
+        "exe_sha256": "3dcb0eba8954dd82048d216be10a58bcc37ceded7a6957a84248d0050947b6ca",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/list-edit/before/program.exe\r\n[bolt] Release compilation: 741.06 ms",
         "n": 15,
-        "median_ms": 18.2652,
-        "p95_ms": 22.838,
-        "min_ms": 11.1571,
-        "max_ms": 22.838,
+        "median_ms": 18.1834,
+        "p95_ms": 38.7053,
+        "min_ms": 14.0871,
+        "max_ms": 38.7053,
         "raw_ms": [
-          16.9603,
-          13.5769,
-          21.2567,
-          11.1571,
-          22.838,
-          19.1275,
-          18.8166,
-          14.3706,
-          15.8346,
-          21.6662,
-          21.1402,
-          19.3488,
-          11.8067,
-          18.2652,
-          15.2907
-        ]
+          17.8808,
+          18.0088,
+          17.6329,
+          15.7999,
+          20.5047,
+          22.1596,
+          38.7053,
+          17.9605,
+          18.2956,
+          18.0745,
+          20.1036,
+          18.1834,
+          19.3169,
+          19.1436,
+          14.0871
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 15.625,
+          "p95_ms": 15.625,
+          "min_ms": 0.0,
+          "max_ms": 15.625,
+          "raw_ms": [
+            15.625,
+            15.625,
+            0.0,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625
+          ]
+        }
       },
-      "bolt_over_cpp": 0.540931983766075,
+      "bolt_over_cpp": 0.55682915994918,
       "ratio_ci95": [
-        0.5280442900114096,
-        0.7751789233482004
+        0.45803527803549765,
+        0.6075248275197952
       ],
-      "before_over_bolt": 1.1007177336250067
+      "before_over_bolt": 1.0143873253186801,
+      "before_over_bolt_ci95": [
+        0.9241723124121182,
+        1.1472507715818177
+      ]
     },
     "list-materialized": {
+      "expected_stdout": "1072692801\n1072693400",
       "order": [
         [
           "before",
@@ -1748,30 +2647,54 @@
           "program.exe"
         ],
         "source_sha256": "1e04177ecb480d6f0a4228be7ef953a3e42c1a44aebe4e777b64354cac3f4bf6",
-        "exe_sha256": "0bbf862f647c20b8dcb51e7c3afa372f8cf2fc2b2e3d1643bbbc62011d490d2d",
+        "exe_sha256": "7824f13dc63128cd9a7292709d25d8e2faeeb1d19675b3dbe7d9163b559b09e8",
         "build_output": "",
         "n": 15,
-        "median_ms": 16.1529,
-        "p95_ms": 22.955,
-        "min_ms": 14.2252,
-        "max_ms": 22.955,
+        "median_ms": 16.1788,
+        "p95_ms": 21.0319,
+        "min_ms": 13.8222,
+        "max_ms": 21.0319,
         "raw_ms": [
-          17.5817,
-          16.576,
-          16.1529,
-          22.955,
-          14.3314,
-          15.4089,
-          14.2252,
-          14.7977,
-          18.7924,
-          15.0331,
-          18.2016,
-          15.8642,
-          16.8453,
-          15.3641,
-          17.6229
-        ]
+          13.8222,
+          16.1788,
+          13.9271,
+          14.4838,
+          14.3194,
+          15.2477,
+          16.94,
+          16.7987,
+          16.6632,
+          21.0319,
+          15.2491,
+          14.9645,
+          16.522,
+          16.6986,
+          18.5957
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 15.625,
+          "p95_ms": 15.625,
+          "min_ms": 0.0,
+          "max_ms": 15.625,
+          "raw_ms": [
+            15.625,
+            15.625,
+            15.625,
+            0.0,
+            15.625,
+            15.625,
+            0.0,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625
+          ]
+        }
       },
       "before": {
         "args": [
@@ -1787,30 +2710,54 @@
           "program.exe"
         ],
         "source_sha256": "ed2427767f0bf710e1f859a2a163c591152f1a522be38303bdbf52caa4395b99",
-        "exe_sha256": "b01ef197a3a3c7ad389c6c361473eb1722c2bfa9dbdb641f30e0aa6b19e3ffe1",
-        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-5uy3udho/list-materialized/before/program.exe\r\n[bolt] Release compilation: 620.74 ms",
+        "exe_sha256": "4060daacb04ff1023b15c980b7e1d73ae241cce993c7650d6549f6c44da5f6d4",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/list-materialized/before/program.exe\r\n[bolt] Release compilation: 679.61 ms",
         "n": 15,
-        "median_ms": 21.0652,
-        "p95_ms": 28.0233,
-        "min_ms": 17.7241,
-        "max_ms": 28.0233,
+        "median_ms": 19.378,
+        "p95_ms": 26.081,
+        "min_ms": 17.352,
+        "max_ms": 26.081,
         "raw_ms": [
-          18.9465,
-          21.1359,
-          22.7353,
-          23.5119,
-          18.9624,
-          28.0233,
-          21.0652,
-          17.7241,
-          22.5425,
-          22.7918,
-          19.456,
-          19.5317,
-          20.9663,
-          19.1874,
-          22.6951
-        ]
+          18.8368,
+          19.039,
+          17.359,
+          19.6319,
+          17.352,
+          17.3696,
+          19.378,
+          20.0167,
+          20.3131,
+          18.7926,
+          19.1359,
+          20.5588,
+          19.7223,
+          21.8055,
+          26.081
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 15.625,
+          "p95_ms": 31.25,
+          "min_ms": 15.625,
+          "max_ms": 31.25,
+          "raw_ms": [
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            31.25,
+            15.625,
+            15.625,
+            15.625
+          ]
+        }
       },
       "bolt": {
         "args": [
@@ -1821,44 +2768,73 @@
           "llvm",
           "--require-native",
           "--runtime-dir",
-          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\measured",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\verified",
           "-o",
           "program.exe"
         ],
         "source_sha256": "ed2427767f0bf710e1f859a2a163c591152f1a522be38303bdbf52caa4395b99",
-        "exe_sha256": "e89db700c4f0dc38235909ad3b8ba26ef48a67b3c58d74176a247021cf787044",
-        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-5uy3udho/list-materialized/bolt/program.exe\r\n[bolt] Release compilation: 601.40 ms",
+        "exe_sha256": "709faac0b530bab66d9d210424bb79e8724b0fe9f16b25e90967645bbca6b3fc",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/list-materialized/bolt/program.exe\r\n[bolt] Release compilation: 629.39 ms",
         "n": 15,
-        "median_ms": 19.6426,
-        "p95_ms": 23.8824,
-        "min_ms": 18.2739,
-        "max_ms": 23.8824,
+        "median_ms": 19.8929,
+        "p95_ms": 22.1655,
+        "min_ms": 16.6865,
+        "max_ms": 22.1655,
         "raw_ms": [
-          19.3641,
-          18.4244,
-          21.0834,
-          23.8824,
-          19.4032,
-          20.2853,
-          19.1224,
-          19.2118,
-          18.2739,
-          19.6426,
-          21.537,
-          18.5326,
-          21.646,
-          21.6692,
-          19.8606
-        ]
+          19.7964,
+          16.6865,
+          20.0057,
+          18.7141,
+          17.9429,
+          19.8412,
+          20.7246,
+          20.8542,
+          19.9292,
+          19.8929,
+          18.3391,
+          19.1401,
+          22.1655,
+          20.7972,
+          21.3094
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 15.625,
+          "p95_ms": 31.25,
+          "min_ms": 15.625,
+          "max_ms": 31.25,
+          "raw_ms": [
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            31.25,
+            15.625,
+            15.625,
+            31.25,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            31.25,
+            15.625
+          ]
+        }
       },
-      "bolt_over_cpp": 1.2160417014901348,
+      "bolt_over_cpp": 1.2295658516082775,
       "ratio_ci95": [
-        1.1036020407582885,
-        1.316466457696526
+        1.1830358246594308,
+        1.331765177586956
       ],
-      "before_over_bolt": 1.0724242208261636
+      "before_over_bolt": 0.9741163932860468,
+      "before_over_bolt_ci95": [
+        0.9415716520791575,
+        1.025694745586491
+      ]
     },
     "list-search": {
+      "expected_stdout": "8395412",
       "order": [
         [
           "bolt",
@@ -1948,30 +2924,54 @@
           "program.exe"
         ],
         "source_sha256": "bda915417324019e033d0a736937432f1c926f1404c5b486a1bc08ccffb9c7d1",
-        "exe_sha256": "23d32134c50dcbed683544cbbe44997507934a6e59b7f701d0398a717ed9db99",
+        "exe_sha256": "013574c6af0bdba43def40ffc3d773e8d6955d29c85401a54009a643d0c50c3f",
         "build_output": "",
         "n": 15,
-        "median_ms": 12.5043,
-        "p95_ms": 17.6,
-        "min_ms": 9.746,
-        "max_ms": 17.6,
+        "median_ms": 10.9361,
+        "p95_ms": 17.2218,
+        "min_ms": 10.5013,
+        "max_ms": 17.2218,
         "raw_ms": [
-          14.8577,
-          12.1065,
-          13.3518,
-          11.9261,
-          10.2943,
-          13.0773,
-          14.6974,
-          17.6,
-          9.746,
-          10.0609,
-          12.0885,
-          12.5043,
-          9.9521,
-          14.0918,
-          14.1329
-        ]
+          10.9361,
+          10.6469,
+          10.5213,
+          10.5013,
+          10.6279,
+          17.2218,
+          11.4784,
+          11.4542,
+          10.7642,
+          10.881,
+          11.4982,
+          11.168,
+          10.7397,
+          11.5776,
+          11.1158
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 0.0,
+          "p95_ms": 15.625,
+          "min_ms": 0.0,
+          "max_ms": 15.625,
+          "raw_ms": [
+            0.0,
+            0.0,
+            15.625,
+            0.0,
+            15.625,
+            15.625,
+            0.0,
+            15.625,
+            15.625,
+            0.0,
+            0.0,
+            15.625,
+            15.625,
+            0.0,
+            0.0
+          ]
+        }
       },
       "bolt": {
         "args": [
@@ -1982,35 +2982,59 @@
           "llvm",
           "--require-native",
           "--runtime-dir",
-          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\measured",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\verified",
           "-o",
           "program.exe"
         ],
         "source_sha256": "1b97c10820624ab1b4f3b4e39afbecd14117b66c98092433aa12f8148facf8ba",
-        "exe_sha256": "389ff0fa9456081ad312e1a855989f507441c9e078927ec8d422e1e7dbce024d",
-        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-5uy3udho/list-search/bolt/program.exe\r\n[bolt] Release compilation: 831.60 ms",
+        "exe_sha256": "a12802365c5a523ad147d1e6e4ac8f089fda98fb5e961a768dc383e98abfa539",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/list-search/bolt/program.exe\r\n[bolt] Release compilation: 658.95 ms",
         "n": 15,
-        "median_ms": 11.8063,
-        "p95_ms": 18.1282,
-        "min_ms": 8.1663,
-        "max_ms": 18.1282,
+        "median_ms": 10.6908,
+        "p95_ms": 11.6032,
+        "min_ms": 9.2782,
+        "max_ms": 11.6032,
         "raw_ms": [
-          10.5303,
-          12.6559,
-          12.5466,
-          11.6588,
-          9.6655,
-          12.5231,
-          18.1282,
-          15.2569,
-          10.9621,
-          8.1663,
-          11.6243,
-          11.1875,
-          11.8063,
-          13.4015,
-          12.0544
-        ]
+          10.7673,
+          10.0705,
+          11.5852,
+          10.4877,
+          10.4289,
+          9.2782,
+          10.1835,
+          11.0302,
+          11.077,
+          10.3161,
+          11.6032,
+          10.966,
+          10.6908,
+          10.7394,
+          9.7721
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 0.0,
+          "p95_ms": 15.625,
+          "min_ms": 0.0,
+          "max_ms": 15.625,
+          "raw_ms": [
+            0.0,
+            15.625,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            15.625,
+            15.625,
+            15.625,
+            0.0,
+            15.625,
+            0.0,
+            15.625,
+            0.0
+          ]
+        }
       },
       "before": {
         "args": [
@@ -2026,37 +3050,2559 @@
           "program.exe"
         ],
         "source_sha256": "1b97c10820624ab1b4f3b4e39afbecd14117b66c98092433aa12f8148facf8ba",
-        "exe_sha256": "ff27ce3dd06c602e49d2b856ac35a043a8cb57cda1001e2a446d1e8957028143",
-        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-5uy3udho/list-search/before/program.exe\r\n[bolt] Release compilation: 607.66 ms",
+        "exe_sha256": "a31e5ed4ed29b55d4f8826e3e1c9cefd25c297704219333b108ef6be858ba28b",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/list-search/before/program.exe\r\n[bolt] Release compilation: 582.92 ms",
         "n": 15,
-        "median_ms": 16.5501,
-        "p95_ms": 22.3207,
-        "min_ms": 13.9619,
-        "max_ms": 22.3207,
+        "median_ms": 15.4428,
+        "p95_ms": 22.0808,
+        "min_ms": 13.9297,
+        "max_ms": 22.0808,
         "raw_ms": [
-          18.0997,
-          18.6426,
-          14.7652,
-          17.6001,
-          14.8957,
-          16.0185,
-          19.5422,
-          21.0703,
-          14.7817,
-          13.9619,
-          16.2436,
-          16.5501,
-          16.13,
-          22.3207,
-          21.6264
-        ]
+          14.3013,
+          15.645,
+          15.4746,
+          15.4428,
+          15.6194,
+          13.9297,
+          15.327,
+          16.9352,
+          14.8632,
+          15.6441,
+          14.1362,
+          16.0277,
+          22.0808,
+          14.0614,
+          15.3117
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 15.625,
+          "p95_ms": 15.625,
+          "min_ms": 0.0,
+          "max_ms": 15.625,
+          "raw_ms": [
+            0.0,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            0.0,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            0.0,
+            15.625
+          ]
+        }
       },
-      "bolt_over_cpp": 0.9441792023543901,
+      "bolt_over_cpp": 0.9775697003502163,
       "ratio_ci95": [
-        0.8382540738531654,
-        1.0363523726923554
+        0.9136900613325899,
+        1.0086045299512623
       ],
-      "before_over_bolt": 1.4018024275175118
+      "before_over_bolt": 1.444494331574812,
+      "before_over_bolt_ci95": [
+        1.3418073485600794,
+        1.51407993330813
+      ]
+    },
+    "math-log-exp": {
+      "expected_stdout": "4960172528",
+      "order": [
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ]
+      ],
+      "cpp": {
+        "args": [
+          "-std=c++20",
+          "-O3",
+          "-DNDEBUG",
+          "-I",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\benchmarks\\stdlib-parity\\numeric",
+          "math-log-exp.cpp",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "60eb00a6088cf8c328ae11a0ac062da32d81191ead4dc14f31c127839d7e9a73",
+        "exe_sha256": "072b372ea22f878436aafd4b41228ced1052a76e3425b80e7ff85b705d57d111",
+        "build_output": "",
+        "n": 15,
+        "median_ms": 32.533,
+        "p95_ms": 38.8845,
+        "min_ms": 28.708,
+        "max_ms": 38.8845,
+        "raw_ms": [
+          33.6904,
+          30.8013,
+          28.708,
+          30.4593,
+          30.6794,
+          31.6118,
+          31.8246,
+          31.2548,
+          32.533,
+          38.8845,
+          33.0998,
+          34.5509,
+          33.0504,
+          34.2912,
+          33.642
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 31.25,
+          "p95_ms": 31.25,
+          "min_ms": 15.625,
+          "max_ms": 31.25,
+          "raw_ms": [
+            31.25,
+            31.25,
+            31.25,
+            15.625,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            15.625,
+            31.25,
+            15.625,
+            31.25,
+            31.25
+          ]
+        }
+      },
+      "before": {
+        "args": [
+          "compile",
+          "math-log-exp.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\before",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "e2643c6aaa9445640b5965cb1a75a133c6958560f574b9328f977e2839362311",
+        "exe_sha256": "c51a16b8092afd1268a0a1e2d3b4190009b41ff719669aa51e96bcc9e0cd7d5f",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/math-log-exp/before/program.exe\r\n[bolt] Release compilation: 620.51 ms",
+        "n": 15,
+        "median_ms": 241.2866,
+        "p95_ms": 271.3396,
+        "min_ms": 237.3013,
+        "max_ms": 271.3396,
+        "raw_ms": [
+          241.2866,
+          241.9729,
+          239.0194,
+          240.0297,
+          237.3013,
+          240.1197,
+          241.7692,
+          241.0191,
+          240.542,
+          241.2313,
+          271.3396,
+          256.5243,
+          248.366,
+          244.6925,
+          247.0496
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 234.375,
+          "p95_ms": 281.25,
+          "min_ms": 234.375,
+          "max_ms": 281.25,
+          "raw_ms": [
+            250.0,
+            250.0,
+            234.375,
+            234.375,
+            234.375,
+            250.0,
+            234.375,
+            234.375,
+            250.0,
+            234.375,
+            281.25,
+            250.0,
+            250.0,
+            234.375,
+            234.375
+          ]
+        }
+      },
+      "bolt": {
+        "args": [
+          "compile",
+          "math-log-exp.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\verified",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "e2643c6aaa9445640b5965cb1a75a133c6958560f574b9328f977e2839362311",
+        "exe_sha256": "69c38d68c2ee721f6e527a66dcb0dd28521e68774aafd4d7d157b62d85a7819f",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/math-log-exp/bolt/program.exe\r\n[bolt] Release compilation: 623.26 ms",
+        "n": 15,
+        "median_ms": 194.2166,
+        "p95_ms": 238.4168,
+        "min_ms": 190.4996,
+        "max_ms": 238.4168,
+        "raw_ms": [
+          194.1204,
+          195.973,
+          190.4996,
+          191.5334,
+          191.9707,
+          191.9685,
+          193.5203,
+          193.0263,
+          194.2166,
+          209.9443,
+          210.8717,
+          230.1845,
+          238.4168,
+          205.1239,
+          194.9537
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 187.5,
+          "p95_ms": 218.75,
+          "min_ms": 187.5,
+          "max_ms": 218.75,
+          "raw_ms": [
+            187.5,
+            187.5,
+            203.125,
+            187.5,
+            187.5,
+            187.5,
+            203.125,
+            203.125,
+            187.5,
+            203.125,
+            218.75,
+            187.5,
+            218.75,
+            203.125,
+            187.5
+          ]
+        }
+      },
+      "bolt_over_cpp": 5.969833707312575,
+      "ratio_ci95": [
+        5.786624676465699,
+        6.329398434481662
+      ],
+      "before_over_bolt": 1.2423582742154893,
+      "before_over_bolt_ci95": [
+        1.176027269372316,
+        1.2551313465710063
+      ]
+    },
+    "math-sqrt": {
+      "expected_stdout": "120679561564",
+      "order": [
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ]
+      ],
+      "bolt": {
+        "args": [
+          "compile",
+          "math-sqrt.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\verified",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "82ea93ecb1ff2e90fea30f81e34eb83c63b58852c648608cd577f39d01d4e0d4",
+        "exe_sha256": "956b5e44002bd0914b8a28752776bf166c6c1c5dfbee50e967d6e8083610a6aa",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/math-sqrt/bolt/program.exe\r\n[bolt] Release compilation: 511.01 ms",
+        "n": 15,
+        "median_ms": 67.1327,
+        "p95_ms": 70.648,
+        "min_ms": 63.8622,
+        "max_ms": 70.648,
+        "raw_ms": [
+          67.5264,
+          67.2059,
+          65.9873,
+          64.0786,
+          64.7094,
+          70.648,
+          68.3482,
+          67.1327,
+          63.8622,
+          68.4256,
+          64.5887,
+          64.1335,
+          70.4274,
+          67.6176,
+          65.3762
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 62.5,
+          "p95_ms": 78.125,
+          "min_ms": 62.5,
+          "max_ms": 78.125,
+          "raw_ms": [
+            62.5,
+            62.5,
+            62.5,
+            62.5,
+            62.5,
+            62.5,
+            62.5,
+            62.5,
+            62.5,
+            62.5,
+            62.5,
+            62.5,
+            78.125,
+            62.5,
+            62.5
+          ]
+        }
+      },
+      "before": {
+        "args": [
+          "compile",
+          "math-sqrt.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\before",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "82ea93ecb1ff2e90fea30f81e34eb83c63b58852c648608cd577f39d01d4e0d4",
+        "exe_sha256": "10178da594345a10e957a8b9d00d00160ed2733a8940a89d333a34bab4830688",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/math-sqrt/before/program.exe\r\n[bolt] Release compilation: 531.85 ms",
+        "n": 15,
+        "median_ms": 999.1138,
+        "p95_ms": 1032.7902,
+        "min_ms": 985.7671,
+        "max_ms": 1032.7902,
+        "raw_ms": [
+          994.6666,
+          996.2336,
+          997.4961,
+          992.7162,
+          995.4589,
+          1018.5445,
+          1032.7902,
+          1022.8227,
+          1001.763,
+          995.6549,
+          985.7671,
+          1005.3098,
+          999.1138,
+          1002.0519,
+          1000.2248
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 1000.0,
+          "p95_ms": 1031.25,
+          "min_ms": 968.75,
+          "max_ms": 1031.25,
+          "raw_ms": [
+            984.375,
+            984.375,
+            1000.0,
+            984.375,
+            1000.0,
+            1031.25,
+            1015.625,
+            1015.625,
+            984.375,
+            984.375,
+            968.75,
+            1015.625,
+            1000.0,
+            1000.0,
+            1000.0
+          ]
+        }
+      },
+      "cpp": {
+        "args": [
+          "-std=c++20",
+          "-O3",
+          "-DNDEBUG",
+          "-I",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\benchmarks\\stdlib-parity\\numeric",
+          "math-sqrt.cpp",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "7b141d1422cf125c02edb153d339b46a0802f32c981ea743b844dc0245c9daba",
+        "exe_sha256": "dd1c36c17a1bfb8eb6123f8b541a9ef991a8d9a156e5db69dd30621be5c1ed65",
+        "build_output": "",
+        "n": 15,
+        "median_ms": 64.0165,
+        "p95_ms": 77.4787,
+        "min_ms": 62.9005,
+        "max_ms": 77.4787,
+        "raw_ms": [
+          77.4787,
+          63.7155,
+          67.7226,
+          62.9005,
+          65.6186,
+          64.4799,
+          67.711,
+          65.3872,
+          63.9019,
+          63.5942,
+          63.4337,
+          62.9102,
+          69.0592,
+          64.0165,
+          63.3468
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 62.5,
+          "p95_ms": 78.125,
+          "min_ms": 46.875,
+          "max_ms": 78.125,
+          "raw_ms": [
+            62.5,
+            46.875,
+            78.125,
+            46.875,
+            62.5,
+            62.5,
+            62.5,
+            46.875,
+            62.5,
+            62.5,
+            62.5,
+            46.875,
+            62.5,
+            62.5,
+            62.5
+          ]
+        }
+      },
+      "bolt_over_cpp": 1.0486780751837417,
+      "ratio_ci95": [
+        0.9972737073739865,
+        1.0599923386977959
+      ],
+      "before_over_bolt": 14.882669697479768,
+      "before_over_bolt_ci95": [
+        14.733347530820378,
+        15.468863748612373
+      ]
+    },
+    "math-trig": {
+      "expected_stdout": "153107669",
+      "order": [
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ]
+      ],
+      "cpp": {
+        "args": [
+          "-std=c++20",
+          "-O3",
+          "-DNDEBUG",
+          "-I",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\benchmarks\\stdlib-parity\\numeric",
+          "math-trig.cpp",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "090571858aa88b89744d1281a6ba1bbcd3621273047be4c040eaea6b5c900992",
+        "exe_sha256": "4be74e5991e8a4db65ccae76991aa6d793ed738ef0485220d00edef42f9fa1a8",
+        "build_output": "",
+        "n": 15,
+        "median_ms": 63.5795,
+        "p95_ms": 70.3616,
+        "min_ms": 61.1052,
+        "max_ms": 70.3616,
+        "raw_ms": [
+          69.3376,
+          70.3616,
+          67.4243,
+          64.0634,
+          62.1811,
+          63.5795,
+          65.9187,
+          63.4677,
+          61.1052,
+          68.8527,
+          64.0734,
+          62.8595,
+          63.2677,
+          62.9281,
+          62.8234
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 62.5,
+          "p95_ms": 78.125,
+          "min_ms": 46.875,
+          "max_ms": 78.125,
+          "raw_ms": [
+            62.5,
+            78.125,
+            62.5,
+            62.5,
+            62.5,
+            62.5,
+            62.5,
+            62.5,
+            46.875,
+            62.5,
+            62.5,
+            62.5,
+            62.5,
+            62.5,
+            62.5
+          ]
+        }
+      },
+      "bolt": {
+        "args": [
+          "compile",
+          "math-trig.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\verified",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "ba5846412844355ee8a53a40afd71f81ad27d3f55e758fe32285650c86affd4c",
+        "exe_sha256": "6767fd674f3e55d2c935ea22740d2afd01be23e594439abe1673b3685c401414",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/math-trig/bolt/program.exe\r\n[bolt] Release compilation: 606.28 ms",
+        "n": 15,
+        "median_ms": 260.6404,
+        "p95_ms": 286.2779,
+        "min_ms": 256.3797,
+        "max_ms": 286.2779,
+        "raw_ms": [
+          286.2779,
+          267.006,
+          261.485,
+          259.6616,
+          260.6404,
+          261.5532,
+          260.4365,
+          256.3797,
+          260.5074,
+          265.1817,
+          261.1866,
+          258.9424,
+          259.4497,
+          257.3958,
+          260.8887
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 250.0,
+          "p95_ms": 265.625,
+          "min_ms": 250.0,
+          "max_ms": 265.625,
+          "raw_ms": [
+            265.625,
+            265.625,
+            250.0,
+            265.625,
+            250.0,
+            250.0,
+            265.625,
+            250.0,
+            250.0,
+            250.0,
+            250.0,
+            250.0,
+            250.0,
+            265.625,
+            265.625
+          ]
+        }
+      },
+      "before": {
+        "args": [
+          "compile",
+          "math-trig.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\before",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "ba5846412844355ee8a53a40afd71f81ad27d3f55e758fe32285650c86affd4c",
+        "exe_sha256": "8057a8d0b38576a6fd5c9ea2f1b77966fff5cee1022ceb99df8e54eb8eefc5b8",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/math-trig/before/program.exe\r\n[bolt] Release compilation: 613.13 ms",
+        "n": 15,
+        "median_ms": 346.5416,
+        "p95_ms": 402.9284,
+        "min_ms": 341.2726,
+        "max_ms": 402.9284,
+        "raw_ms": [
+          381.5416,
+          357.4391,
+          347.1255,
+          346.5416,
+          341.8079,
+          344.9884,
+          341.4706,
+          342.5687,
+          402.9284,
+          346.7289,
+          344.5869,
+          346.9698,
+          354.9241,
+          341.9899,
+          341.2726
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 343.75,
+          "p95_ms": 375.0,
+          "min_ms": 328.125,
+          "max_ms": 375.0,
+          "raw_ms": [
+            375.0,
+            359.375,
+            343.75,
+            343.75,
+            343.75,
+            343.75,
+            343.75,
+            328.125,
+            375.0,
+            343.75,
+            328.125,
+            343.75,
+            343.75,
+            343.75,
+            343.75
+          ]
+        }
+      },
+      "bolt_over_cpp": 4.099440857509102,
+      "ratio_ci95": [
+        3.879212687413885,
+        4.145821977780991
+      ],
+      "before_over_bolt": 1.3295774561426394,
+      "before_over_bolt_ci95": [
+        1.3131412071656623,
+        1.3379298569240974
+      ]
+    },
+    "memory": {
+      "expected_stdout": "63747311",
+      "order": [
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ]
+      ],
+      "bolt": {
+        "args": [
+          "compile",
+          "memory.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\verified",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "2ca256e2114ab152f6b9ab5040c5031c4f12b8dcc29ff01308ed29b70d6fa2f8",
+        "exe_sha256": "28d264f7c0b3e78be6c0c0e6785c161794b8db0d5758d6bab7043389c9c4e823",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/memory/bolt/program.exe\r\n[bolt] Release compilation: 536.97 ms",
+        "n": 15,
+        "median_ms": 39.5367,
+        "p95_ms": 64.8202,
+        "min_ms": 36.706,
+        "max_ms": 64.8202,
+        "raw_ms": [
+          42.2001,
+          39.6227,
+          39.5367,
+          39.2609,
+          38.2768,
+          38.0624,
+          37.6599,
+          36.706,
+          36.9968,
+          40.043,
+          38.8806,
+          48.2956,
+          64.8202,
+          47.8108,
+          44.2449
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 31.25,
+          "p95_ms": 46.875,
+          "min_ms": 31.25,
+          "max_ms": 46.875,
+          "raw_ms": [
+            46.875,
+            46.875,
+            31.25,
+            31.25,
+            31.25,
+            46.875,
+            31.25,
+            31.25,
+            31.25,
+            46.875,
+            31.25,
+            31.25,
+            46.875,
+            46.875,
+            31.25
+          ]
+        }
+      },
+      "before": {
+        "args": [
+          "compile",
+          "memory.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\before",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "2ca256e2114ab152f6b9ab5040c5031c4f12b8dcc29ff01308ed29b70d6fa2f8",
+        "exe_sha256": "50f6e6d17a72902abeb12f98f42a96bc403d3cf78456116a05e07292b2a3e625",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/memory/before/program.exe\r\n[bolt] Release compilation: 612.41 ms",
+        "n": 15,
+        "median_ms": 41.313,
+        "p95_ms": 62.1929,
+        "min_ms": 37.4722,
+        "max_ms": 62.1929,
+        "raw_ms": [
+          48.1516,
+          42.7218,
+          44.5915,
+          38.9265,
+          39.3234,
+          39.7853,
+          40.0118,
+          38.9072,
+          37.4722,
+          39.8357,
+          41.313,
+          44.4715,
+          62.1929,
+          50.21,
+          44.0136
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 46.875,
+          "p95_ms": 46.875,
+          "min_ms": 31.25,
+          "max_ms": 46.875,
+          "raw_ms": [
+            46.875,
+            46.875,
+            31.25,
+            46.875,
+            31.25,
+            31.25,
+            31.25,
+            46.875,
+            31.25,
+            46.875,
+            46.875,
+            46.875,
+            46.875,
+            46.875,
+            46.875
+          ]
+        }
+      },
+      "cpp": {
+        "args": [
+          "-std=c++20",
+          "-O3",
+          "-DNDEBUG",
+          "-I",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\benchmarks\\stdlib-parity\\collections",
+          "memory.cpp",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "bb23511151978eb7a88ae04d1428caf7eb7f980179615f5ed6541aacf7f2e8e6",
+        "exe_sha256": "929ed8f15d6cfa18d45bca15b70cad7a8be0203c59dec6c60fa52ee60bcd714f",
+        "build_output": "",
+        "n": 15,
+        "median_ms": 106.8224,
+        "p95_ms": 131.0745,
+        "min_ms": 102.4343,
+        "max_ms": 131.0745,
+        "raw_ms": [
+          108.5976,
+          109.0563,
+          102.4785,
+          107.7095,
+          104.4206,
+          102.7226,
+          103.7961,
+          102.4343,
+          104.2386,
+          105.2049,
+          106.8224,
+          114.3207,
+          111.4405,
+          111.5744,
+          131.0745
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 109.375,
+          "p95_ms": 125.0,
+          "min_ms": 93.75,
+          "max_ms": 125.0,
+          "raw_ms": [
+            109.375,
+            109.375,
+            93.75,
+            93.75,
+            93.75,
+            93.75,
+            109.375,
+            109.375,
+            109.375,
+            93.75,
+            109.375,
+            109.375,
+            93.75,
+            109.375,
+            125.0
+          ]
+        }
+      },
+      "bolt_over_cpp": 0.3701161928584267,
+      "ratio_ci95": [
+        0.36332334766538016,
+        0.3970271131231464
+      ],
+      "before_over_bolt": 1.0449278771369386,
+      "before_over_bolt_ci95": [
+        0.9948230652049047,
+        1.1248156775856357
+      ]
+    },
+    "memory-stream": {
+      "expected_stdout": "24969216",
+      "order": [
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ]
+      ],
+      "bolt": {
+        "args": [
+          "compile",
+          "memory-stream.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\verified",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "769fc2d56416b6b2a20328bdaac2132591186a538c87f2716ecc1d90908e75c8",
+        "exe_sha256": "6be546ec5af00ab9cf07dea3d32572ae5fb1d777e1fab5fe1740ef98750e8f68",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/memory-stream/bolt/program.exe\r\n[bolt] Release compilation: 570.38 ms",
+        "n": 15,
+        "median_ms": 395.6851,
+        "p95_ms": 556.6519,
+        "min_ms": 327.7112,
+        "max_ms": 556.6519,
+        "raw_ms": [
+          468.5625,
+          484.131,
+          556.6519,
+          425.9007,
+          395.6851,
+          431.0487,
+          389.4296,
+          462.9719,
+          412.6653,
+          388.579,
+          327.7112,
+          382.1229,
+          353.0814,
+          356.9296,
+          334.8392
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 390.625,
+          "p95_ms": 484.375,
+          "min_ms": 328.125,
+          "max_ms": 484.375,
+          "raw_ms": [
+            468.75,
+            484.375,
+            437.5,
+            421.875,
+            359.375,
+            406.25,
+            343.75,
+            421.875,
+            406.25,
+            390.625,
+            328.125,
+            390.625,
+            328.125,
+            359.375,
+            328.125
+          ]
+        }
+      },
+      "before": {
+        "args": [
+          "compile",
+          "memory-stream.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\before",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "769fc2d56416b6b2a20328bdaac2132591186a538c87f2716ecc1d90908e75c8",
+        "exe_sha256": "6b76269bc2c9532e54f97483f6298f9b3836ba27bcf605c42e890872e5733e1b",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/memory-stream/before/program.exe\r\n[bolt] Release compilation: 641.07 ms",
+        "n": 15,
+        "median_ms": 384.1003,
+        "p95_ms": 1937.3736,
+        "min_ms": 363.2993,
+        "max_ms": 1937.3736,
+        "raw_ms": [
+          461.0687,
+          505.4407,
+          572.4925,
+          421.5762,
+          384.1003,
+          393.7595,
+          363.2993,
+          374.8292,
+          1937.3736,
+          680.8829,
+          368.9997,
+          369.4399,
+          364.9611,
+          381.4533,
+          367.4758
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 390.625,
+          "p95_ms": 500.0,
+          "min_ms": 343.75,
+          "max_ms": 500.0,
+          "raw_ms": [
+            421.875,
+            468.75,
+            500.0,
+            421.875,
+            390.625,
+            375.0,
+            359.375,
+            375.0,
+            437.5,
+            484.375,
+            359.375,
+            359.375,
+            343.75,
+            390.625,
+            375.0
+          ]
+        }
+      },
+      "cpp": {
+        "args": [
+          "-std=c++20",
+          "-O3",
+          "-DNDEBUG",
+          "-I",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\benchmarks\\stdlib-parity\\io",
+          "memory-stream.cpp",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "b58cff9c37b51af759e8c94fba8f03f5a46fdfd2a65d3dbf85edd43cdfa8cefb",
+        "exe_sha256": "e9308771b9624a4906ca985158529073c477ab89165e1b27999e49fe71d2b80d",
+        "build_output": "",
+        "n": 15,
+        "median_ms": 278.2277,
+        "p95_ms": 361.7648,
+        "min_ms": 200.9477,
+        "max_ms": 361.7648,
+        "raw_ms": [
+          311.5386,
+          335.175,
+          361.7648,
+          343.4544,
+          214.0696,
+          283.1741,
+          260.7386,
+          293.4821,
+          299.5382,
+          217.7767,
+          278.2277,
+          226.3119,
+          238.1973,
+          200.9477,
+          213.7123
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 250.0,
+          "p95_ms": 328.125,
+          "min_ms": 203.125,
+          "max_ms": 328.125,
+          "raw_ms": [
+            312.5,
+            265.625,
+            312.5,
+            328.125,
+            218.75,
+            250.0,
+            265.625,
+            250.0,
+            281.25,
+            218.75,
+            218.75,
+            218.75,
+            234.375,
+            203.125,
+            218.75
+          ]
+        }
+      },
+      "bolt_over_cpp": 1.4221628543815013,
+      "ratio_ci95": [
+        1.3734178875791303,
+        1.748406071443879
+      ],
+      "before_over_bolt": 0.9707221727580847,
+      "before_over_bolt_ci95": [
+        0.8849424670576665,
+        1.1839590519056589
+      ]
+    },
+    "print-lines": {
+      "expected_stdout": "sha256:5207a7787f4ea7a7c6896b9e9f2e1ab5dc0d262f887b41945d69906e7cfe8e39",
+      "order": [
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ]
+      ],
+      "cpp": {
+        "args": [
+          "-std=c++20",
+          "-O3",
+          "-DNDEBUG",
+          "-I",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\benchmarks\\stdlib-parity\\text",
+          "print-lines.cpp",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "4488aa9ec974ab6743c287b6a1e892dedeb1aa20d9881bca8cc0181d0ef93634",
+        "exe_sha256": "b69b22e70e0d764ae7dc1e912b46858faa266b9ddd48e70fad8e1ed35f91dad7",
+        "build_output": "",
+        "n": 15,
+        "median_ms": 66.794,
+        "p95_ms": 116.8537,
+        "min_ms": 45.4273,
+        "max_ms": 116.8537,
+        "raw_ms": [
+          66.794,
+          82.1926,
+          74.8008,
+          83.4236,
+          87.252,
+          86.5848,
+          102.1949,
+          116.8537,
+          47.2682,
+          49.235,
+          46.2563,
+          45.4273,
+          49.5442,
+          66.5019,
+          45.486
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 46.875,
+          "p95_ms": 78.125,
+          "min_ms": 46.875,
+          "max_ms": 78.125,
+          "raw_ms": [
+            46.875,
+            78.125,
+            62.5,
+            78.125,
+            62.5,
+            46.875,
+            62.5,
+            78.125,
+            46.875,
+            46.875,
+            46.875,
+            46.875,
+            46.875,
+            62.5,
+            46.875
+          ]
+        }
+      },
+      "before": {
+        "args": [
+          "compile",
+          "print-lines.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\before",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "fc2eef330cacbf18fd8f66c16561a39df1e679dfdf31d076fd6abf62dd028b04",
+        "exe_sha256": "7c5657a6dc9318f62f68e85d90b8323bc34bdb05ae707cc165edee3bcad50cd3",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/print-lines/before/program.exe\r\n[bolt] Release compilation: 1165.51 ms",
+        "n": 15,
+        "median_ms": 1752.1373,
+        "p95_ms": 3758.8977,
+        "min_ms": 1438.6296,
+        "max_ms": 3758.8977,
+        "raw_ms": [
+          2279.428,
+          2772.1491,
+          3190.8877,
+          3052.4033,
+          2252.7812,
+          3758.8977,
+          2871.6436,
+          1554.0138,
+          1562.2314,
+          1438.6296,
+          1752.1373,
+          1533.9076,
+          1563.0796,
+          1593.8764,
+          1479.4625
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 1640.625,
+          "p95_ms": 2359.375,
+          "min_ms": 1437.5,
+          "max_ms": 2359.375,
+          "raw_ms": [
+            2234.375,
+            2171.875,
+            2359.375,
+            2312.5,
+            2187.5,
+            2343.75,
+            2343.75,
+            1546.875,
+            1531.25,
+            1437.5,
+            1640.625,
+            1531.25,
+            1546.875,
+            1531.25,
+            1484.375
+          ]
+        }
+      },
+      "bolt": {
+        "args": [
+          "compile",
+          "print-lines.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\verified",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "fc2eef330cacbf18fd8f66c16561a39df1e679dfdf31d076fd6abf62dd028b04",
+        "exe_sha256": "df079838118faf309ee0c3a0445e0530d238c6aae79929e08cc98eef1a01959e",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/print-lines/bolt/program.exe\r\n[bolt] Release compilation: 693.98 ms",
+        "n": 15,
+        "median_ms": 1197.12,
+        "p95_ms": 2153.3443,
+        "min_ms": 896.0549,
+        "max_ms": 2153.3443,
+        "raw_ms": [
+          1683.1268,
+          2060.4355,
+          2153.3443,
+          1697.5824,
+          1197.12,
+          1249.1472,
+          1746.5546,
+          1079.4605,
+          921.7276,
+          995.1402,
+          998.2293,
+          943.9255,
+          896.0549,
+          1304.7861,
+          926.244
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 1140.625,
+          "p95_ms": 1546.875,
+          "min_ms": 890.625,
+          "max_ms": 1546.875,
+          "raw_ms": [
+            1328.125,
+            1265.625,
+            1546.875,
+            1437.5,
+            1140.625,
+            1156.25,
+            1500.0,
+            1046.875,
+            921.875,
+            984.375,
+            984.375,
+            906.25,
+            890.625,
+            1265.625,
+            937.5
+          ]
+        }
+      },
+      "bolt_over_cpp": 17.92256789531994,
+      "ratio_ci95": [
+        13.133305188058293,
+        25.198772344821393
+      ],
+      "before_over_bolt": 1.463627121758888,
+      "before_over_bolt_ci95": [
+        1.221561449803918,
+        2.2192333297468867
+      ]
+    },
+    "print-lines-flush": {
+      "expected_stdout": "sha256:5207a7787f4ea7a7c6896b9e9f2e1ab5dc0d262f887b41945d69906e7cfe8e39",
+      "order": [
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ]
+      ],
+      "bolt": {
+        "args": [
+          "compile",
+          "print-lines.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\verified",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "fc2eef330cacbf18fd8f66c16561a39df1e679dfdf31d076fd6abf62dd028b04",
+        "exe_sha256": "571a4b99a123486034e00b47df3befbb1e629cc3818f7ce7e4cf0ff40efbc568",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/print-lines-flush/bolt/program.exe\r\n[bolt] Release compilation: 425.29 ms",
+        "n": 15,
+        "median_ms": 1872.0979,
+        "p95_ms": 2844.3102,
+        "min_ms": 1042.3198,
+        "max_ms": 2844.3102,
+        "raw_ms": [
+          1158.7845,
+          1307.3103,
+          1176.3603,
+          1042.3198,
+          1318.3737,
+          2081.2221,
+          2363.0827,
+          1664.78,
+          1961.455,
+          2531.1175,
+          1872.0979,
+          2844.3102,
+          1920.3294,
+          2228.6902,
+          1779.4192
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 1359.375,
+          "p95_ms": 1562.5,
+          "min_ms": 1015.625,
+          "max_ms": 1562.5,
+          "raw_ms": [
+            1093.75,
+            1187.5,
+            1031.25,
+            1015.625,
+            1156.25,
+            1484.375,
+            1312.5,
+            1375.0,
+            1375.0,
+            1312.5,
+            1390.625,
+            1453.125,
+            1406.25,
+            1359.375,
+            1562.5
+          ]
+        }
+      },
+      "cpp": {
+        "args": [
+          "-DFLUSH_EACH_LINE",
+          "-std=c++20",
+          "-O3",
+          "-DNDEBUG",
+          "-I",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\benchmarks\\stdlib-parity\\text",
+          "print-lines.cpp",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "4488aa9ec974ab6743c287b6a1e892dedeb1aa20d9881bca8cc0181d0ef93634",
+        "exe_sha256": "4fc412663c8f0a7452beab80c6a3ef4ade969317aa07851724475cb65460a312",
+        "build_output": "",
+        "n": 15,
+        "median_ms": 1393.7304,
+        "p95_ms": 2010.0395,
+        "min_ms": 753.9063,
+        "max_ms": 2010.0395,
+        "raw_ms": [
+          1129.2438,
+          899.7227,
+          1020.5134,
+          753.9063,
+          1393.7304,
+          1969.3199,
+          1896.6337,
+          2010.0395,
+          1012.7524,
+          1109.3906,
+          1669.4913,
+          1157.6503,
+          1772.1697,
+          1399.345,
+          1492.6742
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 984.375,
+          "p95_ms": 1171.875,
+          "min_ms": 734.375,
+          "max_ms": 1171.875,
+          "raw_ms": [
+            906.25,
+            843.75,
+            937.5,
+            734.375,
+            984.375,
+            1031.25,
+            1078.125,
+            1000.0,
+            953.125,
+            1046.875,
+            984.375,
+            968.75,
+            968.75,
+            1031.25,
+            1171.875
+          ]
+        }
+      },
+      "before": {
+        "args": [
+          "compile",
+          "print-lines.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\before",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "fc2eef330cacbf18fd8f66c16561a39df1e679dfdf31d076fd6abf62dd028b04",
+        "exe_sha256": "b673d52044c6b1ce1b25134aaadc9485fdec0fa7fe950da5d307df65f9c68c44",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/print-lines-flush/before/program.exe\r\n[bolt] Release compilation: 546.21 ms",
+        "n": 15,
+        "median_ms": 3128.0402,
+        "p95_ms": 3985.777,
+        "min_ms": 1755.8982,
+        "max_ms": 3985.777,
+        "raw_ms": [
+          1871.2703,
+          1977.4393,
+          1755.8982,
+          1970.8975,
+          2386.2482,
+          3243.9671,
+          3985.777,
+          2846.3318,
+          3624.2315,
+          3582.7089,
+          3140.0302,
+          3128.0402,
+          3678.655,
+          3403.978,
+          2750.0438
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 2265.625,
+          "p95_ms": 2500.0,
+          "min_ms": 1687.5,
+          "max_ms": 2500.0,
+          "raw_ms": [
+            1687.5,
+            1906.25,
+            1703.125,
+            1734.375,
+            2218.75,
+            2265.625,
+            2421.875,
+            2500.0,
+            2343.75,
+            2328.125,
+            2281.25,
+            2265.625,
+            2234.375,
+            2421.875,
+            2296.875
+          ]
+        }
+      },
+      "bolt_over_cpp": 1.3432281451276373,
+      "ratio_ci95": [
+        1.0040907481941488,
+        1.7977986098219816
+      ],
+      "before_over_bolt": 1.6708742635735023,
+      "before_over_bolt_ci95": [
+        1.5029824063467325,
+        1.8099937824912617
+      ]
+    },
+    "queue-worklist": {
+      "expected_stdout": "262063072224",
+      "order": [
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ]
+      ],
+      "before": {
+        "args": [
+          "compile",
+          "queue-worklist.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\before",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "57625251820fbd86e05f067177285862f5f832b1a0d010b3056573dc398b6292",
+        "exe_sha256": "52f3bd85bb98e15e4a8733e2922eabe70d71961167ce9b106378ad13681de2f4",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/queue-worklist/before/program.exe\r\n[bolt] Release compilation: 1314.45 ms",
+        "n": 15,
+        "median_ms": 24.2444,
+        "p95_ms": 33.066,
+        "min_ms": 19.905,
+        "max_ms": 33.066,
+        "raw_ms": [
+          33.066,
+          31.3527,
+          31.8491,
+          24.7997,
+          24.2444,
+          21.1749,
+          23.9124,
+          24.4363,
+          19.905,
+          23.1786,
+          24.9858,
+          21.6206,
+          22.1873,
+          21.3333,
+          27.1542
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 31.25,
+          "p95_ms": 31.25,
+          "min_ms": 15.625,
+          "max_ms": 31.25,
+          "raw_ms": [
+            31.25,
+            31.25,
+            31.25,
+            15.625,
+            15.625,
+            31.25,
+            31.25,
+            31.25,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            31.25,
+            15.625,
+            31.25
+          ]
+        }
+      },
+      "bolt": {
+        "args": [
+          "compile",
+          "queue-worklist.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\verified",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "57625251820fbd86e05f067177285862f5f832b1a0d010b3056573dc398b6292",
+        "exe_sha256": "0e88ab39ff8e55b1ae412ad01c704ac166470d41ba6e88aa901d4a2078e15532",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/queue-worklist/bolt/program.exe\r\n[bolt] Release compilation: 707.06 ms",
+        "n": 15,
+        "median_ms": 23.2723,
+        "p95_ms": 36.5304,
+        "min_ms": 19.4414,
+        "max_ms": 36.5304,
+        "raw_ms": [
+          36.5304,
+          31.0844,
+          26.8361,
+          22.1987,
+          30.0066,
+          19.4414,
+          26.1598,
+          23.3397,
+          22.3667,
+          23.2723,
+          20.0958,
+          20.6312,
+          23.3692,
+          20.8152,
+          20.5111
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 15.625,
+          "p95_ms": 31.25,
+          "min_ms": 15.625,
+          "max_ms": 31.25,
+          "raw_ms": [
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            15.625,
+            15.625,
+            31.25,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            31.25,
+            15.625
+          ]
+        }
+      },
+      "cpp": {
+        "args": [
+          "-std=c++20",
+          "-O3",
+          "-DNDEBUG",
+          "-I",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\benchmarks\\stdlib-parity\\collections",
+          "queue-worklist.cpp",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "acc83d9049936388cd1b07b734ed7eb0e368c8b8399890095bcfaa50d3de8eeb",
+        "exe_sha256": "f0bbb24002c76ee4e1045322dcaaf7cda19777bbfb7a9bac21da231022dcc6b7",
+        "build_output": "",
+        "n": 15,
+        "median_ms": 29.1647,
+        "p95_ms": 94.112,
+        "min_ms": 23.7205,
+        "max_ms": 94.112,
+        "raw_ms": [
+          35.0839,
+          29.2284,
+          30.1865,
+          26.5725,
+          29.1647,
+          28.2967,
+          23.7205,
+          32.2957,
+          29.6177,
+          94.112,
+          29.2678,
+          23.8942,
+          27.9805,
+          28.1968,
+          27.5586
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 31.25,
+          "p95_ms": 31.25,
+          "min_ms": 15.625,
+          "max_ms": 31.25,
+          "raw_ms": [
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            15.625,
+            31.25,
+            31.25,
+            15.625,
+            31.25,
+            31.25,
+            15.625,
+            31.25,
+            31.25
+          ]
+        }
+      },
+      "bolt_over_cpp": 0.7979612339574897,
+      "ratio_ci95": [
+        0.7248583757116555,
+        0.918151523860355
+      ],
+      "before_over_bolt": 1.041770688758739,
+      "before_over_bolt_ci95": [
+        0.9241171407171683,
+        1.173964218455744
+      ]
+    },
+    "random-owned": {
+      "expected_stdout": "16000000",
+      "order": [
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ]
+      ],
+      "before": {
+        "args": [
+          "compile",
+          "random-owned.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\before",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "8cc852e5f3c50dc1143489c009d519f13b5594201fd6309aeb221cc95a007464",
+        "exe_sha256": "74b872dc21df2b9fc1d03b4f6cfa3f6cad998b70d36c5728f616c2e6bdbecbbb",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/random-owned/before/program.exe\r\n[bolt] Release compilation: 758.23 ms",
+        "n": 15,
+        "median_ms": 97.1784,
+        "p95_ms": 106.7028,
+        "min_ms": 89.4813,
+        "max_ms": 106.7028,
+        "raw_ms": [
+          89.4813,
+          90.5094,
+          98.3135,
+          103.5939,
+          92.6374,
+          92.5637,
+          95.2502,
+          93.853,
+          102.2828,
+          103.2197,
+          91.2801,
+          97.1784,
+          106.7028,
+          103.3815,
+          99.0165
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 93.75,
+          "p95_ms": 109.375,
+          "min_ms": 78.125,
+          "max_ms": 109.375,
+          "raw_ms": [
+            78.125,
+            78.125,
+            78.125,
+            78.125,
+            78.125,
+            93.75,
+            93.75,
+            93.75,
+            93.75,
+            78.125,
+            93.75,
+            109.375,
+            109.375,
+            109.375,
+            93.75
+          ]
+        }
+      },
+      "bolt": {
+        "args": [
+          "compile",
+          "random-owned.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-parity\\verified",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "8cc852e5f3c50dc1143489c009d519f13b5594201fd6309aeb221cc95a007464",
+        "exe_sha256": "e65b892a9e1bc38a1ed7142c6c375795defce12e714ca65dcf85a561783be0aa",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-k2ohyrby/random-owned/bolt/program.exe\r\n[bolt] Release compilation: 955.80 ms",
+        "n": 15,
+        "median_ms": 102.4625,
+        "p95_ms": 148.4034,
+        "min_ms": 89.7485,
+        "max_ms": 148.4034,
+        "raw_ms": [
+          89.7485,
+          98.9343,
+          122.5316,
+          102.4625,
+          95.2759,
+          124.0109,
+          91.8679,
+          101.8614,
+          104.2788,
+          107.4173,
+          111.669,
+          93.1715,
+          90.8646,
+          148.4034,
+          114.5067
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 93.75,
+          "p95_ms": 109.375,
+          "min_ms": 62.5,
+          "max_ms": 109.375,
+          "raw_ms": [
+            78.125,
+            78.125,
+            93.75,
+            93.75,
+            93.75,
+            62.5,
+            78.125,
+            93.75,
+            109.375,
+            78.125,
+            93.75,
+            93.75,
+            78.125,
+            109.375,
+            93.75
+          ]
+        }
+      },
+      "cpp": {
+        "args": [
+          "-std=c++20",
+          "-O3",
+          "-DNDEBUG",
+          "-I",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\benchmarks\\stdlib-parity\\numeric",
+          "random-owned.cpp",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "12a013cfdd40e86c99e1613f10fa4357e1cc0cc909e7ba8cdc6e0d67a9fdff82",
+        "exe_sha256": "2dea97e1c3580b549f0b006d2428319247c7cb827d566aecccd014670564f108",
+        "build_output": "",
+        "n": 15,
+        "median_ms": 57.5803,
+        "p95_ms": 73.1073,
+        "min_ms": 44.1521,
+        "max_ms": 73.1073,
+        "raw_ms": [
+          44.1521,
+          45.7543,
+          59.8638,
+          53.6152,
+          57.5803,
+          56.9061,
+          63.9138,
+          61.5313,
+          55.6492,
+          73.1073,
+          57.8156,
+          48.8677,
+          58.4907,
+          65.1052,
+          54.8555
+        ],
+        "process_cpu": {
+          "n": 15,
+          "median_ms": 46.875,
+          "p95_ms": 78.125,
+          "min_ms": 31.25,
+          "max_ms": 78.125,
+          "raw_ms": [
+            31.25,
+            46.875,
+            46.875,
+            46.875,
+            46.875,
+            31.25,
+            62.5,
+            62.5,
+            62.5,
+            78.125,
+            62.5,
+            46.875,
+            62.5,
+            62.5,
+            46.875
+          ]
+        }
+      },
+      "bolt_over_cpp": 1.7794714511734049,
+      "ratio_ci95": [
+        1.6315537489556247,
+        1.9805502321172832
+      ],
+      "before_over_bolt": 0.9484289374161279,
+      "before_over_bolt_ci95": [
+        0.8529690424379192,
+        1.0338456935562288
+      ]
     }
   }
 }

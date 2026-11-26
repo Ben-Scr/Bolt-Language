@@ -335,11 +335,23 @@ def main() -> int:
                 f'{name}: compatibility Console output mismatch: {result.stdout!r}')
             passed(f'{name}: Console output/input and Print/Read compatibility')
 
-        # The interpreter's Console fallback must not accidentally admit user
-        # code that depends on unsupported exceptions or foreign functions.
+        exception_source = work / 'InterpretedException.bolt'
+        exception_source.write_text('''import System
+static class Program {
+public:
+    void Main() {
+        Exception problem = Exception("handled");
+        try { throw problem; }
+        catch (Exception& error) { Console.Write(error.Message); }
+    }
+}
+''', encoding='utf-8')
+        execute([str(bolt), 'run', str(exception_source), '--runtime', '--no-timings'],
+                b'', b'handled', 'interpreter: Console writes the caught exception message')
+
+        # Hosted Console supports language exceptions while foreign calls
+        # through user or standard-library declarations require native code.
         unsupported = [
-            ('exceptions', '', 'try { Console.WriteLine("x"); } catch (Exception& error) {}'),
-            ('native object', '', 'Exception error = Exception("x"); Console.WriteLine("x");'),
             ('foreign call', 'extern "C" uint GetCurrentProcessId();',
              'Console.WriteLine(GetCurrentProcessId());'),
             ('stdlib foreign call', '',
@@ -353,7 +365,7 @@ def main() -> int:
             result = subprocess.run([str(bolt), 'run', str(source), '--runtime', '--no-timings'],
                                     cwd=work, env=environment, capture_output=True, text=True,
                                     encoding='utf-8', errors='replace', timeout=30)
-            assert result.returncode != 0 and '--runtime does not support' in result.stderr.lower(), (
+            assert result.returncode != 0 and '--runtime does not support native c/c++ interoperability' in result.stderr.lower(), (
                 f'Interpreter accepted unsupported {name} or failed for another reason: {result}')
             passed(f'interpreter: Console does not admit unsupported {name}')
 

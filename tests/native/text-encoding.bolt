@@ -47,6 +47,9 @@ public:
         try { UTF16BEEncoding.GetString([(byte)220, (byte)0]); return 26; } catch (FormatException e) {}
         try { UTF32BEEncoding.GetString([(byte)0, (byte)17, (byte)0, (byte)0]); return 27; } catch (FormatException e) {}
         if (UTF16BEEncoding.GetString(UTF16LEEncoding.GetBytes(mixed, true)) != mixed) return 28;
+        if (HexEncoding.Encode(HexEncoding.Decode("0012AaBbFf")) != "0012AABBFF") return 29;
+        try { HexEncoding.Decode("é0"); return 30; } catch (FormatException e) {}
+        try { HexEncoding.Decode("abc"); return 31; } catch (FormatException e) {}
         return 0;
     }
 }

@@ -2,7 +2,7 @@ namespace Bolt.Runtime;
 
 // Binary64 midpoints have at most 768 significant decimal digits.
 // Keep 800, plus a sticky bit for any discarded nonzero digit. At the smallest
-// decimal order the denominator is at most 10^1123, which fits in 120 limbs.
+// decimal order the denominator is at most 5^1123, which fits in 120 limbs.
 public static class DecimalParsing {
 private:
     void Scale(uint[]& a, int& used, uint multiplier, uint digit) {
@@ -36,6 +36,50 @@ private:
     void Shift(uint[]& value, int& length, int bits) {
         while (bits >= 30) { Scale(value, length, 1073741824u, 0u); bits -= 30; }
         if (bits > 0) Scale(value, length, 1u << bits, 0u);
+    }
+    // floor(log2(x)) for a nonzero word. The binary64 conversion can round
+    // up to the next power of two, so correct that case against x itself.
+    int WordExponent(ulong x) {
+        int e = (int)((Reinterpret<ulong>((double)x) >> 52) & 2047ul) - 1023;
+        if (e == 64 || x < (1ul << e)) return e - 1;
+        return e;
+    }
+    // For scales up to 27 the power of five fits a word. Carry the power of
+    // two separately and divide the exact rational in as few word-sized
+    // chunks as its denominator permits. Values in this path are normal in
+    // both target formats.
+    bool WordMagnitude(ulong coefficient, int scale, bool single, ulong& bits) {
+        int k = scale < 0 ? -scale : scale;
+        ulong five = 1ul;
+        while (k >= 8) { five *= 390625ul; k -= 8; }
+        while (k > 0) { five *= 5ul; k--; }
+        ulong numerator = coefficient, denominator = 1ul;
+        if (scale < 0) denominator = five;
+        else {
+            if (coefficient > ulong.MaxValue / five) return false;
+            numerator *= five;
+        }
+        int denominatorExponent = WordExponent(denominator);
+        int e = WordExponent(numerator) - denominatorExponent;
+        if (e >= 0 ? numerator < (denominator << e) : (numerator << -e) < denominator) e--;
+        int fractionBits = single ? 23 : 52;
+        int shift = fractionBits - e;
+        if (shift < 0) { denominator <<= -shift; shift = 0; }
+        ulong q = numerator / denominator, r = numerator % denominator;
+        int room = 63 - denominatorExponent;
+        while (shift > 0 && r != 0ul) {
+            int step = shift < room ? shift : room;
+            r <<= step;
+            q = (q << step) + r / denominator;
+            r %= denominator;
+            shift -= step;
+        }
+        q <<= shift;
+        // Compare against half without doubling a possibly large remainder.
+        ulong complement = denominator - r;
+        if (r > complement || (r == complement && (q & 1ul) != 0ul)) q++;
+        bits = ((ulong)(e + scale + (single ? 126 : 1022)) << fractionBits) + q;
+        return true;
     }
 public:
     // The caller consumes the leading sign and owns its whitespace policy.
@@ -84,25 +128,29 @@ public:
         // one operation in the target precision gives the correctly rounded result.
         int exactDigits = single ? 7 : 15;
         int exactPower = single ? 10 : 22;
-        if (!sticky && significant <= exactDigits && scale >= -exactPower && scale <= exactPower) {
+        if (!sticky && significant <= 19 && scale >= -27l && scale <= 27l) {
             ulong coefficient = 0ul;
             for (int i = first; i < last; i++)
                 if (data[i] != 46) coefficient = coefficient * 10ul + (ulong)(data[i] - 48);
-            int exponent = (int)(scale < 0l ? -scale : scale);
-            double factor = 1.0, power = 10.0;
-            while (exponent != 0) {
-                if ((exponent & 1) != 0) factor *= power;
-                exponent >>= 1;
-                if (exponent != 0) power *= power;
-            }
-            if (single) {
-                float value = (float)coefficient, multiplier = (float)factor;
-                bits = (ulong)Reinterpret<uint>(scale < 0l ? value / multiplier : value * multiplier);
+            if (significant > exactDigits || scale < -exactPower || scale > exactPower) {
+                if (WordMagnitude(coefficient, (int)scale, single, bits)) return 0;
             } else {
-                double value = (double)coefficient;
-                bits = Reinterpret<ulong>(scale < 0l ? value / factor : value * factor);
+                int exponent = (int)(scale < 0l ? -scale : scale);
+                double factor = 1.0, power = 10.0;
+                while (exponent != 0) {
+                    if ((exponent & 1) != 0) factor *= power;
+                    exponent >>= 1;
+                    if (exponent != 0) power *= power;
+                }
+                if (single) {
+                    float value = (float)coefficient, multiplier = (float)factor;
+                    bits = (ulong)Reinterpret<uint>(scale < 0l ? value / multiplier : value * multiplier);
+                } else {
+                    double value = (double)coefficient;
+                    bits = Reinterpret<ulong>(scale < 0l ? value / factor : value * factor);
+                }
+                return 0;
             }
-            return 0;
         }
         uint[] a = new uint[120], b = new uint[120];
         int n = 0, m = 1;
@@ -118,16 +166,20 @@ public:
         }
         if (factor != 1u) Scale(a,n,factor,group);
         b[0] = 1u;
-        while (scale >= 9l) { Scale(a,n,1000000000u,0u); scale -= 9l; }
-        while (scale <= -9l) { Scale(b,m,1000000000u,0u); scale += 9l; }
-        while (scale > 0l) { Scale(a,n,10u,0u); scale--; }
-        while (scale < 0l) { Scale(b,m,10u,0u); scale++; }
+        int binaryScale = (int)scale;
+        // Only the factors of five belong in the limbs. Factors of two
+        // adjust the binary exponent without changing the normalized ratio.
+        while (scale >= 13l) { Scale(a,n,1220703125u,0u); scale -= 13l; }
+        while (scale <= -13l) { Scale(b,m,1220703125u,0u); scale += 13l; }
+        while (scale > 0l) { Scale(a,n,5u,0u); scale--; }
+        while (scale < 0l) { Scale(b,m,5u,0u); scale++; }
 
         // Normalize a/b into [1,2), then extract exactly the target's bits.
         int power = BitLength(a,n) - BitLength(b,m);
         if (power > 0) Shift(b,m,power);
         if (power < 0) Shift(a,n,-power);
         if (Compare(a,n,b,m) < 0) { Scale(a,n,2u,0u); power--; }
+        power += binaryScale;
 
         int fractionBits = single ? 23 : 52;
         int bias = single ? 127 : 1023;

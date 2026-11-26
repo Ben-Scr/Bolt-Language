@@ -420,10 +420,26 @@ public:
     string ToString()
     {
         if (limbs.Length == 0) return "0";
-        string result = negative ? "-" : "";
-        result += (string)limbs[limbs.Length - 1];
-        for (int i = limbs.Length - 2; i >= 0; i--)
-            result += ((string)limbs[i]).PadLeft(9, '0');
-        return result;
+        if (limbs.Length == 1) return (string)(negative ? -(long)limbs[0] : (long)limbs[0]);
+        int last = limbs.Length - 1;
+        uint leading = limbs[last];
+        int leadingDigits = 1;
+        while (leading >= 10u) { leading /= 10u; leadingDigits++; }
+        int sign = negative ? 1 : 0;
+        int length = last * 9 + leadingDigits + sign;
+        byte[] result = new byte[length];
+        int end = length;
+        for (int i = 0; i <= last; i++)
+        {
+            uint limb = limbs[i];
+            int begin = i == last ? sign : end - 9;
+            while (begin < end)
+            {
+                result[--end] = (byte)(48u + limb % 10u);
+                limb /= 10u;
+            }
+        }
+        if (negative) result[0] = (byte)'-';
+        return string.FromUtf8(result);
     }
 }

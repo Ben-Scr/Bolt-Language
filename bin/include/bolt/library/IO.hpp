@@ -110,9 +110,7 @@ namespace bolt::library {
                 if(data.size()+n>static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))throw IOException("The stream is too large for a Bolt array.");
                 data.insert(data.end(),block,block+n);
             }
-            auto result=native::Array<std::uint8_t>::Create(data.size());
-            for(std::size_t i=0;i<data.size();++i)result.At(i)=data[i];
-            return result;
+            return native::Array<std::uint8_t>::FromRange(data.begin(),data.end());
         }
         void CopyTo(Stream& destination,std::int32_t bufferSize=81920) {
             if(bufferSize<=0)throw ArgumentOutOfRangeException("Buffer size must be positive.");
@@ -127,11 +125,13 @@ namespace bolt::library {
     };
 
     class FileStream final: public Stream {
+        enum class Cursor { Positioned, Reading, Writing, NeedsSeek };
         struct State {
             std::filesystem::path path;
             std::FILE* file=nullptr;
             mutable std::mutex mutex;
             std::int64_t position=0;
+            Cursor cursor=Cursor::Positioned;
             bool read=false,write=false,closed=true,append=false;
             ~State() {
                 if(file)std::fclose(file);
@@ -149,12 +149,14 @@ namespace bolt::library {
             io_detail::error(s.path,std::error_code(errno?errno:EIO,std::generic_category()),operation);
         }
         static void seek(State& s,std::int64_t offset,int origin) {
+            s.cursor=Cursor::NeedsSeek;
 #ifdef _WIN32
             if(_fseeki64(s.file,offset,origin)!=0)failure(s,"Seek");
 #else
             if constexpr(sizeof(off_t)<sizeof(std::int64_t))if(offset>std::numeric_limits<off_t>::max())throw ArgumentOutOfRangeException("File offset does not fit this platform.");
             if(::fseeko(s.file,static_cast<off_t>(offset),origin)!=0)failure(s,"Seek");
 #endif
+            s.cursor=Cursor::Positioned;
         }
         static std::int64_t tell(State& s) {
 #ifdef _WIN32
@@ -287,11 +289,15 @@ namespace bolt::library {
             open(s);
             if(!s.read)throw NotSupportedException("This stream is not readable.");
             if(!amount)return 0;
-            seek(s,s.position,SEEK_SET);
+            // Update streams require a positioning operation when changing I/O direction.
+            // Sequential transfers already start at the CRT's logical position.
+            if(s.cursor==Cursor::Writing || s.cursor==Cursor::NeedsSeek)seek(s,s.position,SEEK_SET);
             std::clearerr(s.file);
+            s.cursor=Cursor::NeedsSeek;
             const auto count=std::fread(data,1,amount,s.file);
             if(std::ferror(s.file))failure(s,"Read");
-            s.position=tell(s);
+            s.position=native::add<std::int64_t>(s.position,native::cast<std::int64_t>(count));
+            s.cursor=Cursor::Reading;
             return count;
         }
         void WriteRaw(const std::uint8_t* data,std::size_t amount)override {
@@ -300,10 +306,13 @@ namespace bolt::library {
             open(s);
             if(!s.write)throw NotSupportedException("This stream is not writable.");
             if(!amount)return;
-            seek(s,s.append?0:s.position,s.append?SEEK_END:SEEK_SET);
+            if(s.append)seek(s,0,SEEK_END);
+            else if(s.cursor==Cursor::Reading || s.cursor==Cursor::NeedsSeek)seek(s,s.position,SEEK_SET);
+            s.cursor=Cursor::NeedsSeek;
             std::clearerr(s.file);
             if(std::fwrite(data,1,amount,s.file)!=amount)failure(s,"Write");
-            s.position=tell(s);
+            s.position=s.append?tell(s):native::add<std::int64_t>(s.position,native::cast<std::int64_t>(amount));
+            s.cursor=Cursor::Writing;
         }
         std::int64_t Seek(std::int64_t offset,SeekOrigin origin=SeekOrigin::Begin)override {
             auto& s=state();
@@ -378,8 +387,7 @@ namespace bolt::library {
         MemoryStream()=default;
         explicit MemoryStream(const native::Array<std::uint8_t>& data) {
             auto& s=*state_;
-            s.bytes.resize(static_cast<std::size_t>(data.Count()));
-            for(std::int32_t i=0;i<data.Count();++i)s.bytes[static_cast<std::size_t>(i)]=data.At(i);
+            s.bytes.assign(data.begin(),data.end());
         }
         explicit MemoryStream(std::int32_t capacity) {
             if(capacity<0)throw ArgumentOutOfRangeException("Capacity must not be negative.");
@@ -429,8 +437,11 @@ namespace bolt::library {
             open(s);
             if(!length)return;
             if(s.position>static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())||length>static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())-s.position)throw IOException("Memory stream exceeds the array size limit.");
-            if(s.position+length>s.bytes.size())s.bytes.resize(s.position+length);
-            if(length)std::memcpy(s.bytes.data()+s.position,data,length);
+            if(s.position==s.bytes.size())s.bytes.insert(s.bytes.end(),data,data+length);
+            else {
+                if(s.position+length>s.bytes.size())s.bytes.resize(s.position+length);
+                std::memcpy(s.bytes.data()+s.position,data,length);
+            }
             s.position+=length;
         }
         std::int64_t Seek(std::int64_t offset,SeekOrigin origin=SeekOrigin::Begin)override {
@@ -467,9 +478,7 @@ namespace bolt::library {
         native::Array<std::uint8_t> ToArray()const {
             auto& s=state();
             std::lock_guard lock(s.mutex);
-            auto output=native::Array<std::uint8_t>::Create(s.bytes.size());
-            for(std::size_t i=0;i<s.bytes.size();++i)output.At(i)=s.bytes[i];
-            return output;
+            return native::Array<std::uint8_t>::FromRange(s.bytes.begin(),s.bytes.end());
         }
     };
 

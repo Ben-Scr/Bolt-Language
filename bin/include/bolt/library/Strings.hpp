@@ -57,7 +57,9 @@ namespace bolt::library {
         static std::int32_t IndexOf(std::string_view s,std::string_view value,std::int32_t start=0) {
             auto begin=offset(s,start);
             auto p=s.find(value,begin);
-            return p==std::string_view::npos?-1:native::cast<std::int32_t>(unicode::length(std::string_view(s.data(),p)));
+            if (p == std::string_view::npos) return -1;
+            // offset already validated and counted the prefix up to start.
+            return native::cast<std::int32_t>(start + unicode::length(s.substr(begin, p - begin)));
         }
         static std::int32_t IndexOf(std::string_view s,char32_t value,std::int32_t start=0) {
             return IndexOf(s,native::String(unicode::encode(value)),start);

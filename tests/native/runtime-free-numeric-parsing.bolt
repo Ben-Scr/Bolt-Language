@@ -63,6 +63,14 @@ public:
         if (!ConversionFails<float>("1e999x", false) || !ConversionFails<double>("1e-", false)) return 35;
         if (!ConversionFails<float>("NaN", false) || !ConversionFails<double>("+Infinity", false)) return 36;
         if (!ConversionFails<float>("+-1", false) || !ConversionFails<double>("+-1e999", true)) return 37;
+        // The coefficient lies immediately below a power of two. Conversion
+        // to binary64 rounds it up before the exact rational division starts.
+        if (Reinterpret<ulong>(double.Parse("9223372036854775807e-27")) != 4486656815533276176ul) return 38;
+        if (Reinterpret<uint>(float.Parse("9223372036854775807e-27")) != 840856786u) return 39;
+        if (Reinterpret<ulong>(double.Parse("9007199254740993e4")) != 4905413952717979649ul) return 40;
+        string longInteger = "-9".PadRight(1025, '0') + "000000001";
+        if (BigInteger.Parse(longInteger).ToString() != longInteger) return 41;
+        if (BigInteger.Parse("000000000").ToString() != "0" || BigInteger.Parse("-7").ToString() != "-7") return 42;
         return 0;
     }
 }

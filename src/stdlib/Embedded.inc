@@ -929,7 +929,7 @@ public:
 
 // Binary64 midpoints have at most 768 significant decimal digits.
 // Keep 800, plus a sticky bit for any discarded nonzero digit. At the smallest
-// decimal order the denominator is at most 10^1123, which fits in 120 limbs.
+// decimal order the denominator is at most 5^1123, which fits in 120 limbs.
 public static class DecimalParsing {
 private:
     void Scale(uint[]& a, int& used, uint multiplier, uint digit) {
@@ -964,13 +964,58 @@ private:
         while (bits >= 30) { Scale(value, length, 1073741824u, 0u); bits -= 30; }
         if (bits > 0) Scale(value, length, 1u << bits, 0u);
     }
+    // floor(log2(x)) for a nonzero word. The binary64 conversion can round
+    // up to the next power of two, so correct that case against x itself.
+    int WordExponent(ulong x) {
+        int e = (int)((Reinterpret<ulong>((double)x) >> 52) & 2047ul) - 1023;
+        if (e == 64 || x < (1ul << e)) return e - 1;
+        return e;
+    }
+    // For scales up to 27 the power of five fits a word. Carry the power of
+    // two separately and divide the exact rational in as few word-sized
+    // chunks as its denominator permits. Values in this path are normal in
+    // both target formats.
+    bool WordMagnitude(ulong coefficient, int scale, bool single, ulong& bits) {
+        int k = scale < 0 ? -scale : scale;
+        ulong five = 1ul;
+        while (k >= 8) { five *= 390625ul; k -= 8; }
+        while (k > 0) { five *= 5ul; k--; }
+        ulong numerator = coefficient, denominator = 1ul;
+        if (scale < 0) denominator = five;
+        else {
+            if (coefficient > ulong.MaxValue / five) return false;
+            numerator *= five;
+        }
+        int denominatorExponent = WordExponent(denominator);
+        int e = WordExponent(numerator) - denominatorExponent;
+        if (e >= 0 ? numerator < (denominator << e) : (numerator << -e) < denominator) e--;
+        int fractionBits = single ? 23 : 52;
+        int shift = fractionBits - e;
+        if (shift < 0) { denominator <<= -shift; shift = 0; }
+        ulong q = numerator / denominator, r = numerator % denominator;
+        int room = 63 - denominatorExponent;
+        while (shift > 0 && r != 0ul) {
+            int step = shift < room ? shift : room;
+            r <<= step;
+            q = (q << step) + r / denominator;
+            r %= denominator;
+            shift -= step;
+        }
+        q <<= shift;
+        // Compare against half without doubling a possibly large remainder.
+        ulong complement = denominator - r;
+        if (r > complement || (r == complement && (q & 1ul) != 0ul)) q++;
+        bits = ((ulong)(e + scale + (single ? 126 : 1022)) << fractionBits) + q;
+        return true;
+    }
 public:
     // The caller consumes the leading sign and owns its whitespace policy.
     bool TryMagnitude(const byte[]& data, int begin, int end, bool single, ulong& bits) {
         return ParseMagnitude(data, begin, end, single, bits) == 0;
     }
     // Return 0 on success, 1 for invalid syntax, or 2 for a range error.
-    int ParseMagnitude(const byte[]& data, int begin, int end, bool single, ulong& bits) {
+    int ParseMagnitude(const byte[]& data, in)BOLT_LIB"
+R"BOLT_LIB(t begin, int end, bool single, ulong& bits) {
         int kept = 0, significant = 0, first = begin, last = begin, p = begin;
         long scale = 0l;
         bool fraction = false, seenDigit = false, sticky = false;
@@ -1011,26 +1056,29 @@ public:
         // one operation in the target precision gives the correctly rounded result.
         int exactDigits = single ? 7 : 15;
         int exactPower = single ? 10 : 22;
-        if (!sticky && significant <= exactDigits && scale >= -exactPower && scale <= exactPower) {
+        if (!sticky && significant <= 19 && scale >= -27l && scale <= 27l) {
             ulong coefficient = 0ul;
             for (int i = first; i < last; i++)
-                if (data[i] != 46) coef)BOLT_LIB"
-R"BOLT_LIB(ficient = coefficient * 10ul + (ulong)(data[i] - 48);
-            int exponent = (int)(scale < 0l ? -scale : scale);
-            double factor = 1.0, power = 10.0;
-            while (exponent != 0) {
-                if ((exponent & 1) != 0) factor *= power;
-                exponent >>= 1;
-                if (exponent != 0) power *= power;
-            }
-            if (single) {
-                float value = (float)coefficient, multiplier = (float)factor;
-                bits = (ulong)Reinterpret<uint>(scale < 0l ? value / multiplier : value * multiplier);
+                if (data[i] != 46) coefficient = coefficient * 10ul + (ulong)(data[i] - 48);
+            if (significant > exactDigits || scale < -exactPower || scale > exactPower) {
+                if (WordMagnitude(coefficient, (int)scale, single, bits)) return 0;
             } else {
-                double value = (double)coefficient;
-                bits = Reinterpret<ulong>(scale < 0l ? value / factor : value * factor);
+                int exponent = (int)(scale < 0l ? -scale : scale);
+                double factor = 1.0, power = 10.0;
+                while (exponent != 0) {
+                    if ((exponent & 1) != 0) factor *= power;
+                    exponent >>= 1;
+                    if (exponent != 0) power *= power;
+                }
+                if (single) {
+                    float value = (float)coefficient, multiplier = (float)factor;
+                    bits = (ulong)Reinterpret<uint>(scale < 0l ? value / multiplier : value * multiplier);
+                } else {
+                    double value = (double)coefficient;
+                    bits = Reinterpret<ulong>(scale < 0l ? value / factor : value * factor);
+                }
+                return 0;
             }
-            return 0;
         }
         uint[] a = new uint[120], b = new uint[120];
         int n = 0, m = 1;
@@ -1046,16 +1094,21 @@ R"BOLT_LIB(ficient = coefficient * 10ul + (ulong)(data[i] - 48);
         }
         if (factor != 1u) Scale(a,n,factor,group);
         b[0] = 1u;
-        while (scale >= 9l) { Scale(a,n,1000000000u,0u); scale -= 9l; }
-        while (scale <= -9l) { Scale(b,m,1000000000u,0u); scale += 9l; }
-        while (scale > 0l) { Scale(a,n,10u,0u); scale--; }
-        while (scale < 0l) { Scale(b,m,10u,0u); scale++; }
+        int binaryScale = (int)scale;
+        // Only the factors of five belong in the limbs. Factors of two
+        // adjust the binary exponent without changing the normalized ratio.
+        while (scale >= 13l) { Scale(a,n,1220703125u,0u); scale -= 13l; }
+        while (scale <= -13l) { Scale(b,m,1220703125u,0u); scale += 13l; }
+        while (scale > 0l) { Scale(a,n,5u,0u); scale--; }
+        while (scale < 0l) { Scale(b,m,5u,0u); scale++; }
 
-        // Normalize a/b into [1,2), then extract exactly the target's bits.
+        // Normalize a/b into)BOLT_LIB"
+R"BOLT_LIB( [1,2), then extract exactly the target's bits.
         int power = BitLength(a,n) - BitLength(b,m);
         if (power > 0) Shift(b,m,power);
         if (power < 0) Shift(a,n,-power);
         if (Compare(a,n,b,m) < 0) { Scale(a,n,2u,0u); power--; }
+        power += binaryScale;
 
         int fractionBits = single ? 23 : 52;
         int bias = single ? 127 : 1023;
@@ -6099,11 +6152,27 @@ R"BOLT_LIB(DivRem(a, b, quotient, remainder);
     string ToString()
     {
         if (limbs.Length == 0) return "0";
-        string result = negative ? "-" : "";
-        result += (string)limbs[limbs.Length - 1];
-        for (int i = limbs.Length - 2; i >= 0; i--)
-            result += ((string)limbs[i]).PadLeft(9, '0');
-        return result;
+        if (limbs.Length == 1) return (string)(negative ? -(long)limbs[0] : (long)limbs[0]);
+        int last = limbs.Length - 1;
+        uint leading = limbs[last];
+        int leadingDigits = 1;
+        while (leading >= 10u) { leading /= 10u; leadingDigits++; }
+        int sign = negative ? 1 : 0;
+        int length = last * 9 + leadingDigits + sign;
+        byte[] result = new byte[length];
+        int end = length;
+        for (int i = 0; i <= last; i++)
+        {
+            uint limb = limbs[i];
+            int begin = i == last ? sign : end - 9;
+            while (begin < end)
+            {
+                result[--end] = (byte)(48u + limb % 10u);
+                limb /= 10u;
+            }
+        }
+        if (negative) result[0] = (byte)'-';
+        return string.FromUtf8(result);
     }
 }
 )BOLT_LIB"},
@@ -12345,7 +12414,9 @@ R"BOLT_LIB(    char At(const string& text, int index) {
     bool Match(byte* data, ulong length, ulong at, byte* pattern, ulong size) { if (size > length - at) return false; for (ulong i = 0ul; i < size; i++) if (data[at + i] != pattern[i]) return false; return true; }
     // Eight ASCII bytes with no copy of the first pattern byte can be skipped
     // together. Other bytes still pass through the checked scalar decoder.
-    bool FindNext(byte* data, ulong length, byte* token, ulong size, ulong& at, int& index) {
+    // Public search indices are checked int values. Byte-only consumers can
+    // scan the full string without narrowing their position to that API type.
+    bool FindNext<T>(byte* data, ulong length, byte* token, ulong size, ulong& at, T& index) : Integer<T> {
         if (size == 0ul) return true;
         ulong ones = 72340172838076673ul, highBits = 9259542123273814144ul;
         ulong repeated = (ulong)token[0] * ones;
@@ -12354,7 +12425,7 @@ R"BOLT_LIB(    char At(const string& text, int index) {
                 ulong word = StandaloneCore.Word(data, at), diff = word ^ repeated;
                 if (((word | (Bits.Add64(diff, ~ones + 1ul) & ~diff)) & highBits) != 0ul) break;
                 at += 8ul;
-                index += 8;
+                index += (T)8;
             }
             if (at == length) break;
             if (data[at] == token[0] && Match(data, length, at, token, size)) return true;
@@ -12366,7 +12437,7 @@ R"BOLT_LIB(    char At(const string& text, int index) {
     }
     int IndexOf(const string& text, const string& pattern, int start) {
         ulong length = 0ul, size = 0ul; byte* data = NativeString.Bytes(text, length), token = NativeString.Bytes(pattern, size); ulong at = Offset(data, length, start); int index = start;
-        return FindNext(data, length, token, size, at, index) ? index : -1;
+        return FindNext<int>(data, length, token, size, at, index) ? index : -1;
     }
     int IndexOf(const string& text, const string& pattern) { return IndexOf(text, pattern, 0); }
     int IndexOf(const string& text, char pattern, int start) { return IndexOf(text, (string)pattern, start); }
@@ -12374,7 +12445,7 @@ R"BOLT_LIB(    char At(const string& text, int index) {
     int LastIndexOf(const string& text, const string& pattern) {
         ulong length = 0ul, size = 0ul, at = 0ul; byte* data = NativeString.Bytes(text, length), token = NativeString.Bytes(pattern, size); int index = 0, result = -1;
         if (size == 0ul) return Length(text);
-        while (FindNext(data, length, token, size, at, index)) {
+        while (FindNext<int>(data, length, token, size, at, index)) {
             result = index;
             Decode(data, length, at);
             index++;
@@ -12387,10 +12458,10 @@ R"BOLT_LIB(    char At(const string& text, int index) {
     bool StartsWith(const string& text, const string& pattern) { ulong length = 0ul, size = 0ul; byte* data = NativeString.Bytes(text, length), token = NativeString.Bytes(pattern, size); return Match(data, length, 0ul, token, size); }
     bool EndsWith(const string& text, const string& pattern) { ulong length = 0ul, size = 0ul; byte* data = NativeString.Bytes(text, length), token = NativeString.Bytes(pattern, size); return size <= length && Match(data, length, length - size, token, size); }
     int Compare(const string& a, const string& b) { ulong n = 0ul, m = 0ul; byte* x = NativeString.Bytes(a,n), y = NativeString.Bytes(b,m); for (ulong i=0ul;i<n && i<m;i++) { if (x[i]<y[i]) return -1; if (x[i]>y[i]) return 1; } return n<m ? -1 : (n>m ? 1 : 0); }
-    bool Equals(const string& a, const string& b) { return Compare(a, b) == 0; }
+    bool Equals(const string& a, const string& b))BOLT_LIB"
+R"BOLT_LIB( { return Compare(a, b) == 0; }
     bool IsNullOrEmpty(const string& text) { return ByteLength(text) == 0; }
-    bool White(uint c) { return (c >= 9u && c <= 13u) || c == 32u || c == )BOLT_LIB"
-R"BOLT_LIB(133u || c == 160u || c == 5760u || (c >= 8192u && c <= 8202u) || c == 8232u || c == 8233u || c == 8239u || c == 8287u || c == 12288u; }
+    bool White(uint c) { return (c >= 9u && c <= 13u) || c == 32u || c == 133u || c == 160u || c == 5760u || (c >= 8192u && c <= 8202u) || c == 8232u || c == 8233u || c == 8239u || c == 8287u || c == 12288u; }
     bool IsNullOrWhiteSpace(const string& text) { ulong length = 0ul, at = 0ul; byte* data = NativeString.Bytes(text, length); while (at < length) if (!White(Decode(data, length, at))) return false; return true; }
     string Substring(const string& text, int start, int count) {
         if (count < -1) throw ArgumentOutOfRangeException("Count must be -1 or nonnegative.");
@@ -12406,9 +12477,8 @@ R"BOLT_LIB(133u || c == 160u || c == 5760u || (c >= 8192u && c <= 8202u) || c ==
         ulong length = 0ul, size = 0ul;
         byte* data = NativeString.Bytes(text, length), token = NativeString.Bytes(oldValue, size);
         if (size == 0ul) throw ArgumentException("Replace needs a nonempty old value.");
-        ulong at = 0ul, matches = 0ul;
-        int index = 0;
-        while (FindNext(data, length, token, size, at, index)) {
+        ulong at = 0ul, matches = 0ul, index = 0ul;
+        while (FindNext<ulong>(data, length, token, size, at, index)) {
             matches++;
             at += size;
         }
@@ -12425,8 +12495,8 @@ R"BOLT_LIB(133u || c == 160u || c == 5760u || (c >= 8192u && c <= 8202u) || c ==
         try {
             ulong start = 0ul, written = 0ul;
             at = 0ul;
-            index = 0;
-            while (FindNext(data, length, token, size, at, index)) {
+            index = 0ul;
+            while (FindNext<ulong>(data, length, token, size, at, index)) {
                 StandaloneCore.Bytes(&output[written], &data[start], at - start);
                 written += at - start;
                 StandaloneCore.Bytes(&output[written], replacement, replacementSize);
@@ -12447,10 +12517,10 @@ R"BOLT_LIB(133u || c == 160u || c == 5760u || (c >= 8192u && c <= 8202u) || c ==
         if (!right) end = length; if (end < begin) end = begin;
         return NativeString.FromUtf8(begin == length ? null : &data[begin], end - begin);
     }
-    string Trim(const string& text) { return TrimSides(text, true, true); }
+    st)BOLT_LIB"
+R"BOLT_LIB(ring Trim(const string& text) { return TrimSides(text, true, true); }
     string TrimStart(const string& text) { return TrimSides(text, true, false); }
-    string TrimEnd(const string& text)BOLT_LIB"
-R"BOLT_LIB() { return TrimSides(text, false, true); }
+    string TrimEnd(const string& text) { return TrimSides(text, false, true); }
 
     string[] Split(const string& text, const string& separator, bool removeEmpty)
     {
@@ -12530,9 +12600,9 @@ R"BOLT_LIB() { return TrimSides(text, false, true); }
     string PadLeft(const string& text,int width,char padding){return Pad(text,width,padding,true);}
     string PadLeft(const string& text,int width){return Pad(text,width,' ',true);}
     string PadRight(const string& text,int width,char padding){return Pad(text,width,padding,false);}
-    string PadRight(const string& text,int width){return Pad(text,width,' ',false);}
-    char[] ToCharArray(const string& text) { char[] result = new char[Length(text)]; ulong length = 0ul, at = 0ul; byte* data = NativeString.Bytes(text, length); for (int i = 0; i < resu)BOLT_LIB"
-R"BOLT_LIB(lt.Length; i++) result[i] = (char)Decode(data, length, at); return result; }
+    string PadRight(const string& text,int width){return Pad(text,width,' ',false))BOLT_LIB"
+R"BOLT_LIB(;}
+    char[] ToCharArray(const string& text) { char[] result = new char[Length(text)]; ulong length = 0ul, at = 0ul; byte* data = NativeString.Bytes(text, length); for (int i = 0; i < result.Length; i++) result[i] = (char)Decode(data, length, at); return result; }
     // Table records are immutable compiler data: scalar, count, three outputs.
     byte* CaseRecord(uint scalar,byte* table,int count) {
         int low=0,high=count;
@@ -13429,14 +13499,17 @@ public:
 
     byte[] Decode(const string& value)
     {
-        if ((value.Length & 1) != 0) throw FormatException("Hex text must contain an even number of characters.");
-        byte[] result = new byte[value.Length / 2];
+        int length = value.Length;
+        if ((length & 1) != 0) throw FormatException("Hex text must contain an even number of characters.");
+        if (length != value.ByteLength) throw FormatException("Invalid hexadecimal character.");
+        byte[] ascii = value.ToUtf8();
+        byte[] result = new byte[length / 2];
         for (int i = 0; i < result.Length; i++)
         {
-            int high = EncodingPrimitives.HexValue(value[i * 2]);
-            int low = EncodingPrimitives.HexValue(value[i * 2 + 1]);
-            if (high < 0 || low < 0) throw FormatException("Invalid hexadecim)BOLT_LIB"
-R"BOLT_LIB(al character.");
+            int high = EncodingPrimitives.HexValue((c)BOLT_LIB"
+R"BOLT_LIB(har)ascii[i * 2]);
+            int low = EncodingPrimitives.HexValue((char)ascii[i * 2 + 1]);
+            if (high < 0 || low < 0) throw FormatException("Invalid hexadecimal character.");
             result[i] = (byte)((high << 4) | low);
         }
         return result;
@@ -13548,14 +13621,14 @@ public:
         string value = Base64Encoding.Encode(bytes).Replace('+', '-').Replace('/', '_');
         if (!padding)
         {
-            while (value.Length > 0 && value[value.Length - 1] == '=')
+     )BOLT_LIB"
+R"BOLT_LIB(       while (value.Length > 0 && value[value.Length - 1] == '=')
                 value = value.Remove(value.Length - 1, 1);
         }
         return value;
     }
 
-    byt)BOLT_LIB"
-R"BOLT_LIB(e[] Decode(const string& value)
+    byte[] Decode(const string& value)
     {
         string text = value.Replace('-', '+').Replace('_', '/');
         int remainder = text.Length & 3;
