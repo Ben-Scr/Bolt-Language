@@ -34,4 +34,4 @@ The runner builds each program in a fresh temporary directory with Bolt LLVM Rel
 
 Every run must pass its checksum or byte-level stdout check. The runner independently reconstructs and checks each persistent file from the I/O workloads. The timed text reader consumes the length and first scalar of each read, the binary readers sample block endpoints, and the line readers check each record. File I/O uses the operating system's ordinary caches. Close and flush refer to the public stream operations and do not request durable media synchronization.
 
-Raw Windows x64 results are available in [the measured run](../results/stdlib-cpp-windows-x64.json).
+The [Windows x64 results](../results/stdlib-cpp-windows-x64.md) include the original Bolt, updated Bolt and C++ medians for every workload. The [raw samples](../results/stdlib-cpp-windows-x64.json) include the execution order and tool fingerprints.
