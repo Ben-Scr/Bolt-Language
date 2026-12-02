@@ -1,0 +1,50 @@
+name: Verify SDK downloads
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published SDK release tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  run-sdk:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            sdk: Windows-x64
+          - runner: ubuntu-24.04
+            sdk: Linux-x64
+          - runner: macos-15
+            sdk: macOS-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download the published archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+          ARCHIVE: Bolt-${{ matrix.sdk }}.zip
+        run: gh release download "$RELEASE_TAG" --pattern "$ARCHIVE"
+      - name: Install Linux native build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libllvm19 binutils
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify the SDK and run Hello
+        run: python tests/desktop_sdk_archive.py Bolt-${{ matrix.sdk }}.zip
