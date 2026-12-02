@@ -29,7 +29,7 @@ public final class BoltExternalAnnotator extends ExternalAnnotator<BoltExternalA
     public record Output(Input input, BoltSession.Analysis analysis, String failure) { }
     private record DocumentText(long stamp, String text) { }
     private static final Key<DocumentText> SNAPSHOT = Key.create("bolt.document.text");
-    private static String snapshotText(Document document) {
+    static String snapshotText(Document document) {
         long stamp = document.getModificationStamp();
         var cached = document.getUserData(SNAPSHOT);
         if (cached != null && cached.stamp() == stamp) return cached.text();

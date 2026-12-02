@@ -1,0 +1,14 @@
+import "../behavior/tests/stdlib/OrderedContainers.test.bolt"
+import BoltTests
+
+static class Program {
+public:
+    void Main() {
+        Print(OrderedContainers.Tree());
+        Print(OrderedContainers.Linked());
+        Print(OrderedContainers.Ends());
+        Print(OrderedContainers.Heap());
+        Print(OrderedContainers.Ordered());
+        Print(OrderedContainers.Boundaries());
+    }
+}

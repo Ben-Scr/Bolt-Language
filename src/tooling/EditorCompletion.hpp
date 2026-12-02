@@ -484,6 +484,20 @@ struct EditorContext {
     }
     std::vector<EditorItem> declared_members(std::string type,bool stat)const {
         std::vector<EditorItem> out;type=bare_type(std::move(type));
+        if(auto keyword=primitive_keyword(type);!keyword.empty())type=keyword;
+        if(program&&is_primitive(type)) {
+            if(const auto* contract=program->find_class(std::string(primitive_declaration(type)))) {
+                std::set<std::string> visited;
+                class_members(*contract,stat,out,visited);
+                if(stat&&is_numeric(type))for(auto& member:out) {
+                    if(member.name=="MinValue"||member.name=="MaxValue") {
+                        member.kind=21;
+                        member.detail=type+" constant";
+                    }
+                }
+                return out;
+            }
+        }
         auto add=[&](std::string name,std::string result,std::vector<std::string> args={}){
             auto detail=result+" "+name+"(";for(const auto& a:args){if(detail.back()!='(')detail+=", ";detail+=a;}detail+=")";
             out.push_back({std::move(name),std::move(result),std::move(detail),"method",2,std::move(args),{},stat});

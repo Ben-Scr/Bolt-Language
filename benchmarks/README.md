@@ -1,4 +1,6 @@
-# Standard library performance against C++20
+# Standard library performance against C and C++20
+
+The [Windows x64 performance report](results/stdlib-wide-windows-x64.md) compares Bolt with optimized C11 across the regular workload suite. It also measures standalone and hosted library paths separately for text, collections and file I/O.
 
 The [standard-library comparison](stdlib-parity/README.md) measures native Bolt and optimized C++20 on file I/O, streams, printing, strings, collections, math, random generation, memory, clocks and atomics.
 

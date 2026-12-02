@@ -4,6 +4,9 @@ This example calls a compiled C archive (`ffi.c`) and a header-defined C++ funct
 and class (`ffi.h`). No dynamic code generation, runtime name lookup or unsafe
 reinterpretation is used to turn the C++ class into a Bolt class.
 
+For a Bolt app that consumes a precompiled C++ library using only the Bolt SDK,
+see the [opaque-handle C wrapper example](../CppWrapper/README.md).
+
 From this directory, with the rebuilt Bolt 0.7 compiler installed:
 
 ```sh
@@ -23,10 +26,13 @@ The native struct binding declares the members Bolt code is allowed to access;
 its true layout and construction are resolved by the C++ compiler against the header.
 
 A `const string&` input pins UTF-8 bytes for the call. Returned `const char*` strings
-are copied while valid, and must be non-null and NUL-terminated. Reference parameters
+are copied while valid. A null result becomes an empty Bolt string. Other results
+must be NUL-terminated UTF-8. Reference parameters
 in a C declaration become pointer parameters at the ABI boundary. Arrays pass a
 contiguous data pointer; pass a separate length as shown. The foreign function must
-not overrun or retain borrowed buffers beyond the call.
+not overrun or retain borrowed buffers beyond the call. Programs using only
+these C signatures can link the precompiled archive with Fast or LLVM. See
+[direct C linking](../../docs/Command-Line.md#link-a-precompiled-c-library).
 
 This is **not** automatic C++ header import or interoperability between arbitrary
 C++ ABIs. Use a fixed-signature C wrapper for C varargs, incompatible C++ toolchains,

@@ -51,7 +51,7 @@ python suite.py --cases struct-copy-small struct-copy-wide string-affixes list-f
 
 Die zusätzlichen Arbeitslasten verwenden unter anderem `Buffer.Truncate`, `AppendRange`, Struct-Arrays, `Queue`, `List`, `Dictionary<string,int>`, Stringvergleich und Unicode-Skalarzugriffe. Für UTF-8-Rundläufe kann C denselben SIMD-Validator verwenden. Weitere C-Fassungen speichern Hashwerte vorab, durchsuchen vier SIMD-Vektoren in einem Schleifendurchlauf oder verwenden einen Ringpuffer. Fälle mit `-long` führen dieselbe Berechnung häufiger aus. Die Rohdaten enthalten die einzelnen Prozesszeiten, Toolchain- und Quellfingerabdrücke sowie ab 15 Wiederholungen das gepaarte Bootstrap-Intervall.
 
-Beide Mediane müssen mindestens 200 ms erreichen, damit die Standardqualifikation für eine Laufzeitaussage erfüllt ist. Kurze Programme zeigen zusätzlich den Einfluss von Prozessstart und Systemlast. [Ergebnisse und Messbedingungen für Bolt 0.16.0](results/Release6.md)
+Beide Mediane müssen mindestens 200 ms erreichen, damit die Standardqualifikation für eine Laufzeitaussage erfüllt ist. Kurze Programme zeigen zusätzlich den Einfluss von Prozessstart und Systemlast. [LLVM-Release-Vergleich mit C auf Windows x64](../results/LLVM-Release-vs-C-Windows-x64.md)
 
 Die beiden Struct-Kopiertests weisen Array-Elemente mit 8 bzw. 96 Bytes einander zu, verändern anschließend das Ziel und prüfen die Summe aller Felder. Der Stringtest vergleicht Präfixe und Suffixe einschließlich leerer und zu kurzer Eingaben. Die Collection-Tests befüllen und leeren eine reservierte Liste bzw. einen Struct-Buffer und lesen alle Werte zurück. Die C-Vergleichsprogramme für diese beiden Fälle verwenden Arrays fester Kapazität.
 
@@ -157,6 +157,14 @@ Bolt nutzt die normale Debug-CLI und den nativen Linker. C# nutzt das lokal inst
 
 Mit `--baseline-bolt` nimmt eine frühere Bolt-Version in einem eigenen Arbeitsverzeichnis an denselben Änderungen teil. Die Reihenfolge der aktiven Compiler wird für jede Änderung mit dem protokollierten Seed gemischt.
 
+## Listen anhängen und Hash-Tabellen leeren
+
+Die Implementierung von `List<T>.AddRange` steht in [List.bolt](../../stdlib/System/Collections/Generic/List.bolt). CMake bettet die Standardbibliothek beim Bauen des Compilers ein. Der [Regressionstest](../../tests/native/list-add-range.bolt) prüft unter anderem das Anhängen an sich selbst, verschachtelte Listen, Wertkopien und die Gültigkeit von Iteratoren.
+
+Der [Laufzeitbenchmark](cases/list-add-range.bolt) hängt 32.768-mal eine Liste mit 131.072 Ganzzahlen an eine vorreservierte Zielliste an. Für den Vorher-Nachher-Vergleich übersetzt jeder Compiler dasselbe Programm mit `--release --backend llvm --require-native`. [compare.py](compare.py) startet die beiden Programme in wechselnder Reihenfolge und prüft ihre Ausgabe. Die [Einzelmessungen](../results/list-add-range-windows-x64.json) enthalten die Laufzeiten einschließlich Prozessstart.
+
+Für `Dictionary.Clear()` und `HashSet.Clear()` räumt [HashTable.bolt](../../stdlib/System/Collections/Generic/HashTable.bolt) dünn belegte Tabellen anhand der gespeicherten Hashwerte auf. Der [Dictionary-Benchmark](cases/dictionary-clear.bolt) nimmt reservierte Kapazität, Anzahl der Einträge pro Runde und Rundenzahl als Argumente. Er misst Einfügen, Nachschlagen und Leeren zusammen. Die [Windows-x64-Messreihe](../results/dictionary-clear-windows-x64.json) vergleicht dünne und dichte Belegung mit dem vorherigen lokalen Compiler.
+
 ## Zwei bereits gebaute Programme vergleichen
 
 Der bestehende Einzelvergleich bleibt verfügbar.
@@ -178,7 +186,7 @@ python3 buffer_comparison.py --before /pfad/zum/alten/sdk/bin/bolt \
 
 Für `--cpu` eine im Prozess verfügbare logische CPU einsetzen. Der Runner bindet alle drei Programme an diese CPU, verwirft einen Warmlauf je Programm und variiert die Reihenfolge innerhalb jeder Dreiergruppe. Bei 15 Runden hat jedes Programm jede Position fünfmal. Die JSON-Datei enthält Einzelzeiten, Reihenfolge, Phasenmediane, Prüfsummen der Werkzeuge und die tatsächlich aufgelösten Runtime-Versionen.
 
-Der aktuelle Release-Vergleich enthält auch eine von Hand in Kapazitätsabschnitte geteilte C-Schleife. Dafür beim gleichen Runner `--chunked-c` angeben. [Messwerte und Reproduktion](results/Buffer-Release3.md)
+Mit `--chunked-c` misst derselbe Runner zusätzlich eine von Hand in Kapazitätsabschnitte geteilte C-Schleife. [C-Referenz](cases/buffer-long-chunked.c) · [Vergleichsskript](buffer_comparison.py)
 
 ## Zusätzliche Release-Vergleiche
 
@@ -200,13 +208,13 @@ Die beiden Schwellen prüfen Median und p95 getrennt. Beide müssen pro Fall min
 
 ## Bytekopie und Vergleich
 
-Der Langlauf vergleicht Bolt sowohl mit dem üblichen C-Aufruf von `memcmp` als auch mit einer C-Referenz, die nur das möglicherweise veränderte Byte prüft. [Messwerte und Reproduktion](results/Memory-Release4.md)
+Der Langlauf vergleicht Bolt sowohl mit dem üblichen C-Aufruf von `memcmp` als auch mit einer C-Referenz, die nur das möglicherweise veränderte Byte prüft. [Messwerte für beide C-Fassungen auf Windows x64](../results/LLVM-Release-Memory-Windows-x64.md)
 
-Der aktuelle Kurztest erfasst zusätzlich zwei C-Fassungen mit Eigentumsübertragung und eine C-Fassung mit expliziter Schleifenfusion. Mit `--gate` müssen sowohl Median als auch p95 gegenüber jeder Referenz bestehen. Bei Messungen dieses Falls ist zu berücksichtigen, dass beide Compiler einen ausschließlich lokal beobachtbaren Speicherzugriff vereinfachen dürfen. [Kurzbuffer und C-Kontrollen](results/Buffer-Release4.md)
+Der aktuelle Kurztest erfasst zusätzlich zwei C-Fassungen mit Eigentumsübertragung und eine C-Fassung mit expliziter Schleifenfusion. Mit `--gate` müssen sowohl Median als auch p95 gegenüber jeder Referenz bestehen. Bei Messungen dieses Falls ist zu berücksichtigen, dass beide Compiler einen ausschließlich lokal beobachtbaren Speicherzugriff vereinfachen dürfen. [Kurztest mit den C-Kontrollen und den Prüfkriterien](startup_comparison.py)
 
 ## Indirekte Array-Zugriffe
 
-Der Indexlauf misst 48 Millionen voneinander abhängige Zugriffe auf eine lokale Tabelle. Die zusätzliche C-Referenz drückt den nachgewiesenen Wertebereich der Tabelle von Hand aus. [Messwerte und Reproduktion](results/Index-Release4.md)
+Der Indexlauf misst 48 Millionen voneinander abhängige Zugriffe auf eine lokale Tabelle. Die zusätzliche C-Referenz drückt den nachgewiesenen Wertebereich der Tabelle von Hand aus. [Messwerte für `indirect-array` und die C-Referenz auf Windows x64](../results/LLVM-Release-vs-C-Windows-x64.md#alle-33-programme)
 
 Für die sechs zusätzlichen C-Gegenproben heißen die Fälle `pointers-mask`, `buffer-fused`, `buffer-long-fused`, `indirect-array-unchecked`, `memory-long-prefix` und `buffer-long-fused-unroll8`. Der Treiber übersetzt jeweils dasselbe Bolt-Programm wie beim ursprünglichen Vergleich. C kann bei diesen Varianten den lokalen Pointertausch ohne Sprung ausdrücken, die Buffer-Werte direkt summieren, bekannte Indexgrenzen voraussetzen oder einen nachweislich identischen Bytebereich überspringen. Alle ursprünglichen C-Varianten bleiben separat ausführbar.
 

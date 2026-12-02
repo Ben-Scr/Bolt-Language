@@ -10,13 +10,15 @@ Run `bolt help` to list commands and `bolt help run` or `bolt help compile` for 
 | `bolt new Name` | Create a flat project with `Program.bolt` and a `bolt.project` marker. |
 | `bolt project info . --format json` | Resolve project sources, dependencies, run settings and output directories. Accepts `--profile` and `--define`. |
 | `bolt check .` | Parse and type-check. Use `--no-entry` for library code, `--diagnostics json` for tools. |
+| `bolt test [project]` | Build and run the project's Bolt test suites. Use `--release` or `--debug` to override the project profile. [Writing tests](Projects.md#test-a-project) |
+| `bolt check . --mode interpreter` | Check whether the interpreter supports the program, without executing it. Use `--mode portable` for ordinary source analysis. Either option overrides the project’s `check.mode` setting for this invocation. |
 | `bolt compile .` or `bolt build .` | Build the selected executable or library artifact. |
 | `bolt run .` | Build and launch an executable. Arguments following `--` go to the program. |
 | `bolt exec 'Print(2 + 3);'` | Execute statements in the interpreter. `--jit` selects native in-memory compilation. |
 | `bolt emit . -o Program.cpp` | Write the generated C++ source. A separate C++ toolchain can compile it against the Bolt headers and runtime. |
 | `bolt emit-ir . -o Program.ll` | Lower a supported program to a textual LLVM representation for inspection. |
 | `bolt backends` | Report the host, Fast and LLVM availability and the runtime surface. |
-| `bolt version --json` | Print compiler identity, binary path, target and ABI identifiers. |
+| `bolt version --json` | Print the release version, executable path, target, ABI identifiers and `buildId`, the XXH64 fingerprint of the compiler executable. Copies of the same executable report the same ID. |
 | `bolt lsp` | Start the Language Server Protocol over standard input/output. Editors start this process. |
 | `bolt clean .` | Remove recognized project build artifacts and caches. It verifies ownership of generated paths. |
 | `bolt help COMMAND` | Print usage for one command. |
@@ -63,10 +65,34 @@ Standalone builds on Windows, macOS, FreeBSD and supported 64-bit Linux targets 
 | `--verbose` | Show tool invocations for diagnosing compilation or linking. |
 | `--timings`, `--no-timings` | Enable or suppress build/preparation timing on standard error. |
 | `--diagnostics text\|msbuild` | Select human-readable or MSBuild-style diagnostics. `check` additionally accepts `json`. |
+| `--warn-missing-override` | Report warning `BLT2206` for a method that overrides a base-class method without the `override` modifier. Use with `check`, `compile`, `build`, `run` from source, `emit` or `emit-ir`. |
 | `--working-directory DIR` | Set the program's working directory for `run`. |
 | `-- arg1 "two words"` | End compiler option parsing and pass each following argument to `Main`. |
 
 In automatic AOT mode Bolt can select the C++ compatibility path for a construct the direct backend cannot lower. Foreign C++ bindings require an appropriate compiler and libraries. `bolt backends` describes what the installation can load. To test a particular **program and specialization**, compile that program with the intended profile and `--require-native`. A successful `check` covers the frontend only.
+
+### Link a precompiled C library
+
+Declare each fixed-signature C function in Bolt and pass the archive to the linker. For example, a Windows x64 library exporting `const char *name(void)` and `void scale(double *values, int count)` can be used as follows.
+
+```bolt
+[Native("name")] extern "C" string Name();
+[Native("scale")] extern "C" void Scale(double[]& values, int count);
+```
+
+```sh
+bolt compile Program.bolt --release --require-native --link-lib mathlib.lib
+```
+
+Fast and LLVM accept these declarations directly. The archive must match the target architecture and ABI. Supply any libraries the archive itself needs. The Windows Bolt SDK includes the linker and Windows import libraries for this build.
+
+String arguments borrow NUL-terminated UTF-8 bytes for the call. Bolt rejects embedded NULs and invalid UTF-8. A returned C string is validated and copied immediately. A null result produces an empty Bolt string. One-dimensional numeric arrays pass a pointer to contiguous elements, with a null pointer for an empty array. Declare the count separately. Use an array reference for writes that the caller should observe. A by-value array gives C a private copy. C must respect the supplied length and the lifetime of borrowed storage.
+
+### Call methods on a precompiled C++ object
+
+A library producer can export C functions for object creation, method calls and destruction. Bolt holds the returned opaque handle as a `void*`. The wrapper owns the C++ object layout, translates C++ exceptions into return values, and releases the object using the same allocator that created it. Use `finally` in Bolt to release a successful creation on every exit path.
+
+On Windows, link the wrapper's import library through `native.libraries`, point `native.runtime_dirs` at its DLL for `bolt run`, and ship the DLL beside the deployed executable. The [C++ wrapper example](../examples/CppWrapper/README.md) includes the producer and a Bolt-only consumer.
 
 ## Read diagnostics in a tool
 

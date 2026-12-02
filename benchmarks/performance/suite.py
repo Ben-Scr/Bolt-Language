@@ -18,6 +18,7 @@ import time
 from compare import describe, executable_path, measure, sha256_file, windows_affinity
 
 CASES = {
+    "span-copy": "1976072422110",
     "text-encoding": "1825623425",
     "struct-copy-small": "441344",
     "struct-copy-wide": "1695744",

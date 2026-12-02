@@ -57,7 +57,7 @@ public:
         long deadline=ms<=0 ? 0l : Clock.MonotonicTicks()+(long)ms*10000l;
         ThreadKernel.Lock(p);
         try{
-            while(AtomicOps.Add(p->Published,0ul)==0ul){
+            while(AtomicOps.Load(p->Published)==0ul){
                 int remaining=Remaining(ms,deadline);
                 if(remaining==0)return false;
                 if(ThreadKernel.Wait(p,p,remaining)<0)throw InvalidOperationException("Thread wait failed.");
@@ -88,17 +88,9 @@ private:
     ThreadHandle cell;
 public:
     AtomicWord(ulong value=0ul){cell=ThreadHandles.Make(ThreadResourceKind.Word);cell.Pointer->Word=value;}
-    [ReadOnly] ulong Load(){return AtomicOps.Add(cell.Pointer->Word,0ul);}
+    [ReadOnly] ulong Load(){return AtomicOps.Load(cell.Pointer->Word);}
     void Store(ulong value){Exchange(value);}
-    ulong Exchange(ulong value){
-        ulong expected=Load();
-        while(true){
-            ulong previous=AtomicOps.Cas(cell.Pointer->Word,expected,value);
-            if(previous==expected)return previous;
-            expected=previous;
-        }
-        return 0ul;
-    }
+    ulong Exchange(ulong value){return AtomicOps.Exchange(cell.Pointer->Word,value);}
     bool CompareExchange(ulong& expected,ulong desired){
         ulong old=AtomicOps.Cas(cell.Pointer->Word,expected,desired);
         bool exchanged=old==expected;expected=old;return exchanged;
@@ -130,7 +122,7 @@ public:
         }
         result.lease.Pointer->Target=capture;
         ThreadKernel.Lock(capture);
-        while(AtomicOps.Add(capture->Word,0ul)==0ul)ThreadKernel.Wait(capture,capture,-1);
+        while(AtomicOps.Load(capture->Word)==0ul)ThreadKernel.Wait(capture,capture,-1);
         ThreadKernel.Unlock(capture);
         return result;
     }
@@ -143,7 +135,7 @@ public:
     }
     [ReadOnly] bool IsCompleted => ThreadHandles.Wait(State(),0);
     [ReadOnly] bool IsFaulted => IsCompleted && State()->Failed;
-    [ReadOnly] ulong Id => AtomicOps.Add(State()->Word,0ul);
+    [ReadOnly] ulong Id => AtomicOps.Load(State()->Word);
     [ReadOnly] string Error {get{if(!IsFaulted)return "";if(State()->Fault==null)return "Could not retain the worker exception.";return ThreadHandles.Fault(State())->Message;}}
     static ulong CurrentId(){return ThreadKernel.Identity();}
 }

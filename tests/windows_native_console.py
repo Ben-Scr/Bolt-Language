@@ -31,6 +31,15 @@ public:
         Console.WriteLine("");
         Print("helper");
         Print();
+        Print((byte)255);
+        Print(short.MinValue);
+        Print(ushort.MaxValue);
+        Print(int.MinValue);
+        Print(uint.MaxValue);
+        Print(long.MinValue);
+        Print(ulong.MaxValue);
+        Print(0);
+        Print('A');
         Console.Write("tail");
         Console.Clear();
     }
@@ -65,8 +74,10 @@ SCREEN_SOURCE = '''import System
 static class Program {
 public:
     void Main() {
-        Console.WriteLine("Grüße Ω");
-        Console.Write("next");
+        Console.Write("Grüße Ω");
+        Print(-42);
+        Console.Write(23);
+        Console.Write("xt");
         Console.ReadLine();
         Console.Clear();
         Console.Write("cleared");
@@ -82,6 +93,7 @@ public:
     int Main(string[] args) {
         try {
             if (args.Length == 0) Console.ReadLine();
+            elif (args[0] == "integer") Print(42);
             else Console.Write("must fail");
         } catch (IOException& error) {
             return 42;
@@ -230,7 +242,8 @@ def main() -> int:
         screen_source.write_text(SCREEN_SOURCE, encoding='utf-8')
         error_source.write_text(ERROR_SOURCE, encoding='utf-8')
         output_expected = ('prefix:42\nGrüße Ελληνικά 日本語 😀\nLabel(42)\n'
-                           'true\n\nhelper\n\ntail').encode('utf-8')
+                           'true\n\nhelper\n\n255\n-32768\n65535\n-2147483648\n4294967295\n'
+                           '-9223372036854775808\n18446744073709551615\n0\nA\ntail').encode('utf-8')
         long_line = ('x' * 4097 + 'ö😀' * 2048 + 'tail').encode('utf-8')
         cases = [
             ('LF lines, empty line and Read helper', b'first\n\nthird\nfourth\n',
@@ -295,13 +308,14 @@ def main() -> int:
             assert result.returncode == 42 and not result.stdout and not result.stderr, (
                 f'ReadLine failed to throw IOException: {result}')
             passed(f'{backend} AOT: ReadLine access failure throws IOException')
-            with denied.open('rb') as read_only:
-                result = subprocess.run([str(error_exe), 'write'], stdin=subprocess.DEVNULL,
-                                        stdout=read_only, stderr=subprocess.PIPE,
-                                        cwd=work, env=environment, timeout=30)
-            assert result.returncode == 42 and not result.stderr, (
-                f'Write failed to throw IOException: {result}')
-            passed(f'{backend} AOT: Write access failure throws IOException')
+            for kind in ('text', 'integer'):
+                with denied.open('rb') as read_only:
+                    result = subprocess.run([str(error_exe), kind], stdin=subprocess.DEVNULL,
+                                            stdout=read_only, stderr=subprocess.PIPE,
+                                            cwd=work, env=environment, timeout=30)
+                assert result.returncode == 42 and not result.stderr, (
+                    f'{kind} write failed to throw IOException: {result}')
+                passed(f'{backend} AOT: {kind} write access failure throws IOException')
             startup = subprocess.STARTUPINFO()
             startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
             startup.wShowWindow = subprocess.SW_HIDE

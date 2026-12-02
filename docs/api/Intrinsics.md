@@ -4,6 +4,19 @@ The compiler recognizes the following operations on primitive types, arrays and 
 
 ## Numeric values and type information
 
+Each primitive has a keyword and a fully qualified name for the same Bolt type.
+For example, a method taking `int&` accepts a `System.Int32` variable by reference.
+F12 on either spelling opens its [standard-library declaration](../../stdlib/System/PrimitiveTypes.bolt).
+
+| Keyword | Type | Keyword | Type |
+|---|---|---|---|
+| `bool` | `System.Boolean` | `char` | `System.Char` |
+| `byte` | `System.Byte` | `string` | `System.String` |
+| `short` | `System.Int16` | `ushort` | `System.UInt16` |
+| `int` | `System.Int32` | `uint` | `System.UInt32` |
+| `long` | `System.Int64` | `ulong` | `System.UInt64` |
+| `float` | `System.Single` | `double` | `System.Double` |
+
 | Expression | Result |
 |---|---|
 | `int.MinValue`, `int.MaxValue` | Bounds for the selected numeric type. |

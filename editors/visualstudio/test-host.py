@@ -103,10 +103,10 @@ def main():
             def bolt_command(command_id):
                 return command(dte.Commands.Item("{C11DF32E-21E4-4BBA-BFDF-98A976145388}", command_id).Name)
             wait_for(lambda: bolt_command(0x109))
-            def toolchain_info():
+            def bolt_output():
                 pane = dte.Windows.Item("{34E76E81-EE4A-11D0-AE2E-00A0C90FFFC3}").Object.OutputWindowPanes.Item("Bolt").TextDocument
-                return bolt.lower() in pane.StartPoint.CreateEditPoint().GetText(pane.EndPoint).replace("/", "\\").lower()
-            wait_for(toolchain_info)
+                return pane.StartPoint.CreateEditPoint().GetText(pane.EndPoint)
+            wait_for(lambda: bolt.lower() in bolt_output().replace("/", "\\").lower())
             print("PASS Bolt package, menu and selected SDK", flush=True)
             def formatted():
                 document.Activate()
@@ -143,6 +143,17 @@ def main():
             print("PASS source stepping", flush=True)
             dte.Debugger.Go(False)
             wait_for(lambda: dte.Debugger.CurrentMode == 1)
+            marker.unlink()
+            for start in ("Debug.StartWithoutDebugging", "Debug.Start"):
+                document.Activate()
+                document.Selection.EndOfDocument()
+                document.Selection.Insert("\n@\n")
+                offset = len(bolt_output())
+                wait_for(lambda: command(start))
+                wait_for(lambda: "error BLT" in bolt_output()[offset:])
+                assert str(source).replace("\\", "/") + "(" in bolt_output()[offset:].replace("\\", "/")
+                assert dte.Debugger.CurrentMode == 1 and not marker.exists()
+                print(f"PASS {start} reported the build error in the IDE and skipped the previous executable", flush=True)
         finally:
             if dte:
                 try:

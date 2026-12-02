@@ -1,0 +1,21 @@
+import System.Text.Json
+
+static class Program {
+public:
+    int Main() {
+        string block = "abc-é😀0123456789";
+        for (int i = 0; i < 8; i++) block += block;
+        string value = block + "\n\"\\\0" + block;
+        string expected = "\"" + block + "\\u000a\\\"\\\\\\u0000" + block + "\"";
+
+        long length = 0l;
+        for (int i = 0; i < 500; i++) {
+            string encoded = Json.Serialize<string>(value);
+            string decoded = Json.Deserialize<string>(encoded);
+            if (encoded != expected || decoded != value) return 1;
+            length += (long)encoded.ByteLength + decoded.ByteLength;
+        }
+        Print(length);
+        return 0;
+    }
+}

@@ -23,7 +23,7 @@ Analyzer::IterationElement Analyzer::iteration_element(const std::string& source
         if(is_array(type))return {element_type(type),true,constant};
         if(type=="string")return {"char",false,true};
         if(is_collection(type))return {generic_args(type)[0],true,constant};
-        if((type=="Ecs.Query"||type=="Ecs.ComponentQuery")&&program.find_class(type)->is_native)return {resolve(type=="Ecs.Query"?"Ecs.Row":"Ecs.Components",context,at),false,false};
+        if((type=="Ecs.Query"||type=="Ecs.ComponentQuery")&&find_class(type)->is_native)return {resolve(type=="Ecs.Query"?"Ecs.Row":"Ecs.Components",context,at),false,false};
     }
     // Check the same ordinary calls/member access used by range-for lowering.
     // This checks accessibility, overloads, reference results and const receivers
@@ -132,7 +132,7 @@ bool Analyzer::satisfies_types(const std::string& concept_name,const std::vector
     }
     if(types.size()!=1)throw Error(at.at,"built-in concept '"+concept_name+"' expects one type argument; declare a structural concept for mixed types","BLT2100");
     const auto& t=types.front();const auto v=referred(t);
-    if(auto name=resolve_name(concept_name,context);!name.empty()&&is_interface(program,name)) {
+    if(auto name=resolve_name(concept_name,context);!name.empty()&&is_interface_type(name)) {
         require_type_access(name,context,at);
         if(name=="System.IStringable")return stringable(v);
         return derives(v,name);

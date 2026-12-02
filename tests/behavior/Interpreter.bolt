@@ -1,0 +1,17 @@
+import "tests/language/Expressions.test.bolt"
+import "tests/language/ControlFlow.test.bolt"
+import "tests/language/InferredValues.test.bolt"
+import "tests/language/NumericLimits.test.bolt"
+import "tests/language/ObjectValues.test.bolt"
+
+// These cases also exercise the interpreter, as they did in Bolt.Unit.
+static class Program {
+public:
+    void Main() {
+        BoltTests.Expressions.Run();
+        BoltTests.ControlFlow.Run();
+        BoltTests.InferredValues.Run();
+        BoltTests.NumericLimits.Run();
+        BoltTests.ObjectValues.Run();
+    }
+}

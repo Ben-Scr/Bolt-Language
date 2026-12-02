@@ -10,6 +10,18 @@ import dev.bolt.idea.core.BoltCompletion;
 public final class BoltCompletionConfidence extends CompletionConfidence {
     @Override public ThreeState shouldSkipAutopopup(PsiElement context, PsiFile file, int offset) {
         if (!(file instanceof BoltPsiFile)) return ThreeState.UNSURE;
-        return BoltCompletion.isCode(file.getText(), offset) ? ThreeState.NO : ThreeState.YES;
+        return isCode(file, offset) ? ThreeState.NO : ThreeState.YES;
+    }
+    static boolean isCode(PsiFile file, int offset) {
+        if (offset == 0) return true;
+        if (offset < 0 || offset > file.getTextLength()) return false;
+        // The scanner assigns the caret at a token boundary to the token on its left.
+        var leaf = file.findElementAt(offset - 1);
+        if (leaf == null)
+            return BoltCompletion.isCode(file.getText(), offset);
+        var type = leaf.getNode().getElementType();
+        if (BoltTokenTypes.COMMENTS.contains(type)) return false;
+        if (!BoltTokenTypes.STRINGS.contains(type)) return true;
+        return BoltCompletion.isCode(leaf.getNode().getChars(), offset - leaf.getTextRange().getStartOffset());
     }
 }

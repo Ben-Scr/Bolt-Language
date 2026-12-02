@@ -435,7 +435,7 @@ void Analyzer::expression(Expr& e,bool callee,const std::string& expected,bool a
         if(a.type=="Arena"||b.type=="Arena")throw Error(e.token.at,"Arena owners cannot be copied, assigned, or used as operands", "BLT2300");
         if(e.kind==K::Assign) {
             writable(a);
-            if(is_interface(program,a.type)&&(is_reference(a.declared_type)||(a.kind==K::Unary&&a.text=="*")))throw Error(e.token.at,"an interface reference cannot replace the referenced value; call its methods instead", "BLT2205");
+            if(is_interface_type(a.type)&&(is_reference(a.declared_type)||(a.kind==K::Unary&&a.text=="*")))throw Error(e.token.at,"an interface reference cannot replace the referenced value; call its methods instead", "BLT2205");
             if(e.text!="="&&overload(e,e.text.substr(0,e.text.size()-1),true))return;
             if(e.text=="=") {
                 convertible(a.type,b);

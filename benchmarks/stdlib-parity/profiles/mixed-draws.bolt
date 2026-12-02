@@ -1,0 +1,33 @@
+import System
+import System.Diagnostics
+
+static class Program {
+public:
+    void Main() {
+        string mode = Console.ReadLine();
+        ulong[] bounds = [1000ul, 9223372036854775809ul, 1024ul, ulong.MaxValue];
+        int selected = mode == "1000" ? 0 : mode == "wide" ? 1 : mode == "1024" ? 2 : mode == "max" ? 3 : -1;
+        if (selected >= 0) {
+            ulong bound = bounds[selected];
+            for (int i = 0; i < bounds.Length; i++) bounds[i] = bound;
+        }
+        bool storeOnly = mode == "store";
+        SharedRandom.Seed(42ul);
+        ulong[] draws = new ulong[4000];
+        Stopwatch timer;
+        ulong checksum = 0ul;
+        for (int batch = 0; batch < 1000; batch++) {
+            timer.Unpause();
+            if (storeOnly) {
+                for (int i = 0; i < draws.Length; i++) draws[i] = bounds[i & 3];
+            } else {
+                for (int i = 0; i < draws.Length; i++) draws[i] = SharedRandom.Next<ulong>(bounds[i & 3]);
+            }
+            timer.Pause();
+            for (int i = 0; i < draws.Length; i++)
+                checksum = ((checksum << 11) | (checksum >> 53)) ^ draws[i];
+        }
+        Print(timer.ElapsedTicks);
+        Print(checksum);
+    }
+}

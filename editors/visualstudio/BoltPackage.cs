@@ -22,6 +22,7 @@ using Task = System.Threading.Tasks.Task;
 namespace Bolt.VisualStudio
 {
     [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true, RegisterUsing = RegistrationMethod.CodeBase)]
+    [ProvideBindingPath]
     [ProvideMenuResource("Menus.ctmenu", 1)]
     [ProvideOptionPage(typeof(BoltOptions), "Bolt", "General", 100, 101, true)]
     [Guid(PackageId)]
@@ -34,7 +35,7 @@ namespace Bolt.VisualStudio
         private IVsOutputWindowPane output;
         private IVsDebugger4 debugger;
         private ErrorListProvider diagnostics;
-        private static readonly Regex Diagnostic = new Regex(@"^(.*)\((\d+),(\d+)\):\s*(error|warning|info)\s+(BLT\d+):\s*(.*)$", RegexOptions.IgnoreCase);
+        private static readonly Regex Diagnostic = new Regex(@"^(.*)\((\d+),(\d+)\):\s*(error|warning|info(?:rmation)?)\s+(BLT\d+):\s*(.*)$", RegexOptions.IgnoreCase);
         private IVsRegisterPriorityCommandTarget routing;
         private uint routingCookie;
         private bool busy;
@@ -240,33 +241,68 @@ namespace Bolt.VisualStudio
                     if (name.EndsWith(".bolt") || name == "bolt.proj" || name == "bolt.conf" || name == "bolt.project")
                         if (doc.Save() != vsSaveStatus.vsSaveSucceeded) throw new IOException("Save the modified Bolt files before continuing.");
                 }
+                diagnostics.Tasks.Clear();
+                if (action == ActionId.Debug) settings["profile"] = "Debug";
                 var plan = JObject.Parse(await Tools.CaptureAsync(Tools.Adapter(settings, action.ToString().ToLowerInvariant(), file, boundary ?? "")));
                 var args = plan["args"].Values<string>().ToArray();
                 string exe = (string)plan["exe"];
-                if (action == ActionId.Run) { Launch(exe, args, root, (JObject)settings["env"], false); return; }
-                var info = Tools.ProcessInfo(exe, args, root);
-                foreach (var entry in ((JObject)settings["env"]).Properties()) info.EnvironmentVariables[entry.Name] = (string)entry.Value;
-                diagnostics.Tasks.Clear();
-                var matches = new ConcurrentQueue<Match>();
-                compilation = new CancellationTokenSource();
-                try {
-                    await Tools.CaptureAsync(info, line => {
-                        output.OutputStringThreadSafe(line + Environment.NewLine);
-                        var match = Diagnostic.Match(line);
-                        if (match.Success) matches.Enqueue(match);
-                    }, compilation.Token);
-                } finally {
-                    compilation.Dispose();
-                    compilation = null;
-                    foreach (var match in matches) AddDiagnostic(match, root);
-                }
-                if (action == ActionId.Debug) {
+                if (!await CompileAsync(exe, args, root, (JObject)settings["env"])) return;
+                if (action == ActionId.Run || action == ActionId.Debug) {
                     var env = (JObject)settings["env"].DeepClone();
-                    var bin = Path.GetDirectoryName(exe);
-                    env["PATH"] = bin + ";" + ((string)env.GetValue("PATH", StringComparison.OrdinalIgnoreCase) ?? Environment.GetEnvironmentVariable("PATH"));
-                    Launch((string)plan["artifact"], plan["programArgs"].Values<string>().ToArray(), (string)plan["cwd"], env, true);
+                    settings["compilerPath"] = exe;
+                    var launchInfo = Tools.Adapter(settings, "launch", file, boundary ?? "");
+                    launchInfo.WorkingDirectory = root;
+                    var launch = JObject.Parse(await Tools.CaptureAsync(launchInfo));
+                    var pathKey = env.Property("PATH", StringComparison.OrdinalIgnoreCase)?.Name ?? "PATH";
+                    var dirs = launch["runtimeDirs"].Values<string>().Concat(new[] { Path.GetDirectoryName(exe), (string)env[pathKey] ?? Environment.GetEnvironmentVariable("PATH") });
+                    env[pathKey] = string.Join(";", dirs);
+                    Launch((string)launch["artifact"], launch["programArgs"].Values<string>().ToArray(), (string)launch["cwd"], env, action == ActionId.Debug);
                 }
             } finally { busy = false; }
+        }
+        private async Task<bool> CompileAsync(string exe, string[] args, string root, JObject env)
+        {
+            await JoinableTaskFactory.SwitchToMainThreadAsync();
+            var info = Tools.ProcessInfo(exe, args, root);
+            foreach (var entry in env.Properties()) info.EnvironmentVariables[entry.Name] = (string)entry.Value;
+            info.EnvironmentVariables["BOLT_IDE_CONSOLE"] = "1";
+            var buildDiagnostics = new ConcurrentQueue<(string severity, string text, Match location)>();
+            void CompilerLine(string line) {
+                var match = Diagnostic.Match(line);
+                if (match.Success) buildDiagnostics.Enqueue((match.Groups[4].Value, match.Groups[5].Value + ": " + match.Groups[6].Value, match));
+                output.OutputStringThreadSafe(line + Environment.NewLine);
+            }
+            void CompilerErrorStream(string line) {
+                const string prefix = "\u001eBOLT1 ";
+                if (line.StartsWith(prefix, StringComparison.Ordinal)) {
+                    try {
+                        var status = JObject.Parse(line.Substring(prefix.Length));
+                        if (status["message"]?.Type == JTokenType.String) {
+                            line = (string)status["message"];
+                            string severity = (string)status["severity"];
+                            if (severity == "error" || severity == "warning") buildDiagnostics.Enqueue((severity, line, null));
+                        }
+                    } catch (Newtonsoft.Json.JsonReaderException) { /* Show unrecognized output verbatim. */ }
+                }
+                CompilerLine(line);
+            }
+            compilation = new CancellationTokenSource();
+            try {
+                int code = await Tools.RunAsync(info, CompilerLine, CompilerErrorStream, compilation.Token);
+                if (code != 0) {
+                    if (!buildDiagnostics.Any(t => t.severity == "error")) {
+                        string message = "Bolt exited with code " + code + ". See Bolt Output for details.";
+                        output.OutputStringThreadSafe(message + Environment.NewLine);
+                        buildDiagnostics.Enqueue(("error", message, null));
+                    }
+                    return false;
+                }
+                return true;
+            } finally {
+                compilation.Dispose();
+                compilation = null;
+                foreach (var task in buildDiagnostics) AddDiagnostic(task.severity, task.text, task.location, root);
+            }
         }
         private static int Choose(string title, string[] choices, int selected)
         {
@@ -279,24 +315,26 @@ namespace Bolt.VisualStudio
                 return dialog.ShowDialog() == Forms.DialogResult.OK ? list.SelectedIndex : -1;
             }
         }
-        private void AddDiagnostic(Match match, string root)
+        private void AddDiagnostic(string severity, string message, Match location, string root)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
-            var fields = match.Groups;
-            if (!int.TryParse(fields[2].Value, out var line) || !int.TryParse(fields[3].Value, out var column)) return;
-            var severity = fields[4].Value.ToLowerInvariant();
             var task = new ErrorTask {
                 Category = TaskCategory.BuildCompile, ErrorCategory = severity == "error" ? TaskErrorCategory.Error :
                     severity == "warning" ? TaskErrorCategory.Warning : TaskErrorCategory.Message,
-                Document = Path.Combine(root, fields[1].Value), Line = Math.Max(0, line - 1), Column = Math.Max(0, column - 1),
-                Text = fields[5].Value + ": " + fields[6].Value
+                Text = message
             };
-            task.Navigate += (_, __) => {
-                ThreadHelper.ThrowIfNotOnUIThread();
-                if (!File.Exists(task.Document)) return;
-                ide.ItemOperations.OpenFile(task.Document);
-                ((TextSelection)ide.ActiveDocument.Selection).MoveToLineAndOffset(task.Line + 1, task.Column + 1);
-            };
+            if (location != null && !location.Groups[1].Value.StartsWith("<") &&
+                int.TryParse(location.Groups[2].Value, out int line) && int.TryParse(location.Groups[3].Value, out int column)) {
+                task.Document = Path.Combine(root, location.Groups[1].Value);
+                task.Line = Math.Max(0, line - 1);
+                task.Column = Math.Max(0, column - 1);
+                task.Navigate += (_, __) => {
+                    ThreadHelper.ThrowIfNotOnUIThread();
+                    if (!File.Exists(task.Document)) return;
+                    ide.ItemOperations.OpenFile(task.Document);
+                    ((TextSelection)ide.ActiveDocument.Selection).MoveToLineAndOffset(task.Line + 1, task.Column + 1);
+                };
+            }
             diagnostics.Tasks.Add(task);
         }
         private void Launch(string exe, string[] args, string cwd, JObject env, bool debug)

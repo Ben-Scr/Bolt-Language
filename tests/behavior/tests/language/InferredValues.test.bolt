@@ -1,0 +1,77 @@
+import System.Diagnostics
+import System.Collections.Generic
+import Type
+namespace BoltTests;
+
+class InferredItem {
+public:
+    int X;
+    InferredItem(int value) { X = value; }
+}
+
+public static class InferredValues {
+private:
+    string Name<T>(T value) { return Type.Name<T>(); }
+    T Identity<T>(T value) { var copy = value; return copy; }
+    InferredItem Make(int value) { return InferredItem(value); }
+    int& Ref(int& value) { return value; }
+public:
+    void Run() {
+        var integer = 0;
+        var wide = 1l;
+        var positive = 1u;
+        var big = 1ul;
+        var single = 1f;
+        var real = 1.0;
+        var flag = true;
+        var text = "Bolt";
+        var small = short(3);
+        var promoted = small + 1;
+        Assert.Equal("int,long,uint,ulong", Name(integer) + "," + Name(wide) + "," + Name(positive) + "," + Name(big));
+        Assert.Equal("float,double,bool,string", Name(single) + "," + Name(real) + "," + Name(flag) + "," + Name(text));
+        Assert.Equal("short,int", Name(small) + "," + Name(promoted));
+        integer += 4;
+        text += "!";
+        var inferredFlag = integer == 4;
+        Assert.That(inferredFlag);
+        Assert.Equal("Bolt!", text);
+        integer = 2.9;
+        Assert.Equal(2, integer);
+        Assert.Equal("int", Name(integer));
+
+        var total = 0;
+        for (var i = 0; i < 4; i++) total += i;
+        { var total = total + 1; Assert.Equal(7, total); }
+        Assert.Equal(6, total);
+        const var constant = 7;
+        var changed = constant;
+        changed++;
+        Assert.Equal(7, constant);
+        Assert.Equal(8, changed);
+
+        var original = Make(7);
+        var copy = Identity(original);
+        copy.X = 9;
+        var direct = InferredItem(11);
+        var number = Ref(original.X);
+        number++;
+        var pointer = &original.X;
+        *pointer = 12;
+        Assert.Equal("12,9,11,8", original.X + "," + copy.X + "," + direct.X + "," + number);
+
+        var values = {1, 2, 3};
+        var copied = values;
+        copied[0] = 9;
+        var allocated = new int[2];
+        allocated[1] = 7;
+        var nested = {{4, 5}, {6}};
+        Assert.Equal("1,9,7,5", values[0] + "," + copied[0] + "," + allocated[1] + "," + nested[0][1]);
+        List<int> source;
+        source.Add(3);
+        var list = source;
+        list[0] = 8;
+        var created = List<int>();
+        created.Add(11);
+        Assert.Equal("3,8,11", source[0] + "," + list[0] + "," + created[0]);
+    }
+}

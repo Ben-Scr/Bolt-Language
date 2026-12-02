@@ -4,6 +4,7 @@
 #include <functional>
 #include <set>
 #include <map>
+#include <unordered_map>
 #include <algorithm>
 // Conservative receiver-effect inference for ordinary getters.  A missing setter
 // controls assignment to a property; it does not prohibit side effects in a getter.
@@ -11,14 +12,34 @@
 namespace bolt {
 inline void infer_getter_receivers(Program& program) {
     struct Info { std::string type; bool own=false, type_name=false; };
+    std::unordered_map<std::string_view,const Class*> full_names;
+    std::unordered_multimap<std::string_view,const Class*> short_names;
+    full_names.reserve(program.classes.size());
+    short_names.reserve(program.classes.size());
+    for(const auto& c:program.classes) {
+        full_names.try_emplace(c.name,&c);
+        short_names.emplace(c.short_name,&c);
+    }
+    auto find_class=[&](std::string_view name)->const Class* {
+        auto it=full_names.find(name);
+        return it==full_names.end()?nullptr:it->second;
+    };
     auto find_type=[&](std::string type,const Class& scope)->const Class*{
         while(is_reference(type)||is_pointer(type)||is_array(type)||is_optional(type))type=element_type(type);
         auto base=generic_base(type);
-        if(auto c=program.find_class(type))return c;
-        if(auto c=program.find_class(base))return c;
-        if(auto c=program.find_class(scope.namespace_name.empty()?base:scope.namespace_name+"."+base))return c;
+        if(auto c=find_class(type))return c;
+        if(base!=type)if(auto c=find_class(base))return c;
+        if(!scope.namespace_name.empty())if(auto c=find_class(scope.namespace_name+"."+base))return c;
         const Class* found=nullptr;
-        for(const auto& c:program.classes)if(c.short_name==base&&(c.namespace_name.empty()||c.namespace_name==scope.namespace_name||std::find(scope.imports.begin(),scope.imports.end(),c.namespace_name)!=scope.imports.end())){if(found&&found!=&c)return nullptr;found=&c;}
+        const auto [first,last]=short_names.equal_range(base);
+        for(auto it=first;it!=last;++it) {
+            const auto* c=it->second;
+            if(c->namespace_name.empty()||c->namespace_name==scope.namespace_name||
+               std::find(scope.imports.begin(),scope.imports.end(),c->namespace_name)!=scope.imports.end()) {
+                if(found)return nullptr;
+                found=c;
+            }
+        }
         return found;
     };
     std::vector<std::pair<Class*,Method*>> candidates;

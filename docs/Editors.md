@@ -37,7 +37,7 @@ Install the [Bolt Language Tools VSIX](../build/visualstudio/Release/Bolt.Visual
 
 ## IntelliJ IDEA
 
-Install the [Bolt plugin for IDEA 2026.2.3](../editors/packages/bolt-intellij-0.10.4.zip) using **Settings → Plugins → ⚙ → Install Plugin from Disk** and restart IDEA. On the welcome screen choose **New Project**, or use **File → New → Project**. Choose **Bolt**, enter the name and location, then click **Create**. Open `src/Main.bolt` in the Project view and run its `Main` entry point. Set the compiler under **Settings → Tools → Bolt** if needed.
+Install the [Bolt plugin for IDEA 2026.2.3](../editors/packages/bolt-intellij-0.10.5.zip) using **Settings → Plugins → ⚙ → Install Plugin from Disk** and restart IDEA. On the welcome screen choose **New Project**, or use **File → New → Project**. Choose **Bolt**, enter the name and location, then click **Create**. Open `src/Main.bolt` in the Project view and run its `Main` entry point. Set the compiler under **Settings → Tools → Bolt** if needed.
 
 For another supported IDEA build, run `python tools/build-intellij.py --ide <IDE installation>` to build the ZIP against that installation. [IntelliJ plugin builder](../tools/build-intellij.py)
 

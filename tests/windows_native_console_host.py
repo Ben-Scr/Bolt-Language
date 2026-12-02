@@ -146,8 +146,8 @@ def main() -> int:
         process = subprocess.Popen([str(screen_exe)], stdin=cin, stdout=cout,
                                    stderr=subprocess.PIPE, cwd=screen_exe.parent)
         try:
-            wait_for(process, 'Grüße Ω')
-            wait_for(process, 'next', state.size.X)
+            wait_for(process, 'Grüße Ω-42')
+            wait_for(process, '23xt', state.size.X)
             checked(info(hout, ctypes.byref(state)))
             assert (state.cursor.X, state.cursor.Y) == (4, 1), (
                 'WriteLine did not begin the next console line in column zero')

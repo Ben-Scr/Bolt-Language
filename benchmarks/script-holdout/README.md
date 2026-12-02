@@ -8,6 +8,8 @@ Diese drei Aufgaben wurden nach Abschluss der Optimierungen für die erste Skrip
 | Sprite-Atlas | 512 × 512 indizierte Pixel aus gemischten Wiederholungs- und Literalpaketen dekodieren. Eine RGB-Palette in einen RGBA-Puffer von 1 MiB expandieren. | Den transparenten Palettenindex von 7 auf 8 ändern. |
 | Ereignis-Zeitleiste | 24.577 Ereignisse mit wiederkehrenden Zeitstempeln per iterativem Mergesort ordnen. Die Datei enthält die ursprünglichen Ereignisindizes in Zeitreihenfolge. | Bei gleichem Zeitstempel dem rechten statt dem linken Teillauf Vorrang geben. |
 
+Der Sprachvergleich verwendet für diese Aufgabe die [Mergesort-Referenz](references/timeline-merge.bolt). Das [Timeline-Werkzeug](timeline/Program.bolt) verwendet einen stabilen Radixsort in zwei Durchläufen. [Aufruf und Laufzeitvergleich](../timeline-sort/README.md)
+
 ## Ausführen
 
 In einer Windows-x64-Entwicklerkonsole mit MSVC, Clang, Python und .NET 10 im Bolt-Arbeitsverzeichnis ausführen. Das optionale Argument `--previous` erwartet die CLI eines vollständigen zweiten Bolt-SDKs.

@@ -49,6 +49,18 @@ public:
         try { cursor = noItems[0]; }
         catch (Exception e) { failed = true; }
         if (!failed) return 8;
+
+        int[] literal = [UnknownValue(1), 5];
+        if (literal.Length != 2 || literal[0] != -1) return 9;
+        literal[0] = 3;
+        if (literal[0] != 3) return 10;
+        failed = false;
+        try { cursor = literal[literal[1]]; }
+        catch (Exception e) { failed = true; }
+        if (!failed) return 11;
+        int[] replaceable = [7, 8];
+        Replace(replaceable);
+        if (replaceable.Length != 4 || replaceable[3] != 31) return 12;
         return 0;
     }
 }

@@ -1,0 +1,111 @@
+import Bolt.Runtime
+namespace System.Collections.Generic;
+
+private struct LinkedListEntry<T>
+{
+public:
+    T Value;
+    int Previous;
+    int Next;
+    LinkedListEntry(T value, int previous, int next) : Value(value), Previous(previous), Next(next) {}
+}
+
+[StringableElements]
+public sealed class LinkedList<T> : IStringable
+{
+private:
+    Bolt.Runtime.Buffer<LinkedListEntry<T>> nodes;
+    int first = -1;
+    int last = -1;
+
+    void Link(int previous, int next)
+    {
+        if (previous < 0) first = next;
+        else nodes[previous].Next = next;
+        if (next < 0) last = previous;
+        else nodes[next].Previous = previous;
+    }
+    void InsertBetween(int previous, int next, T value)
+    {
+        int index = nodes.Length;
+        nodes.Add(LinkedListEntry<T>(value, previous, next));
+        Link(previous, index);
+        Link(index, next);
+    }
+    void Erase(int index)
+    {
+        Link(nodes[index].Previous, nodes[index].Next);
+        int tailSlot = nodes.Length - 1;
+        if (index != tailSlot)
+        {
+            // Compact the buffer and redirect the moved node's neighbors.
+            nodes[index] = nodes[tailSlot];
+            Link(nodes[index].Previous, index);
+            Link(index, nodes[index].Next);
+        }
+        nodes.Truncate(tailSlot);
+    }
+    int Find(const T& value)
+    {
+        for (int node = first; node >= 0; node = nodes[node].Next)
+            if (Bolt.Runtime.Values.Equal<T>(nodes[node].Value, value)) return node;
+        return -1;
+    }
+public:
+    int Count => nodes.Length;
+    int Length => nodes.Length;
+    T First
+    {
+        get {
+            if (first < 0) Bolt.Runtime.Failure.InvalidOperation("Linked list is empty.");
+            return nodes[first].Value;
+        }
+    }
+    T Last
+    {
+        get {
+            if (last < 0) Bolt.Runtime.Failure.InvalidOperation("Linked list is empty.");
+            return nodes[last].Value;
+        }
+    }
+    void AddFirst(T value) { InsertBetween(-1, first, value); }
+    void AddLast(T value) { InsertBetween(last, -1, value); }
+    bool AddBefore(const T& existing, T value)
+    {
+        int node = Find(existing);
+        if (node < 0) return false;
+        InsertBetween(nodes[node].Previous, node, value);
+        return true;
+    }
+    bool AddAfter(const T& existing, T value)
+    {
+        int node = Find(existing);
+        if (node < 0) return false;
+        InsertBetween(node, nodes[node].Next, value);
+        return true;
+    }
+    bool Contains(const T& value) { return Find(value) >= 0; }
+    bool Remove(const T& value)
+    {
+        int node = Find(value);
+        if (node < 0) return false;
+        Erase(node);
+        return true;
+    }
+    T RemoveFirst() { T value = First; Erase(first); return value; }
+    T RemoveLast() { T value = Last; Erase(last); return value; }
+    void Clear() { nodes.Clear(); first = -1; last = -1; }
+    T[] ToArray()
+    {
+        T[] result = new T[Count];
+        int i = 0;
+        for (int node = first; node >= 0; node = nodes[node].Next) result[i++] = nodes[node].Value;
+        return result;
+    }
+    SnapshotEnumerator<T> GetEnumerator() { return SnapshotEnumerator<T>(ToArray()); }
+    [SnapshotReceiver]
+    string ToString() : IStringable<T>
+    {
+        return "[" + CollectionFormatting.JoinValues<T>(ToArray()) + "]";
+    }
+}

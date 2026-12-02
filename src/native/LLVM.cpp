@@ -1,4 +1,4 @@
-#include <bolt/native/IR.hpp>
+#include "LLVMObject.hpp"
 #include <cstdlib>
 #include <cstring>
 #ifdef __FreeBSD__
@@ -239,11 +239,10 @@ LLVM& library(const Options& opt) {
 }
 struct Build {
     LLVM& api;P context=nullptr,module=nullptr,machine=nullptr;
-    explicit Build(LLVM& a,const ir::Module& input,const Options& opt):api(a){
+    explicit Build(LLVM& a,std::string_view text,const Options& opt):api(a){
         const auto triple=aot_target(opt.target);
         context=api.LLVMContextCreate();
         try {
-            const auto text=ir::llvm_text(input,triple,opt.debug_symbols,opt.release);
             auto buf=api.LLVMCreateMemoryBufferWithMemoryRangeCopy(text.data(),text.size(),"bolt-native-ir");
             char* error=nullptr;
             if(api.LLVMParseIRInContext(context,buf,&module,&error))throw std::runtime_error("invalid generated LLVM IR: "+api.message(error));
@@ -345,7 +344,10 @@ public:
 }
 std::string llvm_version(const Options& opt){std::lock_guard lock(llvm_mutex);return library(opt).version;}
 std::vector<std::uint8_t> llvm_object(const ir::Module& m,const Options& opt){
-    std::lock_guard lock(llvm_mutex);auto& api=library(opt);Build b(api,m,opt);char* error=nullptr;P buffer=nullptr;
+    return llvm_object_from_text(ir::llvm_text(m,aot_target(opt.target),opt.debug_symbols,opt.release),opt);
+}
+std::vector<std::uint8_t> llvm_object_from_text(std::string_view text,const Options& opt){
+    std::lock_guard lock(llvm_mutex);auto& api=library(opt);Build b(api,text,opt);char* error=nullptr;P buffer=nullptr;
     if(api.LLVMTargetMachineEmitToMemoryBuffer(b.machine,b.module,1,&error,&buffer))throw std::runtime_error("LLVM object generation failed: "+api.message(error));
     const auto* start=reinterpret_cast<const std::uint8_t*>(api.LLVMGetBufferStart(buffer));auto size=api.LLVMGetBufferSize(buffer);std::vector<std::uint8_t> bytes(start,start+size);api.LLVMDisposeMemoryBuffer(buffer);return bytes;
 }
@@ -357,7 +359,8 @@ std::unique_ptr<JitImage> llvm_jit(const ir::Module& m,const std::vector<Symbol>
 #if defined(_WIN32) && (defined(__aarch64__) || defined(_M_ARM64))
     return windows_arm64_llvm_image(m,symbols,opt);
 #else
-    std::lock_guard lock(llvm_mutex);auto& api=library(opt);Build b(api,m,opt);
+    std::lock_guard lock(llvm_mutex);auto& api=library(opt);
+    Build b(api,ir::llvm_text(m,aot_target(opt.target),opt.debug_symbols,opt.release),opt);
 #ifdef BOLT_RISCV_ORC
     return riscv_jit(b,m,symbols);
 #else

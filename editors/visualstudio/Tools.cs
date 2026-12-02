@@ -85,15 +85,23 @@ namespace Bolt.VisualStudio
             info.EnvironmentVariables.Remove("NODE_OPTIONS");
             return info;
         }
-        internal static async Task<string> CaptureAsync(ProcessStartInfo info, Action<string> log = null, CancellationToken token = default)
+        internal static async Task<string> CaptureAsync(ProcessStartInfo info)
+        {
+            var output = new StringBuilder();
+            var error = new StringBuilder();
+            int code = await RunAsync(info, line => output.AppendLine(line), line => error.AppendLine(line));
+            if (code != 0) throw new InvalidOperationException(error.Length > 0 ? error.ToString().Trim() : "Bolt exited with code " + code);
+            return output.ToString();
+        }
+        internal static async Task<int> RunAsync(ProcessStartInfo info, Action<string> stdout, Action<string> stderr, CancellationToken token = default)
         {
             using (var process = new Process { StartInfo = info, EnableRaisingEvents = true })
             {
                 var done = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
                 process.Exited += (_, __) => done.TrySetResult(process.ExitCode);
                 process.Start();
-                var output = ReadLinesAsync(process.StandardOutput, log);
-                var error = ReadLinesAsync(process.StandardError, log);
+                var output = ReadLinesAsync(process.StandardOutput, stdout);
+                var error = ReadLinesAsync(process.StandardError, stderr);
                 using (token.Register(() => {
                     if (!process.HasExited) {
                         var stop = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "taskkill.exe"),
@@ -102,22 +110,14 @@ namespace Bolt.VisualStudio
                     }
                 })) await Task.WhenAll(output, error, done.Task).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
-                int code = await done.Task.ConfigureAwait(false);
-                var stderr = (await error.ConfigureAwait(false)).Trim();
-                if (code != 0) throw new InvalidOperationException(stderr.Length > 0 ? stderr : "Bolt exited with code " + code);
-                return await output.ConfigureAwait(false);
+                return await done.Task.ConfigureAwait(false);
             }
         }
-        private static async Task<string> ReadLinesAsync(StreamReader reader, Action<string> log)
+        private static async Task ReadLinesAsync(StreamReader reader, Action<string> log)
         {
-            var result = new StringBuilder();
             string line;
             while ((line = await reader.ReadLineAsync().ConfigureAwait(false)) != null)
-            {
-                log?.Invoke(line);
-                result.AppendLine(line);
-            }
-            return result.ToString();
+                log(line);
         }
     }
 }

@@ -89,8 +89,10 @@ private:
         {
             int remove = digits - precision;
             BigInteger divisor = Pow10(remove);
-            BigInteger quotient = mantissa / divisor;
-            BigInteger remainder = (mantissa % divisor).Abs();
+            BigInteger quotient;
+            BigInteger remainder;
+            BigInteger.DivRem(mantissa, divisor, quotient, remainder);
+            remainder = remainder.Abs();
             BigInteger twiceRemainder = remainder + remainder;
             if (twiceRemainder >= divisor)
                 quotient = quotient + BigInteger(mantissa.Sign < 0 ? -1l : 1l);

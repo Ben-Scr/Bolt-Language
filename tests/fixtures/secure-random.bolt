@@ -18,11 +18,50 @@ public:
         owned.Seed(3ul);
         if (owned.Next<ulong>(9223372036854775809ul) != 3694763184872335752ul ||
             owned.State != 4354685564936845357ul) return 11;
+        Random.Seed(3ul);
+        if (Random.Next<ulong>(9223372036854775809ul) != 3694763184872335752ul) return 14;
+        if (Random.Next<float>(-5.0f, 10.0f) != owned.Next<float>(-5.0f, 10.0f) ||
+            Random.Next<double>(-2.0, 7.0) != owned.Next<double>(-2.0, 7.0)) return 15;
+        ulong[] batch = new ulong[31];
+        Random.Fill<ulong>(batch, 9223372036854775809ul);
+        for (int i = 0; i < batch.Length; i++)
+            if (batch[i] != owned.Next<ulong>(9223372036854775809ul)) return 16;
+        try { Random.Fill<ulong>(batch, 0ul); return 17; } catch (ArgumentOutOfRangeException e) {}
+        if (Random.Next<int>(1000) != owned.Next<int>(1000)) return 18;
+        int[] emptyBatch = new int[0];
+        Random.Fill<int>(emptyBatch, -100, 100);
+        if (Random.Next<int>(-100, 100) != owned.Next<int>(-100, 100)) return 19;
         // The first state transition wraps exactly to zero. The following
         // shared draw must reuse that state without fetching fresh entropy.
         Random.Seed(7046029254386353131ul);
         if (Random.Next<ulong>(1024ul) != 0ul ||
             Random.Next<ulong>(ulong.MaxValue) != 16294208416658607535ul) return 12;
+        // Reference SplitMix64 with threshold 2^64 % bound and result word % bound.
+        // Exercise both sides of the power-of-two and upper-half shortcuts.
+        Random.Seed(0ul);
+        ulong[] bounds = [1ul, 2ul, 4294967295ul, 4294967296ul, 9223372036854775807ul,
+            9223372036854775808ul, 9223372036854775809ul, ulong.MaxValue - 1ul, ulong.MaxValue];
+        ulong checksum = 0ul;
+        for (int i = 0; i < 90; i++) {
+            ulong draw = Random.Next<ulong>(bounds[i % bounds.Length]);
+            checksum = ((checksum << 11) | (checksum >> 53)) ^ draw;
+        }
+        if (checksum != 8777291272242419438ul) return 20;
+        Random.Seed(42ul);
+        checksum = 0ul;
+        for (int i = 0; i < 128; i++) {
+            int draw = Random.Next<int>(1000);
+            checksum = ((checksum << 11) | (checksum >> 53)) ^ (ulong)draw;
+        }
+        if (checksum != 14573841688404666329ul) return 21;
+        // The first three words from seed 14 are rejected. The fourth must
+        // be returned and the following scalar call must start at word five.
+        owned.Seed(14ul);
+        Random.Seed(14ul);
+        if (Random.Next<ulong>(9223372036854775809ul) != 2954942762463874705ul ||
+            owned.Next<ulong>(9223372036854775809ul) != 2954942762463874705ul ||
+            owned.State != 8709371129873690722ul) return 22;
+        if (Random.Next<ulong>(ulong.MaxValue) != owned.Next<ulong>(ulong.MaxValue)) return 23;
         try { RandomNumberGenerator.GetBytes(-1); return 10; } catch (ArgumentOutOfRangeException& e) {}
         byte[] empty = RandomNumberGenerator.GetBytes(0);
         RandomNumberGenerator.Fill(empty);

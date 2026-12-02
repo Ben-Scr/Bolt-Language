@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $tokens = $null
 $errors = $null
-$scriptPath = Join-Path $PSScriptRoot '../tools/sdk-setup/sdk-setup.ps1'
+$scriptPath = Join-Path $PSScriptRoot '../packaging/desktop-sdk/sdk-setup.ps1'
 $ast = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $scriptPath),[ref]$tokens,[ref]$errors)
 if ($errors.Count) { throw $errors[0] }
 foreach ($name in @('Same-Path','Get-PathEdit')) {

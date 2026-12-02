@@ -1,4 +1,5 @@
 #include "Analyzer.hpp"
+#include "../PrimitiveTypes.hpp"
 #include <bolt/Types.hpp>
 #include <algorithm>
 
@@ -75,16 +76,34 @@ std::string Analyzer::qualified_expr(const Expr& e) const {
     };
 }
 
-bool Analyzer::namespace_exists(const std::string& n) const {
-    if(n=="System"||n=="System.Collections"||n=="System.Collections.Generic")return true;
-    for(const auto& c:program.classes)if(c.namespace_name==n||c.namespace_name.starts_with(n+"."))return true;
-    for(const auto& e:program.enums)if(e.namespace_name==n||e.namespace_name.starts_with(n+"."))return true;
-    for(const auto& c:program.concepts)if(c.namespace_name==n||c.namespace_name.starts_with(n+"."))return true;
-    return false;
+void Analyzer::index_namespace(std::string name) {
+    while(namespaces.insert(name).second) {
+        const auto dot=name.rfind('.');
+        if(dot==std::string::npos)break;
+        name.resize(dot);
+    }
 }
 
-bool Analyzer::bind_type_or_namespace(Expr& e,const std::string& n) {
-    auto name=resolve_name(generic_base(n),current_class);
+bool Analyzer::namespace_exists(const std::string& n) const {
+    return namespaces.contains(n);
+}
+
+bool Analyzer::bind_type_or_namespace(Expr& e,const std::string& n,bool callee) {
+    const bool keyword=is_primitive(n);
+    auto name=keyword?std::string(primitive_declaration(n)):resolve_name(generic_base(n),current_class);
+    if(auto primitive=primitive_keyword(name);!primitive.empty()) {
+        if(!e.type_args.empty())throw Error(e.token.at,"primitive types are not generic", "BLT2000");
+        if(const auto* declaration=find_class(name))
+            program.semantic_references.push_back({e.token,"class:"+name,declaration->short_name,
+                keyword?"type":declaration->is_struct?"struct":"class",name,"System",declaration->token.at});
+        if(callee) {
+            e.binding=Expr::Binding::Cast;e.owner=resolve(std::string(primitive),current_class,e.token);e.type="#cast";
+        }else {
+            e.binding=Expr::Binding::Builtin;e.owner=primitive=="string"?"String":std::string(primitive);
+            e.type="@builtin:"+e.owner;
+        }
+        return true;
+    }
     if(!collection_kind(generic_base(n)).empty()||!name.empty()) {
         if(!name.empty())require_type_access(name,current_class,e.token);
         if(auto* en=find_enum(name)) {
@@ -129,6 +148,8 @@ void Analyzer::bind_member(Expr& e,Class& c,bool class_receiver,bool lvalue,bool
         return;
     }
     if(auto [owner,f]=field(c,e.text);f) {
+        // A static field can be the only reference to its declaring specialization.
+        if (f->is_static) mark_type(owner->name);
         if(!e.type_args.empty())throw Error(e.token.at,"field '"+e.text+"' is not generic", "BLT2000");
         const bool reflected=generated_metadata(e.token) && owner->is_reflected &&
             std::any_of(f->attributes.begin(),f->attributes.end(),[](const Attribute& a){return a.name=="Reflect";});
@@ -341,15 +362,8 @@ void Analyzer::bind_name(Expr& e, bool callee) {
         e.binding=B::Builtin;
         e.owner=e.text;
         e.type="@builtin:"+e.text;
-    }else if(callee&&(is_primitive(e.text))) {
-        e.binding=B::Cast;
-        e.owner=resolve(e.text,current_class,e.token);
-        e.type="#cast";
-    }else if(e.text=="string"){e.binding=B::Builtin;e.owner="String";e.type="@builtin:String";}else if(is_numeric(e.text)) {
-        if(!e.type_args.empty())throw Error(e.token.at,"numeric types are not generic", "BLT2000");
-        e.binding=B::Builtin;
-        e.owner=resolve(e.text,current_class,e.token);
-        e.type="@builtin:"+e.owner;
+    }else if(is_primitive(e.text)) {
+        bind_type_or_namespace(e,e.text,callee);
     } else {
         Class* global=nullptr;
         if(current_class)global=find_class(fullname("@Global",current_class->namespace_name));
@@ -365,7 +379,7 @@ void Analyzer::bind_name(Expr& e, bool callee) {
             e.type="#builtin";
         } else if(callee&&bind_implicit_static(e)) {
             // Ordinary library methods, not compiler intrinsics.
-        } else if(!bind_type_or_namespace(e,e.text))throw Error(e.token.at,"unknown identifier '"+e.text+"'", "BLT2003");
+        } else if(!bind_type_or_namespace(e,e.text,callee))throw Error(e.token.at,"unknown identifier '"+e.text+"'", "BLT2003");
     }
 }
 
@@ -374,7 +388,7 @@ void Analyzer::bind_member_access(Expr& e, bool callee) {
     auto& base=*e.args[0];
     if(base.binding==B::Namespace) {
         auto n=base.owner+"."+e.text;
-        if(!bind_type_or_namespace(e,n)) {
+        if(!bind_type_or_namespace(e,n,callee)) {
             auto* global=find_class("@Global."+base.owner);
             if(global&&!methods(*global,e.text).empty()) {
                 e.binding=B::Method;
@@ -383,7 +397,7 @@ void Analyzer::bind_member_access(Expr& e, bool callee) {
                 e.type="#method";
             }else throw Error(e.token.at,"unknown namespace member '"+n+"'", "BLT2000");
         }
-    }else if(base.binding==B::Class&&!e.arrow&&(find_class(base.owner+"."+e.text)||find_enum(base.owner+"."+e.text))&&bind_type_or_namespace(e,base.owner+"."+e.text)) {
+    }else if(base.binding==B::Class&&!e.arrow&&(find_class(base.owner+"."+e.text)||find_enum(base.owner+"."+e.text))&&bind_type_or_namespace(e,base.owner+"."+e.text,callee)) {
         // A lexical nested declaration is addressed through its type owner.
     }else if(base.binding==B::Enum) {
         if(!e.type_args.empty())throw Error(e.token.at,"enum constants are not generic", "BLT2000");
@@ -399,6 +413,8 @@ void Analyzer::bind_member_access(Expr& e, bool callee) {
         e.declared_type=en->underlying;
         e.constant=true;
     }else if(base.type.starts_with("@builtin:")) {
+        if(base.owner=="bool"||base.owner=="char")
+            throw Error(e.token.at,"unknown identifier '"+base.owner+"."+e.text+"'","BLT2001");
         e.owner=base.owner;
         e.binding=B::Builtin;
         e.type="#builtin";

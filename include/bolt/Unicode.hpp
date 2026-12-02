@@ -89,6 +89,18 @@ namespace bolt::unicode {
     }
     inline std::size_t offset(std::string_view s, std::size_t index) {
         std::size_t i = 0;
+#if BOLT_HAS_UTF8_BLOCKS
+        // A whole ASCII prefix has the same byte and scalar offsets.
+        const auto limit = index < s.size() ? index : s.size();
+        while (limit - i >= 64) {
+            const auto* p = s.data() + i;
+            const auto first = bolt_utf8_either(bolt_utf8_load_block(p), bolt_utf8_load_block(p + 16));
+            const auto last = bolt_utf8_either(bolt_utf8_load_block(p + 32), bolt_utf8_load_block(p + 48));
+            if (bolt_utf8_high_bit(bolt_utf8_either(first, last))) break;
+            i += 64;
+        }
+        index -= i;
+#endif
         while (index) {
             if (index >= 8 && s.size() - i >= 8 && eight_ascii(s.data() + i)) {
                 i += 8;

@@ -1,0 +1,963 @@
+{
+  "utc": "2026-12-02T19:44:46.063587+00:00",
+  "host": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "cpu": "AMD Ryzen 9 7900X 12-Core Processor",
+    "advertised_features": null,
+    "python": "3.13.7",
+    "cpu_affinity": [
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23
+    ]
+  },
+  "metric": "wall time from compiler launch through successful Release check and process exit",
+  "warmup_pairs": 2,
+  "measured_pairs": 31,
+  "tools": {
+    "before": {
+      "path": "C:\\Users\\benso\\source\\repos\\Bolt\\build\\numeric-input-perf\\controlled\\before\\bin\\bolt.exe",
+      "sha256": "182ea272223127935bcf910ebb7ce51649e22eb09b35ad2d6ef1a131ecc24737",
+      "version": "Bolt 0.1.0 (x86_64-pc-windows-msvc)"
+    },
+    "after": {
+      "path": "C:\\Users\\benso\\source\\repos\\Bolt\\build\\numeric-input-perf\\controlled\\after\\bin\\bolt.exe",
+      "sha256": "3cfcea71f8aeb2d659fe39e3caf08b5c9faf6d9f5a3d6722a2f180627b67ee05",
+      "version": "Bolt 0.1.0 (x86_64-pc-windows-msvc)"
+    }
+  },
+  "cases": {
+    "arithmetic.bolt": {
+      "command": [
+        "check",
+        "arithmetic.bolt",
+        "--release",
+        "--no-timings"
+      ],
+      "source_sha256": "4fad334107d7aa0a9925d333365d6436e505cbea4ebf3ff7910a66923a0852be",
+      "source_bytes": 524,
+      "summary": {
+        "before": {
+          "n": 31,
+          "median_ms": 134.8819,
+          "p95_ms": 219.2828,
+          "min_ms": 80.5033,
+          "max_ms": 241.8781,
+          "raw_ms": [
+            80.5033,
+            93.5013,
+            94.8675,
+            110.303,
+            124.674,
+            122.9015,
+            125.6557,
+            129.1169,
+            107.4166,
+            103.8518,
+            104.5642,
+            107.7902,
+            98.6826,
+            154.1818,
+            141.2755,
+            148.3565,
+            134.8819,
+            96.2071,
+            102.9442,
+            135.6298,
+            158.1235,
+            241.8781,
+            137.395,
+            150.7371,
+            143.0194,
+            205.5771,
+            200.7346,
+            198.1714,
+            219.2828,
+            173.5656,
+            169.5567
+          ]
+        },
+        "after": {
+          "n": 31,
+          "median_ms": 127.1891,
+          "p95_ms": 211.2807,
+          "min_ms": 80.7584,
+          "max_ms": 226.7607,
+          "raw_ms": [
+            80.7584,
+            105.7242,
+            97.2556,
+            100.8647,
+            128.6013,
+            127.4165,
+            122.015,
+            119.2171,
+            115.8413,
+            113.4008,
+            104.4168,
+            104.0668,
+            113.0779,
+            147.6562,
+            127.2686,
+            125.4454,
+            108.0581,
+            114.8013,
+            109.2823,
+            127.56,
+            174.0645,
+            148.9961,
+            152.4665,
+            127.1891,
+            182.38,
+            205.4842,
+            187.5835,
+            170.4653,
+            226.7607,
+            211.2807,
+            171.1812
+          ]
+        },
+        "after_over_before_ci95": [
+          0.8588535049020434,
+          1.06504394648122
+        ]
+      },
+      "rounds": [
+        {
+          "warmup": true,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 119271400,
+            "after": 89085000
+          }
+        },
+        {
+          "warmup": true,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 80458400,
+            "before": 81352200
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 80503300,
+            "after": 80758400
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 105724200,
+            "before": 93501300
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 94867500,
+            "after": 97255600
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 100864700,
+            "before": 110303000
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 124674000,
+            "after": 128601300
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 127416500,
+            "before": 122901500
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 125655700,
+            "after": 122015000
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 119217100,
+            "before": 129116900
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 107416600,
+            "after": 115841300
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 113400800,
+            "before": 103851800
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 104564200,
+            "after": 104416800
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 104066800,
+            "before": 107790200
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 98682600,
+            "after": 113077900
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 147656200,
+            "before": 154181800
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 141275500,
+            "after": 127268600
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 125445400,
+            "before": 148356500
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 134881900,
+            "after": 108058100
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 114801300,
+            "before": 96207100
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 102944200,
+            "after": 109282300
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 127560000,
+            "before": 135629800
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 158123500,
+            "after": 174064500
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 148996100,
+            "before": 241878100
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 137395000,
+            "after": 152466500
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 127189100,
+            "before": 150737100
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 143019400,
+            "after": 182380000
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 205484200,
+            "before": 205577100
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 200734600,
+            "after": 187583500
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 170465300,
+            "before": 198171400
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 219282800,
+            "after": 226760700
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 211280700,
+            "before": 173565600
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 169556700,
+            "after": 171181200
+          }
+        }
+      ]
+    },
+    "Scope.bolt": {
+      "command": [
+        "check",
+        "Scope.bolt",
+        "--release",
+        "--no-timings"
+      ],
+      "source_sha256": "b1c278e82f82d7289a4cc02188872600803edace11489a88f1f907c8c478c004",
+      "source_bytes": 114867,
+      "summary": {
+        "before": {
+          "n": 31,
+          "median_ms": 186.7056,
+          "p95_ms": 264.6541,
+          "min_ms": 122.5743,
+          "max_ms": 356.8952,
+          "raw_ms": [
+            180.9563,
+            201.945,
+            260.8632,
+            195.3986,
+            223.5513,
+            259.5237,
+            243.1759,
+            178.3097,
+            204.7983,
+            264.6541,
+            183.4251,
+            178.7958,
+            194.4492,
+            208.2123,
+            225.904,
+            181.2493,
+            149.3705,
+            177.5785,
+            170.348,
+            158.2444,
+            128.17,
+            147.7914,
+            172.3953,
+            186.8534,
+            186.7056,
+            192.2864,
+            168.2539,
+            356.8952,
+            208.7483,
+            122.5743,
+            133.2039
+          ]
+        },
+        "after": {
+          "n": 31,
+          "median_ms": 181.1162,
+          "p95_ms": 270.8178,
+          "min_ms": 119.5632,
+          "max_ms": 297.1811,
+          "raw_ms": [
+            175.6184,
+            181.6024,
+            297.1811,
+            168.6595,
+            172.7992,
+            202.5861,
+            215.3494,
+            215.8852,
+            270.8178,
+            211.9747,
+            182.3882,
+            181.1162,
+            233.5419,
+            195.4018,
+            177.4229,
+            194.5699,
+            162.1359,
+            172.9051,
+            172.0213,
+            170.6811,
+            119.5632,
+            156.2026,
+            154.5885,
+            127.3234,
+            191.7739,
+            214.909,
+            153.1748,
+            164.6625,
+            198.3647,
+            197.6676,
+            163.6757
+          ]
+        },
+        "after_over_before_ci95": [
+          0.8986553391191473,
+          1.058066982879382
+        ]
+      },
+      "rounds": [
+        {
+          "warmup": true,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 210931400,
+            "after": 185047100
+          }
+        },
+        {
+          "warmup": true,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 176160000,
+            "before": 179519200
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 180956300,
+            "after": 175618400
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 181602400,
+            "before": 201945000
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 260863200,
+            "after": 297181100
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 168659500,
+            "before": 195398600
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 223551300,
+            "after": 172799200
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 202586100,
+            "before": 259523700
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 243175900,
+            "after": 215349400
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 215885200,
+            "before": 178309700
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 204798300,
+            "after": 270817800
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 211974700,
+            "before": 264654100
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 183425100,
+            "after": 182388200
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 181116200,
+            "before": 178795800
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 194449200,
+            "after": 233541900
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 195401800,
+            "before": 208212300
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 225904000,
+            "after": 177422900
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 194569900,
+            "before": 181249300
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 149370500,
+            "after": 162135900
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 172905100,
+            "before": 177578500
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 170348000,
+            "after": 172021300
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 170681100,
+            "before": 158244400
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 128170000,
+            "after": 119563200
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 156202600,
+            "before": 147791400
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 172395300,
+            "after": 154588500
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 127323400,
+            "before": 186853400
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 186705600,
+            "after": 191773900
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 214909000,
+            "before": 192286400
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 168253900,
+            "after": 153174800
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 164662500,
+            "before": 356895200
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 208748300,
+            "after": 198364700
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "after",
+            "before"
+          ],
+          "elapsed_ns": {
+            "after": 197667600,
+            "before": 122574300
+          }
+        },
+        {
+          "warmup": false,
+          "order": [
+            "before",
+            "after"
+          ],
+          "elapsed_ns": {
+            "before": 133203900,
+            "after": 163675700
+          }
+        }
+      ]
+    }
+  }
+}

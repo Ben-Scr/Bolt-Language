@@ -1,0 +1,25 @@
+[Native("bolt_counter_create")] extern "C" void* CreateCounter(int initial);
+[Native("bolt_counter_add")] extern "C" int Add(void* handle, int delta, int& value);
+[Native("bolt_counter_destroy")] extern "C" void DestroyCounter(void* handle);
+[Native("bolt_counter_live_count")] extern "C" uint LiveCount();
+
+static class Program {
+public:
+    int Main() {
+        if (CreateCounter(-1) != null) return 1;
+        void* counter = CreateCounter(35);
+        if (counter == null) return 2;
+        int value = 0;
+        try {
+            if (LiveCount() != 1u || Add(counter, 7, value) != 1 || value != 42) return 3;
+            int unchanged = 99;
+            if (Add(counter, int.MaxValue, unchanged) != 0 || unchanged != 99) return 4;
+            if (Add(counter, 0, value) != 1 || value != 42) return 5;
+        } finally {
+            DestroyCounter(counter);
+        }
+        if (LiveCount() != 0u) return 6;
+        Print(value);
+        return 0;
+    }
+}

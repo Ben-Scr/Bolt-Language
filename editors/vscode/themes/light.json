@@ -54,7 +54,7 @@
     },
     {
       "scope": [
-        "support.type.primitive.bolt"
+        "keyword.other.primitive.bolt"
       ],
       "settings": {
         "foreground": "#0000FF",

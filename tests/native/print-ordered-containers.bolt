@@ -1,0 +1,63 @@
+import System.Collections.Generic
+
+class Tick : IStringable
+{
+public:
+    int Count;
+    string ToString() { Count++; return (string)Count; }
+}
+
+static class Program
+{
+public:
+    void Main()
+    {
+        BinaryTree<int> tree;
+        LinkedList<int> list;
+        Deque<string> deque;
+        Stack<int> stack;
+        SortedSet<int> set;
+        SortedDictionary<int, string> map;
+        PriorityQueue<string, int> queue;
+        Print(tree); Print(list); Print(deque); Print(stack); Print(set); Print(map); Print(queue);
+
+        int root = tree.AddRoot(8);
+        int left = tree.AddLeft(root, 3);
+        tree.AddRight(root, 10);
+        tree.AddLeft(left, 1);
+        tree.AddRight(left, 6);
+        Print(tree);
+        tree.RemoveSubtree(left);
+        int right = tree.RightOf(root);
+        tree.AddLeft(right, 9);
+        const BinaryTree<int> sparse = tree;
+        Console.WriteLine(sparse.ToString());
+
+        list.AddFirst(2); list.AddFirst(1); list.AddLast(3); Print(list);
+        deque.AddLast("back"); deque.AddFirst("front"); Print(deque);
+        stack.Push(2); stack.Push(10); Print(stack);
+        set.Add(10); set.Add(2); set.Add(2); Print(set);
+        map.Add(10, "ten"); map.Add(2, "two"); Print(map);
+        queue.Enqueue("last", 12); queue.Enqueue("first", 1); queue.Enqueue("middle", 5);
+        Print(queue); Print(queue.Count); Print(queue.Dequeue());
+
+        Console.Write(stack); Console.WriteLine();
+        Print($"set={set}");
+        Print("deque=" + deque);
+        Print((string)map);
+        IStringable boxed = list;
+        list.Clear();
+        Print(boxed);
+        SortedDictionary<int, Stack<int>> nested;
+        nested.Add(4, stack); Print(nested);
+        BinaryTree<string> multiline;
+        int top = multiline.AddRoot("a");
+        multiline.AddRight(top, "b\nc");
+        Print(multiline);
+        Tick tick;
+        BinaryTree<Tick> formatted;
+        int node = formatted.AddRoot(tick);
+        Print(formatted.ToString()); Print(formatted);
+        Print(formatted[node].Count);
+    }
+}

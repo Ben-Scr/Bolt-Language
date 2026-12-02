@@ -79,14 +79,17 @@ void Builder::find_private_arrays(const Stmt& scope) {
         if (st.kind != S::Variable || !is_array(st.type) || array_rank(st.type) != 1 || !e) return;
         const bool allocation = e->kind == K::New && e->arrow && e->args.size() == 1;
         const auto element = element_type(st.type);
+        const bool literal_array = e->kind == K::Array && e->type == st.type &&
+                                   is_numeric(element) && !e->args.empty();
         // A fresh fixed-length array keeps its data address even when a method
         // changes one of its elements. The scan below disqualifies any use of
         // the owning handle that could replace it. Element construction, copy
         // and destruction still follow the ordinary value-type paths.
-        if (!allocation && (!is_numeric(element) || e->kind!=K::Call || e->type!=st.type || !fresh_handle(*e))) return;
+        if (!allocation && !literal_array &&
+            (!is_numeric(element) || e->kind!=K::Call || e->type!=st.type || !fresh_handle(*e))) return;
         auto& candidate = candidates[st.local_id];
-        candidate.nullable = !allocation;
-        candidate.confined_elements = allocation;
+        candidate.nullable = !allocation && !literal_array;
+        candidate.confined_elements = !candidate.nullable;
         if (!allocation || (st.type != "int[]" && st.type != "uint[]")) candidate.maximum.reset();
     };
     for (const auto& st : scope.statements) {

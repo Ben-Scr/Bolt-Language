@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-SDK_SETUP = runpy.run_path(str(ROOT / 'tools/sdk-setup/sdk-setup.py'))
+SDK_SETUP = runpy.run_path(str(ROOT / 'packaging/desktop-sdk/sdk-setup.py'))
 
 
 def test_bundle(root):
@@ -21,7 +21,7 @@ def test_bundle(root):
     archive.parent.mkdir()
     archive.touch()
     shell = bundle / 'install.sh'
-    shutil.copy2(ROOT / 'tools/distribution/install.sh', shell)
+    shutil.copy2(ROOT / 'packaging/distribution/install.sh', shell)
     commands = root / 'commands'
     commands.mkdir()
     for name, content in {

@@ -166,40 +166,72 @@ private:
         if (x > 710.0) Failure.Overflow("floating-point overflow");
         if (x < -746.0) return 0.0;
         Finite(x);
-        int exponent = (int)Round<double>(x * 1.442695040888963407359924681001892137);
+        double scaled = x * 1.442695040888963407359924681001892137;
+        // The range checks above bound the conversion to about 1,077.
+        // Handle the central interval before adding a half: the adjacent
+        // binary64 value below 0.5 would otherwise round up to 1.
+        int exponent = scaled >= 0.5 ? (int)(scaled + 0.5) :
+                       (scaled <= -0.5 ? (int)(scaled - 0.5) : 0);
         double r = (x - (double)exponent * 0.69314718036912381649017333984375)
                    + (tail - (double)exponent * 1.90821492927058770002e-10);
         // |r| <= log(2)/2. The degree-14 Taylor remainder is below 2e-19.
         // Constant reciprocal factorials avoid a division at each term.
-        double p = 1.0 / 87178291200.0;
-        p = p * r + 1.0 / 6227020800.0;
-        p = p * r + 1.0 / 479001600.0;
-        p = p * r + 1.0 / 39916800.0;
-        p = p * r + 1.0 / 3628800.0;
-        p = p * r + 1.0 / 362880.0;
-        p = p * r + 1.0 / 40320.0;
-        p = p * r + 1.0 / 5040.0;
-        p = p * r + 1.0 / 720.0;
-        p = p * r + 1.0 / 120.0;
-        p = p * r + 1.0 / 24.0;
-        p = p * r + 1.0 / 6.0;
-        p = p * r + 0.5;
+        double square = r * r;
+        double even = 1.0 / 87178291200.0;
+        even = even * square + 1.0 / 479001600.0;
+        even = even * square + 1.0 / 3628800.0;
+        even = even * square + 1.0 / 40320.0;
+        even = even * square + 1.0 / 720.0;
+        even = even * square + 1.0 / 24.0;
+        double odd = 1.0 / 6227020800.0;
+        odd = odd * square + 1.0 / 39916800.0;
+        odd = odd * square + 1.0 / 362880.0;
+        odd = odd * square + 1.0 / 5040.0;
+        odd = odd * square + 1.0 / 120.0;
+        odd = odd * square + 1.0 / 6.0;
+        double p = 0.5 + r * (odd + r * even);
         // Recover the rounding residual of the leading sum before adding the tail.
         double high = 1.0 + r;
-        return Scale(high + (((1.0 - high) + r) + (r * r) * p), exponent);
+        return Scale(high + (((1.0 - high) + r) + square * p), exponent);
     }
-    double LogFraction(double x, int& exponent, double& tail)
+    // Integral of u^2/(1 - t*u^2) for u in [0,1]. Log uses t=z^2 and
+    // atan uses t=-a^2 after range reduction. Interpolate at 13 Chebyshev
+    // nodes on [-0.172,0.030], then round the power coefficients to binary64.
+    // The even and odd terms can be evaluated independently.
+    double OddSeriesTail(double t)
+    {
+        double square = t * t;
+        double even = 0.016556728375403878;
+        even = 0.04216069634058827 + square * even;
+        even = 0.052621619086499635 + square * even;
+        even = 0.06666667657213489 + square * even;
+        even = 0.09090909091334491 + square * even;
+        even = 0.14285714285713877 + square * even;
+        double odd = 0.03324202876808545;
+        odd = 0.0474654102208604 + square * odd;
+        odd = 0.0588232939898029 + square * odd;
+        odd = 0.07692307759714352 + square * odd;
+        odd = 0.11111111111073232 + square * odd;
+        odd = 0.20000000000000007 + square * odd;
+        return 0.3333333333333333 + t * (odd + t * even);
+    }
+    double LogMantissa(double x, int& exponent)
     {
         double m = Normalize(x, exponent);
         if (m > 1.4142135623730950488) { m *= 0.5; exponent++; }
+        return m;
+    }
+    double LogFraction(double x, int& exponent, double& tail)
+    {
+        double m = LogMantissa(x, exponent);
         // log(m) = 2 atanh(z). Keep the division residual and series tail
         // separate so a large exponent in Pow cannot magnify a rounded log.
         double numerator = m - 1.0, denominator = 2.0 + numerator;
         double z = numerator / denominator, product = z * denominator;
         double zTail = ((numerator - product) - ProductError(z, denominator, product)
                        - z * ((2.0 - denominator) + numerator)) / denominator;
-        double square = z * z, series = 0.0;
-        for (int i = 39; i >= 3; i -= 2) series = 1.0 / (double)i + square * series;
+        double square = z * z;
+        double series = OddSeriesTail(square);
         double correction = 2.0 * (z * square * series + zTail / (1.0 - square));
         double fraction = 2.0 * z + correction;
         tail = (2.0 * z - fraction) + correction;
@@ -220,17 +252,43 @@ private:
     {
         Finite(x);
         if (x <= 0.0) Failure.Overflow("floating-point overflow");
-        int exponent = 0;
-        double tail = 0.0;
         if (radix == 0)
         {
+            double tail = 0.0;
             double high = NaturalLog(x, tail);
             return high + tail;
         }
-        double fraction = LogFraction(x, exponent, tail);
-        fraction += tail;
-        if (radix == 2) return (double)exponent + fraction * 1.4426950408889634074;
-        return (double)exponent * 0.30102999566398119521 + fraction * 0.43429448190325182765;
+        int exponent = 0;
+        double f = LogMantissa(x, exponent) - 1.0;
+        double z = f / (2.0 + f), square = z * z;
+        // log(1+f) = f - h + z*(h + 2*z^2*series), where h = f^2/2.
+        // Keeping f as the leading term avoids recovering the division residual.
+        // Interpolate the same atanh tail as OddSeriesTail at eight Chebyshev
+        // nodes on [0, 0.03]. Here z^2 < 0.02944. The interpolation error
+        // before coefficient rounding is below 2e-18 on the entire interval.
+        double fourth = square * square;
+        double even = 0.06633085197403697;
+        even = 0.09090896909436452 + fourth * even;
+        even = 0.14285714285363485 + fourth * even;
+        even = 0.3333333333333333 + fourth * even;
+        double odd = 0.06556793873734425;
+        odd = 0.07693168910505065 + fourth * odd;
+        odd = 0.11111111204461152 + fourth * odd;
+        odd = 0.200000000000005 + fourth * odd;
+        double h = 0.5 * f * f;
+        double correction = z * (h + 2.0 * square * (even + square * odd));
+        // Split 1/ln(radix) into a 26-bit high part and its residual.
+        // Truncating the other factor to 26 bits makes their product exact.
+        double high = Reinterpret<double>(Reinterpret<ulong>(f - h) & 18446744073575333888ul);
+        double low = ((f - high) - h) + correction;
+        double factor = radix == 2 ? 1.4426950216293335 : 0.4342944771051407;
+        double factorLow = radix == 2 ? 1.9259629911266175e-8 : 4.798111141615973e-9;
+        low = low * factor + (high + low) * factorLow;
+        high *= factor;
+        double base = radix == 2 ? (double)exponent : (double)exponent * 0.3010299950838089;
+        double baseLow = radix == 2 ? 0.0 : (double)exponent * 5.801722962879576e-10;
+        double sum = base + high;
+        return sum + (((base - sum) + high) + (low + baseLow));
     }
     double Power(double x, double y)
     {
@@ -334,8 +392,8 @@ private:
         if (inverse) a = 1.0 / a;
         double offset = 0.0;
         if (a > 0.4142135623730950488) { a = (a - 1.0) / (a + 1.0); offset = 0.78539816339744830962; }
-        double square = a * a, series = 0.0;
-        for (int i = 59; i >= 3; i -= 2) series = 1.0 / (double)i - square * series;
+        double square = a * a;
+        double series = OddSeriesTail(-square);
         double result = offset + (a - a * square * series);
         if (inverse) result = 1.57079632679489661923 - result;
         return Negative(x) ? Negate(result) : result;
@@ -391,7 +449,7 @@ private:
     {
         int quadrant = 0;
         double r = ReducedAngle(x, quadrant);
-        if (cosine) quadrant = (quadrant + 1) % 4;
+        if (cosine) quadrant = (quadrant + 1) & 3;
         if (quadrant == 0) return SineKernel(r);
         if (quadrant == 1) return CosineKernel(r);
         if (quadrant == 2) return Negate(SineKernel(r));
@@ -416,8 +474,10 @@ private:
         // range, avoiding heap buffers for everyday angles.
         if (x < 1048576.0)
         {
-            int n = (int)Round<double>(x * 0.63661977236758134308);
-            quadrant = n % 4;
+            // ReducedAngle handles |x| <= Pi/4 directly. The quotient is
+            // positive, at least one half, and fits comfortably in int.
+            int n = (int)(x * 0.63661977236758134308 + 0.5);
+            quadrant = n & 3;
             return ((x - (double)n * 1.57079632673412561417)
                       - (double)n * 6.07710050630396597660e-11)
                       - (double)n * 2.02226624879595063154e-21;

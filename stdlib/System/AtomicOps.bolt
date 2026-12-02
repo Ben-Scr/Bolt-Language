@@ -4,6 +4,8 @@ namespace Bolt.Runtime;
 [Native("bolt::platform::AtomicOps")]
 public static class AtomicOps {
 public:
+    ulong Load(ulong& location);
+    ulong Exchange(ulong& location, ulong value);
     ulong Add(ulong& location, ulong increment);
     ulong Cas(ulong& location, ulong expected, ulong desired);
 }

@@ -1,0 +1,10 @@
+format = 1
+
+[project]
+name = "CounterApp"
+kind = "executable"
+
+[native]
+library_dirs = ["native"]
+libraries = ["bolt_counter"]
+runtime_dirs = ["native"]

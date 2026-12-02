@@ -1,0 +1,17 @@
+namespace System.Collections.Generic;
+
+// Owns the traversal order and values as they were when iteration began.
+public struct SnapshotEnumerator<T>
+{
+private:
+    T[] items;
+    int index = -1;
+public:
+    SnapshotEnumerator(T[] values) { items = values; }
+    bool MoveNext()
+    {
+        if (index < items.Length) index++;
+        return index < items.Length;
+    }
+    T Current { get { return items[index]; } }
+}

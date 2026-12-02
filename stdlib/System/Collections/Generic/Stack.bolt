@@ -1,0 +1,40 @@
+import Bolt.Runtime
+namespace System.Collections.Generic;
+
+[StringableElements]
+public sealed class Stack<T> : IStringable
+{
+private:
+    Bolt.Runtime.Buffer<T> items;
+public:
+    Stack(int capacity = 0) { items.Reserve(capacity); }
+    int Count => items.Length;
+    int Length => items.Length;
+    void Push(T value) { items.Add(value); }
+    T Peek()
+    {
+        if (Count == 0) Bolt.Runtime.Failure.InvalidOperation("Stack is empty.");
+        return items[Count - 1];
+    }
+    T Pop()
+    {
+        T result = Peek();
+        items.Truncate(Count - 1);
+        return result;
+    }
+    bool TryPeek(T& value) { if (Count == 0) return false; value = Peek(); return true; }
+    bool TryPop(T& value) { if (Count == 0) return false; value = Pop(); return true; }
+    void Clear() { items.Clear(); }
+    T[] ToArray()
+    {
+        T[] result = new T[Count];
+        for (int i = 0; i < Count; i++) result[i] = items[Count - 1 - i];
+        return result;
+    }
+    SnapshotEnumerator<T> GetEnumerator() { return SnapshotEnumerator<T>(ToArray()); }
+    [SnapshotReceiver]
+    string ToString() : IStringable<T>
+    {
+        return "[" + CollectionFormatting.JoinValues<T>(ToArray()) + "]";
+    }
+}

@@ -5,6 +5,20 @@
 #include <new>
 namespace bolt::platform {
 struct AtomicOps {
+    static std::uint64_t Load(std::uint64_t& word) noexcept {
+#ifdef _MSC_VER
+        return std::atomic_ref(word).load();
+#else
+        return __atomic_load_n(&word,__ATOMIC_SEQ_CST);
+#endif
+    }
+    static std::uint64_t Exchange(std::uint64_t& word,std::uint64_t value) noexcept {
+#ifdef _MSC_VER
+        return std::atomic_ref(word).exchange(value);
+#else
+        return __atomic_exchange_n(&word,value,__ATOMIC_SEQ_CST);
+#endif
+    }
     static std::uint64_t Add(std::uint64_t& word,std::uint64_t amount) noexcept {
 #ifdef _MSC_VER
         return std::atomic_ref(word).fetch_add(amount);

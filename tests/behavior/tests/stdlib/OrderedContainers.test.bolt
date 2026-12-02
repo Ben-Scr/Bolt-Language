@@ -1,0 +1,139 @@
+import System
+import System.Collections.Generic
+import System.Diagnostics
+namespace BoltTests;
+
+public static class OrderedContainers
+{
+public:
+    static bool Tree()
+    {
+        BinaryTree<string> tree;
+        int root = tree.AddRoot("root");
+        int left = tree.AddLeft(root, "left");
+        int right = tree.AddRight(root, "right");
+        tree.AddRight(left, "leaf");
+        tree[right] = "changed";
+        BinaryTree<string> copy = tree;
+        tree.RemoveSubtree(left);
+        if (tree.Count != 2 || tree.LeftOf(root) != -1 || tree.ParentOf(right) != root) return false;
+        int child = tree.AddLeft(right, "replacement");
+        if (tree.RightOf(root) != right || tree[child] != "replacement") return false;
+        string order = "";
+        for (string value : tree) order += value + ".";
+        if (order != "root.replacement.changed." || copy.Count != 4 || copy[left] != "left") return false;
+        tree.RemoveSubtree(root);
+        if (tree.Count != 0 || tree.Root != -1) return false;
+        int node = tree.AddRoot("deep");
+        for (int i = 0; i < 256; i++) node = tree.AddLeft(node, "leaf");
+        tree.RemoveSubtree(tree.Root);
+        tree.Clear();
+        return tree.ToArray().Length == 0;
+    }
+    static bool Linked()
+    {
+        LinkedList<int> list;
+        list.AddFirst(2);
+        list.AddLast(3);
+        list.AddFirst(1);
+        if (!list.AddBefore(3, 2) || !list.AddAfter(3, 4) || list.AddAfter(9, 0)) return false;
+        if (!list.Remove(2) || list.Count != 4 || list.Remove(9)) return false;
+        LinkedList<int> copy = list;
+        int digits = 0;
+        for (int value : copy) digits = digits * 10 + value;
+        if (digits != 1234 || list.RemoveFirst() != 1 || list.RemoveLast() != 4) return false;
+        if (list.First != 2 || list.Last != 3 || !list.Contains(3)) return false;
+        list.Clear();
+        list.AddLast(7);
+        return copy.Count == 4 && list.RemoveLast() == 7 && list.Count == 0;
+    }
+    static bool Ends()
+    {
+        Deque<int> deque;
+        Stack<int> stack;
+        int value = 99;
+        if (stack.TryPop(value) || deque.TryRemoveLast(value) || value != 99) return false;
+        for (int i = 0; i < 48; i++) { deque.AddFirst(i); deque.AddLast(i); stack.Push(i); }
+        if (deque.PeekFirst() != 47 || deque.PeekLast() != 47 || stack.Peek() != 47) return false;
+        if (stack.ToArray()[0] != 47 || deque.ToArray().Length != 96) return false;
+        for (int i = 47; i >= 0; i--)
+            if (stack.Pop() != i || deque.RemoveFirst() != i || deque.RemoveLast() != i) return false;
+        return stack.Count == 0 && !deque.TryRemoveFirst(value) && !stack.TryPeek(value);
+    }
+    static bool Heap()
+    {
+        PriorityQueue<string, int> queue;
+        string element = "unchanged";
+        int priority = -1;
+        if (queue.TryDequeue(element, priority) || element != "unchanged" || priority != -1) return false;
+        for (int i = 0; i < 80; i++) queue.Enqueue("payload", (i * 17) % 13);
+        queue.Enqueue("first", -2);
+        if (!queue.TryPeek(element, priority) || priority != -2 || queue.Dequeue() != "first") return false;
+        int previous = -1;
+        int count = 0;
+        while (queue.TryDequeue(element, priority))
+        {
+            if (priority < previous || element != "payload") return false;
+            previous = priority;
+            count++;
+        }
+        queue.Enqueue("reused", 4);
+        queue.Clear();
+        return count == 80 && queue.Count == 0;
+    }
+    static bool Ordered()
+    {
+        SortedDictionary<string, int> map;
+        map.Add("z", 1);
+        map["a"] = 2;
+        map.Set("middle", 3);
+        map["z"] = 4;
+        int found = -1;
+        if (map.TryAdd("a", 9) || !map.TryGetValue("z", found) || found != 4) return false;
+        if (map.TryGetValue("missing", found) || found != 4 || map["a"] != 2) return false;
+        string order = "";
+        for (KeyValuePair<string, int> pair : map) order += pair.Key;
+        if (order != "amiddlez" || map.Values[1] != 3 || !map.Remove("middle") || map.ContainsKey("middle")) return false;
+        SortedSet<int> set;
+        for (int i = 19; i >= 0; i--) if (!set.Add(i)) return false;
+        if (set.Add(2) || !set.Remove(5) || set.Remove(5) || set.ItemAt(5) != 6) return false;
+        int previous = -1;
+        for (int item : set) { if (item <= previous) return false; previous = item; }
+        return previous == 19 && set.Count == 19 && set.Contains(0);
+    }
+    static bool Boundaries()
+    {
+        int caught = 0;
+        Stack<string> stack;
+        try { stack.Pop(); } catch (InvalidOperationException& error) { caught++; }
+        Deque<int> deque;
+        try { deque.RemoveLast(); } catch (InvalidOperationException& error) { caught++; }
+        PriorityQueue<int, int> queue;
+        try { queue.Dequeue(); } catch (InvalidOperationException& error) { caught++; }
+
+        BinaryTree<int> tree;
+        int root = tree.AddRoot(2);
+        int left = tree.AddLeft(root, 1);
+        try { tree.AddLeft(root, 0); } catch (InvalidOperationException& error) { caught++; }
+        tree.RemoveSubtree(left);
+        try { tree.RightOf(left); } catch (IndexOutOfRangeException& error) { caught++; }
+
+        SortedDictionary<int, string> map;
+        map.Add(4, "four");
+        try { map.Add(4, "other"); } catch (ArgumentException& error) { caught++; }
+        try { string missing = map[2]; } catch (KeyNotFoundException& error) { caught++; }
+        var snapshot = map.GetEnumerator();
+        map.Clear();
+        return caught == 7 && tree.Count == 1 && snapshot.MoveNext()
+            && snapshot.Current.Value == "four" && !snapshot.MoveNext();
+    }
+    void Run()
+    {
+        Assert.That(Tree(), "Binary tree traversal, subtree removal and copy independence");
+        Assert.That(Linked(), "Linked list insertion, removal and copy independence");
+        Assert.That(Ends(), "Deque and stack ordering across growth");
+        Assert.That(Heap(), "Priority queue ordering, empty reads and reuse");
+        Assert.That(Ordered(), "Sorted dictionary and set ordering");
+        Assert.That(Boundaries(), "Empty reads, invalid handles, duplicate keys and snapshot lifetime");
+    }
+}

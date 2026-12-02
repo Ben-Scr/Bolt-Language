@@ -39,7 +39,35 @@ namespace Bolt.VisualStudio
                 Paint = value;
             }
         }
-        public int[][] Folds { get; set; }
+        private int[][] folds;
+        private int[] foldParents;
+        public int[][] Folds {
+            get => folds;
+            set {
+                folds = value;
+                foldParents = new int[value.Length];
+                // The brace scanner emits nested regions in closing-brace order.
+                // Following parent links skips whole groups of off-screen siblings.
+                int parent = -1;
+                for (int i = value.Length - 1; i >= 0; i--) {
+                    while (parent >= 0 && value[parent][0] > value[i][0]) parent = foldParents[parent];
+                    foldParents[i] = parent;
+                    parent = i;
+                }
+            }
+        }
+        internal IEnumerable<int[]> IntersectingFolds(int start, int end)
+        {
+            int low = 0, high = folds.Length;
+            while (low < high) {
+                int mid = low + (high - low) / 2;
+                if (folds[mid][1] + 1 < start) low = mid + 1; else high = mid;
+            }
+            for (int i = low; i >= 0 && i < folds.Length;) {
+                if (folds[i][0] > end) i = foldParents[i];
+                else yield return folds[i++];
+            }
+        }
         public int[] Entries { get; set; }
     }
 
@@ -65,7 +93,7 @@ namespace Bolt.VisualStudio
         private readonly BoltTags services;
         private readonly ITextDocument document;
         private readonly Dictionary<string, ClassificationTag> styles = new Dictionary<string, ClassificationTag>();
-        private ITextSnapshot painted;
+        private ITextSnapshot painted, whitespaceSnapshot;
         private EditorHighlightData highlights, pending;
         private readonly List<ITrackingPoint> closers = new List<ITrackingPoint>();
         public event EventHandler<SnapshotSpanEventArgs> TagsChanged;
@@ -78,6 +106,7 @@ namespace Bolt.VisualStudio
             views.Add(this);
             view.Closed += Closed;
             view.VisualElement.PreviewTextInput += Typing;
+            view.TextBuffer.ChangedHighPriority += TrackWhitespace;
             view.TextBuffer.Changed += Changed;
             VSColorTheme.ThemeChanged += ThemeChanged;
             var rpc = BoltClient.Active?.Rpc;
@@ -89,6 +118,7 @@ namespace Bolt.VisualStudio
         {
             views.Remove(this);
             view.VisualElement.PreviewTextInput -= Typing;
+            view.TextBuffer.ChangedHighPriority -= TrackWhitespace;
             view.TextBuffer.Changed -= Changed;
             VSColorTheme.ThemeChanged -= ThemeChanged;
             view.Closed -= Closed;
@@ -122,7 +152,7 @@ namespace Bolt.VisualStudio
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
                 if (editor.view.IsClosed || editor.pending != payload || target.Snapshot != editor.view.TextSnapshot ||
                     fingerprint != payload.Hash) continue;
-                editor.painted = target.Snapshot;
+                editor.painted = editor.whitespaceSnapshot = target.Snapshot;
                 editor.highlights = payload;
                 editor.Invalidate();
             }
@@ -143,27 +173,37 @@ namespace Bolt.VisualStudio
         }
         IEnumerable<ITagSpan<ClassificationTag>> ITagger<ClassificationTag>.GetTags(NormalizedSnapshotSpanCollection spans)
         {
-            if (spans.Count == 0 || painted != spans[0].Snapshot || SystemParameters.HighContrast) yield break;
+            if (spans.Count == 0 || SystemParameters.HighContrast) yield break;
+            var snapshot = spans[0].Snapshot;
+            var source = painted;
+            if (source == null || (snapshot != source && snapshot != whitespaceSnapshot)) yield break;
             var scheme = BoltPackage.Instance?.Options.Palette ?? ColorScheme.Automatic;
             var color = VSColorTheme.GetThemedColor(EnvironmentColors.ToolWindowBackgroundColorKey);
             int theme = scheme == ColorScheme.Dark || (scheme == ColorScheme.Automatic && color.GetBrightness() < 0.5f) ? 0 : 1;
-            var paint = highlights.Paint;
+            var data = highlights;
+            var paint = data.Paint;
             foreach (var span in spans) {
+                var lookup = snapshot == source ? span : span.TranslateTo(source, SpanTrackingMode.EdgeInclusive);
                 int low = 0, high = paint.Length / 3;
                 while (low < high) {
                     int mid = low + (high - low) / 2;
-                    if (paint[3*mid+1] <= span.Start.Position) low = mid + 1; else high = mid;
+                    if (paint[3*mid+1] <= lookup.Start.Position) low = mid + 1; else high = mid;
                 }
-                for (int i = 3 * low; i < paint.Length && paint[i] < span.End.Position; i += 3) {
+                for (int i = 3 * low; i < paint.Length && paint[i] < lookup.End.Position; i += 3) {
                     int a = paint[i], b = paint[i+1];
-                    yield return new TagSpan<ClassificationTag>(new SnapshotSpan(painted, a, b-a), Style(highlights.Palette[paint[i+2]][theme]));
+                    var token = new SnapshotSpan(source, a, b-a);
+                    if (snapshot != source) {
+                        token = token.TranslateTo(snapshot, SpanTrackingMode.EdgeExclusive);
+                        if (token.Length != b-a || !token.OverlapsWith(span)) continue;
+                    }
+                    yield return new TagSpan<ClassificationTag>(token, Style(data.Palette[paint[i+2]][theme]));
                 }
             }
         }
         IEnumerable<ITagSpan<IOutliningRegionTag>> ITagger<IOutliningRegionTag>.GetTags(NormalizedSnapshotSpanCollection spans)
         {
             if (spans.Count == 0 || painted != spans[0].Snapshot) yield break;
-            foreach (var range in highlights.Folds) {
+            foreach (var range in highlights.IntersectingFolds(spans[0].Start.Position, spans[spans.Count - 1].End.Position)) {
                 int a = (int)range[0], b = (int)range[1] + 1;
                 var span = new SnapshotSpan(painted, a, b-a);
                 if (spans.IntersectsWith(span)) yield return new TagSpan<IOutliningRegionTag>(span, new OutliningRegionTag(false, false, "{ … }", null));
@@ -190,6 +230,14 @@ namespace Bolt.VisualStudio
             if (mark != null && point.Position < point.Snapshot.Length && point.GetChar() == '>') {
                 closers.Remove(mark); view.Caret.MoveTo(point + 1); e.Handled = true;
             }
+        }
+        // Keep the last confirmed colors available during Enter and auto-indent, even
+        // when several edits arrive before the language server finishes its next pass.
+        private void TrackWhitespace(object sender, TextContentChangedEventArgs e)
+        {
+            if (whitespaceSnapshot == null) return;
+            whitespaceSnapshot = whitespaceSnapshot == e.Before && e.Changes.All(change =>
+                string.IsNullOrWhiteSpace(change.NewText) && string.IsNullOrWhiteSpace(change.OldText)) ? e.After : null;
         }
         private void Changed(object sender, TextContentChangedEventArgs e)
         {

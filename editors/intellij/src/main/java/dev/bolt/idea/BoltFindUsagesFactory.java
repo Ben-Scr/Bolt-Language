@@ -23,7 +23,7 @@ public final class BoltFindUsagesFactory extends FindUsagesHandlerFactory {
                 for(var location:Json.list(result)){
                     ProgressManager.checkCanceled();var usage=ReadAction.compute(()->{
                         var file=BoltNavigation.targetFile(target.getProject(),Json.string(Json.get(location,"uri")),Map.of());if(file==null)return null;
-                        var range=Json.get(location,"range");var positions=new LspPositions(file.getText());int start=positions.offset(Json.get(range,"start")),end=positions.offset(Json.get(range,"end"));
+                        var range=Json.get(location,"range");var positions=BoltNavigation.positionsFor(file);int start=positions.offset(Json.get(range,"start")),end=positions.offset(Json.get(range,"end"));
                         if(start<0||end<start)return null;
                         com.intellij.psi.search.SearchScope search=options.searchScope;
                         if(search instanceof com.intellij.psi.search.GlobalSearchScope global&&!global.contains(file.getVirtualFile()))return null;

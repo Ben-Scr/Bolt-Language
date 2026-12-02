@@ -1,0 +1,51 @@
+import System
+import System.IO
+
+static class Program {
+public:
+    int Main() {
+        string block = "x";
+        for (int i = 0; i < 13; i++) block += block;
+        string prefix = block.Substring(1);
+        string second = prefix.Substring(1) + "😀" + block;
+        string content = prefix + "\r\n" + second + "\n\0\rEND";
+        File.WriteAllText("reader-boundaries", content);
+        StreamReader reader = StreamReader("reader-boundaries");
+        if (reader.EndOfStream || reader.EndOfStream || reader.ReadLine() != prefix) return 1;
+        StreamReader copy = reader;
+        if (copy.ReadLine() != second) return 2;
+        if (reader.ReadLine() != "\0" || copy.ReadToEnd() != "END") return 3;
+        if (!reader.EndOfStream || copy.ReadLine() != "") return 4;
+        reader.Close();
+        try { copy.ReadLine(); return 5; } catch (ObjectDisposedException& e) {}
+        reader = StreamReader("reader-boundaries");
+        if (reader.EndOfStream || reader.ReadToEnd() != content) return 13;
+        reader.Close();
+
+        File.WriteAllBytes("reader-invalid", [(byte)255, (byte)10, (byte)65]);
+        reader = StreamReader("reader-invalid");
+        try { reader.ReadLine(); return 6; } catch (FormatException& e) {}
+        if (reader.ReadLine() != "A" || !reader.EndOfStream) return 7;
+        reader.Close();
+
+        FileStream stream = File.OpenRead("reader-boundaries");
+        reader = StreamReader(stream, true);
+        if (reader.ReadLine() != prefix || stream.Position != 8193l) return 8;
+        reader.Close();
+        if (stream.ReadByte() != 120) return 9;
+        stream.Close();
+
+        string[] lines = new string[4096];
+        for (int i = 0; i < lines.Length; i++) lines[i] = "ü\0😀";
+        lines[100] = block + block;
+        lines[101] = lines[100].Substring(1);
+        lines[102] = "";
+        File.WriteAllLines("writer-batches", lines);
+        File.AppendAllLines("writer-batches", ["", "tail"]);
+        string[] actual = File.ReadAllLines("writer-batches");
+        if (actual.Length != lines.Length + 2) return 10;
+        for (int i = 0; i < lines.Length; i++) if (actual[i] != lines[i]) return 11;
+        if (actual[lines.Length] != "" || actual[lines.Length + 1] != "tail") return 12;
+        return 0;
+    }
+}

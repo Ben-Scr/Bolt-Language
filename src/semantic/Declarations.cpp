@@ -1,4 +1,5 @@
 #include "Analyzer.hpp"
+#include "../PrimitiveTypes.hpp"
 #include <bolt/Value.hpp>
 #include <bolt/Types.hpp>
 #include <algorithm>
@@ -56,6 +57,18 @@ void Analyzer::prepare_method(Class& c,Method& m) {
             if(p.variadic)throw Error(p.token.at,"Bolt variadic arrays are not C varargs; use a fixed-signature C wrapper","BLT2500");
         }
         if(p.type=="Arena")throw Error(p.token.at,"Arena parameters must borrow an owner through Arena&", "BLT2300");
+    }
+    if(m.native_abi=="C") {
+        const bool string_input=std::any_of(m.parameters.begin(),m.parameters.end(),
+            [](const auto& p){return referred(p.type)=="string";});
+        if(string_input || m.type=="string") {
+            if(auto* text=find_class("Bolt.Runtime.CInteropText")) {
+                mark_type(text->name);
+                for(auto& helper:text->methods)
+                    if((string_input && helper.name=="CheckArgument") || (m.type=="string" && helper.name=="CopyResult"))
+                        helper.referenced=true;
+            }
+        }
     }
     if(m.id.empty())m.id=signature(m);
     if(!m.operator_symbol.empty()) {
@@ -156,10 +169,11 @@ void Analyzer::prepare(Class& c) {
         if(m.readonly_receiver&&(m.is_static||m.is_constructor||m.is_destructor))throw Error(m.token.at,"ReadOnly is only valid on instance readers/methods", "BLT2250");
         if(m.is_constructor||!m.prepared)continue;
         const Method* inherited=nullptr;
+        const Class* base_owner=nullptr;
         if(!c.base.empty())for(auto [o,b]:methods(*find_class(c.base),m.name)) {
-            (void)o;
             if(b->id==m.id) {
                 inherited=b;
+                if(!o->is_interface && !b->is_default_implementation)base_owner=o;
                 break;
             }
         }
@@ -175,8 +189,22 @@ void Analyzer::prepare(Class& c) {
                 throw Error(m.token.at,"an implicit conversion contract cannot be implemented by an explicit conversion", "BLT2604");
             if(inherited->is_public&&!m.is_public)throw Error(m.token.at,"override cannot reduce public access", "BLT2000");
             if(inherited->is_protected&&!m.is_public&&!m.is_protected)throw Error(m.token.at,"override cannot reduce protected access", "BLT2000");
-            m.is_override=true;m.is_virtual=inherited->is_virtual;
             if(inherited->readonly_receiver&&!m.readonly_receiver)throw Error(m.token.at,"override must preserve the ReadOnly receiver contract", "BLT2250");
+            const auto& at=m.token.at;
+            if(missing_override_warnings && base_owner && !m.is_override && m.property_name.empty() &&
+               !m.name.starts_with("@") && !at.file.starts_with("<bolt-stdlib>") &&
+               warned_override_locations.emplace(at.file,at.offset).second) {
+                Diagnostic warning;
+                warning.code="BLT2206";
+                warning.severity=Severity::Warning;
+                warning.location=at;
+                warning.message="'"+c.name+"."+m.name+"' overrides '"+base_owner->name+"."+inherited->name+"' without 'override'";
+                warning.hint="Add 'override' to the method declaration.";
+                warning.notes.push_back({inherited->token.at,"Base method declared here."});
+                if(auto source=program.sources.find(at.file);source!=program.sources.end())attach_source(warning,source->second);
+                missing_override_warnings->push_back(std::move(warning));
+            }
+            m.is_override=true;m.is_virtual=inherited->is_virtual;
             if(!inherited->readonly_receiver)m.readonly_receiver=false;
             if(inherited->is_extern)m.native_name=inherited->native_name.empty()?inherited->name:inherited->native_name;
         }
@@ -208,7 +236,12 @@ void Analyzer::prepare(Class& c) {
         const Class* owner=&c;const Method* implementation=nullptr;
         while(owner&&!implementation){implementation=method_by_id(*owner,id);owner=owner->base.empty()?nullptr:find_class(owner->base);}
         const Method* contract=all.front().second;
-        bool requires_implicit=false;for(auto item:all)requires_implicit|=item.second->is_conversion&&item.second->is_implicit;
+        bool accepts_protected=true;
+        bool requires_implicit=false;
+        for(const auto& [declaration,method]:all) {
+            if(declaration->is_interface||!method->is_protected)accepts_protected=false;
+            if(method->is_conversion&&method->is_implicit)requires_implicit=true;
+        }
         if(!implementation) {
             std::vector<std::pair<const Class*,const Method*>> defaults;
             for(auto item:closest)if(item.second->body&&!item.second->is_abstract)defaults.push_back(item);
@@ -225,8 +258,13 @@ void Analyzer::prepare(Class& c) {
                 implementation=&c.methods.back();
             }
         }
-        if(!c.is_abstract&&!c.is_native&&(!implementation||implementation->is_abstract||implementation->is_static||!implementation->is_public||implementation->type!=contract->type))
-            throw Error(c.token.at,"class '"+c.name+"' must implement public "+contract->type+" "+id+" required by its interface", "BLT2201");
+        if(!c.is_abstract&&!c.is_native) {
+            const bool accessible=implementation&&(implementation->is_public||(accepts_protected&&implementation->is_protected));
+            if(!accessible||implementation->is_abstract||implementation->is_static||implementation->type!=contract->type) {
+                const auto access=accepts_protected?"protected or public":"public";
+                throw Error(c.token.at,"class '"+c.name+"' must implement "+access+" "+contract->type+" "+id,"BLT2201");
+            }
+        }
         if(implementation&&requires_implicit&&!implementation->is_implicit)
             throw Error(implementation->token.at,"an implicit interface conversion requires an implicit implementation", "BLT2604");
     }
@@ -237,15 +275,19 @@ void Analyzer::prepare(Class& c) {
 void Analyzer::prepare_enum(Enum& en) {
         if(en.prepared||en.is_template_member)return;
         en.prepared=true;
+        Class context;context.name=en.declaring_type;context.namespace_name=en.namespace_name;context.imports=en.imports;
+        auto* scope=find_class(en.declaring_type);
+        if(!scope)scope=&context;
+        if(!is_integer(en.underlying)) {
+            if(auto keyword=primitive_keyword(resolve_name(en.underlying,scope));!keyword.empty())en.underlying=keyword;
+        }
         if(!is_integer(en.underlying))throw Error(en.token.at,"enum underlying type must be byte, short, ushort, int, uint, long, or ulong", "BLT2000");
         std::unordered_map<std::string,Value> values;
         Value next=default_primitive(en.underlying);
         std::unordered_set<std::string> names;
         std::function<Value(const Expr&)> constant=[&](const Expr& e)->Value {
             if(e.kind==Expr::Kind::SizeOf) {
-                Class context;context.name=en.declaring_type;context.namespace_name=en.namespace_name;context.imports=en.imports;
-                auto* owner=find_class(en.declaring_type);
-                auto sized=clone(e);size_of(*sized,owner?owner:&context);
+                auto sized=clone(e);size_of(*sized,scope);
                 return Value::signed_integer("int",std::stoll(sized->resolved));
             }
             if(e.kind==Expr::Kind::Literal) {
@@ -261,6 +303,9 @@ void Analyzer::prepare_enum(Enum& en) {
                 auto i=values.find(e.text);
                 auto owner=qualified_expr(*e.args[0]);
                 if(i!=values.end()&&(owner==en.name||owner==en.short_name))return i->second;
+                if(!is_numeric(owner)) {
+                    if(auto keyword=primitive_keyword(resolve_name(owner,scope));!keyword.empty())owner=keyword;
+                }
                 if(is_numeric(owner)&&!e.arrow&&e.type_args.empty()&&e.args[0]->type_args.empty()&&(e.text=="MinValue"||e.text=="MaxValue")) {
                     if(!is_integer(owner))throw Error(e.token.at,"enum values must be integer constants", "BLT2000");
                     return numeric_limit_value(owner,e.text=="MaxValue");
@@ -299,23 +344,23 @@ void Analyzer::enums() {for(std::size_t i=0;i<program.enums.size();++i)prepare_e
 
 void Analyzer::layouts() {
     program.layout_order.clear();
-    std::unordered_map<std::string,int> seen;
+    std::vector<unsigned char> seen(program.classes.size());
     std::function<void(const std::string&,std::size_t)> layout=[&](const std::string& t,std::size_t depth) {
         if(is_optional(t)){layout(element_type(t),depth+1);return;}
-        auto* c=find_class(t);
-        if(!c||(!c->generic_parameters.empty()||!c->pack_parameter.empty())||!emitted_class(*c))return;
+        const auto found=classes_by_name.find(t);
+        if(found==classes_by_name.end())return;
+        const auto index=found->second;
+        const auto* c=&program.classes[index];
+        if(!c->generic_parameters.empty()||!c->pack_parameter.empty()||!emitted_class(*c))return;
         if(depth>128)throw Error(c->token.at,"class layout nesting limit exceeded", "BLT2000");
-        if(seen[t]==1)throw Error(c->token.at,"recursive by-value class layout involving '"+t+"'", "BLT2000");
-        if(seen[t]==2)return;
-        seen[t]=1;
+        if(seen[index]==1)throw Error(c->token.at,"recursive by-value class layout involving '"+t+"'", "BLT2000");
+        if(seen[index]==2)return;
+        seen[index]=1;
         if(!c->base.empty())layout(c->base,depth+1);
         for(const auto& i:c->interfaces)layout(i,depth+1);
         for(const auto& f:c->fields)if(!f.is_static&&!is_pointer(f.type)&&!is_reference(f.type)&&!is_array(f.type)&&!is_collection(f.type))layout(f.type,depth+1);
-        seen[t]=2;
-        for(std::size_t i=0;i<program.classes.size();++i)if(&program.classes[i]==c) {
-            program.layout_order.push_back(i);
-            break;
-        }
+        seen[index]=2;
+        program.layout_order.push_back(index);
     };
     for(const auto& c:program.classes)layout(c.name,0);
 }

@@ -1,16 +1,27 @@
 #include "semantic/Analyzer.hpp"
+#include "semantic/Analyze.hpp"
 #include "GetterEffects.hpp"
 #include <bolt/Frontend.hpp>
+#include <bolt/Path.hpp>
 #include <bolt/Types.hpp>
 #include <algorithm>
+#include <optional>
 
 namespace bolt::semantic {
 
-Analyzer::Analyzer(Program& p) : program(p) {
+Analyzer::Analyzer(Program& p, std::vector<Diagnostic>* missing_overrides)
+    : program(p), missing_override_warnings(missing_overrides) {
     classes_by_name.reserve(p.classes.size());
     enums_by_name.reserve(p.enums.size());
-    for(auto& c:p.classes)classes_by_name.try_emplace(c.name,&c);
-    for(auto& e:p.enums)enums_by_name.try_emplace(e.name,&e);
+    for(std::size_t i=0;i<p.classes.size();++i) {
+        classes_by_name.try_emplace(p.classes[i].name,i);
+        index_namespace(p.classes[i].namespace_name);
+    }
+    for(auto& e:p.enums) {
+        enums_by_name.try_emplace(e.name,&e);
+        index_namespace(e.namespace_name);
+    }
+    for(const auto& c:p.concepts)index_namespace(c.namespace_name);
 }
 
 void Analyzer::recheck_all(const std::vector<Class*>& classes) {
@@ -49,11 +60,12 @@ void Analyzer::run(bool require_entry,bool collect_references) {
 }
 
 void Analyzer::check_declarations_and_imports() {
-    for(auto& c:program.classes)if(!c.token.at.file.starts_with("<bolt-stdlib>")||c.name=="System.IStringable")c.reachable=true;
+    for(auto& c:program.classes)if(!library_class(c)||(c.is_host_library&&c.is_reflected)||c.name=="System.IStringable")c.reachable=true;
     std::unordered_set<std::string> names;
     for(const auto& c:program.classes)if((is_builtin_import(c.name)&&!c.is_native)||!names.insert(c.name).second)throw Error(c.token.at,"duplicate or reserved class name '"+c.name+"'", "BLT2000");
     for(const auto& e:program.enums)if(e.name=="Arena"||!names.insert(e.name).second)throw Error(e.token.at,"duplicate or reserved type name", "BLT2000");
     for(const auto& c:program.concepts)if(!names.insert(c.name).second)throw Error(c.token.at,"duplicate concept name", "BLT2000");
+    std::optional<std::unordered_set<std::string>> dependency_stems;
     for(const auto& i:program.imports) {
         if(is_builtin_import(i.name)||i.is_path)continue;
         bool found=namespace_exists(i.name);
@@ -61,11 +73,13 @@ void Analyzer::check_declarations_and_imports() {
             require_type_access(owner->name,nullptr,i.token);
             found=true;
         }
-        for(const auto& dep:program.dependencies) {
-            auto stem=std::filesystem::path(dep).stem().string();
-            if(stem==i.name)found=true;
+        if(found)continue;
+        if(!dependency_stems) {
+            dependency_stems.emplace();
+            for(const auto& dep:program.dependencies)
+                dependency_stems->insert(path_to_utf8(path_from_utf8(dep).stem()));
         }
-        if(!found)throw Error(i.token.at,"unknown import '"+i.name+"'; a namespace or extension owner must be supplied by a project source file", "BLT2000");
+        if(!dependency_stems->contains(i.name))throw Error(i.token.at,"unknown import '"+i.name+"'; a namespace or extension owner must be supplied by a project source file", "BLT2000");
     }
 }
 
@@ -129,7 +143,7 @@ void Analyzer::analyze_reachable_classes() {
                 auto& m=c.methods[j];
                 if(deferred_iteration_methods.contains(&m)&&!m.referenced)continue;
                 if(!m.analyzed&&m.generic_parameters.empty()&&m.pack_parameter.empty()&&
-                   (!c.token.at.file.starts_with("<bolt-stdlib>")||m.referenced||m.is_constructor||m.is_virtual||m.is_destructor||c.is_reflected||&m==equality_contract(c)||&m==hash_contract(c))) {
+                   (!library_class(c)||m.referenced||m.is_constructor||m.is_virtual||m.is_destructor||c.is_reflected||&m==equality_contract(c)||&m==hash_contract(c))) {
                     analyze_method(c,m);
                     progress=true;
                 }
@@ -168,21 +182,23 @@ namespace bolt {
 void recheck_host_classes(Program& p,const std::vector<Class*>& classes) { semantic::Analyzer(p).recheck_all(classes); }
 void recheck_host_method(Program& p,Class& c,Method& m) { semantic::Analyzer(p).recheck(c,m); }
 void bind_navigation(Program& program) { semantic::Analyzer(program).navigation_only(); }
-static void analyze_program(Program& program,bool require_entry,bool collect_references) {
-    add_standard_library(program);
-    infer_getter_receivers(program);
-    semantic::Analyzer(program).run(require_entry,collect_references);
+void analyze_program(Program& program,bool require_entry,bool collect_references,
+                     std::vector<Diagnostic>* missing_override_warnings) {
+    try {
+        add_standard_library(program);
+        infer_getter_receivers(program);
+        semantic::Analyzer(program,missing_override_warnings).run(require_entry,collect_references);
+    } catch(Error& error) {
+        if(auto it=program.sources.find(error.location.file);it!=program.sources.end())
+            attach_source(error.diagnostic,it->second);
+        throw;
+    }
 }
 void analyze(Program& program,bool require_entry) {
     analyze_program(program,require_entry,true);
 }
 void analyze_for_execution(Program& program,bool require_entry) {
-    try { analyze_program(program,require_entry,false); }
-    catch(Error& error) {
-        if(auto it=program.sources.find(error.location.file);it!=program.sources.end())
-            attach_source(error.diagnostic,it->second);
-        throw;
-    }
+    analyze_program(program,require_entry,false);
 }
 
 } // namespace bolt

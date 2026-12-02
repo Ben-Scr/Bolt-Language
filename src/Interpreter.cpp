@@ -794,6 +794,10 @@ namespace bolt {
                     }
                 }
                 if(platform_console(owner)) {
+                    if(method.name=="WriteInteger" && is_integer(args.at(0).type)) {
+                        write_interpreter_console(output,format(args.at(0)),args.at(1).as_bool());
+                        return {};
+                    }
                     if(method.name=="ReadLine") { std::string text; std::getline(input,text); return Value(text); }
                     if(method.name=="ClearDisplay") { clear_interpreter_display(output); return {}; }
                     if(method.name=="Write"||method.name=="WriteLine") {

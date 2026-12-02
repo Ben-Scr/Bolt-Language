@@ -38,6 +38,14 @@ for (const [kind, darkColor] of Object.entries(darkColors)) {
 }
 const hash = text => createHash('sha256').update(text, 'utf16le').digest('base64');
 const key = uri => uri.startsWith('file:') ? path.normalize(fileURLToPath(uri)).toLowerCase() : uri;
+const snippetItems = Object.entries(snippets).map(([name, snippet]) => ({
+    label: snippet.prefix, kind: 15, detail: name, insertTextFormat: 2, insertText: snippet.body.join('\n'),
+}));
+
+function memberPrefix(text, offset) {
+    while (offset > 0 && /\w/u.test(text[offset - 1])) offset--;
+    return text[offset - 1] === '.' || (text[offset - 1] === '>' && text[offset - 2] === '-');
+}
 
 async function serve() {
     const client = connection(process.stdin, process.stdout);
@@ -98,7 +106,12 @@ async function serve() {
     function folds(doc) {
         let value = foldCache.get(doc);
         if (!value) {
-            value = editing.foldPairs(doc.getText()).filter(([a,b]) => doc.positionAt(b).line > doc.positionAt(a).line);
+            value = { offsets: [], ranges: [] };
+            for (const pair of editing.foldPairs(doc.getText())) {
+                const startLine = doc.positionAt(pair[0]).line, closingLine = doc.positionAt(pair[1]).line;
+                if (closingLine > startLine) value.offsets.push(pair);
+                if (closingLine - 1 > startLine) value.ranges.push({ startLine, endLine: closingLine - 1 });
+            }
             foldCache.set(doc, value);
         }
         return value;
@@ -143,7 +156,7 @@ async function serve() {
             }
         }
         if (docs.get(key(doc.uri)) === doc && epoch === generation)
-            await client.sendNotification('bolt/editor', { uri: doc.uri, hash: hash(text), palette, runs, folds: folds(doc), entries });
+            await client.sendNotification('bolt/editor', { uri: doc.uri, hash: hash(text), palette, runs, folds: folds(doc).offsets, entries });
     }
     function schedule(doc, delay = 0) {
         const id = key(doc.uri);
@@ -159,10 +172,6 @@ async function serve() {
         return doc;
     }
     function log(message) { return client.sendNotification('window/logMessage', { type: 2, message }); }
-    function snippetItems() {
-        return Object.entries(snippets).map(([name, s]) => ({ label: s.prefix, kind: 15, detail: name,
-            insertTextFormat: 2, insertText: s.body.join('\n') }));
-    }
     client.onRequest(async (method, params, token) => {
         if (method === 'initialize') {
             supportsSnippets = !!params.capabilities?.textDocument?.completion?.completionItem?.snippetSupport;
@@ -195,8 +204,7 @@ async function serve() {
             const text = doc.getText(), formatted = editing.format(text);
             return formatted === text ? [] : [{ range: { start: doc.positionAt(0), end: doc.positionAt(text.length) }, newText: formatted }];
         }
-        if (method === 'textDocument/foldingRange') return doc ? folds(doc).map(([a,b]) =>
-            ({ startLine: doc.positionAt(a).line, endLine: doc.positionAt(b).line - 1 })).filter(r => r.endLine > r.startLine) : [];
+        if (method === 'textDocument/foldingRange') return doc ? folds(doc).ranges : [];
         if (method === 'bolt/editorRefresh') { if (doc) schedule(doc); return null; }
         if (method === 'bolt/generic') {
             if (!doc || params.hash !== hash(doc.getText())) return false;
@@ -214,8 +222,10 @@ async function serve() {
                 item.data = { ...item.data, bolt: { ...item.data?.bolt, type, category: intrinsic ? 'type' : 'class' } };
             }
             const offset = doc?.offsetAt(params.position);
-            const tail = doc?.getText().slice(offset);
-            if (supportsSnippets && tail != null && !/^\w*\s*[(<]/u.test(tail)) {
+            const text = doc?.getText();
+            const callSuffix = /\w*\s*[(<]/uy;
+            callSuffix.lastIndex = offset;
+            if (supportsSnippets && text != null && !callSuffix.test(text)) {
                 for (const item of items) {
                     const bolt = item.data?.bolt;
                     if (bolt?.category !== 'method' || item.textEdit || item.insertTextFormat === 2) continue;
@@ -223,8 +233,8 @@ async function serve() {
                     item.insertTextFormat = 2;
                 }
             }
-            if (!params.context?.triggerCharacter && !/(?:\.|->)\w*$/u.test(doc?.getText().slice(0, offset)))
-                items.push(...snippetItems());
+            if (!params.context?.triggerCharacter && (text == null || !memberPrefix(text, offset)))
+                items.push(...snippetItems);
             return Array.isArray(result) ? items : { ...result, isIncomplete: !!result?.isIncomplete, items };
         }
         if (method === 'shutdown') { closing = true; return relay(method, params, token); }
@@ -296,17 +306,42 @@ async function task([operation, file, workspaceRoot]) {
     if (operation === 'info') return { executable: exe, ...await sdk.compilerVersion(exe), profile };
     if (operation === 'init') { await sdk.execute(exe, ['init', file], { windowsHide: true }); return; }
     const res = await resolveTarget();
-    const cwd = settings.cwd ? path.resolve(res.root, settings.cwd) : undefined;
-    if (operation === 'debug') {
-        const model = res.marker === 'bolt.proj' ? await sdk.projectInfo(exe, res.target, 'Debug') : null;
-        if (model && model.kind !== 'executable') throw Error('Select an executable Bolt project or source file.');
-        const artifact = model?.artifact || path.join(res.root, 'bin', 'Debug', path.parse(file).name + '.exe');
-        const args = ['compile', res.target, '--profile', 'Debug', '--backend', 'llvm', '--debug-info', '--diagnostics', 'msbuild'];
-        if (!model) { await fs.mkdir(path.dirname(artifact), { recursive: true }); args.push('-o', artifact); }
-        return { exe, args, root: res.root, artifact, cwd: cwd || model?.run?.working_directory || res.root,
-            programArgs: settings.args ?? model?.run?.arguments ?? [] };
+    if (operation !== 'launch') {
+        const start = operation === 'run' || operation === 'debug';
+        const args = sdk.invocation(start ? 'build' : operation, res.target, { profile: operation === 'debug' ? 'Debug' : profile });
+        if (operation === 'debug') args.push('--backend', 'llvm', '--debug-info');
+        return { exe, args, root: res.root };
     }
-    return { exe, args: sdk.invocation(operation, res.target, { profile, args: settings.args, cwd }), root: res.root };
+
+    // Resolve launch metadata with the same build root and SDK environment as compile.
+    Object.assign(process.env, settings.env);
+    let project = res.marker === 'bolt.proj' || path.basename(res.target).toLowerCase() === 'bolt.proj';
+    const directory = (await fs.stat(res.target)).isDirectory();
+    if (!project && settings.taskTarget && directory)
+        project = (await sdk.projectFor(path.join(res.target, 'Main.bolt'))).marker === 'bolt.proj';
+    const model = project ? await sdk.projectInfo(exe, res.target, profile) : null;
+    if (model && model.kind !== 'executable') throw Error('Select an executable Bolt project or source file.');
+    const runtimeDirs = new Set(model?.native?.runtime_dirs || []);
+    for (const dependency of model?.dependencies || []) {
+        const dep = await sdk.projectInfo(exe, dependency.project_file, profile);
+        for (const dir of dep.native.runtime_dirs) runtimeDirs.add(dir);
+    }
+    const programArgs = settings.args ?? model?.run?.arguments ?? [];
+    if (!Array.isArray(programArgs) || programArgs.some(arg => typeof arg !== 'string'))
+        throw Error('Bolt arguments must be an array of strings.');
+    let artifact = model?.artifact;
+    if (!model) {
+        let outputRoot = directory ? res.target : path.dirname(res.target);
+        const name = directory ? path.basename(outputRoot) : path.parse(res.target).name;
+        if (process.env.BOLT_BUILD_ROOT) {
+            const canonical = (await fs.realpath(outputRoot)).split(path.sep).join('/');
+            const hash = BigInt(sdk.sourceHash(Buffer.from(canonical))).toString(16).padStart(16, '0');
+            outputRoot = path.resolve(res.root, process.env.BOLT_BUILD_ROOT, 'bolt-' + hash);
+        }
+        artifact = path.join(outputRoot, 'bin', profile === 'Release' ? 'Release' : 'Debug', name + '.exe');
+    }
+    return { artifact, programArgs, runtimeDirs: [...runtimeDirs],
+        cwd: settings.cwd ? path.resolve(res.root, settings.cwd) : model?.run?.working_directory || res.root };
 }
 
 if (process.argv[2] === 'lsp') serve().catch(e => { console.error(e); process.exitCode = 1; });

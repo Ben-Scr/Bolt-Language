@@ -1,0 +1,32 @@
+import System
+import System.Security.Cryptography
+
+static class Program
+{
+public:
+    int Main()
+    {
+        // An 8-byte nonce takes the GHASH path to derive J0. Both the
+        // associated data and the ciphertext end in a partial block.
+        byte[] key = new byte[16], nonce = new byte[8];
+        byte[] plaintext = new byte[37], aad = new byte[17];
+        for (int i = 0; i < key.Length; i++) key[i] = (byte)i;
+        for (int i = 0; i < nonce.Length; i++) nonce[i] = (byte)i;
+        for (int i = 0; i < plaintext.Length; i++) plaintext[i] = (byte)i;
+        for (int i = 0; i < aad.Length; i++) aad[i] = (byte)i;
+
+        byte[] ciphertext = [
+            199,74,45,118,246,211,84,75,191,241,199,238,169,63,66,131,
+            122,1,59,2,3,89,251,113,69,167,156,134,114,234,138,110,78,180,17,147,89
+        ];
+        byte[] tag = [126,88,94,228,102,80,213,98,154,141,69,157,47,111,92,205];
+        AESGCMResult sealedData = AESGCM.Encrypt(plaintext, key, nonce, aad);
+        if (!CryptoPrimitives.FixedTimeEquals(sealedData.Ciphertext, ciphertext)) return 1;
+        if (!CryptoPrimitives.FixedTimeEquals(sealedData.Tag, tag)) return 2;
+        if (!CryptoPrimitives.FixedTimeEquals(AESGCM.Decrypt(ciphertext, tag, key, nonce, aad), plaintext)) return 3;
+        aad[16] = (byte)0;
+        try { AESGCM.Decrypt(ciphertext, tag, key, nonce, aad); }
+        catch (ArgumentException e) { return 0; }
+        return 4;
+    }
+}

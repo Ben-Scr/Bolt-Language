@@ -30,10 +30,11 @@ std::vector<std::uint8_t> coff_object(const Image& image) {
     const bool arm=image.machine==Machine::AArch64;
     const std::uint16_t addr32nb=arm?2:3,addr64=arm?14:1;
     constexpr std::uint16_t pagebase_rel21=4,pageoffset_12a=6,amd64_rel32=4;
-    std::array<Section,4> sections={{{".text",0x60500020u,image.text,{}},
+    std::array<Section,5> sections={{{".text",0x60500020u,image.text,{}},
                                     {".data",0xc0400040u,image.data,{}},
                                     {".pdata",0x40300040u,{},{}},
-                                    {".xdata",0x40300040u,{},{}}}};
+                                    {".xdata",0x40300040u,{},{}},
+                                    {".rdata",0x40301040u,{},{}}}};
     auto& text=sections[0];auto& pdata=sections[2];auto& xdata=sections[3];
     Bytes symbols,strings;strings.u32(0);
     std::map<std::string,std::uint32_t> indices;
@@ -54,6 +55,16 @@ std::vector<std::uint8_t> coff_object(const Image& image) {
     for(const auto& symbol:image.symbols)indices.emplace(symbol.name,add_symbol(symbol));
     const auto text_index=add_symbol({".text",1,0,text.content.size(),false,false});
     const auto unwind_index=add_symbol({".xdata",4,0,0,false,false});
+    // MSVC C objects that use floating point reference this marker even when
+    // they make no CRT calls. Match LLVM's select-any definition so archives
+    // and separately compiled Bolt objects can provide the same marker.
+    sections[4].content.u32(0);
+    add_symbol({".rdata",5,0,4,false,false});
+    symbols.back()=1; // One auxiliary COFF section definition.
+    symbols.u32(4); symbols.u16(0); symbols.u16(0); symbols.u32(0);
+    symbols.u16(5); symbols.u8(2); // IMAGE_COMDAT_SELECT_ANY
+    symbols.u8(0); symbols.u16(0);
+    add_symbol({"_fltused",5,0,4,true,false});
     for(const auto& fixup:image.fixups) {
         auto& section=sections.at(fixup.section-1);
         auto symbol=indices.at(fixup.symbol);

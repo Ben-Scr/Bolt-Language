@@ -1,0 +1,158 @@
+namespace System;
+
+// Compiler-provided types. The keyword after '=' has the same identity,
+// storage and operations as the named declaration.
+
+public struct Boolean = bool
+{
+public:
+    string ToString();
+}
+
+public struct Byte = byte
+{
+public:
+    static byte MinValue { get; }
+    static byte MaxValue { get; }
+    static byte Parse(string text);
+    static bool TryParse(string text, byte& value);
+    string ToString();
+}
+
+public struct Char = char
+{
+public:
+    string ToString();
+}
+
+public struct Int16 = short
+{
+public:
+    static short MinValue { get; }
+    static short MaxValue { get; }
+    static short Parse(string text);
+    static bool TryParse(string text, short& value);
+    string ToString();
+}
+
+public struct UInt16 = ushort
+{
+public:
+    static ushort MinValue { get; }
+    static ushort MaxValue { get; }
+    static ushort Parse(string text);
+    static bool TryParse(string text, ushort& value);
+    string ToString();
+}
+
+public struct Int32 = int
+{
+public:
+    static int MinValue { get; }
+    static int MaxValue { get; }
+    static int Parse(string text);
+    static bool TryParse(string text, int& value);
+    string ToString();
+}
+
+public struct UInt32 = uint
+{
+public:
+    static uint MinValue { get; }
+    static uint MaxValue { get; }
+    static uint Parse(string text);
+    static bool TryParse(string text, uint& value);
+    string ToString();
+}
+
+public struct Int64 = long
+{
+public:
+    static long MinValue { get; }
+    static long MaxValue { get; }
+    static long Parse(string text);
+    static bool TryParse(string text, long& value);
+    string ToString();
+}
+
+public struct UInt64 = ulong
+{
+public:
+    static ulong MinValue { get; }
+    static ulong MaxValue { get; }
+    static ulong Parse(string text);
+    static bool TryParse(string text, ulong& value);
+    string ToString();
+}
+
+public struct Single = float
+{
+public:
+    static float MinValue { get; }
+    static float MaxValue { get; }
+    static float Parse(string text);
+    static bool TryParse(string text, float& value);
+    string ToString();
+}
+
+public struct Double = double
+{
+public:
+    static double MinValue { get; }
+    static double MaxValue { get; }
+    static double Parse(string text);
+    static bool TryParse(string text, double& value);
+    string ToString();
+}
+
+public sealed class String = string
+{
+public:
+    static string Empty { get; }
+    static bool IsNullOrEmpty(string value);
+    static bool IsNullOrWhiteSpace(string value);
+    static string Join(string separator, string[] values);
+    static string FromUtf8(byte[] bytes);
+    static bool Equals(string a, string b);
+    static int Compare(string a, string b);
+
+    int Length { get; }
+    int Count { get; }
+    int ByteLength { get; }
+    char this[int index] { get; }
+    bool Contains(string value);
+    bool Contains(char value);
+    bool StartsWith(string value);
+    bool EndsWith(string value);
+    bool Equals(string value);
+    int CompareTo(string other);
+    int IndexOf(string value);
+    int IndexOf(char value);
+    int IndexOf(string value, int start);
+    int IndexOf(char value, int start);
+    int LastIndexOf(string value);
+    int LastIndexOf(char value);
+    string Substring(int start);
+    string Substring(int start, int count);
+    string Remove(int start);
+    string Remove(int start, int count);
+    string Insert(int index, string text);
+    string Replace(string oldValue, string newValue);
+    string Replace(char oldValue, char newValue);
+    string Trim();
+    string TrimStart();
+    string TrimEnd();
+    string ToUpper();
+    string ToLower();
+    string PadLeft(int width);
+    string PadLeft(int width, char padding);
+    string PadRight(int width);
+    string PadRight(int width, char padding);
+    string[] Split(string separator);
+    string[] Split(char separator);
+    string[] Split(string separator, bool removeEmpty);
+    string[] Split(char separator, bool removeEmpty);
+    char[] ToCharArray();
+    byte[] ToUtf8();
+    string ToString();
+}

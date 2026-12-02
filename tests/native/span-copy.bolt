@@ -1,0 +1,23 @@
+import System
+
+static class Program {
+public:
+    int Main() {
+        string[] words = ["zero", "one", "two", "three", "four"];
+        Span<string> view = Span<string>(words);
+        view.Slice(0, 4).CopyTo(view.Slice(1));
+        if (words[0] != "zero" || words[1] != "zero" || words[2] != "one" ||
+            words[3] != "two" || words[4] != "three") return 1;
+        view.Slice(1).CopyTo(view.Slice(0, 4));
+        if (words[0] != "zero" || words[1] != "one" || words[2] != "two" ||
+            words[3] != "three" || words[4] != "three") return 2;
+        string[] other = ["a", "b", "c", "d", "e"];
+        Span<string> destination = Span<string>(other);
+        if (view.TryCopyTo(destination.Slice(1)) || other[1] != "b") return 3;
+        view.CopyTo(destination);
+        destination.CopyTo(destination);
+        words[2] = "changed";
+        if (other[2] != "two" || !view.Slice(5).TryCopyTo(Span<string>.Empty)) return 4;
+        return 0;
+    }
+}

@@ -10,7 +10,7 @@ SCHEMES = ROOT.parent / 'intellij/src/main/resources/colorSchemes'
 CATEGORIES = (
     ('KEYWORD', 'keyword', 'keyword.other.bolt'),
     ('CONTROL_FLOW', 'boltControlFlow', 'keyword.control.bolt'),
-    ('PRIMITIVE_TYPE', 'boltPrimitive', 'support.type.primitive.bolt'),
+    ('PRIMITIVE_TYPE', 'boltPrimitive', 'keyword.other.primitive.bolt'),
     ('TYPE_PARAMETER', 'typeParameter', ''),
     ('CLASS', 'type class', ''),
     ('STRUCT', 'struct', ''),

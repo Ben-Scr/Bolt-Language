@@ -42,6 +42,13 @@ The two lines are `426F6C74` and `Qm9sdA==`. For quantities beyond fixed-width i
 | `Dictionary<K,V>` | `map[key] = value`, `TryGetValue`, `ContainsKey` | Use `TryGetValue` for a lookup that may miss. `Add` rejects duplicate keys. |
 | `HashSet<T>` | `Add`, `Contains`, `Remove` | Keeps each distinct value once. |
 | `Queue<T>` | `Enqueue`, `Dequeue`, `Peek` | First in, first out. Check `Count` or use the available try-method for an empty queue. |
+| `Stack<T>` | `Push`, `Pop`, `Peek` | Last in, first out. Iteration starts at the top. |
+| `Deque<T>` | `AddFirst`, `AddLast`, `RemoveFirst`, `RemoveLast` | Insert and remove at either end. |
+| `LinkedList<T>` | `AddFirst`, `AddLast`, `AddBefore`, `AddAfter`, `Remove` | Doubly linked. Operations by value locate the first matching node. |
+| `BinaryTree<T>` | `AddRoot`, `AddLeft`, `AddRight`, `RemoveSubtree` | Choose the shape explicitly. Iteration visits the left subtree, node, then right subtree. |
+| `PriorityQueue<TElement, TPriority>` | `Enqueue(element, priority)`, `Peek`, `Dequeue` | A binary min-heap. Equal priorities can leave in any order. |
+| `SortedDictionary<TKey, TValue>` | `map[key]`, `TryAdd`, `TryGetValue`, `Remove` | Enumerates entries in ascending key order. |
+| `SortedSet<T>` | `Add`, `Contains`, `Remove` | Enumerates unique values in ascending order. |
 
 ```bolt
 import System.Collections.Generic
@@ -64,7 +71,7 @@ public:
 }
 ```
 
-This prints `10` then `Ada`. A structural edit can invalidate an active collection enumerator. Finish traversing or take a snapshot before a mutation. For lists, indexing can return a reference, whereas `ItemAt` returns a value. [Collection implementations](../stdlib/System/Collections/Generic) · [Iterator and self-append tests](../tests/native/list-add-range.bolt)
+This prints `10` then `Ada`. A structural edit can invalidate an active collection enumerator. Finish traversing or take a snapshot before a mutation. For lists, indexing can return a reference, whereas `ItemAt` returns a value. [Collection implementations](../stdlib/System/Collections/Generic) · [Iterator and self-append tests](../tests/behavior/tests/stdlib/ListAddRange.test.bolt)
 
 ## Files, streams and structured data
 

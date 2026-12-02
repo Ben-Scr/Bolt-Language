@@ -6,6 +6,7 @@ The master artwork is user-supplied. Pillow is required.
 from pathlib import Path
 from PIL import Image
 import base64
+import shutil
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "assets"
@@ -23,6 +24,16 @@ def main():
     (OUTPUT / "bolt.svg").write_text(
         '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="Bolt">\n'
         f'  <image width="256" height="256" href="data:image/png;base64,{data}"/>\n</svg>\n',
+        encoding="utf-8",
+    )
+    shutil.copyfile(OUTPUT / "bolt-256.png", ROOT / "editors/vscode/media/bolt.png")
+    resources = ROOT / "editors/intellij/src/main/resources"
+    resized[16].save(resources / "icons/bolt-logo.png", optimize=True)
+    resized[32].save(resources / "icons/bolt-logo@2x.png", optimize=True)
+    (resources / "META-INF/pluginIcon.svg").write_text(
+        (OUTPUT / "bolt.svg").read_text(encoding="utf-8").replace(
+            'width="256" height="256"', 'width="40" height="40"', 1
+        ),
         encoding="utf-8",
     )
     print(f"Generated Bolt icons from {MASTER}")

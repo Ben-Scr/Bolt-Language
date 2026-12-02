@@ -2,7 +2,7 @@
   "name": "bolt-language",
   "displayName": "Bolt Language",
   "description": "Bolt compiler diagnostics and navigation, syntax highlighting, project tools and native build/run tasks.",
-  "version": "0.2.14",
+  "version": "0.2.16",
   "publisher": "ben-schneider",
   "license": "MIT",
   "icon": "media/bolt.png",
@@ -271,7 +271,7 @@
       },
       {
         "id": "boltPrimitive",
-        "superType": "type",
+        "superType": "keyword",
         "description": "Built-in Bolt type"
       },
       {
@@ -299,6 +299,13 @@
           "default": "Project default",
           "scope": "window",
           "description": "Profile for build, run and conditional code analysis."
+        },
+        "bolt.checkMode": {
+          "type": "string",
+          "enum": ["Project default", "portable", "interpreter"],
+          "default": "Project default",
+          "scope": "window",
+          "description": "Check interpreter compatibility while editing, or use portable source analysis. Project default follows check.mode in bolt.conf."
         },
         "bolt.run.arguments": {
           "type": [

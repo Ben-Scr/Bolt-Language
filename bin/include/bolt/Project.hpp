@@ -4,16 +4,20 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 namespace bolt::project {
 namespace fs=std::filesystem;
 using Overrides=std::unordered_map<std::string,std::string>;
+enum class CheckMode { Portable, Interpreter };
+std::optional<CheckMode> parse_check_mode(std::string_view name);
 struct Profile {std::string optimization="none";bool debug_info=true;};
 struct Model {
     fs::path file,root,working_directory;
     std::string name,version,kind="executable",entry,default_profile="Debug",target="host",identity;
     bool prelude=true,incremental=true,parallel=true;
+    CheckMode check_mode=CheckMode::Portable;
     std::map<std::string,Profile> profiles{{"Debug",{"none",true}},{"Release",{"aggressive",false}}};
     std::vector<fs::path> roots,sources,config_files;
     std::vector<fs::path> native_include_dirs,native_library_dirs,native_runtime_dirs;

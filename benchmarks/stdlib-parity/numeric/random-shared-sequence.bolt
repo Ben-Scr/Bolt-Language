@@ -1,0 +1,15 @@
+import System
+
+static class Program {
+public:
+    void Main() {
+        ulong[] bounds = [1000ul, 9223372036854775809ul, 1024ul, ulong.MaxValue];
+        SharedRandom.Seed(42ul);
+        ulong checksum = 0ul;
+        for (int i = 0; i < 4000000; i++) {
+            ulong draw = SharedRandom.Next<ulong>(bounds[i & 3]);
+            checksum = ((checksum << 11) | (checksum >> 53)) ^ draw;
+        }
+        Print(checksum);
+    }
+}

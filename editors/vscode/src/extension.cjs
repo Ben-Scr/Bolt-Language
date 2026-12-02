@@ -58,6 +58,7 @@ function activate(context) {
                 changes.fire();
                 if (disposed || !workspace.isTrusted) return;
                 const exe = await compiler();
+                const checkMode = config().get('checkMode', 'Project default');
                 sessionWatcher = workspace.createFileSystemWatcher(
                     '**/{*.bolt,bolt.proj,bolt.conf,bolt.project}',
                 );
@@ -130,6 +131,7 @@ function activate(context) {
                             } },
                         initializationOptions: {
                             boltProfile: profile() === 'Project default' ? '' : profile(),
+                            boltCheckMode: checkMode === 'Project default' ? undefined : checkMode,
                             boltCompactCompletions: true,
                         },
                         synchronize: { fileEvents: sessionWatcher },
@@ -273,7 +275,8 @@ function activate(context) {
                 completionSettings = new WeakMap();
                 editSync?.invalidateCompletion();
             }
-            if (e.affectsConfiguration('bolt.compilerPath') || e.affectsConfiguration('bolt.profile'))
+            if (e.affectsConfiguration('bolt.compilerPath') || e.affectsConfiguration('bolt.profile') ||
+                e.affectsConfiguration('bolt.checkMode'))
                 restart();
         }),
     );

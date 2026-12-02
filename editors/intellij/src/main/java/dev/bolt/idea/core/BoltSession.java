@@ -113,6 +113,9 @@ public final class BoltSession implements AutoCloseable {
                                long diskEpoch, Runnable cancellation) throws IOException {
             if (disposed) throw new IOException("Bolt project service has been disposed");
             ensureServer(executable.toRealPath(), workspace.toAbsolutePath().normalize(), cancellation);
+            // A fresh server reads the current disk state on didOpen. Record that
+            // epoch now so a canceled sync still observes any later disk changes.
+            if (epoch == Long.MIN_VALUE) epoch = diskEpoch;
             Map<String, OpenDocument> source = new LinkedHashMap<>();
             long sourceBytes = 0;
             for (var d : documents.entrySet()) {

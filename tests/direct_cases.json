@@ -140,6 +140,16 @@
     "stdout": "true\n"
   },
   {
+    "name": "print-ordered-containers",
+    "file": "tests/native/print-ordered-containers.bolt",
+    "stdout": "[]\n[]\n[]\n[]\n{}\n{}\n[]\n8\n  L: 3\n    L: 1\n    R: 6\n  R: 10\n8\n  R: 10\n    L: 9\n[1, 2, 3]\n[front, back]\n[10, 2]\n{2, 10}\n{2: two, 10: ten}\n[1: first, 5: middle, 12: last]\n3\nfirst\n[10, 2]\nset={2, 10}\ndeque=[front, back]\n{2: two, 10: ten}\n[1, 2, 3]\n{4: [10, 2]}\na\n  R: b\n     c\n1\n1\n0\n"
+  },
+  {
+    "name": "ordered-containers",
+    "file": "tests/native/ordered-containers.bolt",
+    "stdout": "true\ntrue\ntrue\ntrue\ntrue\ntrue\n"
+  },
+  {
     "name": "counted-ulong-reduction",
     "file": "tests/native/counted-ulong-reduction.bolt",
     "stdout": ""

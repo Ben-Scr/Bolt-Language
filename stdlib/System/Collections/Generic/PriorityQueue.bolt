@@ -1,0 +1,88 @@
+import Bolt.Runtime
+namespace System.Collections.Generic;
+
+// A binary min-heap. Equivalent priorities may leave in either order.
+[StringableElements]
+public sealed class PriorityQueue<TElement, TPriority> : IStringable
+{
+private:
+    Bolt.Runtime.Buffer<KeyValuePair<TPriority, TElement>> heap;
+public:
+    PriorityQueue(int capacity = 0) { heap.Reserve(capacity); }
+    int Count => heap.Length;
+    int Length => heap.Length;
+    void Enqueue(TElement element, TPriority priority)
+    {
+        int end = Count;
+        int target = end;
+        while (target > 0 && priority < heap[(target - 1) / 2].Key)
+            target = (target - 1) / 2;
+        KeyValuePair<TPriority, TElement> entry = KeyValuePair<TPriority, TElement>(priority, element);
+        heap.Add(entry);
+        for (int i = end; i > target; i = (i - 1) / 2) heap[i] = heap[(i - 1) / 2];
+        heap[target] = entry;
+    }
+    TElement Peek()
+    {
+        if (Count == 0) Bolt.Runtime.Failure.InvalidOperation("Priority queue is empty.");
+        return heap[0].Value;
+    }
+    TElement Dequeue()
+    {
+        TElement result = Peek();
+        int last = Count - 1;
+        if (last > 0)
+        {
+            // Complete comparisons before moving entries so a throwing comparison leaves the heap intact.
+            int target = 0;
+            while (target < last / 2)
+            {
+                int child = target * 2 + 1;
+                if (child + 1 < last && heap[child + 1].Key < heap[child].Key) child++;
+                if (!(heap[child].Key < heap[last].Key)) break;
+                target = child;
+            }
+            KeyValuePair<TPriority, TElement> moving = heap[last];
+            while (target > 0)
+            {
+                KeyValuePair<TPriority, TElement> displaced = heap[target];
+                heap[target] = moving;
+                moving = displaced;
+                target = (target - 1) / 2;
+            }
+            heap[0] = moving;
+        }
+        heap.Truncate(last);
+        return result;
+    }
+    bool TryPeek(TElement& element, TPriority& priority)
+    {
+        if (Count == 0) return false;
+        element = heap[0].Value;
+        priority = heap[0].Key;
+        return true;
+    }
+    bool TryDequeue(TElement& element, TPriority& priority)
+    {
+        if (Count == 0) return false;
+        TPriority firstPriority = heap[0].Key;
+        element = Dequeue();
+        priority = firstPriority;
+        return true;
+    }
+    void Clear() { heap.Clear(); }
+    [SnapshotReceiver]
+    string ToString() : IStringable<TElement>, IStringable<TPriority>
+    {
+        PriorityQueue<TElement, TPriority> remaining = this;
+        string[] pieces = new string[remaining.Count];
+        for (int i = 0; i < pieces.Length; i++)
+        {
+            TElement element;
+            TPriority priority;
+            remaining.TryDequeue(element, priority);
+            pieces[i] = Bolt.Runtime.Values.Format<TPriority>(priority) + ": " + Bolt.Runtime.Values.Format<TElement>(element);
+        }
+        return "[" + string.Join(", ", pieces) + "]";
+    }
+}

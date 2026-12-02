@@ -35,7 +35,8 @@ def time_processing(case, name, sdks, cc, rounds, rng, expected):
         build.mkdir()
         bolt = label in sdks
         filename = 'Program.bolt' if bolt else 'main.c'
-        lines = (HERE/name/filename).read_text().splitlines()
+        source = case/filename if bolt else HERE/name/filename
+        lines = source.read_text().splitlines()
         load = next(i for i,s in enumerate(lines) if ('File.ReadAllBytes(' if bolt else '= load_bytes(') in s)
         write = next(i for i,s in enumerate(lines) if ('File.WriteAllBytes(' if bolt else 'write_result(') in s)
         if bolt:
@@ -129,7 +130,11 @@ def main():
                 raise ValueError(f'Edit has no effect: {name}')
             (case/'input.bin').write_bytes(data)
             for f in ('Program.bolt','Program.cs'):
-                shutil.copy(HERE/name/f, case)
+                source = HERE/name/f
+                if name == 'timeline' and f == 'Program.bolt':
+                    # The v1 cross-language workload edits the merge tie-breaker.
+                    source = HERE/'references/timeline-merge.bolt'
+                shutil.copy(source, case/f)
                 if (case/f).read_text().count(before) != 1:
                     raise ValueError(f'Ambiguous edit in {name}/{f}')
             row = report['cases'][name] = {'fixture':manifest[name], 'edit':[before,after]}

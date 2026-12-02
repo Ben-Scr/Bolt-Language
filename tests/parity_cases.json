@@ -1,5 +1,26 @@
 [
   {
+    "name": "buffered-console",
+    "file": "tests/native/buffered-console.bolt",
+    "stdout": "éA0\n12345678𐐷\u0000é\n-2147483648\n18446744073709551615\ntrue\nlabel\n7\n-1\n"
+  },
+  {
+    "name": "span-copy",
+    "file": "tests/native/span-copy.bolt",
+    "interpreter_unavailable": "raw pointer indexing or reinterpretation",
+    "stdout": ""
+  },
+  {
+    "name": "bigint-divrem",
+    "file": "tests/native/bigint-divrem.bolt",
+    "stdout": ""
+  },
+  {
+    "name": "scalar-log-radices",
+    "file": "tests/native/scalar-log-radices.bolt",
+    "stdout": ""
+  },
+  {
     "name": "scalar-math",
     "file": "tests/native/scalar-math.bolt",
     "stdout": ""

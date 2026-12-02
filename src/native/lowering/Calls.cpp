@@ -16,6 +16,20 @@ static const Class* exception_root(const Program& program,const Class& type) {
         current->token.at.file=="<bolt-stdlib>/System/Exceptions.bolt" ? current : nullptr;
 }
 
+static Reg foreign_array_data(Builder& b,Reg slot) {
+    const auto header=b.load(Type::Ptr,slot), result=b.alloc(sizeof(void*),false);
+    const auto present=b.block(),done=b.block();
+    b.store(result,b.null());
+    b.branch(b.cmp("ne",header,b.null()),present,done);
+    b.current=present;
+    const auto count=b.load(Type::I64,b.offset(header,offsetof(BrSequenceHeader,count)));
+    b.store(result,b.instruction(Op::Select,Type::Ptr,{
+        b.cmp("ne",count,b.integer(Type::I64,0)),b.load_sequence_data(header),b.null()}));
+    b.jump(done);
+    b.current=done;
+    return b.load(Type::Ptr,result);
+}
+
 Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vector<ExprPtr>& arguments,std::size_t start,bool dispatch,const std::vector<Reg>* prepared){
     // Interface default bodies are cloned onto concrete types. When such a
     // body runs on a native-layout struct, `self` is raw struct storage with
@@ -77,12 +91,32 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
             const auto* arg=start+n<arguments.size()?arguments[start+n].get():p.default_value.get();
             if(!arg)throw Error(p.token.at,"missing external function argument '"+p.name+"'","BLT2500");
             if(is_reference(p.type))passed.push_back(arg->lvalue?borrow(arg->type,referred(p.type),reference(*arg)):memory(converted(expression(*arg),referred(p.type))));
-            else passed.push_back(converted(expression(*arg),p.type).value);
+            else passed.push_back(snapshot(converted(expression(*arg),p.type)).value);
+        }
+        // Evaluate all arguments before borrowing their buffers. A later
+        // argument may reassign an earlier reference, while a value argument
+        // must keep its own snapshot alive through the call and result copy.
+        const auto text_helper=[&](const char* name) {
+            const auto* cls=lower.program.find_class("Bolt.Runtime.CInteropText");
+            const auto* method=cls?find_method(*cls,name):nullptr;
+            if(!method)throw Error(m.token.at,"missing standard library C string helper","BLT4001");
+            return method_symbol(*cls,*method);
+        };
+        for(std::size_t n=0;n<m.parameters.size();++n) {
+            const auto type=referred(m.parameters[n].type);
+            if(type=="string") {
+                call(text_helper("CheckArgument"),Type::Void,{context,passed[n]},true,false);
+                const auto header=text_header(load(Type::Ptr,passed[n]));
+                passed[n]=load(Type::Ptr,offset(header,offsetof(BrTextHeader,data)));
+            } else if(is_array(type)) {
+                passed[n]=foreign_array_data(*this,passed[n]);
+            }
         }
         const auto symbol=m.native_name.empty()?m.name:m.native_name;
         if(lower.core() && symbol.starts_with("br_"))
             throw Error(m.token.at,"--no-runtime cannot import a Bolt runtime ABI symbol","BLT4001");
-        auto result=call(symbol,m.type=="void"?Type::Void:lower.layout(m.type).ir,std::move(passed),false);
+        const auto result_type=m.type=="string"?Type::Ptr:m.type=="void"?Type::Void:lower.layout(m.type).ir;
+        auto result=call(symbol,result_type,std::move(passed),false);
         for(auto& external:lower.module.externals)if(external.name==symbol){
             // Bolt's only signed integer narrower than 32 bits is short.
             std::vector<bool> signed_args;
@@ -95,6 +129,11 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
             external.signed_result=signed_result;
             break;
         }
+        if(m.type=="string") {
+            const auto copy=temp("string");
+            call(text_helper("CopyResult"),Type::Void,{context,copy,result},true,false);
+            return {m.type,copy};
+        }
         return {m.type,result};
     }
     // Embedders may explicitly supply streams. Ordinary process execution runs
@@ -102,6 +141,15 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
     // The bridge is used only for an explicitly injected host stream.
     if(platform_console(c)){
         if(m.name=="ReadLine"&&lower.options.custom_input){auto out=temp("string");call("br_read",Type::Void,{context,site(),out});return {"string",out};}
+        if(m.name=="WriteInteger" && lower.options.custom_output && is_integer(m.parameters.at(0).type)){
+            const auto& number_type=m.parameters[0].type;
+            const auto value=prepared ? prepared->at(0) : converted(expression(*arguments.at(start)),number_type).value;
+            const auto newline=prepared ? prepared->at(1) : expression(*arguments.at(start+1)).value;
+            const auto text=temp("string");
+            call("br_text",Type::Void,{context,site(),text,type(number_type),memory({number_type,value})});
+            call("br_write",Type::Void,{context,site(),text,cast(newline,Type::I32,"zext")});
+            return {"void",0};
+        }
         if((m.name=="Write"||m.name=="WriteLine")&&lower.options.custom_output){
             auto text=prepared?prepared->at(0):expression(*arguments.at(start)).value;
             call("br_write",Type::Void,{context,site(),text,integer(Type::I32,m.name=="WriteLine")});return {"void",0};
@@ -176,7 +224,11 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
             if(c.native_cpp=="bolt::platform::AtomicOps"){
                 std::vector<Reg> operands{args[0].second};
                 for(std::size_t n=1;n<args.size();++n)operands.push_back(load(Type::I64,args[n].second));
-                return {"ulong",instruction(m.name=="Cas"?Op::AtomicCompareExchange:Op::AtomicAdd,Type::I64,std::move(operands))};
+                auto op = Op::AtomicAdd;
+                if (m.name=="Load") op=Op::AtomicLoad;
+                else if (m.name=="Exchange") op=Op::AtomicExchange;
+                else if (m.name=="Cas") op=Op::AtomicCompareExchange;
+                return {"ulong",instruction(op,Type::I64,std::move(operands))};
             }
             if(c.native_cpp=="bolt::platform::ThreadCallback"){
                 if(m.name=="Entry")return {"void*",address(lower.thread_entry())};
@@ -447,7 +499,7 @@ void Builder::add_plain(const Expr& e, Reg slot, Value item) {
     const auto bytes = instruction(Op::Mul, Type::I64,
         {count, integer(Type::I64, lower.layout(item.type).size)});
     const auto dest = instruction(Op::Offset, Type::Ptr, {data, bytes});
-    if (lower.layout(item.type).plain_struct) copy_value(item.type,dest,item.value);
+    if (lower.layout(item.type).aggregate) copy_value(item.type,dest,item.value);
     else store(dest, item.value,"sequence element");
     store(count_address, instruction(Op::Add, Type::I64, {count, integer(Type::I64, 1)}),"sequence header");
     jump(done);
@@ -659,10 +711,11 @@ Value Builder::call_expr(const Expr& e){
         if(e.text=="Add" && collection_kind(e.owner)=="List") {
             const auto& element=lower.layout(types[0]);
             if (native_abi::scalar_storage_kind(element.kind) ||
-                (lower.options.optimize_loops && !lower.module.instrument_budget && element.plain_struct && element.size<=64)) {
+                (lower.options.optimize_loops && !lower.module.instrument_budget && element.size<=64 &&
+                 (element.plain_struct || element.padded_field_bytes))) {
                 auto value = converted(expression(*e.args[1]), types[0]);
                 // Growth may invalidate an argument taken from this buffer.
-                if (element.plain_struct) value = snapshot(value);
+                if (element.aggregate) value = snapshot(value);
                 at = e.token.at;
                 add_plain(e, object, value);
                 return {"void", 0};
@@ -670,7 +723,8 @@ Value Builder::call_expr(const Expr& e){
         }
         if (lower.options.optimize_loops && !lower.module.instrument_budget && collection_kind(e.owner) == "List" &&
             (e.text == "Clear" || e.text == "Truncate") &&
-            (native_abi::scalar_storage_kind(lower.layout(types[0]).kind) || lower.layout(types[0]).plain_struct)) {
+            (native_abi::scalar_storage_kind(lower.layout(types[0]).kind) || lower.layout(types[0]).plain_struct ||
+             lower.layout(types[0]).padded_field_bytes)) {
             const auto retained = e.text == "Clear" ? Value{"int",integer(Type::I32,0)}
                                                     : converted(expression(*e.args[1]),"int");
             at = e.token.at;

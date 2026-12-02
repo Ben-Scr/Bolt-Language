@@ -39,6 +39,11 @@ void exact_case(const fs::path& input,const Location& at){
 fs::path relative_path(const Model& m,const N& n,const std::string& what){auto s=text(n,what);if(s.empty()||s.find('\0')!=s.npos)error(n.at,what+" must be a nonempty path without NUL");auto p=path_from_utf8(s);if(p.is_relative())p=m.root/p;exact_case(p,n.at);return fs::weakly_canonical(fs::absolute(p));}
 void append_identity(std::string& identity,const std::string& name,const std::string& value){identity+=std::to_string(name.size())+":"+name+std::to_string(value.size())+":"+value;}
 }
+std::optional<CheckMode> parse_check_mode(std::string_view name) {
+    if(name=="portable")return CheckMode::Portable;
+    if(name=="interpreter")return CheckMode::Interpreter;
+    return std::nullopt;
+}
 std::optional<fs::path> locate(const fs::path& input){
     auto p=fs::absolute(input).lexically_normal();
     if(p.filename()=="bolt.proj"){if(!fs::is_regular_file(p))error(p,"project file does not exist");return fs::weakly_canonical(p);}
@@ -90,7 +95,15 @@ Model read(const fs::path& file,const Overrides& overrides){
     m.config_files.push_back(m.file);append_identity(m.identity,path_to_utf8(m.file),bytes);
     const auto conf=m.root/"bolt.conf";
     if(fs::exists(conf)||overrides.contains(key(conf))){
-        auto cb=contents(conf,overrides);auto c=project_toml::Parser(cb,path_to_utf8(conf)).parse();keys(c,{"format","language","build","profiles","run"});format(c);m.config_files.push_back(conf);append_identity(m.identity,path_to_utf8(conf),cb);
+        auto cb=contents(conf,overrides);auto c=project_toml::Parser(cb,path_to_utf8(conf)).parse();keys(c,{"format","language","build","profiles","run","check"});format(c);m.config_files.push_back(conf);append_identity(m.identity,path_to_utf8(conf),cb);
+        if(auto check=c.get("check")) {
+            keys(*check,{"mode"});
+            if(auto value=check->get("mode")) {
+                auto mode=parse_check_mode(text(*value,"check.mode"));
+                if(!mode)error(value->at,"check.mode must be portable or interpreter");
+                m.check_mode=*mode;
+            }
+        }
         if(auto l=c.get("language")){keys(*l,{"reflection","prelude","defines"});
             if(auto v=l->get("defines")){m.defines=strings(*v,"language.defines");PreprocessorOptions o;for(const auto& symbol:m.defines)o.defines[symbol]=true;try{(void)normalized_preprocessor_options(o);}catch(const std::exception& e){error(v->at,e.what());}}if(auto v=l->get("reflection");v&&text(*v,"language.reflection")!="opt-in")error(v->at,"only reflection = 'opt-in' is supported");if(auto v=l->get("prelude"))m.prelude=boolean(*v,"language.prelude");}
         if(auto b=c.get("build")){keys(*b,{"default_profile","target","incremental","parallel"});if(auto v=b->get("default_profile"))m.default_profile=text(*v,"build.default_profile");if(auto v=b->get("target"))m.target=text(*v,"build.target");if(auto v=b->get("incremental"))m.incremental=boolean(*v,"build.incremental");if(auto v=b->get("parallel"))m.parallel=boolean(*v,"build.parallel");}
@@ -146,13 +159,14 @@ std::string describe(const Graph& g,const std::string& host,const std::string& s
     A args;for(const auto& a:m.arguments)args.emplace_back(a);
     A defines;for(const auto& symbol:m.defines)defines.emplace_back(symbol);
     A native_libraries;for(const auto& library:m.native_libraries)native_libraries.emplace_back(library);
-    return J(O{{"schema_version",1},{"project_file",path_to_utf8(m.file)},{"root",path_to_utf8(m.root)},{"name",m.name},{"kind",m.kind},{"entry",m.entry},{"source_roots",paths(m.roots)},{"sources",paths(m.sources)},{"all_sources",paths(g.sources)},{"dependencies",deps},{"profiles",profiles},{"default_profile",m.default_profile},{"profile",profile},{"target",host},{"output_directory",path_to_utf8(output_directory(m,host,profile))},{"intermediate_directory",path_to_utf8(intermediate_directory(m,host,profile))},{"language",O{{"prelude",m.prelude},{"reflection","opt-in"},{"defines",defines}}},{"native",O{{"include_dirs",paths(m.native_include_dirs)},{"library_dirs",paths(m.native_library_dirs)},{"runtime_dirs",paths(m.native_runtime_dirs)},{"libraries",native_libraries}}},{"run",O{{"working_directory",path_to_utf8(m.working_directory)},{"arguments",args}}}}).dump();
+    return J(O{{"schema_version",1},{"project_file",path_to_utf8(m.file)},{"root",path_to_utf8(m.root)},{"name",m.name},{"kind",m.kind},{"entry",m.entry},{"source_roots",paths(m.roots)},{"sources",paths(m.sources)},{"all_sources",paths(g.sources)},{"dependencies",deps},{"profiles",profiles},{"default_profile",m.default_profile},{"profile",profile},{"target",host},{"output_directory",path_to_utf8(output_directory(m,host,profile))},{"intermediate_directory",path_to_utf8(intermediate_directory(m,host,profile))},{"language",O{{"prelude",m.prelude},{"reflection","opt-in"},{"defines",defines}}},{"native",O{{"include_dirs",paths(m.native_include_dirs)},{"library_dirs",paths(m.native_library_dirs)},{"runtime_dirs",paths(m.native_runtime_dirs)},{"libraries",native_libraries}}},
+        {"check",O{{"mode",m.check_mode==CheckMode::Interpreter?"interpreter":"portable"}}},{"run",O{{"working_directory",path_to_utf8(m.working_directory)},{"arguments",args}}}}).dump();
 }
 void init(const fs::path& destination){
     auto root=fs::absolute(destination).lexically_normal();if(fs::exists(root))error(root,"project destination already exists; init never overwrites files");
     auto name=path_to_utf8(root.filename());if(name.empty())error(root,"a project name is required");
     fs::create_directories(root/"src");
     auto write=[&](const fs::path& p,const std::string& s){std::ofstream f(p,std::ios::binary);if(!f||!(f<<s))error(p,"cannot write new project file");};
-    try{write(root/"bolt.proj","format = 1\n\n[project]\nname = "+J(name).dump()+"\n");write(root/"src/Main.bolt","public static class Program\n{\npublic:\n    void Main()\n    {\n        Print(\"Hello from Bolt!\");\n    }\n}\n");write(root/".gitignore","/bin/\n/obj/\n/.bolt/\n/.idea/\n");(void)read(root/"bolt.proj");}catch(...){throw;}
+    try{write(root/"bolt.proj","format = 1\n\n[project]\nname = "+J(name).dump()+"\n");write(root/"src/Main.bolt","public static class Program\n{\n    public void Main()\n    {\n        Print(\"Hello from Bolt!\");\n    }\n}\n");write(root/".gitignore","/bin/\n/obj/\n/.bolt/\n/.idea/\n");(void)read(root/"bolt.proj");}catch(...){throw;}
 }
 } // namespace bolt::project

@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Cross-build the portable Windows x64 SDK on Linux using LLVM-MinGW and vendor-provided Windows LLVM binaries."""
+"""Package a native MSVC x64 Release build or cross-build a Windows SDK with LLVM-MinGW."""
 import argparse
 import hashlib
 from pathlib import Path
 import stat
 import re
-import shutil
 import struct
 import subprocess
 import sys
@@ -61,11 +60,9 @@ def compile_sdk(build, tools, jobs, arch="x64"):
                     "CORE_SOURCES="+" ".join(sources), "TARGET_CPU=" + TARGETS[arch][0], "all"], cwd=build, check=True)
 
 
-def pack_sdk(binary_dir, tools, llvm, output, vsix=None, arch="x64", windows_linker=None):
-    cpu, machine = TARGETS[arch]
+def cross_payload(binary_dir, tools, llvm, arch, windows_linker):
+    cpu = TARGETS[arch][0]
     syslibs = tools / (cpu + "-w64-mingw32") / "lib"
-    for name in ("bolt.exe", "BoltRuntime.dll", "BoltCompiler.dll"):
-        check_machine(binary_dir / name, machine)
     runtime_files = {"LLVM-C.dll": llvm / "bin/LLVM-C.dll"}
     if windows_linker is None:
         runtime_files["lld-link.exe"] = llvm / "bin/lld-link.exe"
@@ -76,13 +73,40 @@ def pack_sdk(binary_dir, tools, llvm, output, vsix=None, arch="x64", windows_lin
         runtime_files["lld-link.exe"] = linker_bin / "ld.lld.exe"
         for name in ("libLLVM-23.dll", "libc++.dll", "libunwind.dll"):
             runtime_files[name] = linker_bin / name
-    for path in runtime_files.values():
-        check_machine(path, machine)
     files = {f"bin/{name}": binary_dir/name for name in
              ("bolt.exe", "BoltCompiler.dll", "BoltCompiler.lib", "BoltRuntime.dll", "BoltRuntime.lib", "libBoltCore.a")}
     files.update({f"bin/{name}": path for name, path in runtime_files.items()})
     for name in ("kernel32", "bcrypt", "shell32", "ws2_32", "ntdll"):
         files[f"bin/windows-libs/{arch}/{name}.lib"] = syslibs/f"lib{name}.a"
+    files["share/bolt/licenses/LLVM-MinGW.txt"] = tools/"LICENSE.TXT"
+    if windows_linker is not None:
+        files["share/bolt/licenses/LLVM-MinGW-Windows-linker.txt"] = windows_linker/"LICENSE.TXT"
+    return files
+
+
+def msvc_payload(binary_dir, redist):
+    files = {f"bin/{name}": binary_dir / name for name in (
+        "bolt.exe", "BoltCompiler.dll", "BoltCompiler.lib", "BoltRuntime.dll",
+        "BoltRuntime.lib", "BoltCore.lib", "BoltAotRuntime.lib")}
+    # Take only third-party tools from the tracked bootstrap SDK.
+    for name in ("LLVM-C.dll", "lld-link.exe", "libLLVM-23.dll", "libc++.dll", "libunwind.dll"):
+        files[f"bin/{name}"] = ROOT / "bin" / name
+    for name in ("kernel32", "bcrypt", "shell32", "ws2_32", "ntdll"):
+        key = f"bin/windows-libs/x64/{name}.lib"
+        files[key] = ROOT / key
+    for name in ("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"):
+        if not (redist / name).is_file():
+            raise ValueError(f"Missing x64 Release CRT file: {redist / name}")
+    for pattern in ("msvcp*.dll", "vcruntime*.dll", "concrt*.dll", "vccorlib*.dll"):
+        for path in redist.glob(pattern):
+            files[f"bin/{path.name}"] = path
+    return files
+
+
+def write_sdk(files, output, arch, vsix=None):
+    for name, path in files.items():
+        if name.lower().endswith((".exe", ".dll")):
+            check_machine(path, TARGETS[arch][1])
 
     def add_tree(source, destination, ignored=()):
         if not source.is_dir():
@@ -97,16 +121,16 @@ def pack_sdk(binary_dir, tools, llvm, output, vsix=None, arch="x64", windows_lin
     add_tree(ROOT/"examples/FunkeBolt", "examples/FunkeBolt", {"bin", ".bolt"})
     for name in ("Unicode", "SplitMix64", "FastFloat", "LLVM", "MinGW-w64"):
         files[f"share/bolt/licenses/{name}.txt"] = ROOT/"docs/licenses"/f"{name}.txt"
-    files["share/bolt/licenses/LLVM-MinGW.txt"] = tools/"LICENSE.TXT"
-    if windows_linker is not None:
-        files["share/bolt/licenses/LLVM-MinGW-Windows-linker.txt"] = windows_linker/"LICENSE.TXT"
     files["share/bolt/LICENSE"] = ROOT/"LICENSE"
     files["bin/bolt-watch.py"] = ROOT/"tools/bolt-watch.py"
-    files["README.md"] = ROOT/"docs/Windows-SDK.md"
+    files["README.md"] = ROOT/"packaging/desktop-sdk/README.md"
     for name in ("setup.cmd", "uninstall.cmd", "sdk-setup.ps1", "SETUP.md"):
-        files[name] = ROOT/"tools/sdk-setup"/name
+        files[name] = ROOT/"packaging/desktop-sdk"/name
     if vsix:
         files["Bolt-VSCode.vsix"] = vsix
+    for path in files.values():
+        if not path.is_file():
+            raise FileNotFoundError(path)
 
     prefix = f"Bolt-Windows-{arch}/"
     def member(name, mode=0o644):
@@ -149,14 +173,25 @@ def pack_sdk(binary_dir, tools, llvm, output, vsix=None, arch="x64", windows_lin
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--arch", choices=TARGETS, default="x64", help="Windows CPU architecture")
-    ap.add_argument("--mingw", type=Path, required=True, help="Linux-hosted LLVM-MinGW root")
-    ap.add_argument("--llvm", type=Path, required=True, help="Extracted Windows LLVM release root")
-    ap.add_argument("--build", type=Path, required=True, help="Directory for native objects and bin")
+    ap.add_argument("--mingw", type=Path, help="Linux-hosted LLVM-MinGW root for cross-builds")
+    ap.add_argument("--llvm", type=Path, help="Extracted Windows LLVM release root for cross-builds")
+    mode = ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--build", type=Path, help="Linux cross-build directory for objects and bin")
+    mode.add_argument("--msvc-bin", type=Path, help="Directory containing CMake's x64 Release Bolt binaries and libraries")
+    ap.add_argument("--msvc-redist", type=Path, help="Matching x64 Microsoft.VC*.CRT redistributable directory")
     ap.add_argument("--output", type=Path, required=True, help="Destination Windows SDK zip")
     ap.add_argument("--vsix", type=Path, help="Include a packaged Bolt VS Code extension in the SDK")
     ap.add_argument("-j", type=int, default=2)
     ap.add_argument("--windows-linker", type=Path, help="Use a native LLVM-MinGW 23 Windows distribution for LLD; --llvm still supplies the compiler backend.")
     args = ap.parse_args()
+    if args.msvc_bin:
+        if args.arch != "x64" or not args.msvc_redist or args.mingw or args.llvm or args.windows_linker:
+            ap.error("--msvc-bin requires --arch x64 and --msvc-redist, with no cross-toolchain options")
+        files = msvc_payload(args.msvc_bin.resolve(), args.msvc_redist.resolve())
+        write_sdk(files, args.output.resolve(), args.arch, args.vsix)
+        return
+    if not args.mingw or not args.llvm or args.msvc_redist:
+        ap.error("--build requires --mingw and --llvm and cannot use --msvc-redist")
     build = args.build.resolve()
     if not sys.platform.startswith("linux") or args.j < 1 or build == ROOT:
         ap.error("Use a separate build directory on Linux and a positive number of jobs")
@@ -168,7 +203,8 @@ def main():
     if args.vsix and not args.vsix.is_file():
         ap.error(f"VSIX file is missing: {args.vsix}")
     compile_sdk(build,tools,args.j,args.arch)
-    pack_sdk(build/"bin",tools,llvm,args.output.resolve(), args.vsix, args.arch, args.windows_linker)
+    files = cross_payload(build/"bin", tools, llvm, args.arch, args.windows_linker)
+    write_sdk(files, args.output.resolve(), args.arch, args.vsix)
 
 
 if __name__ == "__main__":

@@ -55,7 +55,7 @@ test('split editors keep their clipped colors through unsaved edits, visibility 
     const literal = 'var s = $"😀 {Run()}";';
     const col = literal.indexOf('Run'), lines = ['/* 😀 */', literal, 'return s;', ''];
     const doc = {
-        languageId: 'bolt', version: 1, getText: () => lines.join('\r\n'),
+        languageId: 'bolt', version: 1, getText: () => lines.join('\r\n'), lineAt: n => ({ text: lines[n] }),
         offsetAt: p => lines.slice(0, p.line).reduce((n, line) => n + line.length + 2, 0) + p.character,
         positionAt(n) {
             for (let i = 0; i < lines.length; i++) {
@@ -70,14 +70,14 @@ test('split editors keep their clipped colors through unsaved edits, visibility 
         setDecorations(style, ranges) { this.groups.set(style, ranges); },
     });
     const full = editor(range(1, 0, literal.length)), clipped = editor(range(1, col + 1, col + 3));
-    let render, onEdit, onVisibility, onTheme;
+    let render, onEdit, onVisibility, onTheme, onScroll;
     t.mock.method(global, 'setTimeout', callback => { render = callback; return 1; });
     const window = {
         visibleTextEditors: [clipped, full], activeColorTheme: { kind: 2 },
         createTextEditorDecorationType: options => options.dark.color,
         onDidChangeVisibleTextEditors(f) { onVisibility = f; },
         onDidChangeActiveColorTheme(f) { onTheme = f; },
-        onDidChangeTextEditorVisibleRanges() {},
+        onDidChangeTextEditorVisibleRanges(f) { onScroll = f; },
     };
     const workspace = {
         getConfiguration: () => ({ get: () => undefined }),
@@ -93,23 +93,45 @@ test('split editors keep their clipped colors through unsaved edits, visibility 
     semantic(1, 'method');
     assert.deepEqual(full.groups.get(method), [range(1, col, col + 3)]);
     assert.deepEqual(clipped.groups.get(method), [range(1, col + 1, col + 3)]);
+    const fullRanges = full.visibleRanges;
+    Object.defineProperty(full, 'visibleRanges', { configurable: true, get() {
+        assert.fail('scrolling a split must not revisit its stationary sibling');
+    } });
+    onScroll({ textEditor: clipped });
+    render();
+    Object.defineProperty(full, 'visibleRanges', { writable: true, value: fullRanges });
+    // Two Enters before the compiler replies, including CRLF auto-indent.
+    for (let i = 0; i < 2; i++) {
+        const end = lines[i].length;
+        lines.splice(i + 1, 0, '    ');
+        doc.version++;
+        const contentChanges = [{ range: range(i, end, end), text: '\r\n    ' }];
+        if (i) {
+            lines[i] = '';
+            contentChanges.push({ range: range(i, 0, end), text: '' });
+        }
+        onEdit({ document: doc, contentChanges });
+        full.visibleRanges = [range(i + 2, 0, literal.length)];
+        render();
+        assert.deepEqual(full.groups.get(method), [range(i + 2, col, col + 3)]);
+    }
     window.visibleTextEditors = [full];
     onVisibility();
     lines.unshift('// inserted');
     doc.version++;
     onEdit({ document: doc, contentChanges: [{ range: range(0, 0, 0), rangeOffset: 0, text: '// inserted\r\n' }] });
-    full.visibleRanges = [range(2, 0, literal.length)];
+    full.visibleRanges = [range(4, 0, literal.length)];
     render();
     assert.deepEqual(full.groups.get(method), []);
 
-    semantic(2, 'class');
+    semantic(4, 'class');
     window.visibleTextEditors = [full, clipped];
-    clipped.visibleRanges = [range(2, col, col + 1)];
+    clipped.visibleRanges = [range(4, col, col + 1)];
     onVisibility();
     render();
     assert.deepEqual(clipped.groups.get(method), []);
-    assert.deepEqual(full.groups.get(type), [range(2, col, col + 3)]);
-    assert.deepEqual(clipped.groups.get(type), [range(2, col, col + 1)]);
+    assert.deepEqual(full.groups.get(type), [range(4, col, col + 3)]);
+    assert.deepEqual(clipped.groups.get(type), [range(4, col, col + 1)]);
     palette.reset();
     render();
     assert.deepEqual(clipped.groups.get(type), []);

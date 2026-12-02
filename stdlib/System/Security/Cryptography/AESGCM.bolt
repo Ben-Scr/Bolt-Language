@@ -14,14 +14,6 @@ public:
 public static class AESGCM
 {
 private:
-    uint ExpandBitToByteMask(uint bit)
-    {
-        uint mask = bit & 1u;
-        mask = mask | (mask << 1);
-        mask = mask | (mask << 2);
-        return mask | (mask << 4);
-    }
-
     byte[] Xor16(const byte[]& a, const byte[]& b)
     {
         byte[] result = new byte[16];
@@ -29,57 +21,53 @@ private:
         return result;
     }
 
-    void ShiftRightOne(byte[]& value)
+    void Multiply(byte[]& block, ulong high, ulong low)
     {
-        byte carry = (byte)0;
+        ulong resultHigh = 0ul, resultLow = 0ul;
         for (int i = 0; i < 16; i++)
         {
-            byte nextCarry = (byte)(value[i] & (byte)1);
-            value[i] = (byte)(((uint)value[i] >> 1) | ((uint)carry << 7));
-            carry = nextCarry;
+            uint value = (uint)block[i];
+            for (int bit = 7; bit >= 0; bit--)
+            {
+                ulong mask = (ulong)((value >> bit) & 1u) * ulong.MaxValue;
+                resultHigh ^= high & mask;
+                resultLow ^= low & mask;
+                // GHASH reduces a shifted-out bit with 0xe1 in the top byte.
+                ulong reduction = (low & 1ul) * (225ul << 56);
+                low = (low >> 1) | (high << 63);
+                high = (high >> 1) ^ reduction;
+            }
         }
+        CryptoPrimitives.WriteUInt64BE(resultHigh, block, 0);
+        CryptoPrimitives.WriteUInt64BE(resultLow, block, 8);
     }
 
-    byte[] Multiply(const byte[]& x, const byte[]& y)
+    void Process(byte[]& y, ulong high, ulong low, const byte[]& data)
     {
-        byte[] z = new byte[16];
-        byte[] v = CryptoPrimitives.Copy(y);
-        for (int bit = 0; bit < 128; bit++)
+        int offset = 0;
+        while (offset < data.Length)
         {
-            int byteIndex = bit / 8;
-            int bitIndex = 7 - (bit % 8);
-            uint inputMask = ExpandBitToByteMask((uint)x[byteIndex] >> bitIndex);
-            for (int i = 0; i < 16; i++)
-                z[i] = (byte)((uint)z[i] ^ ((uint)v[i] & inputMask));
-            uint reductionMask = ExpandBitToByteMask((uint)v[15]);
-            ShiftRightOne(v);
-            v[0] = (byte)((uint)v[0] ^ (225u & reductionMask));
-        }
-        return z;
-    }
-
-    byte[] Process(const byte[]& h, byte[] y, const byte[]& data)
-    {
-        for (int offset = 0; offset < data.Length; offset += 16)
-        {
-            byte[] block = new byte[16];
             int count = data.Length - offset;
             if (count > 16) count = 16;
-            for (int i = 0; i < count; i++) block[i] = data[offset + i];
-            y = Multiply(Xor16(y, block), h);
+            for (int i = 0; i < count; i++) y[i] = (byte)(y[i] ^ data[offset + i]);
+            Multiply(y, high, low);
+            offset += count;
         }
-        return y;
     }
 
     byte[] GHash(const byte[]& h, const byte[]& aad, const byte[]& ciphertext)
     {
         byte[] y = new byte[16];
-        y = Process(h, y, aad);
-        y = Process(h, y, ciphertext);
+        ulong high = CryptoPrimitives.ReadUInt64BE(h, 0);
+        ulong low = CryptoPrimitives.ReadUInt64BE(h, 8);
+        Process(y, high, low, aad);
+        Process(y, high, low, ciphertext);
         byte[] lengths = new byte[16];
         CryptoPrimitives.WriteUInt64BE((ulong)aad.Length * 8ul, lengths, 0);
         CryptoPrimitives.WriteUInt64BE((ulong)ciphertext.Length * 8ul, lengths, 8);
-        return Multiply(Xor16(y, lengths), h);
+        CryptoPrimitives.XorInto(y, 0, lengths, 0, 16);
+        Multiply(y, high, low);
+        return y;
     }
 
     byte[] InitialCounter(const byte[]& h, const byte[]& nonce)

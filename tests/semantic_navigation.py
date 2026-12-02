@@ -2,6 +2,7 @@
 """Exact semantic destinations, including compiler-embedded attribute sources."""
 import argparse
 from pathlib import Path
+import subprocess
 import tempfile
 from lsp_protocol import Client, position
 
@@ -97,6 +98,58 @@ public:
             assert result['range']['start'] == position(embedded, name + 'Attribute'), (name, result)
             assert request('textDocument/hover', name)['bolt']['definition'] == result
             print('PASS actual embedded attribute source', name, flush=True)
+        primitives = dict(bool='Boolean', byte='Byte', char='Char', short='Int16', ushort='UInt16',
+                          int='Int32', uint='UInt32', long='Int64', ulong='UInt64',
+                          float='Single', double='Double', string='String')
+        aliases = 'public class Aliases { public:\n' + ''.join(
+            f' {word} Echo{named}(System.{named} value) {{ return value; }}\n'
+            for word, named in primitives.items()) + '}\n'
+        update(aliases)
+        assert not client.latest('textDocument/publishDiagnostics', uri)['diagnostics']
+        for word, named in primitives.items():
+            short = request('textDocument/definition', f' {word} Echo', 1, aliases)
+            full = request('textDocument/definition', 'System.' + named + ' value', 7, aliases)
+            assert len(short) == 1 and short == full, (word, short, full)
+            target = short[0]
+            assert target['uri'].endswith('/System/PrimitiveTypes.bolt'), target
+            contract = client.request('bolt/virtualDocument', {'uri': target['uri']})['result']['text']
+            assert target['range']['start'] == position(contract, f'{named} = {word}'), target
+        print('PASS both spellings navigate to the same declaration for all 12 primitives', flush=True)
+        program = '''import System
+import Type
+public enum Flag : System.UInt16 { Last = System.UInt16.MaxValue }
+public static class Program {
+public:
+    T Identity<T>(T value) { return value; }
+    void Set(int& value) { value = 42; }
+    int Main() {
+        System.Int32 x = (System.Int32)-1;
+        Set(x);
+        System.Int64[] values = new long[1];
+        values[0] = System.Int64(x);
+        System.String s = string(values[0]);
+        if (System.Int32.Parse(s) != int.Parse(s)) return 1;
+        if (System.String.Empty.Length != 0 || s != "42") return 2;
+        if (Identity<System.Int64>(values[0]) != 42l) return 3;
+        if ((ushort)Flag.Last != ushort.MaxValue) return 4;
+'''
+        for word, named in primitives.items():
+            program += f'        if (Type.Name<{word}>() != Type.Name<System.{named}>()) return 5;\n'
+        program += '        return 0;\n    }\n}\n'
+        update(program)
+        diagnostics = client.latest('textDocument/publishDiagnostics', uri)['diagnostics']
+        assert not diagnostics, diagnostics
+        for expression, named, inner in [('System.Int32.Parse', 'Int32', 7), ('int.Parse', 'Int32', 0),
+                                         ('System.Int64(x)', 'Int64', 7), ('string(values', 'String', 1)]:
+            target, = request('textDocument/definition', expression, inner, program)
+            assert target['range']['start'] == position(contract, named + ' ='), (expression, target)
+        file.write_text(program)
+        subprocess.run([args.bolt.resolve(), 'run', file, '--runtime'], check=True)
+        collision = 'public class Ambiguous { public: void Set(int x) {} void Set(System.Int32 x) {} }'
+        update(collision)
+        errors = client.latest('textDocument/publishDiagnostics', uri)['diagnostics']
+        assert any('duplicate method signature' in d['message'] for d in errors), errors
+        print('PASS primitive identity, references, conversions, arrays, generics, enum bases and overloads', flush=True)
         for text, word in [(source + '\n[Unknown] class Unknown {}', 'Unknown]'),
                            (source + '\nclass Unrelated { public: void Missing() {} }\nclass Test { public: void Go(){Missing();} }', 'Missing();'),
                            (source + '\nclass Bogus { public: MissingType Field; }', 'MissingType')]:

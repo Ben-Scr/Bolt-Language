@@ -1,0 +1,52 @@
+import System.Diagnostics
+namespace BoltTests;
+
+public static class Expressions {
+public:
+    void Run() {
+        int x = 1;
+        x += 4;
+        x -= 1;
+        x *= 3;
+        x /= 2;
+        x %= 4;
+        Assert.Equal(2, x);
+
+        int i = 1;
+        Assert.Equal(1, i++);
+        Assert.Equal(3, ++i);
+        Assert.Equal(3, i--);
+        Assert.Equal(1, --i);
+        x = 1, x += 2, x *= 3;
+        Assert.Equal(9, x);
+        Assert.Equal(14, 2 + 3 * 4);
+        Assert.Equal(20, (2 + 3) * 4);
+
+        x = 1;
+        x += (x = 3);
+        Assert.Equal(4, x, "Compound assignment reads its left operand before the right side");
+        int y = 0;
+        Assert.Equal(1, y++ + y++);
+        Assert.Equal(-1, -7 % 3);
+        Assert.Equal(0l, -9223372036854775808 % -1l);
+
+        uint unsignedValue = 4294967295u;
+        int negative = -1;
+        short small = 127;
+        Assert.Equal(4294967294l, unsignedValue + negative);
+        Assert.Equal(128, small + 1);
+        float single = 1.5f;
+        double real = 2.5;
+        Assert.Equal(4.0, single + real);
+        Assert.Equal(-2, int(-2.9));
+        Assert.Equal("true", string(true));
+
+        int number; float f; double d; bool flag; string text;
+        Assert.Equal("0,0,0,false,", number + "," + f + "," + d + "," + flag + "," + text);
+        float first = 5, second = 10;
+        Assert.Equal("5, 10", first + ", " + second);
+        text = "flag=";
+        text += true;
+        Assert.Equal("flag=true", text);
+    }
+}

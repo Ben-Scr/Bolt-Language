@@ -207,7 +207,7 @@ public:
         // Zero means uncomputed. MaxValue permanently disables caching once a
         // writable native pointer has escaped. Both remain valid hash results.
         ulong& cache=*((ulong*)&header[24ul]);
-        ulong cached=AtomicOps.Add(cache,0ul);
+        ulong cached=AtomicOps.Load(cache);
         if(cached!=0ul && cached!=ulong.MaxValue)return cached;
         byte* data=Ptr(header,0ul);
         ulong hash=HashBytes(14695981039346656037ul,data,Word(header,8ul));
@@ -238,7 +238,7 @@ public:
         AssignRegionText(ctx,site,dest,header,RegionOf(ctx,dest));
     }
     void AssignRegionText(byte* ctx,byte* site,byte* dest,byte* header,Region* region) {
-        if(header!=null && (region!=null || (AtomicOps.Add(*((ulong*)&header[16ul]),0ul)>>63)!=0ul)){
+        if(header!=null && (region!=null || (AtomicOps.Load(*((ulong*)&header[16ul]))>>63)!=0ul)){
             MakeString(ctx,site,dest,Ptr(header,0ul),Word(header,8ul),region);return;
         }
         if(header!=null)AtomicOps.Add(*((ulong*)&header[16ul]),1ul);
@@ -294,7 +294,7 @@ public:
     byte* ExposeText(byte* ctx,byte* site,byte* slot,ulong* length) {
         byte* h=Ptr(slot,0ul);
         if(h==null){*length=0ul;return null;}
-        ulong refs=AtomicOps.Add(*((ulong*)&h[16ul]),0ul);
+        ulong refs=AtomicOps.Load(*((ulong*)&h[16ul]));
         if(refs>1ul && (refs>>63)==0ul){
             byte* separate=NewText(Word(h,8ul),RegionOf(ctx,slot));
             if(separate==null){OutOfMemory(ctx,site);*length=0ul;return null;}
@@ -307,7 +307,7 @@ public:
             Put(slot,0ul,separate);ReleaseText(h);h=separate;
         }
         ulong& cache=*((ulong*)&h[24ul]);
-        ulong previous=AtomicOps.Add(cache,0ul);
+        ulong previous=AtomicOps.Load(cache);
         while(previous!=ulong.MaxValue){
             ulong actual=AtomicOps.Cas(cache,previous,ulong.MaxValue);
             if(actual==previous)break;
@@ -570,6 +570,12 @@ public:
         if(cell!=null && AtomicOps.Add(*((ulong*)cell),ulong.MaxValue)==1ul)
             br_delete(ExecutionMemory.Context(),null,cell);
     }
+    // Struct descriptors carry the compiler's proof that scalar fields cover
+    // every byte and no destructor runs. Padded records require field-wise copies.
+    bool BitwiseElement(byte* type) {
+        ulong kind=Word(type,0ul);
+        return (kind<7ul && kind!=5ul) || (kind==19ul && Word(type,16ul)!=0ul);
+    }
     void br_drop(byte* type,byte* slot) {
         ulong k=Word(type,0ul),size=Word(type,8ul);
 #if Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64))
@@ -603,8 +609,7 @@ public:
             byte* h=Ptr(slot,0ul);
             if(h!=null){
                 byte* element=Ptr(type,16ul),data=Ptr(h,0ul);ulong stride=Word(element,8ul);
-                ulong kind=Word(element,0ul);
-                if(kind==5ul || kind>=7ul)
+                if(!BitwiseElement(element))
                     for(ulong i=0ul;i<Word(h,8ul);i++)br_drop(element,&data[i*stride]);
                 FreeStorage(h);
             }
@@ -746,8 +751,7 @@ public:
             if(*((int*)ctx)!=0)return;
             WordSet(copy,8ul,Word(h,8ul));
             byte* to=Ptr(copy,0ul),from=Ptr(h,0ul);
-            ulong kind=Word(element,0ul);
-            if(kind!=5ul && kind<7ul)Bytes(to,from,stride*Word(h,8ul));
+            if(BitwiseElement(element))Bytes(to,from,stride*Word(h,8ul));
             else for(ulong i=0ul;i<Word(h,8ul);i++){
                 CopyInto(ctx,site,element,&to[i*stride],&from[i*stride],region,true);
                 if(*((int*)ctx)!=0){WordSet(copy,8ul,i);br_drop(type,(byte*)&copy);return;}
@@ -901,8 +905,7 @@ public:
         byte* current=Ptr(slot,0ul);
         if(at==count && current!=null && count+length<=Word(current,16ul)){
             byte* data=Ptr(current,0ul);byte* tail=&data[count*stride];
-            ulong kind=Word(element,0ul);
-            if(kind!=5ul && kind<7ul)Bytes(tail,input,length*stride);
+            if(BitwiseElement(element))Bytes(tail,input,length*stride);
             else for(ulong i=0ul;i<length;i++){
                 br_copy(ctx,site,element,&tail[i*stride],&input[i*stride]);
                 if(*((int*)ctx)!=0){
@@ -915,7 +918,8 @@ public:
         byte* staged=null;br_array(ctx,site,type,(byte*)&staged,length,0);
         if(staged==null)return;
         byte* values=Ptr(staged,0ul);
-        for(ulong i=0ul;i<length;i++){
+        if(BitwiseElement(element))Bytes(values,input,length*stride);
+        else for(ulong i=0ul;i<length;i++){
             CopyInto(ctx,site,element,&values[i*stride],&input[i*stride],RegionOf(ctx,slot));
             if(*((int*)ctx)!=0){WordSet(staged,8ul,i);br_drop(type,(byte*)&staged);return;}
         }
@@ -947,7 +951,8 @@ public:
                 if(*((int*)ctx)!=0){br_drop(type,(byte*)&left);return;}
                 MovePrepared(ctx,type,slot,(byte*)&left);MovePrepared(ctx,type,a,(byte*)&right);return;
             }
-            if(slot!=a){Mutated(ctx,slot);Mutated(ctx,a);Put(slot,0ul,Ptr(a,0ul));Put(a,0ul,h);}return;
+            Mutated(ctx,slot);
+            if(slot!=a){Mutated(ctx,a);Put(slot,0ul,Ptr(a,0ul));Put(a,0ul,h);}return;
         }
         if(operation==7){
             byte* copy=null;ArrayInto(ctx,site,type,(byte*)&copy,&count,1ul,RegionOf(ctx,output));
@@ -955,7 +960,8 @@ public:
             byte* data=Ptr(copy,0ul);
             if(count>0ul){
                 byte* from=Ptr(h,0ul);
-                for(ulong i=0ul;i<count;i++){
+                if(BitwiseElement(element))Bytes(data,from,count*stride);
+                else for(ulong i=0ul;i<count;i++){
                     br_copy(ctx,site,element,&data[i*stride],&from[i*stride]);
                     if(*((int*)ctx)!=0){WordSet(copy,8ul,i);br_drop(type,(byte*)&copy);return;}
                 }

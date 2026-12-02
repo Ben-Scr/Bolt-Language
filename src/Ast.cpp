@@ -124,6 +124,7 @@ std::string attribute_text(const std::vector<Attribute>& attributes) {
         r.base=c.base;
         r.interfaces=c.interfaces;
         r.is_interface=c.is_interface;
+        r.is_host_library=c.is_host_library;
         r.reachable=c.reachable;r.is_struct=c.is_struct;r.is_abstract=c.is_abstract;r.is_reflected=c.is_reflected;
         r.is_native=c.is_native;r.native_cpp=c.native_cpp;r.attributes=c.attributes;
         r.delegate_owner=c.delegate_owner;r.delegate_method=c.delegate_method;

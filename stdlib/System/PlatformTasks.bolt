@@ -25,7 +25,7 @@ private:
     void CheckProducer(){if(!State()->Producer)throw InvalidOperationException("Not a pending completion source.");}
     void Writable(){
         CheckProducer();
-        if(AtomicOps.Add(State()->Published,0ul)!=0ul)throw InvalidOperationException("Task already completed.");
+        if(AtomicOps.Load(State()->Published)!=0ul)throw InvalidOperationException("Task already completed.");
     }
 public:
     TaskState(){}

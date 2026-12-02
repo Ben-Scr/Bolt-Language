@@ -89,7 +89,7 @@ try {
     $dependencies = Test-BoltWindowsDependencies @dependencyOptions
     if (-not $dependencies.Success) { throw ("Dependency check failed. Installation has not been changed.`n" + ($dependencies.Errors -join "`n")) }
     if ($CheckDependencies) {
-        if ($dependencies.CompilerVerified) {
+        if ($dependencies.CompilerVerified -and (!$buildRequired -or (Test-Path -LiteralPath (Join-Path $SourceBin 'bolt.exe') -PathType Leaf))) {
             Test-InstallNativePayload $dependencies
             Write-Host 'Dependency checks passed. No installation, user environment or registry settings were changed.'
         } else {

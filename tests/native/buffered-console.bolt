@@ -1,0 +1,32 @@
+import System
+
+class Label : IStringable {
+public:
+    string ToString() { return "label"; }
+}
+
+static class Program {
+public:
+    int Main() {
+        try { BufferedConsoleWriter invalid = BufferedConsoleWriter(0); return 1; }
+        catch (ArgumentOutOfRangeException e) {}
+        BufferedConsoleWriter out = BufferedConsoleWriter(8);
+        out.Write("é");
+        out.Write('A');
+        out.WriteLine(0);
+        out.Write("12345678");
+        out.WriteLine("𐐷\0é");
+        out.WriteLine(int.MinValue);
+        out.WriteLine(ulong.MaxValue);
+        out.WriteLine(true);
+        out.Write(Label());
+        out.WriteLine();
+        out.Flush();
+        out.Flush();
+        BufferedConsoleWriter tiny = BufferedConsoleWriter(1);
+        tiny.WriteLine(7);
+        tiny.WriteLine(-1);
+        tiny.Flush();
+        return 0;
+    }
+}

@@ -23,6 +23,9 @@
 #ifdef _WIN32
 #include <shellapi.h>
 #endif
+#ifdef BOLT_WINDOWS_AOT_RUNTIME
+#include "WindowsArguments.hpp"
+#endif
 #include <bolt/Frontend.hpp>
 #include <bolt/Path.hpp>
 #include <bolt/Std.hpp>
@@ -979,6 +982,30 @@ __attribute__((no_sanitize("function")))
 #endif
 void initialize(BrContext* c,BrType* t,void* p){if(t->initialize)t->initialize(c,p);else std::memset(p,0,t->size);}
 std::size_t index(std::int64_t i,std::size_t length,bool end=false){if(i<0||static_cast<std::uint64_t>(i)>length||(!end&&static_cast<std::uint64_t>(i)==length))throw std::runtime_error("index out of range");return static_cast<std::size_t>(i);}
+#ifdef BOLT_WINDOWS_AOT_RUNTIME
+// The wide CRT and CommandLineToArgvW agree on whole, optionally quoted
+// tokens. Leave mixed quoting and escapes to Bolt's original Windows parser.
+bool simple_windows_arguments(const wchar_t* p) {
+    const auto separator = [](wchar_t ch) { return ch == L' ' || ch == L'\t'; };
+    if (!*p || separator(*p)) return false;
+    while (*p) {
+        if (*p == L'"') {
+            const auto* start = ++p;
+            while (*p && *p != L'"') ++p;
+            if (!*p || (p != start && p[-1] == L'\\')) return false;
+            ++p;
+        } else {
+            while (*p && !separator(*p)) {
+                if (*p == L'"' || *p < L' ') return false;
+                ++p;
+            }
+        }
+        if (*p && !separator(*p)) return false;
+        while (separator(*p)) ++p;
+    }
+    return true;
+}
+#endif
 } // namespace
 #include "ReflectionRuntime.inc"
 extern "C" {
@@ -994,9 +1021,23 @@ void br_process_arguments(BrContext* c,std::int32_t count,const char* const* arg
         auto& dest=impl(c).arguments;dest.clear();
 #ifdef _WIN32
         if(count<0){
-            int n=0;auto** args=CommandLineToArgvW(GetCommandLineW(),&n);
-            if(!args)throw std::runtime_error("could not read process arguments");
-            struct Guard{wchar_t** p;~Guard(){LocalFree(p);}} guard{args};
+            const auto* command_line = GetCommandLineW();
+            int n = 0;
+            wchar_t** args = nullptr;
+            struct Guard {
+                wchar_t** owned = nullptr;
+                ~Guard() { if (owned) LocalFree(owned); }
+            } guard;
+#ifdef BOLT_WINDOWS_AOT_RUNTIME
+            if (count == bolt_wide_crt_argc && __wargv && simple_windows_arguments(command_line)) {
+                args = __wargv;
+                n = __argc;
+            }
+#endif
+            if (!args) {
+                args = guard.owned = CommandLineToArgvW(command_line, &n);
+                if (!args) throw std::runtime_error("could not read process arguments");
+            }
             for(int i=1;i<n;++i) {
                 // Arguments are text; generic path formatting would replace
                 // backslashes even when they are part of the application's data.

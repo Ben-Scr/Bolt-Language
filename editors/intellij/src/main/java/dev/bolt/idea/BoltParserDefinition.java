@@ -1,5 +1,6 @@
 package dev.bolt.idea;
 import com.intellij.lang.*;
+import dev.bolt.idea.core.BoltScanner.Kind;
 import com.intellij.lexer.Lexer;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.*;
@@ -12,7 +13,8 @@ public final class BoltParserDefinition implements ParserDefinition {
         return (root, builder) -> {
             PsiBuilder.Marker marker = builder.mark();
             while (!builder.eof()) {
-                if(builder.getTokenType()==BoltTokenTypes.type(dev.bolt.idea.core.BoltScanner.Kind.IDENTIFIER)) {
+                var token=builder.getTokenType();
+                if(token==BoltTokenTypes.type(Kind.IDENTIFIER)||token==BoltTokenTypes.type(Kind.TYPE)&&!"void".equals(builder.getTokenText())) {
                     var identifier=builder.mark();builder.advanceLexer();identifier.done(BoltTokenTypes.ID_NODE);
                 }else builder.advanceLexer();
             }

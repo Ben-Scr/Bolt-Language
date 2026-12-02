@@ -11,7 +11,7 @@ J editor_navigation(const std::string& file,const J& pos,bool hover)const {
         --index;
     }
     const auto& token=scan.tokens[index];
-    if(byte>=token.start+token.length||!token.kind.empty()||!EditorContext::is_name(token))
+    if(byte>=token.start+token.length||(!token.kind.empty()&&token.kind!="type")||!EditorContext::is_name(token))
         return hover?J(nullptr):J(A{});
     const auto inspection=inspections.find(root_for(file));
     if(inspection!=inspections.end())for(const auto& diagnostic:inspection->second.diagnostics){
@@ -22,6 +22,13 @@ J editor_navigation(const std::string& file,const J& pos,bool hover)const {
     if(attribute_prefix(active.text,scan,token.start+token.length))return hover?J(nullptr):J(A{});
     EditorContext context(completion_program(file),scan,file,token.start+token.length);
     auto candidates=context.candidates(index);
+    if(token.kind=="type"&&is_primitive(token.text)) {
+        if(const auto* c=context.find_class(std::string(primitive_declaration(token.text)))) {
+            auto item=EditorContext::class_item(*c);
+            item.name=token.text;
+            candidates={std::move(item)};
+        }
+    }
     // For a complete call, syntax alone can exclude overloads with the wrong
     // arity, even if an unrelated error prevented semantic overload selection.
     std::optional<std::size_t> argument_count;

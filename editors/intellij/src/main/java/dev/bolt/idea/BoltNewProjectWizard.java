@@ -58,8 +58,7 @@ public final class BoltNewProjectWizard implements LanguageGeneratorNewProjectWi
         writeIfMissing(root.resolve("src/Main.bolt"), """
             public static class Program
             {
-            public:
-                void Main()
+                public void Main()
                 {
                     Print("Hello from Bolt!");
                 }

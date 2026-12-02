@@ -1,0 +1,63 @@
+import System.Diagnostics
+namespace BoltTests;
+
+class TestVector {
+public:
+    float X, Y;
+    void Move() { X++; }
+}
+class VectorHolder {
+public:
+    TestVector V;
+    const int Fixed = 3;
+}
+class IterationCounter {
+    int iterations = 100;
+public:
+    int Count() { return iterations; }
+    static int Shared = 3;
+    static void Add() { Shared++; }
+}
+class ReturnedItem {
+public:
+    int X;
+    int Get() { return X; }
+}
+class ItemBox {
+public:
+    ReturnedItem V;
+}
+
+public static class ObjectValues {
+private:
+    void Mutate(TestVector value) { value.X = 99; }
+    int Fib(int n) { if (n <= 1) return n; return Fib(n - 1) + Fib(n - 2); }
+    ReturnedItem Make(int x) { ReturnedItem value; value.X = x; return value; }
+public:
+    void Run() {
+        TestVector a;
+        a.X = 5;
+        a.Y = 10;
+        TestVector b = a;
+        b.Move();
+        Mutate(a);
+        VectorHolder holder;
+        holder.V = a;
+        VectorHolder copy = holder;
+        copy.V.X = 33;
+        holder = copy;
+        copy.V.X = 44;
+        IterationCounter counter;
+        Assert.Equal("5,6,33,3,100", a.X + "," + b.X + "," + holder.V.X + "," + holder.Fixed + "," + counter.Count());
+
+        ItemBox left, right;
+        right.V.X = 3;
+        left.V.X = (left = right, 7);
+        Assert.Equal(7, left.V.X, "Assignment through a field survives replacing its parent");
+        IterationCounter.Add();
+        Assert.Equal(4, IterationCounter.Shared);
+        Assert.Equal(55, Fib(10));
+        Assert.Equal(7, Make(7).Get());
+        Assert.Equal(8, Make(8).X);
+    }
+}

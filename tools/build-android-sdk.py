@@ -39,7 +39,7 @@ def build(args):
         shutil.copy2(ROOT / "tests/interpreter_host.c", sdk / "examples")
         shutil.copytree(ROOT / "tests/portable", sdk / "test/portable")
         shutil.copy2(ROOT / "ports/android/BoltAndroidConfig.cmake", sdk / "cmake")
-        shutil.copy2(ROOT / "docs/Android.md", sdk / "README.md")
+        shutil.copy2(ROOT / "ports/android/README.md", sdk / "README.md")
         shutil.copy2(ROOT / "LICENSE", sdk / "licenses/Bolt.txt")
         for name in ("LLVM.txt", "Unicode.txt", "SplitMix64.txt", "FastFloat.txt"):
             shutil.copy2(ROOT / "docs/licenses" / name, sdk / "licenses" / name)

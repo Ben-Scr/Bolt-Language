@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $marker = '.bolt-portable-install.json'
 $product = 'bolt-portable-sdk-v1'
-$scriptPath = Join-Path $PSScriptRoot '../tools/sdk-setup/sdk-setup.ps1'
+$scriptPath = Join-Path $PSScriptRoot '../packaging/desktop-sdk/sdk-setup.ps1'
 $tokens = $null; $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw $errors[0] }

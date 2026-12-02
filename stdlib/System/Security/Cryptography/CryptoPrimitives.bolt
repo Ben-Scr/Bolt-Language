@@ -8,14 +8,7 @@ public static class CryptoPrimitives
 public:
     uint Add32(uint a, uint b)
     {
-        // A fixed trip count keeps carry propagation independent of operand bits.
-        for (int i = 0; i < 32; i++)
-        {
-            uint carry = (a & b) << 1;
-            a = a ^ b;
-            b = carry;
-        }
-        return a;
+        return (uint)(((ulong)a + (ulong)b) & 4294967295ul);
     }
 
     uint Add32(uint a, uint b, uint c) { return Add32(Add32(a, b), c); }
@@ -24,14 +17,10 @@ public:
 
     ulong Add64(ulong a, ulong b)
     {
-        // A fixed trip count keeps carry propagation independent of operand bits.
-        for (int i = 0; i < 64; i++)
-        {
-            ulong carry = (a & b) << 1;
-            a = a ^ b;
-            b = carry;
-        }
-        return a;
+        // The two low 63-bit parts fit in a checked sum. XOR folds the
+        // operands' high bits back in, discarding the carry beyond bit 63.
+        ulong lowMask = 9223372036854775807ul;
+        return ((a & lowMask) + (b & lowMask)) ^ ((a ^ b) & ~lowMask);
     }
 
     ulong Add64(ulong a, ulong b, ulong c) { return Add64(Add64(a, b), c); }

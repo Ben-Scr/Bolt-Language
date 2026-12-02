@@ -23,20 +23,27 @@ You should see `Hello from Bolt!`. [First project tutorial](docs/Getting-Started
 
 **Embedding Bolt on mobile?** Download the NDK libraries for Android or the XCFramework for iOS. Each archive includes integration instructions. [Android SDK](https://github.com/Ben-Scr/Bolt-Language/releases/latest/download/Bolt-Android.zip) · [iOS SDK](https://github.com/Ben-Scr/Bolt-Language/releases/latest/download/Bolt-iOS.zip)
 
-**[Read the Bolt documentation](docs/README.md)** · [Build your first project](docs/Getting-Started.md) · [Language reference](docs/Language.md) · [Library API](docs/Library-API.md) · [Embed Bolt in an engine](docs/Embedding.md)
+## Run your first program
 
-## Use the Windows x64 compiler from the checkout
+**Windows x64.** Open PowerShell in the directory where you keep projects. The checkout includes the compiler, runtime and native linker. These commands create your application alongside the checkout and add Bolt to the current terminal session.
 
 ```powershell
-.\bin\bolt.exe version
-.\bin\bolt.exe run tests/native/list-add-range.bolt --release
+git clone --depth 1 https://github.com/Ben-Scr/Bolt-Language.git
+$env:Path = (Resolve-Path .\Bolt-Language\bin).Path + ';' + $env:Path
+bolt init Hello
+bolt check Hello
+bolt run Hello
 ```
 
-In VS Code lässt sich derselbe Compiler über **Bolt: Select Compiler…** auswählen. Das installierbare Paket und die Bedienungsanleitung liegen unter [editors/vscode](editors/vscode/).
+The program prints `Hello from Bolt!`. Open `Hello/src/Main.bolt` to change it. [First project tutorial](docs/Getting-Started.md)
 
-Für Visual Studio 2022 ab 17.14 und Visual Studio 2026 gibt es ein gemeinsames Windows-x64-VSIX mit IntelliSense, Projektwerkzeugen und nativem Debugging. [Installation und Bedienung](editors/visualstudio/README.md)
+For custom install paths and removal, see [desktop SDK setup](packaging/desktop-sdk/SETUP.md).
 
-Neue Bolt-Projekte lassen sich direkt in der IDE erstellen. In Visual Studio unter **Neues Projekt erstellen** die Vorlage **Bolt Console Application** wählen, in IntelliJ IDEA unter **New Project** den Eintrag **Bolt**. [IntelliJ-Plugin und Anleitung](docs/Editors.md#intellij-idea)
+**Building from source?** The checkout has per-user installers and a CMake build for compiler development. [Prerequisites and source setup](docs/Development.md#install-from-a-source-checkout)
+
+**Using an IDE?** Select the same compiler you used above. Visual Studio 2022 (17.14+) and 2026 offer the **Bolt Console Application** project template. IntelliJ IDEA offers **New Project → Bolt**. In VS Code use **Bolt: Select Compiler…**. [Visual Studio installation](editors/visualstudio/README.md) · [VS Code installation](editors/vscode/README.md) · [IntelliJ installation](docs/Editors.md#intellij-idea)
+
+[Documentation](docs/README.md) · [Language reference](docs/Language.md) · [Library API](docs/Library-API.md) · [Embedding](docs/Embedding.md) · [Repository layout](docs/Development.md#repository-layout)
 
 ## Lambdas und Closures
 
@@ -84,10 +91,6 @@ Die Compiler-Host-Schnittstelle in `include/bolt/CompilerHost.h` unterstützt me
 
 `bolt_compiler_run_persistent` hält den Zustand eines geladenen Moduls über mehrere Aufrufe. Funke nutzt das für die Felder seiner Skriptinstanzen. Ein neu kompiliertes Ersatzmodul beginnt mit frischem Zustand. `bolt_compiler_run` führt Module weiterhin mit frischem Zustand pro Aufruf aus. `bolt_compiler_visit_fields` liefert Felddeklarationen und Attribute an Werkzeuge, ohne den Benutzerquelltext auszuführen. Freie Funktionen, prozedurale Programme und die bisherigen Kommandozeileneinstiege bleiben verfügbar.
 
-## Standardbibliothek und Benchmarks
+## Benchmarks
 
-Die Implementierung von `List<T>.AddRange` steht in [List.bolt](stdlib/System/Collections/Generic/List.bolt). CMake bettet die Standardbibliothek beim Bauen des Compilers ein. Der [Regressionstest](tests/native/list-add-range.bolt) prüft unter anderem das Anhängen an sich selbst, verschachtelte Listen, Wertkopien und die Gültigkeit von Iteratoren.
-
-Der [Laufzeitbenchmark](benchmarks/performance/cases/list-add-range.bolt) hängt 32.768-mal eine Liste mit 131.072 Ganzzahlen an eine vorreservierte Zielliste an. Für den Vorher-Nachher-Vergleich übersetzt jeder Compiler dasselbe Programm mit `--release --backend llvm --require-native`. [compare.py](benchmarks/performance/compare.py) startet die beiden Programme in wechselnder Reihenfolge und prüft ihre Ausgabe. Die [Einzelmessungen](benchmarks/results/list-add-range-windows-x64.json) enthalten die Laufzeiten einschließlich Prozessstart.
-
-Für `Dictionary.Clear()` und `HashSet.Clear()` räumt [HashTable.bolt](stdlib/System/Collections/Generic/HashTable.bolt) dünn belegte Tabellen anhand der gespeicherten Hashwerte auf. Der [Dictionary-Benchmark](benchmarks/performance/cases/dictionary-clear.bolt) nimmt reservierte Kapazität, Anzahl der Einträge pro Runde und Rundenzahl als Argumente. Er misst Einfügen, Nachschlagen und Leeren zusammen. Die [Windows-x64-Messreihe](benchmarks/results/dictionary-clear-windows-x64.json) vergleicht dünne und dichte Belegung mit dem vorherigen lokalen Compiler.
+[Benchmarkprogramme, Messbedingungen und Ergebnisse](benchmarks/performance/README.md)

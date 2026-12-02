@@ -43,17 +43,29 @@ void parse_libraries(Program& program) {
     // Uncached files share only immutable inputs until the ordered merge.
     const auto workers = current_parse_cache() ? 1u : std::min(4u, std::thread::hardware_concurrency());
     if (workers > 1) {
-        const auto batch_size = (files.size() + workers - 1) / workers;
+        // Parsing cost follows source size more closely than file count.
+        // Keep contiguous batches so merge order and diagnostics stay stable.
+        std::size_t total_bytes = 0;
+        for (const auto& file : files) total_bytes += file.text.size();
+        std::size_t end = 0, bytes = 0, first_end = 0;
         std::vector<std::future<std::deque<Program>>> pending;
-        for (auto start = batch_size; start < files.size(); start += batch_size) {
-            auto batch = files.subspan(start, std::min(batch_size, files.size() - start));
+        for (unsigned worker = 0; worker < workers; ++worker) {
+            const auto start = end;
+            const auto target = total_bytes * (worker + 1) / workers;
+            while (end < files.size() && (worker + 1 == workers ||
+                   bytes + files[end].text.size() / 2 < target)) {
+                bytes += files[end++].text.size();
+            }
+            if (worker == 0) { first_end = end; continue; }
+            if (end == start) continue;
+            auto batch = files.subspan(start, end - start);
             pending.push_back(std::async([batch, parse_file] {
                 std::deque<Program> parsed;
                 for (const auto& file : batch) parsed.push_back(parse_file(file));
                 return parsed;
             }));
         }
-        append_files(files.first(batch_size));
+        append_files(files.first(first_end));
         for (auto& result : pending)
             for (auto& library : result.get()) append_library(program, std::move(library));
         return;

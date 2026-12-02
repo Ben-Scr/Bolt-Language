@@ -1,0 +1,23 @@
+import System
+
+static class Program {
+public:
+    void Main() {
+        int[] storage = new int[8192];
+        for (int i = 0; i < storage.Length; i++) storage[i] = i;
+        Span<int> values = Span<int>(storage);
+        for (int pass = 0; pass < 100000; pass++) {
+            int count = 2048 + (pass & 1023);
+            int from = pass & 31;
+            int to = from + 1;
+            if ((pass & 3) == 1) { to = from; from++; }
+            if ((pass & 3) == 2) to += 4096;
+            if ((pass & 3) == 3) from += 4096;
+            values[from + (pass & 2047)] = pass;
+            values.Slice(from, count).CopyTo(values.Slice(to, count));
+        }
+        long checksum = 0l;
+        for (int i = 0; i < storage.Length; i++) checksum += (long)(i + 1) * storage[i];
+        Print(checksum);
+    }
+}

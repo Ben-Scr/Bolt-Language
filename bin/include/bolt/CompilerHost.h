@@ -51,6 +51,10 @@ BOLT_HOST_API int bolt_compiler_bind_submit(BoltCompiler *compiler, const char *
 typedef void *(*BoltHostPointerFunction)(uint64_t, uint64_t);
 BOLT_HOST_API int bolt_compiler_bind_pointer(BoltCompiler *compiler, const char *name,
     BoltHostPointerFunction function, char *error, size_t capacity);
+/* Replace the exact source names supplied by the host as prevalidated libraries.
+   Declarations stay available; method bodies are compiled on demand. A zero count clears the set. */
+BOLT_HOST_API int bolt_compiler_set_library_sources(BoltCompiler *compiler, const char *const *names,
+    size_t count, char *error, size_t capacity);
 BOLT_HOST_API void bolt_compiler_destroy(BoltCompiler *compiler);
 
 /* Each compile returns an independent native image. The source is a counted

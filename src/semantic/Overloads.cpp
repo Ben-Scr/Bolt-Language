@@ -350,7 +350,7 @@ void Analyzer::normalize_arguments(Class& owner,Method& method,std::vector<ExprP
     for(std::size_t i=0;i<method.parameters.size();++i) {
         const auto& p=method.parameters[i];auto& argument=arguments[start+i];
         convertible(p.type,*argument,p.constant);
-        if(p.constant&&is_reference(p.type)&&is_interface(program,referred(p.type))&&argument->type!=referred(p.type)&&!derives(argument->type,referred(p.type))) {
+        if(p.constant&&is_reference(p.type)&&is_interface_type(referred(p.type))&&argument->type!=referred(p.type)&&!derives(argument->type,referred(p.type))) {
             auto cast=std::make_unique<Expr>(Expr::Kind::Call,argument->token,"@explicit-cast");
             cast->type=referred(p.type);cast->binding=Expr::Binding::Cast;
             auto target=std::make_unique<Expr>(Expr::Kind::Name,argument->token,cast->type);target->binding=Expr::Binding::Cast;target->owner=cast->type;target->type="#cast";

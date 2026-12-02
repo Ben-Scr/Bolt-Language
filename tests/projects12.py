@@ -29,6 +29,14 @@ with tempfile.TemporaryDirectory(prefix='bolt-project12-') as d:
  write(proj/'src/bin/Generated.bolt','invalid')
  info=json.loads(run('project','info',proj,'--format','json').stdout)
  check(len(info['sources'])==2,'new source discovery respects nested projects and generated directory boundaries')
+ alias=proj/'src/UsesHelper.bolt'
+ write(alias,'import "Helper.bolt"\nclass UsesHelper {}')
+ run('check',proj)
+ write(alias,'import "helper.bolt"\nclass UsesHelper {}')
+ rejected=run('check',proj,ok=False)
+ expected='incorrect letter case' if (proj/'src/helper.bolt').exists() else 'cannot open imported source'
+ check(rejected.returncode!=0 and expected in rejected.stderr,'a repeated import still checks the exact sibling filename')
+ alias.unlink()
  (proj/'src/Helper.bolt').unlink();check(len(json.loads(run('project','info',proj,'--format','json').stdout)['sources'])==1,'removed source invalidates discovery')
  run('check',proj);check(True,'minimal project compiles semantically')
  r=run('run',proj);check('Hello from Bolt!' in r.stdout,'native project run with spaces and Unicode')

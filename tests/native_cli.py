@@ -95,6 +95,7 @@ def main():
             if os.name!='nt':
                 with (minimal/'too-large').open('wb') as sparse:sparse.truncate(1<<31)
             cases={'native/path-components':'','native/scalar-math':'','native/runtime-free-numeric-parsing':'','native/runtime-free-collection-values':'','native/runtime-free-values':'','native/runtime-free-systems':'',
+                   'native/gcm-authentication':'',
                    'native/runtime-free-float-formatting':'','native/runtime-free-integer-formatting':'',
                    'native/runtime-free-bool-char-formatting':'',
                    'native/runtime-free-file-read':'','native/runtime-free-file-write':'',
@@ -107,7 +108,8 @@ def main():
                    'native/array-loop-versioning':'','native/checked-array-reduction':'',
                    'native/string-equality-widths':'true\n','portable/exceptions':'portable-exceptions-ok\n'}
             if os.name == "nt" or platform.system() in ("Linux", "Darwin", "FreeBSD"):
-                cases.update(dict.fromkeys(('native/runtime-free-streams', 'native/stream-read-remaining'), ''))
+                cases.update(dict.fromkeys(('native/runtime-free-streams', 'native/stream-read-remaining',
+                                            'native/buffered-file-lines'), ''))
             if os.name == "nt" or platform.system() == "Linux":
                 cases.update(dict.fromkeys(('native/runtime-free-filesystem', 'native/runtime-free-file-async'), ''))
             if os.name == 'nt' or platform.system() == 'Linux':
@@ -137,7 +139,7 @@ def main():
                     pipe_input='s'*24576+'end' if fixture=='native/runtime-free-file-read' and os.name!='nt' else None
                     work=minimal
                     if fixture in ('native/runtime-free-file-write','native/runtime-free-file-lines','native/runtime-free-filesystem',
-                                   'native/runtime-free-streams','native/runtime-free-file-async'):
+                                   'native/runtime-free-streams','native/runtime-free-file-async','native/buffered-file-lines'):
                         work=tmp/(Path(fixture).name+profile)
                         work.mkdir()
                     if fixture == 'native/runtime-free-file-async' and platform.system() == 'Linux':

@@ -1,0 +1,44 @@
+import System.Diagnostics
+namespace BoltTests;
+
+public static class ControlFlow {
+public:
+    void Run() {
+        int calls = 0;
+        bool a = false && (++calls > 0);
+        bool b = true || (++calls > 0);
+        Assert.Equal(0, calls);
+        Assert.That(!a && b);
+
+        int value = 10;
+        bool entered = false;
+        if (value > 0 && (value < 5 || value == 10)) entered = true;
+        Assert.That(entered);
+        int x = 2, branch = -1;
+        if (x == 0) branch = 0;
+        elif (x == 1) branch = 1;
+        elif (x == 2) branch = 2;
+        else branch = 3;
+        Assert.Equal(2, branch);
+
+        int total = 0;
+        for (int i = 0; i < 6; i++) {
+            if (i == 2) continue;
+            if (i == 5) break;
+            total += i;
+        }
+        Assert.Equal(8, total);
+        while (total < 10) total++;
+        Assert.Equal(10, total);
+        total = 0;
+        for (int i = 0; i < 3; i++, total += 2) {}
+        Assert.Equal(6, total);
+
+        int outer = 7;
+        {
+            int outer = outer + 1;
+            Assert.Equal(8, outer);
+        }
+        Assert.Equal(7, outer);
+    }
+}

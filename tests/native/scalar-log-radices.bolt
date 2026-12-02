@@ -1,0 +1,44 @@
+import Math
+
+static class Program {
+public:
+    bool WithinOneUlp(double actual, double expected) {
+        ulong bits = Reinterpret<ulong>(actual), refBits = Reinterpret<ulong>(expected);
+        return bits >= refBits - 1ul && bits <= refBits + 1ul;
+    }
+
+    bool Check(double x, double expectedLog2, double expectedLog10) {
+        return WithinOneUlp(Math.Log2(x), expectedLog2) &&
+               WithinOneUlp(Math.Log10(x), expectedLog10);
+    }
+
+    bool Rejects(double x) {
+        try { Math.Log2(x); return false; } catch (System.OverflowException e) {}
+        try { Math.Log10(x); return false; } catch (System.OverflowException e) {}
+        return true;
+    }
+
+    int Main() {
+        if (Reinterpret<ulong>(Math.Log2(1.0)) != 0ul || Reinterpret<ulong>(Math.Log10(1.0)) != 0ul) return 1;
+        if (Math.Log2(0.125) != -3.0 || Math.Log10(1000.0) != 3.0) return 2;
+        if (Math.Log2<float>(Reinterpret<float>(1u)) != -149.0f || Math.Log10<float>(100.0f) != 2.0f) return 3;
+        // Binary64 references rounded from 85-decimal-digit logarithms.
+        if (!Check(Reinterpret<double>(1ul), -1074.0, -323.3062153431158)) return 4;
+        if (!Check(Reinterpret<double>(4503599627370495ul), -1022.0, -307.6526555685888)) return 5;
+        if (!Check(Reinterpret<double>(4503599627370496ul), -1022.0, -307.6526555685888)) return 6;
+        if (!Check(double.MaxValue, 1024.0, 308.25471555991675)) return 7;
+        if (!Check(0.9999999999999999, -1.6017132519074588e-16, -4.821637332766436e-17)) return 8;
+        if (!Check(1.0000000000000002, 3.203426503814917e-16, 9.64327466553287e-17)) return 9;
+        // Adjacent inputs across the sqrt(2) mantissa reduction boundary.
+        if (!Check(1.414213562373095, 0.4999999999999999, 0.15051499783199057)) return 10;
+        if (!Check(1.4142135623730951, 0.5000000000000001, 0.15051499783199063)) return 11;
+        if (!Check(1.4142135623730954, 0.5000000000000003, 0.15051499783199068)) return 12;
+        if (!Check(0.768190367573836, -0.3804642210217481, -0.11453114280447682)) return 13;
+        if (!Check(1.397494281465073, 0.48284237958448695, 0.14535003943270447)) return 14;
+        if (!Rejects(0.0) || !Rejects(Reinterpret<double>(9223372036854775808ul)) || !Rejects(-1.0)) return 15;
+        if (!Rejects(Reinterpret<double>(9218868437227405312ul)) ||
+            !Rejects(Reinterpret<double>(18442240474082181120ul)) ||
+            !Rejects(Reinterpret<double>(9221120237041090560ul))) return 16;
+        return 0;
+    }
+}

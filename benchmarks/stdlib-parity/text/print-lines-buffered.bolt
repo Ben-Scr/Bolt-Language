@@ -1,0 +1,13 @@
+import System
+
+static class Program {
+public:
+    void Main() {
+        BufferedConsoleWriter output = BufferedConsoleWriter();
+        for (int i = 0; i < 300000; i++) {
+            if ((i & 3) == 0) output.WriteLine("status: café");
+            else output.WriteLine(i);
+        }
+        output.Flush();
+    }
+}

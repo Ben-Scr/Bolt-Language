@@ -10,9 +10,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import zipfile
 
 from apple_xcframework import SLICES, check_archive, create_xcframework
+from sdk_zip import write_sdk_zip
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = 'module BoltInterpreter {\n    header "bolt/InterpreterHost.h"\n    link "c++"\n    export *\n}\n'
@@ -38,10 +38,7 @@ def xcode_build(a, build):
 
 def zig_build(a, build, zig):
     lib = Path(json.loads(subprocess.check_output([zig, 'env'], text=True))['lib_dir']).resolve()
-    cmake = (ROOT/'ports/mobile/CMakeLists.txt').read_text()
-    sources = re.findall(r'"\$\{BOLT_ROOT\}/(src/[^"]+\.cpp)"', cmake)
-    if not sources:
-        raise ValueError('Cannot read the mobile interpreter sources')
+    sources = (ROOT/'ports/mobile/sources.txt').read_text().splitlines()
     libraries = {}
     for arch, sdk in SLICES:
         target = ('aarch64' if arch == 'arm64' else arch) + '-ios.' + a.minimum
@@ -101,23 +98,15 @@ def main():
         for name in ('build-ios-aot.py','apple_xcframework.py'):
             shutil.copy2(ROOT/'tools'/name,package/'tools'/name)
         shutil.copytree(ROOT/'examples/iOSAot',package/'examples/iOSAot')
-        shutil.copy2(ROOT/'docs/iOS-Interpreter.md',package/'README.md')
+        shutil.copy2(ROOT/'ports/mobile/iOS.md',package/'README.md')
         shutil.copy2(ROOT/'LICENSE',package/'LICENSE')
         shutil.copytree(ROOT/'docs/licenses',package/'licenses')
         if a.zig:
             lib=Path(json.loads(subprocess.check_output([a.zig.resolve(),'env'],text=True))['lib_dir']).resolve()
             shutil.copy2(lib.parent/'LICENSE',package/'licenses/Zig.txt')
             shutil.copy2(lib/'libcxx/LICENSE.TXT',package/'licenses/libcxx.txt')
-        records=sorted(p for p in package.rglob('*') if p.is_file())
-        sums=package/'SHA256SUMS'
-        sums.write_text(''.join(hashlib.sha256(f.read_bytes()).hexdigest()+'  '+f.relative_to(package).as_posix()+'\n' for f in records))
         temporary=parent/'package.zip'
-        with zipfile.ZipFile(temporary,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as z:
-            for file in [*records,sums]:
-                z.write(file,file.relative_to(parent))
-        with zipfile.ZipFile(temporary) as z:
-            if z.testzip() is not None:
-                raise ValueError('Corrupt XCFramework package')
+        write_sdk_zip(package, temporary)
         temporary.replace(output)
     print(hashlib.sha256(output.read_bytes()).hexdigest(), output)
 

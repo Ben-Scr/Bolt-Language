@@ -1,5 +1,6 @@
 #ifdef Windows
 import System
+import Type
 namespace Bolt.Runtime;
 
 // Console I/O, UTF conversion, and temporary buffers are implemented in Bolt.
@@ -19,6 +20,13 @@ private:
         return buffer;
     }
 
+    void WriteFailed(int success, uint written)
+    {
+        if (success == 0) throw IOException("Cannot write to the Windows console output handle.");
+        if (written == 0u) throw IOException("Windows console output made no progress.");
+        throw IOException("Windows console output returned an invalid byte count.");
+    }
+
     // Win32 may successfully write only part of a buffer. Keep making progress
     // and preserve a UTF-16 surrogate pair at each ordinary chunk boundary.
     void WriteAll(void* handle, byte* cursor, ulong remaining, bool wide)
@@ -36,12 +44,20 @@ private:
             int success = 0;
             if (wide) success = Bolt.Runtime.Windows.WriteConsoleW(handle, cursor, amount, &written, null);
             else success = Bolt.Runtime.Windows.WriteFile(handle, cursor, amount, &written, null);
-            Require(success, "Cannot write to the Windows console output handle.");
-            if (written == 0u) throw IOException("Windows console output made no progress.");
-            if (written > amount) throw IOException("Windows console output returned an invalid byte count.");
+            if (success == 0 || written == 0u || written > amount) WriteFailed(success, written);
             remaining -= (ulong)written;
             cursor = &cursor[(ulong)written * (wide ? 2ul : 1ul)];
         }
+    }
+
+    bool IsConsole(void* handle)
+    {
+        // A disk or pipe always accepts raw bytes. Character devices include
+        // both consoles and NUL, so probe their console mode individually.
+        uint kind = Bolt.Runtime.Windows.GetFileType(handle);
+        if (kind == 1u || kind == 3u) return false;
+        uint mode = 0u;
+        return Bolt.Runtime.Windows.GetConsoleMode(handle, &mode) != 0;
     }
 
     void WriteText(const string& value, bool newline, uint standardHandle = 4294967285u)
@@ -54,8 +70,7 @@ private:
 #endif
         ConsoleBuffer buffer;
         void* handle = Bolt.Runtime.Windows.GetStdHandle(standardHandle);
-        uint mode = 0u;
-        if (Bolt.Runtime.Windows.GetConsoleMode(handle, &mode) == 0)
+        if (!IsConsole(handle))
         {
             if (newline && length < (ulong)sizeof(ConsoleBuffer))
             {
@@ -134,6 +149,42 @@ private:
     }
 
 public:
+    void WriteInteger<T>(T value, bool newline)
+    {
+        // Console calls this only for built-in integer types. Read exactly
+        // their width, retaining the magnitude of the most negative integer.
+        if (!Type.IsInteger<T>()) throw ArgumentException("Console integer formatting requires an integer.");
+        ulong magnitude = 0ul;
+        byte* source = (byte*)&value;
+        bool negative = !Type.IsUnsigned<T>() && (source[sizeof(T) - 1] & 128) != 0;
+        byte invert = negative ? (byte)255 : (byte)0;
+        for (int i = 0; i < sizeof(T); i++)
+            magnitude |= (ulong)(source[i] ^ invert) << (8 * i);
+        if (negative) magnitude++;
+
+        ConsoleBuffer buffer;
+        byte* bytes = (byte*)&buffer;
+        int at = 20;
+        while (magnitude >= 10ul) {
+            bytes[--at] = (byte)(48ul + magnitude % 10ul);
+            magnitude /= 10ul;
+        }
+        bytes[--at] = (byte)(48ul + magnitude);
+        if (negative) bytes[--at] = 45;
+        void* handle = Bolt.Runtime.Windows.GetStdHandle(4294967285u);
+        if (IsConsole(handle)) {
+            // The second half of the stack buffer is aligned and large enough
+            // for all 20 decimal characters plus CRLF.
+            ushort* wide = (ushort*)&bytes[64];
+            int units = 0;
+            while (at < 20) wide[units++] = (ushort)bytes[at++];
+            if (newline) { wide[units++] = 13; wide[units++] = 10; }
+            WriteAll(handle, (byte*)wide, (ulong)units, true);
+        } else {
+            if (newline) bytes[20] = 10;
+            WriteAll(handle, &bytes[at], (ulong)((newline ? 21 : 20) - at), false);
+        }
+    }
     void Write(const string& value) { WriteText(value, false); }
     void WriteLine(const string& value) { WriteText(value, true); }
 

@@ -1,0 +1,11 @@
+import GameMath
+import System.Diagnostics
+namespace BoltTests;
+
+public static class Addition {
+public:
+    void Run() {
+        Assert.Equal(42, Operations.Add(40, 2), "Adding two positive integers");
+        Assert.Equal(0, Operations.Add(-3, 3), "Adding opposite integers");
+    }
+}

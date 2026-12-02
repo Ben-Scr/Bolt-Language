@@ -22,7 +22,7 @@ enum class Op {
     CheckedAdd, CheckedSub, CheckedMul,
     Compare, Cast, Call, CallIndirect, Jump, Branch, Return, Select,
     // A fixed-size copy between whole array elements, identical or disjoint.
-    CopyElement, AtomicCompareExchange, AtomicAdd, FSqrt
+    CopyElement, AtomicCompareExchange, AtomicAdd, FSqrt, AtomicLoad, AtomicExchange
 };
 struct Instruction {
     Op op{};

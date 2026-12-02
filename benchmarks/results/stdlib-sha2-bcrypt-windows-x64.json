@@ -1,0 +1,205 @@
+{
+  "time_utc": "2026-12-02T20:47:39.014893+00:00",
+  "host": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "cpu": "AMD Ryzen 9 7900X 12-Core Processor",
+    "advertised_features": null,
+    "python": "3.13.7",
+    "cpu_affinity": [
+      10
+    ]
+  },
+  "logical_cpu": 10,
+  "metric": "whole-process wall time, includes startup, computation, provider initialization and output",
+  "workload": "24 hashes of a 32768-byte changing input; digest byte r contributes to checksum in round r",
+  "rounds": 15,
+  "warmup": 3,
+  "order": "rotate before,after,c_bcrypt by round index, including warmups",
+  "source_sha256": {
+    "sha2.c": "a935551bc3eafdbe500fd159d12228fba48f2d6bbc37d267424248d4cefbc121",
+    "sha2.bolt": "99a84efe79c3331d648ded2ef22dee53c2c4aaa3c228cca58affcba612533d8e"
+  },
+  "executable_sha256": {
+    "before": "1c5d7bdcf1df9dfc6e3379e1a9820a2c3d3cb103bb1377752c31f5630a6969b8",
+    "after": "862e56ae6c2908d807d715bca247f25936f27244d547427e98f41a9844db8e59",
+    "c_bcrypt": "199f06450785c24ce36b8d16be552222501e0abd1b8d3ac6b0b250378694bf4a"
+  },
+  "compiler_sha256": {
+    "before": "f19c04e4d55cbde468413461baa76384c235700ee4bdfc7ed46adfd396959c07",
+    "after": "0c45003ef2bbbc8d92a4c8c9c1e1dcef74ab276996967df6407b180c545c812a",
+    "c_bcrypt": "e7956e325bc32a1a96838a19a14c58a18916e710f202776c62f27c621ec79411"
+  },
+  "flags": {
+    "bolt": "--release --backend llvm --require-native",
+    "c": "-std=c11 -O3 -DNDEBUG -lbcrypt"
+  },
+  "cases": {
+    "sha256": {
+      "before": {
+        "n": 15,
+        "median_ms": 78.6014,
+        "p95_ms": 661.348,
+        "min_ms": 70.6881,
+        "max_ms": 661.348,
+        "raw_ms": [
+          78.6014,
+          661.348,
+          70.6881,
+          85.955,
+          77.2753,
+          83.4004,
+          85.097,
+          76.0148,
+          78.8827,
+          78.3108,
+          73.3226,
+          80.6686,
+          74.2647,
+          89.308,
+          77.6524
+        ]
+      },
+      "after": {
+        "n": 15,
+        "median_ms": 13.3889,
+        "p95_ms": 26.4538,
+        "min_ms": 9.83,
+        "max_ms": 26.4538,
+        "raw_ms": [
+          9.83,
+          14.4126,
+          26.4538,
+          13.1626,
+          12.2979,
+          14.6252,
+          24.4746,
+          17.9756,
+          13.3889,
+          12.4254,
+          12.9183,
+          13.1329,
+          17.3495,
+          12.1819,
+          16.565
+        ]
+      },
+      "c_bcrypt": {
+        "n": 15,
+        "median_ms": 11.5419,
+        "p95_ms": 20.5386,
+        "min_ms": 8.5693,
+        "max_ms": 20.5386,
+        "raw_ms": [
+          8.5693,
+          9.8248,
+          12.1153,
+          9.9686,
+          11.0866,
+          11.5419,
+          10.4164,
+          18.9206,
+          12.1163,
+          10.8115,
+          11.8239,
+          10.1503,
+          13.6666,
+          20.5386,
+          14.7046
+        ]
+      },
+      "checksum": "3358",
+      "after_over_c_ci95": [
+        1.0839929675699322,
+        1.4352056420520019
+      ],
+      "before_over_after_ci95": [
+        4.664974343495321,
+        6.350493798018716
+      ]
+    },
+    "sha512": {
+      "before": {
+        "n": 15,
+        "median_ms": 129.8896,
+        "p95_ms": 225.6761,
+        "min_ms": 104.2558,
+        "max_ms": 225.6761,
+        "raw_ms": [
+          111.966,
+          133.0499,
+          129.8896,
+          126.2096,
+          112.1861,
+          107.6562,
+          104.2558,
+          110.5323,
+          119.5261,
+          157.1198,
+          132.3255,
+          132.6776,
+          200.5393,
+          225.6761,
+          136.2577
+        ]
+      },
+      "after": {
+        "n": 15,
+        "median_ms": 21.4497,
+        "p95_ms": 77.5111,
+        "min_ms": 10.9095,
+        "max_ms": 77.5111,
+        "raw_ms": [
+          12.9232,
+          21.6289,
+          17.2794,
+          14.8786,
+          14.3566,
+          10.9095,
+          14.1793,
+          13.5656,
+          45.5383,
+          30.1246,
+          21.4497,
+          31.1448,
+          77.5111,
+          27.4361,
+          25.1978
+        ]
+      },
+      "c_bcrypt": {
+        "n": 15,
+        "median_ms": 15.3715,
+        "p95_ms": 39.6827,
+        "min_ms": 12.6125,
+        "max_ms": 39.6827,
+        "raw_ms": [
+          13.1158,
+          14.7781,
+          15.3715,
+          14.4772,
+          12.6125,
+          13.1968,
+          15.4745,
+          12.8345,
+          13.9836,
+          22.6595,
+          30.0293,
+          39.6827,
+          20.5303,
+          17.4074,
+          39.6117
+        ]
+      },
+      "checksum": "3659",
+      "after_over_c_ci95": [
+        0.946609589796774,
+        1.772987818669424
+      ],
+      "before_over_after_ci95": [
+        4.416652835224368,
+        8.482626053526541
+      ]
+    }
+  }
+}

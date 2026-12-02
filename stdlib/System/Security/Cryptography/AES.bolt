@@ -10,12 +10,9 @@ private:
     int rounds;
     int keyBytes;
 
-    static uint ExpandBitToByteMask(uint bit)
+    static uint DoubleByte(uint value)
     {
-        uint mask = bit & 1u;
-        mask = mask | (mask << 1);
-        mask = mask | (mask << 2);
-        return mask | (mask << 4);
+        return ((value << 1) & 255u) ^ ((value >> 7) * 27u);
     }
 
     static byte GfMultiply(byte a, byte b)
@@ -25,31 +22,36 @@ private:
         uint result = 0u;
         for (int i = 0; i < 8; i++)
         {
-            uint multiplierMask = ExpandBitToByteMask(y);
-            uint highMask = ExpandBitToByteMask(x >> 7);
+            uint multiplierMask = (y & 1u) * 255u;
             result = result ^ (x & multiplierMask);
-            x = ((x << 1) & 255u) ^ (27u & highMask);
+            x = DoubleByte(x);
             y = y >> 1;
         }
         return (byte)result;
     }
 
+    static byte GfSquare(byte value)
+    {
+        // Squaring doubles polynomial exponents. Spread the input bits, then
+        // reduce powers of x^8 using x^8 = x^4 + x^3 + x + 1 in the AES field.
+        uint x = (uint)value;
+        x = (x | (x << 4)) & 3855u;
+        x = (x | (x << 2)) & 13107u;
+        x = (x | (x << 1)) & 21845u;
+        uint high = x >> 8;
+        x = (x & 255u) ^ high ^ (high << 1) ^ (high << 3) ^ (high << 4);
+        high = x >> 8;
+        return (byte)((x & 255u) ^ high ^ (high << 1) ^ (high << 3) ^ (high << 4));
+    }
+
     static byte GfInverse(byte value)
     {
-        byte x2 = GfMultiply(value, value);
-        byte x4 = GfMultiply(x2, x2);
-        byte x8 = GfMultiply(x4, x4);
-        byte x16 = GfMultiply(x8, x8);
-        byte x32 = GfMultiply(x16, x16);
-        byte x64 = GfMultiply(x32, x32);
-        byte x128 = GfMultiply(x64, x64);
-        byte result = GfMultiply(x2, x4);
-        result = GfMultiply(result, x8);
-        result = GfMultiply(result, x16);
-        result = GfMultiply(result, x32);
-        result = GfMultiply(result, x64);
-        result = GfMultiply(result, x128);
-        return result;
+        byte x2 = GfSquare(value);
+        byte x3 = GfMultiply(x2, value);
+        byte x12 = GfSquare(GfSquare(x3));
+        byte x15 = GfMultiply(x12, x3);
+        byte x240 = GfSquare(GfSquare(GfSquare(GfSquare(x15))));
+        return GfMultiply(GfMultiply(x240, x12), x2);
     }
 
     static byte RotateByte(byte value, int amount)
@@ -92,7 +94,7 @@ private:
                 temp[0] = temp[1]; temp[1] = temp[2]; temp[2] = temp[3]; temp[3] = first;
                 for (int i = 0; i < 4; i++) temp[i] = Substitute(temp[i]);
                 temp[0] = (byte)(temp[0] ^ rcon);
-                rcon = GfMultiply(rcon, (byte)2);
+                rcon = (byte)DoubleByte((uint)rcon);
             }
             elif (keyBytes == 32 && (generated % keyBytes) == 16)
             {
@@ -139,29 +141,26 @@ private:
         t = s[3]; s[3] = s[7]; s[7] = s[11]; s[11] = s[15]; s[15] = t;
     }
 
-    void MixColumns(byte[]& state)
+    void MixColumns(byte[]& state, bool inverse)
     {
         for (int c = 0; c < 4; c++)
         {
             int i = c * 4;
-            byte a0 = state[i], a1 = state[i + 1], a2 = state[i + 2], a3 = state[i + 3];
-            state[i] = (byte)(GfMultiply(a0, (byte)2) ^ GfMultiply(a1, (byte)3) ^ a2 ^ a3);
-            state[i + 1] = (byte)(a0 ^ GfMultiply(a1, (byte)2) ^ GfMultiply(a2, (byte)3) ^ a3);
-            state[i + 2] = (byte)(a0 ^ a1 ^ GfMultiply(a2, (byte)2) ^ GfMultiply(a3, (byte)3));
-            state[i + 3] = (byte)(GfMultiply(a0, (byte)3) ^ a1 ^ a2 ^ GfMultiply(a3, (byte)2));
-        }
-    }
-
-    void InverseMixColumns(byte[]& state)
-    {
-        for (int c = 0; c < 4; c++)
-        {
-            int i = c * 4;
-            byte a0 = state[i], a1 = state[i + 1], a2 = state[i + 2], a3 = state[i + 3];
-            state[i] = (byte)(GfMultiply(a0, (byte)14) ^ GfMultiply(a1, (byte)11) ^ GfMultiply(a2, (byte)13) ^ GfMultiply(a3, (byte)9));
-            state[i + 1] = (byte)(GfMultiply(a0, (byte)9) ^ GfMultiply(a1, (byte)14) ^ GfMultiply(a2, (byte)11) ^ GfMultiply(a3, (byte)13));
-            state[i + 2] = (byte)(GfMultiply(a0, (byte)13) ^ GfMultiply(a1, (byte)9) ^ GfMultiply(a2, (byte)14) ^ GfMultiply(a3, (byte)11));
-            state[i + 3] = (byte)(GfMultiply(a0, (byte)11) ^ GfMultiply(a1, (byte)13) ^ GfMultiply(a2, (byte)9) ^ GfMultiply(a3, (byte)14));
+            uint a0 = (uint)state[i], a1 = (uint)state[i + 1], a2 = (uint)state[i + 2], a3 = (uint)state[i + 3];
+            if (inverse)
+            {
+                // Apply the square of the MixColumns matrix first. Its cube
+                // is the inverse since the fourth power is the identity.
+                uint even = DoubleByte(DoubleByte(a0 ^ a2));
+                uint odd = DoubleByte(DoubleByte(a1 ^ a3));
+                a0 ^= even; a2 ^= even;
+                a1 ^= odd; a3 ^= odd;
+            }
+            uint all = a0 ^ a1 ^ a2 ^ a3;
+            state[i] = (byte)(a0 ^ all ^ DoubleByte(a0 ^ a1));
+            state[i + 1] = (byte)(a1 ^ all ^ DoubleByte(a1 ^ a2));
+            state[i + 2] = (byte)(a2 ^ all ^ DoubleByte(a2 ^ a3));
+            state[i + 3] = (byte)(a3 ^ all ^ DoubleByte(a3 ^ a0));
         }
     }
 
@@ -185,7 +184,7 @@ public:
         {
             SubBytes(state);
             ShiftRows(state);
-            MixColumns(state);
+            MixColumns(state, false);
             AddRoundKey(state, round);
         }
         SubBytes(state);
@@ -204,7 +203,7 @@ public:
             InverseShiftRows(state);
             InverseSubBytes(state);
             AddRoundKey(state, round);
-            InverseMixColumns(state);
+            MixColumns(state, true);
         }
         InverseShiftRows(state);
         InverseSubBytes(state);

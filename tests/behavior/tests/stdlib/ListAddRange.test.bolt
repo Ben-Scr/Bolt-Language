@@ -1,0 +1,57 @@
+import System
+import System.Collections.Generic
+import System.Diagnostics
+namespace BoltTests;
+
+class ListTreeNode {
+public:
+    int Tag;
+    List<ListTreeNode> Children;
+    ListTreeNode(int tag) { Tag = tag; }
+}
+
+public static class ListAddRange {
+public:
+    void Run() {
+        List<int> numbers;
+        numbers.Add(4);
+        numbers.Add(9);
+        numbers.AddRange(numbers);
+        numbers.AddRange(numbers);
+        Assert.Equal(8, numbers.Count);
+        Assert.Equal(8, numbers.Capacity);
+        for (int i = 0; i < numbers.Count; i++)
+            Assert.Equal(i % 2 == 0 ? 4 : 9, numbers[i]);
+
+        List<int> empty;
+        BufferEnumerator<int> iterator = numbers.GetEnumerator();
+        numbers.AddRange(empty);
+        Assert.That(iterator.MoveNext() && iterator.Current == 4, "An empty append preserves the iterator");
+        numbers.AddRange(numbers);
+        bool invalidated = false;
+        try { iterator.MoveNext(); }
+        catch (InvalidOperationException& error) { invalidated = true; }
+        Assert.That(invalidated, "A nonempty append invalidates the iterator");
+
+        List<string> names;
+        names.Add("first");
+        names.Add("second");
+        List<string> copied;
+        copied.AddRange(names);
+        names[0] = "changed";
+        copied.AddRange(copied);
+        copied[0] = "again";
+        Assert.Equal(4, copied.Count);
+        Assert.Equal("first", copied[2]);
+        Assert.Equal("second", copied[3]);
+
+        List<ListTreeNode> nodes(4);
+        for (int i = 0; i < 4; i++) nodes.Add(ListTreeNode(i));
+        nodes[0].Children.Add(ListTreeNode(17));
+        nodes.AddRange(nodes[0].Children);
+        nodes[4].Tag = 42;
+        Assert.Equal(8, nodes.Capacity);
+        Assert.Equal(17, nodes[0].Children[0].Tag);
+        Assert.Equal(42, nodes[4].Tag);
+    }
+}

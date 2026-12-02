@@ -1,4 +1,5 @@
 #include "Analyzer.hpp"
+#include "../PrimitiveTypes.hpp"
 #include "Substitution.hpp"
 #include <bolt/TypeAccess.hpp>
 #include <bolt/Types.hpp>
@@ -10,7 +11,7 @@ namespace bolt::semantic {
 
 Class* Analyzer::find_class(const std::string& name) const {
     const auto found=classes_by_name.find(name);
-    return found==classes_by_name.end()?nullptr:found->second;
+    return found==classes_by_name.end()?nullptr:&program.classes[found->second];
 }
 
 Enum* Analyzer::find_enum(const std::string& name) const {
@@ -20,7 +21,8 @@ Enum* Analyzer::find_enum(const std::string& name) const {
 
 void Analyzer::append_class(Class value) {
     auto& added=program.classes.emplace_back(std::move(value));
-    classes_by_name.try_emplace(added.name,&added);
+    classes_by_name.try_emplace(added.name,program.classes.size()-1);
+    index_namespace(added.namespace_name);
 }
 
 std::string Analyzer::fullname(const std::string& ns,const std::string& name) {
@@ -41,27 +43,33 @@ std::string Analyzer::resolve_name(const std::string& n,const Class* context) co
     };
     // Search lexical type scopes before namespace/global declarations. A
     // nested type supplies names only; it never supplies an outer receiver.
-    std::unordered_set<std::string> visited;
+    std::vector<const Class*> visited;
     for(auto* scope=context;scope;) {
         if(!scope->name.empty()) {
             const auto candidate=fullname(scope->name,n);
             if(exists(candidate))return candidate;
             if(n==scope->short_name&&exists(scope->name))return scope->name;
         }
-        if(scope->declaring_type.empty() || !visited.insert(scope->name).second) break;
+        if(scope->declaring_type.empty() || std::find(visited.begin(),visited.end(),scope)!=visited.end()) break;
+        visited.push_back(scope);
         scope=find_class(scope->declaring_type);
     }
-    if(context&&!context->namespace_name.empty()&&exists(fullname(context->namespace_name,n)))return fullname(context->namespace_name,n);
+    if(context&&!context->namespace_name.empty()) {
+        auto candidate=fullname(context->namespace_name,n);
+        if(exists(candidate))return candidate;
+    }
     if(exists(n))return n;
     if(n=="IStringable"&&exists("System.IStringable"))return "System.IStringable";
     if(n.find('.')==std::string::npos) {
         for(const auto& prefix:{"System.","System.IO.","System.Diagnostics.","System.Threading.","System.Threading.Tasks.","System.Reflection.","System.Memory.","System.Text.Json.","System.Collections.Generic.","Ecs."}) {
-            auto candidate=std::string(prefix)+n;const auto it=classes_by_name.find(candidate);
-            const auto* c=it==classes_by_name.end()?nullptr:it->second;
+            auto candidate=std::string(prefix)+n;
+            const auto* c=find_class(candidate);
             if(c&&c->token.at.file.starts_with("<bolt-stdlib>")) {
-                const bool implicit=program.prelude_enabled&&(derives_from(program,candidate,"System.Exception")||candidate=="System.Exception"||n=="Task"||n=="Console"||n=="Action"||n=="Func");
                 const auto ns=std::string(prefix).substr(0,std::string(prefix).size()-1);
-                if(implicit||imported(context,n)||imported(context,ns)||imported(context,"System")||(ns=="Ecs"&&imported(context,"Ecs")))return candidate;
+                if(imported(context,n)||imported(context,ns)||imported(context,"System"))return candidate;
+                if(program.prelude_enabled&&(n=="Task"||n=="Console"||n=="Action"||n=="Func"||
+                   candidate=="System.Exception"||((!c->base.empty()||!c->interfaces.empty())&&
+                   derives_from(program,candidate,"System.Exception"))))return candidate;
             }
         }
     }
@@ -130,7 +138,7 @@ void Analyzer::validate_source_type_access(bool scopes_known) {
         if(parameter)continue;
         try {
             auto name=resolve_name(source.name,context);
-            if(name.empty())name=resolve_name(generic_declaration_name(source.name),context);
+            if(name.empty()&&source.name.find('<')!=std::string::npos)name=resolve_name(generic_declaration_name(source.name),context);
             if(!name.empty())require_type_access(name,context,source.token);
         } catch(const Error&) {
             // Executable builds only need the lexical parameter scopes when
@@ -301,6 +309,10 @@ std::string Analyzer::resolve(std::string t,Class* context,const Token& at,bool 
     auto found=resolve_name(base,context);
     if(!args.empty()&&generic_base(found)!=found)found=generic_base(found);
     if(found.empty())throw Error(at.at,"unknown type '"+t+"'", "BLT2001");
+    if(auto keyword=primitive_keyword(found);!keyword.empty()) {
+        if(!args.empty())throw Error(at.at,"type '"+found+"' is not generic", "BLT2000");
+        return resolve(std::string(keyword),context,at,allow_void);
+    }
     require_type_access(found,context,at);
     if(const auto* en=find_enum(found)) {
         if(en->is_template_member)throw Error(at.at,"nested type requires arguments for its enclosing generic type", "BLT2000");
@@ -398,6 +410,7 @@ void Analyzer::instantiate_nested_types(const Class& original,const Class& owner
         for(const auto& member:child.members){EnumMember value;value.name=member.name;value.token=member.token;if(member.expression){value.expression=clone(*member.expression);substitute(*value.expression,substitutions);}nested.members.push_back(std::move(value));}
         auto& added=program.enums.emplace_back(std::move(nested));
         enums_by_name.try_emplace(added.name,&added);
+        index_namespace(added.namespace_name);
     }
 }
 

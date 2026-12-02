@@ -138,7 +138,7 @@ public:
     int Iterators=0;
     int Dispatch=0;
     State() {
-        ulong observed=Bolt.Runtime.AtomicOps.Add(nextWorld,0ul);
+        ulong observed=Bolt.Runtime.AtomicOps.Load(nextWorld);
         while(true) {
             if(observed==ulong.MaxValue) throw OverflowException("ECS world identity exhausted.");
             ulong next=observed+1ul;
@@ -205,13 +205,28 @@ public:
     QueryData(Shared<Ecs.State> value) { State=value; }
     void RequireKeys(byte*... keys) { for(int i=0;i<keys.Length;i++) if(!Required.Contains(keys[i])) Required.Add(keys[i]); }
     void ExcludeKeys(byte*... keys) { for(int i=0;i<keys.Length;i++) if(!Excluded.Contains(keys[i])) Excluded.Add(keys[i]); }
-    bool Matches(Entity entity) {
-        if(!State.Get().Valid(entity)) return false;
-        for(int i=0;i<Required.Length;i++) { Pool* pool=State.Get().FindKey(Required[i]); if(pool==null || !pool->Has(entity.Index)) return false; }
-        for(int i=0;i<Excluded.Length;i++) { Pool* pool=State.Get().FindKey(Excluded[i]); if(pool!=null && pool->Has(entity.Index)) return false; }
+private:
+    bool MatchesIndex(Ecs.State& state, uint index) {
+        for(int i=0;i<Required.Length;i++) { Pool* pool=state.FindKey(Required[i]); if(pool==null || !pool->Has(index)) return false; }
+        for(int i=0;i<Excluded.Length;i++) { Pool* pool=state.FindKey(Excluded[i]); if(pool!=null && pool->Has(index)) return false; }
         return true;
     }
-    long Count { get { long result=0l; for(int i=0;i<State.Get().DenseCount;i++) if(Matches(State.Get().Handle(State.Get().Dense[i]))) result++; return result; } }
+    long CountMatches(bool firstOnly) {
+        Ecs.State& state=State.Get();
+        if(Required.Length==0 && Excluded.Length==0) return (long)state.DenseCount;
+        long count=0l;
+        for(int i=0;i<state.DenseCount;i++) {
+            if(MatchesIndex(state,state.Dense[i])) {
+                if(firstOnly) return 1l;
+                count++;
+            }
+        }
+        return count;
+    }
+public:
+    bool Matches(Entity entity) { Ecs.State& state=State.Get(); return state.Valid(entity) && MatchesIndex(state,entity.Index); }
+    long Count => CountMatches(false);
+    bool IsEmpty() { return CountMatches(true)==0l; }
 }
 public class Iteration {
 public:
@@ -257,7 +272,7 @@ public:
     ComponentQuery WithoutEntity() { return ComponentQuery(data); }
     Query Stable() { Query result=Query(data); result.data.IsStable=true; return result; }
     long Count => data.Count;
-    bool IsEmpty() { return Count==0l; }
+    bool IsEmpty() { return data.IsEmpty(); }
     QueryEnumerator GetEnumerator() { return QueryEnumerator(data); }
 }
 public class ComponentQuery {
@@ -271,7 +286,7 @@ public:
     ComponentQuery WithoutEntity() { return ComponentQuery(data); }
     ComponentQuery Stable() { ComponentQuery result=ComponentQuery(data); result.data.IsStable=true; return result; }
     long Count => data.Count;
-    bool IsEmpty() { return Count==0l; }
+    bool IsEmpty() { return data.IsEmpty(); }
     ComponentEnumerator GetEnumerator() { return ComponentEnumerator(data); }
 }
 public class Registry {

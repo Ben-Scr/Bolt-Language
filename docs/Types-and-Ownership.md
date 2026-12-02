@@ -21,6 +21,8 @@ Declare a type with `class`, `struct`, `interface` or `enum`. Use `public`, `pri
 
 Use a class base or interfaces after `:`. `abstract` declares an incomplete implementation, `override` supplies an override and `sealed` closes a class or override. Fast and LLVM dispatch abstract methods and properties through base references and pointers in both AOT and JIT builds. Structs support interfaces. An interface may provide a method body. An interface reference borrows the concrete object. An interface value can own a copy. Choose the reference form for a mutating interface operation that should affect the original. [Interface dispatch and independent values](../examples/InterfacesProject/Program.bolt)
 
+In an unsealed class, public and protected instance methods are virtual by default. When a derived class declares a matching method, calls through a base reference or pointer dispatch to the derived implementation. Write `override` to have the compiler check that an inherited method matches. Run `bolt check . --warn-missing-override` to flag implicit overrides of base-class methods. Implementing an interface method alone does not trigger this warning.
+
 ```bolt
 public class Player
 {

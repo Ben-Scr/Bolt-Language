@@ -106,14 +106,31 @@ public static class Latin1Encoding
 public:
     byte[] GetBytes(const string& value)
     {
-        char[] scalars = value.ToCharArray();
-        byte[] result = new byte[scalars.Length];
-        for (int i = 0; i < scalars.Length; i++)
+        // Length validates the entire UTF-8 input, including native strings.
+        int count = value.Length;
+#ifdef BoltStandaloneCore
+        ulong byteCount = 0ul;
+        byte* utf8 = Bolt.Runtime.TypedMemory.TextData(value, byteCount);
+        if ((ulong)count == byteCount) return value.ToUtf8();
+        byte[] result = new byte[count];
+        ulong p = 0ul;
+        for (int i = 0; i < count; i++)
         {
-            int scalar = (int)scalars[i];
-            if (scalar > 255) throw FormatException("Character cannot be represented in ISO-8859-1.");
-            result[i] = (byte)scalar;
+            byte first = utf8[p++];
+            if (first < 128) result[i] = first;
+            elif (first == 194 || first == 195)
+                result[i] = (byte)((((int)first & 3) << 6) | ((int)utf8[p++] & 63));
+            else throw FormatException("Character cannot be represented in ISO-8859-1.");
         }
+#else
+        byte[] result = new byte[count];
+        int i = 0;
+        for (char scalar : value)
+        {
+            if ((int)scalar > 255) throw FormatException("Character cannot be represented in ISO-8859-1.");
+            result[i++] = (byte)scalar;
+        }
+#endif
         return result;
     }
 

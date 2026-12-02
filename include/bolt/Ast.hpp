@@ -153,6 +153,7 @@ namespace bolt {
         bool is_static = false, is_sealed = false, is_global = false, is_interface = false, prepared = false, preparing = false;
         bool reachable = false;
         bool is_struct = false, is_abstract = false, is_reflected = false, is_native = false;
+        bool is_host_library = false;
         std::string native_cpp;
         // Compiler-generated delegate adapter can access only its bound handler.
         std::string delegate_owner, delegate_method;
@@ -165,7 +166,10 @@ namespace bolt {
         std::vector<Property> properties;
         std::deque<Method> methods;
     };
-    inline bool emitted_class(const Class& c) { return !c.is_template_member && (!c.token.at.file.starts_with("<bolt-stdlib>") || c.reachable || c.name=="System.IStringable"); }
+    inline bool library_class(const Class& c) {
+        return c.is_host_library || c.token.at.file.starts_with("<bolt-stdlib>");
+    }
+    inline bool emitted_class(const Class& c) { return !c.is_template_member && (!library_class(c) || c.reachable || c.name=="System.IStringable"); }
     struct EnumMember {
         std::string name;
         Token token;

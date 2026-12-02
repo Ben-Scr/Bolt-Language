@@ -48,6 +48,19 @@ public:
         if ("aaaaaaaaa".LastIndexOf("aa") != 7 || "aaaaaaaaa".Replace("aa", "X") != "XXXXa") return 12;
         if ("1234567\0😀\0".Replace("\0", "ß") != "1234567ß😀ß") return 13;
         if ("x😀x😀".Replace("x😀", "") != "" || searched.Replace("absent", "") != searched) return 14;
+        string prefix = "";
+        for (int i = 0; i < 128; i++) prefix += "a";
+        string middle = "";
+        for (int lane = 0; lane < 64; lane++) {
+            string marker = prefix + middle + "a\0😀" + prefix;
+            if (marker.IndexOf("a\0😀", lane) != 128 + lane ||
+                marker.LastIndexOf("a\0😀") != 128 + lane ||
+                marker.IndexOf("a\0z", lane) != -1) return 15;
+            middle += lane % 5 == 0 ? "é" : "x";
+        }
+        if ((prefix + prefix).LastIndexOf(prefix) != 128 ||
+            (prefix + prefix).IndexOf(prefix + "b") != -1 ||
+            prefix.IndexOf(prefix + "a") != -1) return 16;
         return 0;
     }
 }

@@ -312,6 +312,16 @@ class ArmEncoder {
                 emit(registers(0x8b000000u,result,left,right));
             }
             save(i.result);break;
+        case Op::AtomicLoad:
+            load(left,i.args[0]);
+            emit(0xc8dffc00u|(left<<5)|result); // ldar
+            save(i.result);break;
+        case Op::AtomicExchange:
+            load(left,i.args[0]);load(right,i.args[1]);
+            emit(0xc85ffc00u|(left<<5)|result); // ldaxr
+            emit(0xc800fc00u|(address_tmp<<16)|(left<<5)|right); // stlxr
+            emit(0x35ffffc0u|address_tmp); // cbnz retry
+            save(i.result);break;
         case Op::AtomicAdd: case Op::AtomicCompareExchange: {
             load(left,i.args[0]);load(right,i.args[1]);
             const bool cas=i.op==Op::AtomicCompareExchange;

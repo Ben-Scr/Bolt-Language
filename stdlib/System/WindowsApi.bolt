@@ -25,6 +25,8 @@ extern "C" int BCryptGenRandom(void* algorithm, byte* buffer, uint count, uint f
 extern "C" void* GetStdHandle(uint standardHandle);
 [Header("windows.h"), Native("GetConsoleMode")]
 extern "C" int GetConsoleMode(void* handle, uint* mode);
+[Header("windows.h"), Native("GetFileType")]
+extern "C" uint GetFileType(void* handle);
 [Header("windows.h"), Native("GetProcessHeap")]
 extern "C" void* GetProcessHeap();
 [Header("windows.h"), Native("HeapAlloc")]

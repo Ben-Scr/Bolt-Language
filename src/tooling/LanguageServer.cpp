@@ -1,5 +1,8 @@
 #include "Json.hpp"
 #include "../ParseCache.hpp"
+#include "../PrimitiveTypes.hpp"
+#include "../PreprocessedText.hpp"
+#include "../ReadSource.hpp"
 #include "../ProjectInputs.hpp"
 #include <bolt/Version.hpp>
 #include <bolt/Tooling.hpp>
@@ -317,6 +320,7 @@ class Server {
     bool read_query=false;
     bool initialized=false,shutdown=false,custom_tokens=false,versioned_workspace_edits=false;
     PreprocessorOptions session_preprocessing;
+    std::optional<project::CheckMode> session_check_mode;
     const Program* completion_program(const std::string& file)const {
         const auto root=root_for(file);
         if(auto i=declaration_programs.find(root);i!=declaration_programs.end())return i->second.get();
@@ -395,7 +399,7 @@ class Server {
             for(const auto& [root,p]:declaration_programs)if(auto s=p->sources.find(file);s!=p->sources.end())return s->second;
             return {};
         }
-        std::ifstream in(path_from_utf8(file),std::ios::binary);if(!in)return {};return {std::istreambuf_iterator<char>(in),{}};
+        std::ifstream in(path_from_utf8(file),std::ios::binary);if(!in)return {};return read_source_bytes(in);
     }
     PreprocessedSource active_source(const std::string& file,const std::string& source)const {
         PreprocessorOptions options;
@@ -548,7 +552,7 @@ class Server {
         }
     }
     static std::optional<Program> parse_declarations(const std::string& name,const std::string& source,const PreprocessorOptions& options){
-        std::string filtered;try{filtered=preprocess(source,name,options).text;}catch(const Error&){filtered=source;}
+        std::string filtered;try{filtered=preprocess_text(source,name,options);}catch(const Error&){filtered=source;}
         auto recovered=declaration_source(filtered);
         // An incomplete import ("import System.") is an ordinary edit
         // state. Preserve byte positions while recovering declarations.
@@ -667,7 +671,7 @@ class Server {
                     read_inspection_sources(inspection,inputs,path_from_utf8(root),overlays,session_preprocessing);
                 }else{
                     ParseCacheScope cache(syntax_by_root[root]);
-                    inspection=inspect_project(inputs,path_from_utf8(root),overlays,false,session_preprocessing);
+                    inspection=inspect_project(inputs,path_from_utf8(root),overlays,false,session_preprocessing,true,false,session_check_mode);
                     // Even a failed inspection can parse many unchanged files.
                     // Each syntax entry is keyed by source bytes and preprocessing.
                     // A syntax error can stop the pass before it visits the library.
@@ -1038,6 +1042,11 @@ class Server {
                 compact_completions=params["initializationOptions"]["boltCompactCompletions"].boolean();
                 auto profile=params["initializationOptions"]["boltProfile"].string();
                 if(!profile.empty()&&profile!="Debug"&&profile!="Release"){error(id,-32602,"boltProfile must be Debug or Release");return;}
+                const auto& mode=params["initializationOptions"]["boltCheckMode"];
+                if(!mode.is_null()){
+                    session_check_mode=project::parse_check_mode(mode.string());
+                    if(!session_check_mode){error(id,-32602,"boltCheckMode must be portable or interpreter");return;}
+                }
                 session_preprocessing.configuration=profile;initialized=true;
                 trace_checks=params["trace"].string("off")!="off";
                 for(const auto& root:params["workspaceFolders"].array())if(root["uri"].is_string())roots.push_back(uri_path(root["uri"].string()));

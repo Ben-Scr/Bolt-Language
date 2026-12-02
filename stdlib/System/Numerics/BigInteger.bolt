@@ -160,6 +160,21 @@ private:
         }
 
         uint[] q = new uint[dividend.Length];
+        if (divisor.Length == 1)
+        {
+            ulong factor = (ulong)divisor[0];
+            ulong carry = 0ul;
+            for (int i = dividend.Length - 1; i >= 0; i--)
+            {
+                // carry is below the divisor, so this is below BASE squared.
+                ulong current = carry * 1000000000ul + (ulong)dividend[i];
+                q[i] = (uint)(current / factor);
+                carry = current % factor;
+            }
+            quotient = TrimMagnitude(q);
+            remainder = carry == 0ul ? new uint[0] : [(uint)carry];
+            return;
+        }
         uint[] r = new uint[0];
         for (int i = dividend.Length - 1; i >= 0; i--)
         {

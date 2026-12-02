@@ -42,8 +42,7 @@ bool Analyzer::standard_convert(const std::string& target,const Expr& e,bool con
         auto a=element_type(target),b=element_type(e.type);
         return a==b||a=="void"||derives(b,a);
     }
-    if(is_interface(program,target)) {
-        if(target=="System.IStringable")return stringable(e.type);
+    if(is_interface_type(target)) {
         return derives(e.type,target);
     }
     return assignable(target,e.type);
@@ -168,17 +167,19 @@ void Analyzer::validate_conversion_cycles() {
             }
         }
     }
+    if(edges.empty())return;
     std::unordered_map<std::string,int> state;
     std::function<void(const Class&)> visit=[&](const Class& c){
         if(state[c.name]==2)return;
         state[c.name]=1;
-        for(const auto& edge:edges[c.name]) {
+        for(const auto& edge:edges.at(c.name)) {
             if(state[edge.to->name]==1)throw Error(edge.method->token.at,"cyclic implicit conversion graph involving '"+c.name+"' and '"+edge.to->name+"'", "BLT2603");
-            if(!state[edge.to->name])visit(*edge.to);
+            if(!state[edge.to->name]&&edges.contains(edge.to->name))visit(*edge.to);
         }
         state[c.name]=2;
     };
-    for(const auto& c:program.classes)if((c.generic_parameters.empty()&&c.pack_parameter.empty())&&!c.is_interface&&!state[c.name])visit(c);
+    for(const auto& c:program.classes)
+        if(c.generic_parameters.empty()&&c.pack_parameter.empty()&&!c.is_interface&&edges.contains(c.name)&&!state[c.name])visit(c);
 }
 
 void Analyzer::require_primitive_formatter(const Expr& value) {
@@ -199,8 +200,10 @@ void Analyzer::convertible(const std::string& target,Expr& e,bool constant) {
     value(e);
     const auto destination=referred(target);
     if(is_optional(e.type)&&!is_optional(destination)&&destination!="System.IStringable"&&is_present(e))extract_optional(e);
-    if(!standard_convert(target,e,constant)&&(!is_reference(target)||constant))apply_user_conversion(target,e,false);
-    if(!standard_convert(target,e,constant))throw Error(e.token.at,"cannot assign '"+e.type+"' to '"+target+"'"+(is_reference(target)?"; references require a compatible, non-null lvalue":""), "BLT2002");
+    if(!standard_convert(target,e,constant)) {
+        if(!is_reference(target)||constant)apply_user_conversion(target,e,false);
+        if(!standard_convert(target,e,constant))throw Error(e.token.at,"cannot assign '"+e.type+"' to '"+target+"'"+(is_reference(target)?"; references require a compatible, non-null lvalue":""), "BLT2002");
+    }
     if(destination=="System.IStringable" || destination=="System.IStringable?")require_primitive_formatter(e);
     if(is_reference(target)&&constant&&is_optional(referred(target))&&e.type!=referred(target)) {
         auto value=std::make_unique<Expr>(std::move(e));const auto token=value->token;

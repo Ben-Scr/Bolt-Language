@@ -94,28 +94,62 @@ public:
         return (char)Decode(data,length,at);
     }
     bool Match(byte* data, ulong length, ulong at, byte* pattern, ulong size) { if (size > length - at) return false; for (ulong i = 0ul; i < size; i++) if (data[at + i] != pattern[i]) return false; return true; }
-    // Eight ASCII bytes with no copy of the first pattern byte can be skipped
-    // together. Other bytes still pass through the checked scalar decoder.
+private:
+    // A set high bit marks a possible zero byte. Borrowing between byte lanes
+    // can mark extra candidates, but never hides an actual match.
+    ulong ZeroByteCandidates(ulong word) {
+        // Subtract one in every byte using wrapping unsigned arithmetic.
+        return Bits.Add64(word, ~72340172838076673ul + 1ul) & ~word;
+    }
+    // A match must end with the last pattern byte. Check 32 candidate starts
+    // at once and only skip them when they are also all ASCII.
+    bool SkipSearchBlock(byte* data, ulong start, ulong tail, ulong repeatedTail) {
+        ulong ascii = StandaloneCore.Word(data, start) | StandaloneCore.Word(data, start + 8ul) |
+                     StandaloneCore.Word(data, start + 16ul) | StandaloneCore.Word(data, start + 24ul);
+        ulong end = start + tail;
+        ulong possible = ZeroByteCandidates(StandaloneCore.Word(data, end) ^ repeatedTail) |
+                         ZeroByteCandidates(StandaloneCore.Word(data, end + 8ul) ^ repeatedTail) |
+                         ZeroByteCandidates(StandaloneCore.Word(data, end + 16ul) ^ repeatedTail) |
+                         ZeroByteCandidates(StandaloneCore.Word(data, end + 24ul) ^ repeatedTail);
+        return ((ascii | possible) & 9259542123273814144ul) == 0ul;
+    }
+public:
     // Public search indices are checked int values. Byte-only consumers can
     // scan the full string without narrowing their position to that API type.
     bool FindNext<T>(byte* data, ulong length, byte* token, ulong size, ulong& at, T& index) : Integer<T> {
         if (size == 0ul) return true;
         ulong ones = 72340172838076673ul, highBits = 9259542123273814144ul;
         ulong repeated = (ulong)token[0] * ones;
-        while (at < length) {
-            while (length - at >= 8ul) {
-                ulong word = StandaloneCore.Word(data, at), diff = word ^ repeated;
-                if (((word | (Bits.Add64(diff, ~ones + 1ul) & ~diff)) & highBits) != 0ul) break;
-                at += 8ul;
-                index += (T)8;
+        ulong tail = size - 1ul, repeatedTail = (ulong)token[tail] * ones;
+        ulong blockEnd = length >= 32ul && tail <= length - 32ul ? length - 31ul - tail : 0ul;
+        ulong cursor = at, asciiStart = cursor, blockStart = cursor;
+        while (cursor < length) {
+            // Nearby matches use the small loop. A failed block filter is
+            // retried only after the small loop has inspected those bytes.
+            if (cursor - blockStart >= 32ul && cursor < blockEnd) {
+                while (cursor < blockEnd && SkipSearchBlock(data, cursor, tail, repeatedTail)) cursor += 32ul;
+                blockStart = cursor;
+                if (cursor == length) break;
             }
-            if (at == length) break;
-            if (data[at] == token[0] && Match(data, length, at, token, size)) return true;
-            if (data[at] < 128) at++;
-            else Decode(data, length, at);
-            index++;
+            if (length - cursor >= 8ul) {
+                ulong word = StandaloneCore.Word(data, cursor), diff = word ^ repeated;
+                if (((word | ZeroByteCandidates(diff)) & highBits) == 0ul) {
+                    cursor += 8ul;
+                    continue;
+                }
+            }
+            if (data[cursor] == token[0] && Match(data, length, cursor, token, size)) break;
+            if (data[cursor] < 128) cursor++;
+            else {
+                index += (T)(cursor - asciiStart);
+                Decode(data, length, cursor);
+                index++;
+                asciiStart = cursor;
+            }
         }
-        return false;
+        index += (T)(cursor - asciiStart);
+        at = cursor;
+        return cursor < length;
     }
     int IndexOf(const string& text, const string& pattern, int start) {
         ulong length = 0ul, size = 0ul; byte* data = NativeString.Bytes(text, length), token = NativeString.Bytes(pattern, size); ulong at = Offset(data, length, start); int index = start;

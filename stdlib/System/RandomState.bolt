@@ -1,6 +1,53 @@
 import System
+import Type
 namespace Bolt.Runtime;
 
+#if BoltExecutableTls && BoltStandaloneCore && Windows && X64
+// The PE loader gives every thread a zero-initialized copy of these two words.
+// The separate flag distinguishes a real zero state from a newly created thread.
+private struct RandomThreadState
+{
+public:
+    ulong State;
+    ulong Seeded;
+}
+
+[Native("bolt_executable_random_slot")] extern "C" RandomThreadState* RandomSlot();
+
+static class RandomState
+{
+private:
+    ulong Initialize(RandomThreadState* slot)
+    {
+        ulong seed = System.Security.Cryptography.RandomNumberGenerator.GetUInt64();
+        slot->State = seed;
+        slot->Seeded = 1ul;
+        return seed;
+    }
+public:
+    T Next<T>(T min, T max) : Number<T>
+    {
+        RandomThreadState* slot = RandomSlot();
+        if (slot->Seeded == 0ul) Initialize(slot);
+        if (!Type.IsFloatingPoint<T>()) return System.RandomIntegers.Next<T>(slot->State, min, max);
+        System.Random random = System.Random(slot->State);
+        T value = random.Next<T>(min, max);
+        slot->State = random.State;
+        return value;
+    }
+    ulong Get()
+    {
+        RandomThreadState* slot = RandomSlot();
+        return slot->Seeded != 0ul ? slot->State : Initialize(slot);
+    }
+    void Set(ulong state)
+    {
+        RandomThreadState* slot = RandomSlot();
+        slot->State = state;
+        slot->Seeded = 1ul;
+    }
+}
+#else
 // Store a pointer-sized word directly in the OS TLS slot. No per-thread allocation
 // survives a worker's exit. Each module owns and releases its keys.
 private sealed class RandomWord
@@ -12,6 +59,7 @@ private:
     uint key;
 #endif
     bool allocated;
+    void WriteFailed() { throw InvalidOperationException("Could not set the random TLS word."); }
 public:
     RandomWord()
     {
@@ -47,8 +95,23 @@ public:
 #else
         bool failed = Bolt.Runtime.Tls.Set(key, slot) != 0;
 #endif
-        if (failed) throw InvalidOperationException("Could not set the random TLS word.");
+        if (failed) WriteFailed();
     }
+#if !X86 && !ARM32
+    // Keep the initialized slot for the entire draw. Zero also represents
+    // an uninitialized TLS slot, so use the full state protocol at either edge.
+    T Draw<T>(T min, T max) : Number<T>
+    {
+        ulong state = Read();
+        if (state == 0ul) state = RandomState.Get();
+        System.Random random = System.Random(state);
+        T value = random.Next<T>(min, max);
+        state = random.State;
+        if (state == 0ul) RandomState.Set(state);
+        else Write(state);
+        return value;
+    }
+#endif
 }
 
 static class RandomState
@@ -59,7 +122,24 @@ private:
     RandomWord high;
 #endif
     RandomWord seeded;
+    ulong SeedThread()
+    {
+        ulong seed = System.Security.Cryptography.RandomNumberGenerator.GetUInt64();
+        Set(seed);
+        return seed;
+    }
 public:
+    T Next<T>(T min, T max) : Number<T>
+    {
+#if X86 || ARM32
+        System.Random random = System.Random(Get());
+        T result = random.Next<T>(min, max);
+        Set(random.State);
+        return result;
+#else
+        return low.Draw<T>(min, max);
+#endif
+    }
     ulong Get()
     {
 #if X86 || ARM32
@@ -68,9 +148,7 @@ public:
         ulong state = low.Read();
         if (state != 0ul || seeded.Read() != 0ul) return state;
 #endif
-        ulong seed = System.Security.Cryptography.RandomNumberGenerator.GetUInt64();
-        Set(seed);
-        return seed;
+        return SeedThread();
     }
     void Set(ulong state)
     {
@@ -88,3 +166,4 @@ public:
 #endif
     }
 }
+#endif

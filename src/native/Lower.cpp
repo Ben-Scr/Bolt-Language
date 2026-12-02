@@ -67,6 +67,9 @@ void Lower::core_descriptors() {
             word(40,1);
         }
         if(record){
+            // A struct with no padding or lifetime work can be copied as a byte range.
+            // Sequence and optional descriptors use this word for their element type.
+            word(16,l.plain_struct);
             // Record lifetime metadata follows the field map. Function relocations
             // come exclusively from compiler-resolved, typed Bolt methods.
             const auto tail=48+16*l.fields.size();
@@ -374,6 +377,11 @@ void Lower::method(const Class& c,const Method& m) {
     if (&c==core())
         b.fn.cold = m.name=="CheckedFailure" || m.name=="Bounds" || m.name=="OutOfMemory" ||
                     m.name=="Error" || m.name=="br_frame";
+    // Lazy seeding enters the OS at most once per thread. Inlining its
+    // entropy and exception paths into every draw bloats otherwise small loops.
+    if (c.name=="Bolt.Runtime.RandomState" && c.token.at.file=="<bolt-stdlib>/System/RandomState.bolt" &&
+        (m.name=="Initialize" || m.name=="SeedThread"))
+        b.fn.cold=true;
     Reg next=2;if(!m.is_constructor&&m.type!="void"&&!is_reference(m.type)&&layout(m.type).aggregate)b.structure_return=next++;
     if(!m.is_static)b.self=next++;
     if(b.fn.result!=Type::Void)b.return_slot=b.alloc(width(b.fn.result));

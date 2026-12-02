@@ -4,31 +4,90 @@ namespace System;
 
 // SplitMix64. State transition and bounded sampling are Bolt code.
 // Algorithm by Sebastiano Vigna (2015), public domain; see THIRD_PARTY_NOTICES.md.
-public sealed class Random
+static class RandomIntegers
 {
-private:
-    ulong state;
-    ulong Raw()
+public:
+    ulong Raw(ulong& state)
     {
         state = Bolt.Runtime.Bits.Add64(state, 11400714819323198485ul);
-        ulong z = state;
+        return Mix(state);
+    }
+private:
+    ulong Mix(ulong z)
+    {
         z = Bolt.Runtime.Bits.Multiply64(z ^ (z >> 30), 13787848793156543929ul);
         z = Bolt.Runtime.Bits.Multiply64(z ^ (z >> 27), 10723151780598845931ul);
         return z ^ (z >> 31);
     }
-    ulong Bounded(ulong range)
+    // At high rejection rates, mix two consecutive words independently. Only
+    // commit the second transition when the first word actually gets rejected.
+    ulong AcceptPair(ulong& state, ulong threshold)
+    {
+        ulong cursor = state;
+        ulong first, second, firstState, secondState;
+        while (true) {
+            firstState = Bolt.Runtime.Bits.Add64(cursor, 11400714819323198485ul);
+            secondState = Bolt.Runtime.Bits.Add64(firstState, 11400714819323198485ul);
+            first = Mix(firstState);
+            second = Mix(secondState);
+            if ((first > second ? first : second) >= threshold) break;
+            cursor = secondState;
+        }
+        bool useFirst = first >= threshold;
+        state = useFirst ? firstState : secondState;
+        return useFirst ? first : second;
+    }
+    ulong Bounded(ulong& state, ulong range)
     {
         // Rejection sampling avoids modulo bias, including near the full 64-bit range.
-        ulong value = Raw();
+        if (range > (1ul << 63))
+        {
+            // Only one whole range fits in 2^64. Its remainder is 2^64 - range,
+            // and an accepted word needs at most one subtraction to reduce it.
+            ulong threshold = Bolt.Runtime.Bits.Add64(~range, 1ul);
+            ulong value;
+            if (threshold >= (1ul << 62)) value = AcceptPair(state, threshold);
+            else {
+                value = Raw(state);
+                while (value < threshold) value = Raw(state);
+            }
+            return value >= range ? value - range : value;
+        }
+        ulong value = Raw(state);
+        ulong mask = range - 1ul; // Next has already checked min < max.
+        if ((range & mask) == 0ul) return value & mask;
         // The rejection threshold is always below range. For narrow bounds
         // almost every 64-bit draw skips this second remainder operation.
         if (value < range)
         {
             ulong threshold = Bolt.Runtime.Bits.Add64(~range, 1ul) % range;
-            while (value < threshold) value = Raw();
+            while (value < threshold) value = Raw(state);
         }
         return value % range;
     }
+public:
+    void InvalidBounds() { Bolt.Runtime.Failure.Range("Random bounds must satisfy min < max."); }
+    T Next<T>(ulong& state, T min, T max) : Number<T>
+    {
+        if (!(min < max)) InvalidBounds();
+        if (Type.IsUnsigned<T>())
+        {
+            ulong low = (ulong)min, high = (ulong)max;
+            return (T)(low + Bounded(state, high - low));
+        }
+        long low = (long)min, high = (long)max;
+        // Map signed order to unsigned order without signed overflow.
+        ulong mappedLow = Reinterpret<ulong>(low) ^ 9223372036854775808ul;
+        ulong mappedHigh = Reinterpret<ulong>(high) ^ 9223372036854775808ul;
+        return (T)Reinterpret<long>((mappedLow + Bounded(state, mappedHigh - mappedLow)) ^ 9223372036854775808ul);
+    }
+}
+
+public sealed class Random
+{
+private:
+    ulong state;
+    void NonfiniteBounds() { Bolt.Runtime.Failure.Range("Random bounds must be finite."); }
     float FloatRange(float min, float max)
     {
         float t = NextFloat();
@@ -63,35 +122,26 @@ public:
     T Next<T>(T max) : Number<T> { return Next<T>((T)0, max); }
     T Next<T>(T min, T max) : Number<T>
     {
-        if (!(min < max)) Bolt.Runtime.Failure.Range("Random bounds must satisfy min < max.");
         if (Type.IsFloatingPoint<T>())
         {
+            if (!(min < max)) RandomIntegers.InvalidBounds();
             // Values can be nonfinite only through explicit reinterpretation.
             if (!((double)min >= -double.MaxValue && (double)max <= double.MaxValue))
-                Bolt.Runtime.Failure.Range("Random bounds must be finite.");
+                NonfiniteBounds();
             if (Type.IsFloat32<T>()) return (T)FloatRange((float)min, (float)max);
             return (T)DoubleRange((double)min, (double)max);
         }
-        if (Type.IsUnsigned<T>())
-        {
-            ulong low = (ulong)min, high = (ulong)max;
-            return (T)(low + Bounded(high - low));
-        }
-        long low = (long)min, high = (long)max;
-        // Map signed order to unsigned order without signed overflow.
-        ulong mappedLow = Reinterpret<ulong>(low) ^ 9223372036854775808ul;
-        ulong mappedHigh = Reinterpret<ulong>(high) ^ 9223372036854775808ul;
-        return (T)Reinterpret<long>((mappedLow + Bounded(mappedHigh - mappedLow)) ^ 9223372036854775808ul);
+        return RandomIntegers.Next<T>(state, min, max);
     }
-    double NextDouble() { return (double)(Raw() >> 11) * (1.0 / 9007199254740992.0); }
-    float NextFloat() { return (float)(Raw() >> 40) * (1.0f / 16777216.0f); }
-    bool NextBool() { return (Raw() & 1ul) != 0ul; }
+    double NextDouble() { return (double)(RandomIntegers.Raw(state) >> 11) * (1.0 / 9007199254740992.0); }
+    float NextFloat() { return (float)(RandomIntegers.Raw(state) >> 40) * (1.0f / 16777216.0f); }
+    bool NextBool() { return (RandomIntegers.Raw(state) & 1ul) != 0ul; }
     void NextBytes(byte[]& values)
     {
         int i = 0;
         while (i < values.Length)
         {
-            ulong value = Raw();
+            ulong value = RandomIntegers.Raw(state);
             for (int j = 0; j < 8 && i < values.Length; j++, i++)
                 values[i] = (byte)((value >> (j * 8)) & 255ul);
         }
@@ -107,9 +157,21 @@ public:
     T Next<T>(T max) : Number<T> { return Next<T>((T)0, max); }
     T Next<T>(T min, T max) : Number<T>
     {
-        System.Random random = System.Random(Bolt.Runtime.RandomState.Get());
-        T value = random.Next<T>(min, max);
-        Bolt.Runtime.RandomState.Set(random.State);
-        return value;
+        return Bolt.Runtime.RandomState.Next<T>(min, max);
+    }
+    void Fill<T>(T[]& values, T max) : Number<T> { Fill<T>(values, (T)0, max); }
+    void Fill<T>(T[]& values, T min, T max) : Number<T>
+    {
+        if (values.Length == 0) return;
+        ulong initial = Bolt.Runtime.RandomState.Get(), committed = initial;
+        System.Random random = System.Random(initial);
+        try {
+            for (int i = 0; i < values.Length; i++) {
+                values[i] = random.Next<T>(min, max);
+                committed = random.State;
+            }
+        } finally {
+            if (committed != initial) Bolt.Runtime.RandomState.Set(committed);
+        }
     }
 }

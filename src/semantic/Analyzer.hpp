@@ -15,7 +15,7 @@ struct Substitution;
 
 class Analyzer {
 public:
-    explicit Analyzer(Program& p);
+    explicit Analyzer(Program& p, std::vector<Diagnostic>* missing_overrides = nullptr);
     void recheck_all(const std::vector<Class*>& classes);
     void recheck(Class& c,Method& m);
     void navigation_only();
@@ -31,10 +31,14 @@ private:
         const Expr* constant_value=nullptr;
     };
     Program& program;
+    std::vector<Diagnostic>* missing_override_warnings;
+    std::set<std::pair<std::string,std::size_t>> warned_override_locations;
     // Declarations keep their addresses in Program's deques. Index new
     // specializations here as well as the declarations present at entry.
-    std::unordered_map<std::string,Class*> classes_by_name;
+    std::unordered_map<std::string,std::size_t> classes_by_name;
     std::unordered_map<std::string,Enum*> enums_by_name;
+    std::unordered_set<std::string> namespaces{"System","System.Collections","System.Collections.Generic"};
+    void index_namespace(std::string name);
     std::map<std::string,std::string> delegate_adapters;
     std::set<std::pair<std::string,std::size_t>> dependent_source_types;
     std::set<std::pair<std::string,std::size_t>> resolving_defaults;
@@ -88,6 +92,10 @@ private:
 
     // Type resolution and specialization
     Class* find_class(const std::string& name) const;
+    bool is_interface_type(const std::string& name) const {
+        const auto* c=find_class(name);
+        return c&&c->is_interface;
+    }
     Enum* find_enum(const std::string& name) const;
     void append_class(Class value);
     static std::string fullname(const std::string& ns,const std::string& name);
@@ -136,7 +144,7 @@ private:
     std::vector<std::pair<Class*,Method*>> methods(Class& c,const std::string& n,bool constructors=false);
     std::string qualified_expr(const Expr& e) const;
     bool namespace_exists(const std::string& n) const;
-    bool bind_type_or_namespace(Expr& e,const std::string& n);
+    bool bind_type_or_namespace(Expr& e,const std::string& n,bool callee);
     void bind_member(Expr& e,Class& c,bool class_receiver,bool lvalue,bool constant);
     void bind_constant_template(Expr& e,bool callee);
     ExprPtr temporary_name(const Token& at,const std::string& name);

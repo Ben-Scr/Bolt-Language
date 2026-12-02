@@ -71,6 +71,23 @@ public:
         string longInteger = "-9".PadRight(1025, '0') + "000000001";
         if (BigInteger.Parse(longInteger).ToString() != longInteger) return 41;
         if (BigInteger.Parse("000000000").ToString() != "0" || BigInteger.Parse("-7").ToString() != "-7") return 42;
+        // A multi-limb integer halfway between two doubles, then one decimal unit above it.
+        if (Reinterpret<ulong>(double.Parse("170141183460469250621153235194464960512")) != 5179139571476070400ul) return 43;
+        if (Reinterpret<ulong>(double.Parse("170141183460469250621153235194464960513")) != 5179139571476070401ul) return 44;
+        // The last nonzero digit still fits in the cached coefficient after scanning extra zeros.
+        string padded = "9999999999999999999".PadRight(43, '0') + "e-24";
+        if (double.Parse(padded) != 1.0e19) return 45;
+        if (double.TryParse("", real) || double.TryParse("  \t", real) || double.TryParse("1\0.5", real)) return 46;
+        if (!Converter.ToBool(" \tTrUe\r") || Converter.ToBool(" FaLsE ")) return 47;
+        // Adjacent decimal inputs can straddle a float midpoint even after their
+        // binary64 approximations have rounded to the same value.
+        if (Reinterpret<uint>(float.Parse("65535.9941406250000000000000000000")) != 1199570942u) return 48;
+        if (Reinterpret<uint>(float.Parse("65535.9941406250000000000000000001")) != 1199570943u) return 49;
+        if (ulong.Parse("0000018446744073709551615") != ulong.MaxValue) return 50;
+        if (ulong.TryParse("0000018446744073709551616", natural) || natural != ulong.MaxValue) return 51;
+        try { Converter.To<byte>("99999999999999999999x"); return 52; } catch (FormatException e) {}
+        if (ulong.TryParse("20000000000000000000", natural) || natural != ulong.MaxValue) return 53;
+        if (ulong.TryParse("100000000000000000000", natural) || natural != ulong.MaxValue) return 54;
         return 0;
     }
 }

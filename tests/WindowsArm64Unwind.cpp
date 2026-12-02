@@ -55,8 +55,8 @@ int main(int argc,char** argv) {
             check(win64.text.at(record.end-2)==0x5d && win64.text.at(record.end-1)==0xc3,"Wrong Win64 epilogue");
         }
         auto amd64_obj=coff_object(win64);
-        check(amd64_obj.size()>180 && amd64_obj[0]==0x64 && amd64_obj[1]==0x86 && amd64_obj[2]==4,
-              "Expected four-section x64 COFF");
+        check(amd64_obj.size()>220 && amd64_obj[0]==0x64 && amd64_obj[1]==0x86 && amd64_obj[2]==5,
+              "Expected five-section x64 COFF");
         auto image=aarch64_image(m,ArmABI::Windows);
         check(image.unwind.size()==3,"Missing Windows ARM64 unwind data");
         for(std::size_t i=0;i<image.unwind.size();++i) {
@@ -75,7 +75,7 @@ int main(int argc,char** argv) {
                   "Wrong unwind stack allocation encoding");
         }
         auto obj=coff_object(image);
-        check(obj.size()>180&&obj[0]==0x64&&obj[1]==0xaa&&obj[2]==4,"Expected four-section ARM64 COFF");
+        check(obj.size()>220&&obj[0]==0x64&&obj[1]==0xaa&&obj[2]==5,"Expected five-section ARM64 COFF");
         if(argc>=2){if(x64)obj=std::move(amd64_obj);std::ofstream file(argv[1],std::ios::binary);file.write(reinterpret_cast<const char*>(obj.data()),obj.size());if(!file)throw std::runtime_error("cannot write object");}
         std::cout<<"PASS ARM64 and x64 Windows COFF and small/medium/large SEH records\n";return 0;
     }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}

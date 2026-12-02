@@ -15,7 +15,7 @@ public:
     long Remaining = -1l;
     void Lock() {
         ulong ticket=AtomicOps.Add(Tickets,1ul);
-        while(AtomicOps.Add(Serving,0ul)!=ticket){}
+        while(AtomicOps.Load(Serving)!=ticket){}
     }
     void Unlock() { AtomicOps.Add(Serving,1ul); }
 }

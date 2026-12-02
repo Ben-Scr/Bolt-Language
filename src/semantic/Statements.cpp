@@ -165,7 +165,7 @@ void Analyzer::statement(Stmt& s) {
         const auto protocol=iteration_element(source,current_class,s.token,false,s.expression->constant);
         const auto variable_type=s.type=="var"?protocol.type:resolve(s.type,current_class,s.token);
         if(referred(variable_type)!=protocol.type)throw Error(s.token.at,"range element is '"+protocol.type+"', not '"+variable_type+"'","BLT2021");
-        if(!is_array(source)&&source!="string"&&!is_collection(source)&&!((source=="Ecs.Query"||source=="Ecs.ComponentQuery")&&program.find_class(source)->is_native)) {
+        if(!is_array(source)&&source!="string"&&!is_collection(source)&&!((source=="Ecs.Query"||source=="Ecs.ComponentQuery")&&find_class(source)->is_native)) {
             // Ordinary structural iteration, lowered once in the shared frontend.
             // A borrowed lvalue is not copied; a temporary is owned for the whole loop.
             const auto suffix=std::to_string(++property_temporary);

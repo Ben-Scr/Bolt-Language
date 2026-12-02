@@ -1,4 +1,4 @@
-#include <bolt/Preprocessor.hpp>
+#include "PreprocessedText.hpp"
 #include <algorithm>
 #include <cctype>
 #include <functional>
@@ -132,7 +132,8 @@ std::string preprocessor_identity(const PreprocessorOptions& options){
     auto o=normalized_preprocessor_options(options);std::string identity=o.platform+"/"+o.architecture+"/"+o.configuration;
     for(const auto& [name,value]:o.defines)identity+=";"+name+"="+(value?"1":"0");return identity;
 }
-PreprocessedSource preprocess(std::string_view source,const std::string& file,const PreprocessorOptions& options){
+static PreprocessedSource process_source(std::string_view source,const std::string& file,
+                                         const PreprocessorOptions& options,bool collect_ranges){
     PreprocessedSource out;out.text=std::string(source);auto symbols=preprocessor_symbols(options);
     // With no directive marker, source and diagnostic offsets are already final.
     if(source.find('#')==std::string_view::npos)return out;
@@ -147,8 +148,8 @@ PreprocessedSource preprocess(std::string_view source,const std::string& file,co
         if(first==0&&source.substr(0,3)=="\xef\xbb\xbf")first=3;
         while(first<end&&(source[first]==' '||source[first]=='\t'||source[first]=='\r'))++first;
         const bool directive=first<end&&source[first]=='#'&&(!active()||!lexical.block_comment);
-        Location at{file,line_number,static_cast<int>(first-start+1),static_cast<int>(end-first),first};
         if(directive){
+            Location at{file,line_number,static_cast<int>(first-start+1),static_cast<int>(end-first),first};
             const auto body=directive_body(source.substr(first+1,end-first-1),at);auto view=trim(body);
             auto word_end=std::size_t{0};while(word_end<view.size()&&alpha(view[word_end]))++word_end;
             auto word=view.substr(0,word_end), argument=trim(view.substr(word_end));
@@ -177,12 +178,22 @@ PreprocessedSource preprocess(std::string_view source,const std::string& file,co
             }else if(word=="undef"){
                 if(active()){auto name=symbol();if(reserved(name))fail("built-in conditional symbols cannot be undefined: "+name);symbols.erase(name);}
             }else if(active())fail("unsupported preprocessor directive '#"+std::string(word)+"'; only conditional compilation is supported");
-            out.directives.push_back(at);mask(first,end);
-        }else if(!active()) {at.column=1;at.offset=start;at.length=static_cast<int>(end-start);out.inactive.push_back(at);mask(start,end);}
+            if(collect_ranges)out.directives.push_back(std::move(at));
+            mask(first,end);
+        }else if(!active()) {
+            if(collect_ranges)out.inactive.push_back({file,line_number,1,static_cast<int>(end-start),start});
+            mask(start,end);
+        }
         else lexical.line(source.substr(start,end-start));
         start=end<source.size()?end+1:end;++line_number;
     }
     if(!branches.empty())throw Error(branches.back().opening,"unterminated conditional block; expected #endif","BLT1201");
     return out;
+}
+PreprocessedSource preprocess(std::string_view source,const std::string& file,const PreprocessorOptions& options){
+    return process_source(source,file,options,true);
+}
+std::string preprocess_text(std::string_view source,const std::string& file,const PreprocessorOptions& options){
+    return process_source(source,file,options,false).text;
 }
 } // namespace bolt

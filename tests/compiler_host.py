@@ -137,6 +137,65 @@ def native_fixture_contract(profile, name):
         destroy(compiler)
 
 
+def host_library_contract():
+    configure = bind("bolt_compiler_set_library_sources", C.c_int, Handle,
+                     C.POINTER(C.c_char_p), C.c_size_t, *errargs)
+    compiler = Handle()
+    call(create, abi(), 0, None, 0, C.byref(compiler))
+    library_name = b"helpers.bolt"
+    names = (C.c_char_p * 1)(library_name)
+    library = b"""public static class Helpers {
+        public static int First() { return 7; }
+        public static int Later() { return 12; }
+        public static int Unused() { return Absent(); }
+    }"""
+
+    def build(body, expected=0, library_source=library):
+        game = b"public static class Entry {public static int Main(){return " + body + b";}}"
+        sources = (Source * 2)(Source(library_name, library_source, len(library_source)),
+                               Source(b"game.bolt", game, len(game)))
+        image = Handle()
+        diagnostic = call(compile_sources, compiler, sources, 2, b"Entry", C.byref(image), expected=expected)
+        if expected:
+            assert not image.value and diagnostic
+        else:
+            call(load, compiler, image)
+            release(image)
+        return diagnostic
+
+    try:
+        call(configure, compiler, names, 1)
+        build(b"Helpers.First()")
+        assert run_code(compiler) == 7
+        build(b"Helpers.Later()")  # First use of a library method in a live edit.
+        assert run_code(compiler) == 12
+        assert b"Absent" in build(b"Helpers.Unused()", expected=1)
+        assert run_code(compiler) == 12
+        # Unused members on reflected classes must be available to reflection.
+        assert b"Absent" in build(b"1", expected=1, library_source=b"[Reflect] " + library)
+        cache = b"public class Cache<T> { public static int Number; }"
+        build(b"Cache<int>.Number", library_source=cache)
+        assert run_code(compiler) == 0
+        # User globals merged into a library namespace are still checked eagerly.
+        shared = b"namespace Mixed; public static int Shared() { return 1; }"
+        user = b"namespace Mixed; public static int Uncalled(){return MissingUser();} public static class Entry {public static int Main(){return 0;}}"
+        units = (Source * 2)(Source(library_name, shared, len(shared)), Source(b"game.bolt", user, len(user)))
+        image = Handle()
+        assert b"MissingUser" in call(compile_sources, compiler, units, 2, b"Mixed.Entry", C.byref(image), expected=1)
+        # Preserve explicitly selected entry points, including a library-only source set.
+        entry = b"public static class Runner {public static int Main(){return 29;}}"
+        unit = Source(library_name, entry, len(entry))
+        call(compile_sources, compiler, C.byref(unit), 1, b"Runner", C.byref(image))
+        call(load, compiler, image)
+        release(image)
+        assert run_code(compiler) == 29
+        call(configure, compiler, None, 0)
+        assert b"Absent" in build(b"Helpers.First()", expected=1)
+        assert run_code(compiler) == 29
+    finally:
+        destroy(compiler)
+
+
 def method_edit_contract():
     delta_count = bind("bolt_module_incremental_methods", C.c_size_t, Handle)
     imports = b'extern "C" ulong FunkeValue(ulong key,ulong amount);'
@@ -650,6 +709,7 @@ if __name__ == "__main__":
     native_fixture_contract(0, "OwnedSlotLifetime.bolt")
     persistent_sources_contract()
     fast_edit_contract()
+    host_library_contract()
     method_edit_contract()
     incremental_frontend_contract(0)
     compare_incremental_with_fresh()

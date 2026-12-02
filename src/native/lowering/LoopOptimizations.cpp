@@ -133,6 +133,26 @@ static bool independent_of(const Expr& e,std::size_t id) {
         std::all_of(e.args.begin(),e.args.end(),[&](const auto& a){return independent_of(*a,id);});
 }
 
+// A loop can do independent work, including calling a producer and returning
+// early, before tallying an observation. Neither fresh local may escape or be
+// updated by that work. Keep nested loops and exception handlers out of scope.
+static bool independent_prefix(const Stmt& s,std::size_t tally,std::size_t induction) {
+    using S=Stmt::Kind;
+    switch(s.kind) {
+    case S::Expression: case S::Variable: case S::Return:
+        return !s.expression || (independent_of(*s.expression,tally) && independent_of(*s.expression,induction));
+    case S::If:
+        return independent_of(*s.condition,tally) && independent_of(*s.condition,induction) &&
+               independent_prefix(*s.body,tally,induction) &&
+               (!s.alternative || independent_prefix(*s.alternative,tally,induction));
+    case S::Block: case S::Declarations:
+        return std::all_of(s.statements.begin(),s.statements.end(),[&](const auto& child) {
+            return independent_prefix(*child,tally,induction);
+        });
+    default: return false;
+    }
+}
+
 void Builder::prove_counted_additions(const Stmt& block) {
     using S = Stmt::Kind;
     if (!lower.options.optimize_loops || lower.module.instrument_budget) return;
@@ -157,9 +177,15 @@ void Builder::prove_counted_additions(const Stmt& block) {
         const auto stop = literal_value(*cond.args[1]).as_int();
         const auto trips = std::max<std::int64_t>(0,stop-start);
         std::vector<const Expr*> steps;
-        if (unit_steps(*loop.body,steps) && !is_counter(*steps.front()->args[0])) {
+        const auto& statements=loop.body->statements;
+        const bool prefix=loop.body->kind==S::Block && statements.size()>1;
+        const auto& tail=prefix ? *statements.back() : *loop.body;
+        if (unit_steps(tail,steps) && !is_counter(*steps.front()->args[0])) {
             const auto id=steps.front()->args[0]->local_id;
-            for (auto j=i; j>0; --j) {
+            const bool independent=!prefix || std::all_of(statements.begin(),statements.end()-1,[&](const auto& st) {
+                return independent_prefix(*st,id,loop.init->local_id);
+            });
+            for (auto j=i; independent && j>0; --j) {
                 const auto& decl=*block.statements[j-1];
                 if (decl.kind!=S::Variable) break;
                 if (decl.local_id==id) {
@@ -169,7 +195,7 @@ void Builder::prove_counted_additions(const Stmt& block) {
                     if (initial-trips>=INT32_MIN && initial+trips<=INT32_MAX) {
                         bounded_additions.insert(steps.begin(),steps.end());
                         bounded_additions.insert(&step); // Only runs while the induction value is below stop.
-                        if (steps.size()==2 && trips>=64) unroll_tallies.insert(&loop);
+                        if (!prefix && steps.size()==2 && trips>=64) unroll_tallies.insert(&loop);
                     }
                     break;
                 }

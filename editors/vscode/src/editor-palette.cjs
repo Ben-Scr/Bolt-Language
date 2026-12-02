@@ -9,7 +9,7 @@ const quote = 'string.quoted.double.bolt', character = 'string.quoted.single.bol
 const interpolated = 'string.quoted.double.interpolated.bolt', block = 'comment.block.bolt';
 const rules = grammar.patterns.flatMap(rule => rule.include === '#strings' ? grammar.repository.strings.patterns : [rule]);
 const lexer = new RegExp(rules.map(rule => '(' + (rule.match ?? rule.begin) + ')').join('|'), 'gmu');
-const wordColors = ['keyword.control.bolt', 'keyword.other.bolt', 'support.type.primitive.bolt'];
+const wordColors = ['keyword.control.bolt', 'keyword.other.bolt', 'keyword.other.primitive.bolt'];
 const coloredWord = new RegExp('^(?:' + rules.filter(rule => wordColors.includes(rule.name)).map(rule => rule.match).join('|') + ')$', 'u');
 
 function scanUntil(text, cursor, limit, spans) {
@@ -105,17 +105,14 @@ function plainCompletionEdit(doc, changes, entry) {
 }
 
 function semanticViewport(data, legend, byKind, lineOffset) {
-    let lines;
+    const lines = [];
+    let next = 0, nextLine = data[0];
     return view => {
-        // VS Code requests single-line semantic tokens. Index only the
-        // first record of each line, then decode visible lines on demand.
-        if (!lines) {
-            lines = [];
-            let line = 0;
-            for (let i = 0; i < data.length; i += 5) {
-                line += data[i];
-                if (i === 0 || data[i]) lines[line] = i;
-            }
+        // Extend the row index only as far as the furthest viewport requested.
+        while (next < data.length && nextLine <= view.end.line) {
+            lines[nextLine] = next;
+            do { next += 5; } while (next < data.length && !data[next]);
+            if (next < data.length) nextLine += data[next];
         }
         const spans = [];
         for (let line = view.start.line; line <= view.end.line && line < lines.length; line++) {
@@ -137,6 +134,40 @@ function semanticViewport(data, legend, byKind, lineOffset) {
     };
 }
 
+// A line break in leading or trailing whitespace leaves existing tokens intact.
+// Only the first token following the insertion needs new relative coordinates.
+function afterEnter(entry, document, changes) {
+    const { data, autoIndent } = entry;
+    entry.autoIndent = undefined;
+    if (!data || changes.length > 2) return;
+    const { range, text } = changes[0];
+    const { line, character } = range.start;
+    if (line !== range.end.line || character !== range.end.character || !/^\r?\n[ \t]*$/.test(text)) return;
+    const indent = text.length - text.indexOf('\n') - 1;
+    if (changes.length === 2) {
+        // VS Code can trim the previous blank line in the same Enter event.
+        const trim = changes[1];
+        if (trim.text || trim.range.start.line !== line || trim.range.end.line !== line ||
+            trim.range.start.character !== 0 || trim.range.end.character !== character) return;
+        const knownIndent = autoIndent?.line === line && autoIndent.length === character;
+        if (!knownIndent && (!entry.text || !/^[ \t]*$/.test(entry.text.slice(trim.rangeOffset, trim.rangeOffset + character)))) return;
+    }
+    if (document.lineAt(line).text.trim() && document.lineAt(line + 1).text.slice(indent).trim()) return;
+    entry.autoIndent = { line: line + 1, length: indent };
+    let row = 0, col = 0;
+    for (let i = 0; i < data.length; i += 5) {
+        row += data[i];
+        col = data[i] ? data[i + 1] : col + data[i + 1];
+        if (row === line && col < character && col + data[i + 2] > character) return;
+        if (row < line || (row === line && col < character)) continue;
+        const shifted = data.slice();
+        shifted[i]++;
+        if (row === line) shifted[i + 1] = indent + col - character;
+        return shifted;
+    }
+    return data;
+}
+
 function editorPalette(vscode, owned) {
     const { window, workspace, ColorThemeKind } = vscode;
     const darkColors = colors(dark), lightColors = colors(light), styles = new Map(), byKind = new Map();
@@ -153,6 +184,8 @@ function editorPalette(vscode, owned) {
     }
     let docs = new WeakMap(), timer, nextPaint = Infinity, lastPaint = -Infinity;
     const applied = new WeakMap(), edits = new WeakMap();
+    const changedDocs = new Set(), scrolledEditors = new Set();
+    let repaintAll = true;
     function state(doc) {
         let entry = docs.get(doc);
         if (entry?.version !== doc.version) {
@@ -163,6 +196,7 @@ function editorPalette(vscode, owned) {
     }
     function render() {
         for (const editor of window.visibleTextEditors) {
+            if (!repaintAll && !changedDocs.has(editor.document) && !scrolledEditors.has(editor)) continue;
             const doc = editor.document, groups = new Map();
             const theme = window.activeColorTheme.kind;
             const native = workspace.getConfiguration('workbench').get('colorTheme');
@@ -200,6 +234,9 @@ function editorPalette(vscode, owned) {
             }
             applied.set(editor, { version: doc.version, groups });
         }
+        repaintAll = false;
+        changedDocs.clear();
+        scrolledEditors.clear();
     }
     function scheduleAfter(delay) {
         const now = performance.now();
@@ -215,9 +252,13 @@ function editorPalette(vscode, owned) {
             lastPaint = performance.now();
         }, due - now);
     }
-    const schedule = () => scheduleAfter(35);
+    const schedule = () => { repaintAll = true; scheduleAfter(35); };
     owned.push(window.onDidChangeVisibleTextEditors(schedule), window.onDidChangeActiveColorTheme(schedule),
-        window.onDidChangeTextEditorVisibleRanges(event => { if (event.textEditor.document.languageId === 'bolt') schedule(); }),
+        window.onDidChangeTextEditorVisibleRanges(({ textEditor }) => {
+            if (textEditor.document.languageId !== 'bolt') return;
+            scrolledEditors.add(textEditor);
+            scheduleAfter(35);
+        }),
         workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
             if (document.languageId !== 'bolt' || !contentChanges.length) return;
             let first = Infinity, last = -1;
@@ -236,21 +277,28 @@ function editorPalette(vscode, owned) {
                 // in the new revision, including after several unpainted edits.
                 const lineStart = document.offsetAt(new vscode.Position(first, 0));
                 rewindLexical(entry, lineStart);
-                entry.semantic = undefined;
+                updateSemantic(entry, document, afterEnter(entry, document, contentChanges), entry.legend);
                 entry.text = undefined;
                 entry.version = document.version;
             }
+            changedDocs.add(document);
             scheduleAfter(delay);
         }),
         workspace.onDidChangeConfiguration(event => {
             if (event.affectsConfiguration('editor.semanticHighlighting.enabled') || event.affectsConfiguration('workbench.colorTheme')) schedule();
         }), { dispose() { clearTimeout(timer); } });
     schedule();
+    function updateSemantic(entry, doc, data, legend) {
+        entry.data = data;
+        entry.legend = legend;
+        entry.semantic = data?.length ? semanticViewport(data, legend, byKind,
+            line => doc.offsetAt(new vscode.Position(line, 0))) : undefined;
+    }
     return {
         reset() { docs = new WeakMap(); schedule(); },
         setSemantic(doc, data, legend) {
-            state(doc).semantic = data?.length ? semanticViewport(data, legend, byKind,
-                line => doc.offsetAt(new vscode.Position(line, 0))) : undefined;
+            updateSemantic(state(doc), doc, data, legend);
+            changedDocs.add(doc);
             scheduleAfter(8);
         },
     };

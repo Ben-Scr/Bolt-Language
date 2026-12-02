@@ -11,9 +11,9 @@ import struct
 import subprocess
 import sys
 import tempfile
-import zipfile
 
 from apple_xcframework import check_archive
+from sdk_zip import write_sdk_zip
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARIES = ('bolt', 'libBoltRuntime.dylib', 'libBoltCompiler.dylib', 'libBoltCore.a')
@@ -148,7 +148,7 @@ def pack(args, build):
                 shutil.copy2(lib / name / 'LICENSE.TXT', licenses / (name + '.txt'))
         shutil.copy2(ROOT / 'LICENSE', share / 'LICENSE')
         shutil.copy2(ROOT / 'THIRD_PARTY_NOTICES.md', share / 'THIRD_PARTY_NOTICES.md')
-        shutil.copy2(ROOT / 'docs/macOS-SDK.md', root / 'README.md')
+        shutil.copy2(ROOT / 'packaging/desktop-sdk/README.md', root / 'README.md')
         shutil.copytree(ROOT / 'examples/FunkeBolt', root / 'examples/FunkeBolt',
                         ignore=shutil.ignore_patterns('.bolt', 'bin'))
         if args.editor_dir:
@@ -160,20 +160,11 @@ def pack(args, build):
             for name in ('BoltEditorSim','FunkeEditorBridge.dll','FunkeEditorBridge.runtimeconfig.json','FunkeEditorBridge.deps.json'):
                 shutil.copy2(args.editor_dir/name,tools/name)
         for name in HELPERS:
-            shutil.copy2(ROOT / 'tools/sdk-setup' / name, root / name)
+            shutil.copy2(ROOT / 'packaging/desktop-sdk' / name, root / name)
         if args.vsix:
             shutil.copy2(args.vsix, root / 'Bolt-VSCode.vsix')
-        files = sorted(p for p in root.rglob('*') if p.is_file())
-        sums = root / 'SHA256SUMS'
-        sums.write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest() + '  ' +
-                                p.relative_to(root).as_posix() + '\n' for p in files), encoding='utf-8')
         archive = temp / 'sdk.zip'
-        with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as z:
-            for path in [*files, sums]:
-                z.write(path, path.relative_to(temp))
-        with zipfile.ZipFile(archive) as z:
-            if z.testzip() is not None:
-                raise ValueError('Corrupt macOS SDK archive')
+        write_sdk_zip(root, archive)
         archive.replace(output)
     print(hashlib.sha256(output.read_bytes()).hexdigest(), output)
 

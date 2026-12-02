@@ -12,6 +12,7 @@ public final class LspPositions {
         lines = new int[count]; int line = 1;
         for (int i = 0; i < text.length(); i++) if (text.charAt(i) == '\n') lines[line++] = i + 1;
     }
+    public String text() { return text; }
     public int offset(int line, int character) {
         if (line < 0 || line >= lines.length || character < 0) return -1;
         int end = line + 1 == lines.length ? text.length() : lines[line + 1] - 1;

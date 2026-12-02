@@ -1,0 +1,74 @@
+import System
+import System.Diagnostics
+import System.Text
+namespace BoltTests;
+
+public static class TextEncodings {
+private:
+    void ExpectFormatError(Action operation, string description) {
+        try { operation(); }
+        catch (FormatException& error) { return; }
+        Assert.That(false, description);
+    }
+
+    void BinaryText() {
+        byte[] empty = new byte[0];
+        Assert.Equal("", HexEncoding.Encode(empty));
+        Assert.Equal("", Base64Encoding.Encode(empty));
+        Assert.Equal(0, Base64Encoding.Decode(" \r\n\t").Length);
+
+        byte[] bytes = [(byte)0, (byte)171, (byte)255];
+        Assert.Equal("00ABFF", HexEncoding.Encode(bytes));
+        Assert.Equal("00abff", HexEncoding.Encode(bytes, false));
+        Assert.Equal("0012AABBFF", HexEncoding.Encode(HexEncoding.Decode("0012AaBbFf")));
+        Assert.Equal("AKv/", Base64Encoding.Encode(bytes));
+        Assert.Equal("Zg==", Base64Encoding.Encode("f".ToUtf8()));
+        Assert.Equal("Zm8=", Base64Encoding.Encode("fo".ToUtf8()));
+        Assert.Equal("fo", string.FromUtf8(Base64Encoding.Decode(" Z m8\r\n=\t")));
+        byte[] decoded = Base64Encoding.Decode("AKv/");
+        Assert.Equal(3, decoded.Length);
+        for (int i = 0; i < bytes.Length; i++) Assert.Equal(bytes[i], decoded[i]);
+        Assert.Equal("AKv_", Base64UrlEncoding.Encode(bytes));
+        Assert.Equal("Zg", Base64UrlEncoding.Encode("f".ToUtf8()));
+
+        string[] invalid = ["=AAA", "AA=A", "AA==AAAA", "λAAA", "abc"];
+        for (string text : invalid)
+            ExpectFormatError(() => { Base64Encoding.Decode(text); }, "Accepted invalid Base64: " + text);
+        ExpectFormatError(() => { HexEncoding.Decode("é0"); }, "Accepted a non-hex digit");
+        ExpectFormatError(() => { HexEncoding.Decode("abc"); }, "Accepted an incomplete hex byte");
+    }
+
+    void CharacterText() {
+        string mixed = "ASCII\0éλ😀";
+        Assert.Equal(mixed, UTF8Encoding.GetString(UTF8Encoding.GetBytes(mixed)));
+        Assert.Equal(mixed, UTF16LEEncoding.GetString(UTF16LEEncoding.GetBytes(mixed, true)));
+        Assert.Equal(mixed, UTF16BEEncoding.GetString(UTF16BEEncoding.GetBytes(mixed)));
+        Assert.Equal(mixed, UTF32BEEncoding.GetString(UTF32BEEncoding.GetBytes(mixed, true)));
+        Assert.Equal(mixed, UTF32LEEncoding.GetString(UTF32LEEncoding.GetBytes(mixed)));
+        Assert.Equal(mixed, UTF16BEEncoding.GetString(UTF16LEEncoding.GetBytes(mixed, true)), "Honor the byte order mark");
+        Assert.Equal("", UrlEncoding.Encode(""));
+        Assert.Equal("aZ09-._~%20%2F%C3%A4%00", UrlEncoding.Encode("aZ09-._~ /ä\0"));
+        Assert.Equal("éλ\0😀", UrlEncoding.Decode("é%CE%BB%00😀"));
+        Assert.Equal("a\0z", ASCIIEncoding.GetString(ASCIIEncoding.GetBytes("a\0z")));
+
+        byte[] latin = new byte[256];
+        for (int i = 0; i < 256; i++) latin[i] = (byte)i;
+        byte[] restored = Latin1Encoding.GetBytes(Latin1Encoding.GetString(latin));
+        Assert.Equal(256, restored.Length);
+        for (int i = 0; i < 256; i++) Assert.Equal((byte)i, restored[i]);
+
+        ExpectFormatError(() => { ASCIIEncoding.GetBytes("é"); }, "Accepted non-ASCII text");
+        ExpectFormatError(() => { ASCIIEncoding.GetString(latin); }, "Accepted non-ASCII bytes");
+        ExpectFormatError(() => { Latin1Encoding.GetBytes("λ"); }, "Accepted non-Latin-1 text");
+        ExpectFormatError(() => { UTF8Encoding.GetString([(byte)237, (byte)160, (byte)128]); }, "Accepted a UTF-8 encoded surrogate");
+        ExpectFormatError(() => { UrlEncoding.Decode("%E2%82"); }, "Accepted truncated UTF-8 in a URL");
+        ExpectFormatError(() => { UTF16LEEncoding.GetString([(byte)0, (byte)216]); }, "Accepted an isolated high surrogate");
+        ExpectFormatError(() => { UTF16BEEncoding.GetString([(byte)220, (byte)0]); }, "Accepted an isolated low surrogate");
+        ExpectFormatError(() => { UTF32BEEncoding.GetString([(byte)0, (byte)17, (byte)0, (byte)0]); }, "Accepted a code point above U+10FFFF");
+    }
+public:
+    void Run() {
+        BinaryText();
+        CharacterText();
+    }
+}

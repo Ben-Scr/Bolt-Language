@@ -1,0 +1,96 @@
+import Bolt.Runtime
+namespace System.Collections.Generic;
+
+// Sorted contiguous entries. An unsuccessful search returns the complemented insertion index.
+[StringableElements]
+public sealed class SortedDictionary<TKey, TValue> : IStringable
+{
+private:
+    List<KeyValuePair<TKey, TValue>> entries;
+    int Find(const TKey& key)
+    {
+        int low = 0;
+        int high = entries.Count;
+        while (low < high)
+        {
+            int middle = low + (high - low) / 2;
+            if (entries[middle].Key < key) low = middle + 1;
+            else high = middle;
+        }
+        if (low < entries.Count && !(key < entries[low].Key)) return low;
+        return ~low;
+    }
+public:
+    int Count => entries.Count;
+    int Length => entries.Count;
+    bool TryAdd(TKey key, TValue value)
+    {
+        int index = Find(key);
+        if (index >= 0) return false;
+        entries.Insert(~index, KeyValuePair<TKey, TValue>(key, value));
+        return true;
+    }
+    void Add(TKey key, TValue value)
+    {
+        if (!TryAdd(key, value)) Bolt.Runtime.Failure.Argument("Duplicate sorted dictionary key.");
+    }
+    void Set(TKey key, TValue value)
+    {
+        int index = Find(key);
+        if (index < 0) entries.Insert(~index, KeyValuePair<TKey, TValue>(key, value));
+        else entries[index] = KeyValuePair<TKey, TValue>(entries[index].Key, value);
+    }
+    TValue this[TKey key]
+    {
+        get {
+            int index = Find(key);
+            if (index < 0) Bolt.Runtime.Failure.MissingKey("Sorted dictionary key not found.");
+            return entries[index].Value;
+        }
+        set { Set(key, value); }
+    }
+    bool ContainsKey(const TKey& key) { return Find(key) >= 0; }
+    bool TryGetValue(const TKey& key, TValue& value)
+    {
+        int index = Find(key);
+        if (index < 0) return false;
+        value = entries[index].Value;
+        return true;
+    }
+    bool Remove(const TKey& key)
+    {
+        int index = Find(key);
+        if (index < 0) return false;
+        entries.RemoveAt(index);
+        return true;
+    }
+    void Clear() { entries.Clear(); }
+    KeyValuePair<TKey, TValue> EntryAt(int index) { return entries.ItemAt(index); }
+    TKey[] Keys
+    {
+        get {
+            TKey[] keys = new TKey[Count];
+            for (int i = 0; i < Count; i++) keys[i] = entries[i].Key;
+            return keys;
+        }
+    }
+    TValue[] Values
+    {
+        get {
+            TValue[] values = new TValue[Count];
+            for (int i = 0; i < Count; i++) values[i] = entries[i].Value;
+            return values;
+        }
+    }
+    SnapshotEnumerator<KeyValuePair<TKey, TValue>> GetEnumerator()
+    { return SnapshotEnumerator<KeyValuePair<TKey, TValue>>(entries.ToArray()); }
+    [SnapshotReceiver]
+    string ToString() : IStringable<TKey>, IStringable<TValue>
+    {
+        KeyValuePair<TKey, TValue>[] snapshot = entries.ToArray();
+        string[] pieces = new string[snapshot.Length];
+        for (int i = 0; i < snapshot.Length; i++)
+            pieces[i] = Bolt.Runtime.Values.Format<TKey>(snapshot[i].Key) + ": " + Bolt.Runtime.Values.Format<TValue>(snapshot[i].Value);
+        return "{" + string.Join(", ", pieces) + "}";
+    }
+}

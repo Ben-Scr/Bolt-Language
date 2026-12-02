@@ -37,20 +37,18 @@ def check_assets() -> int:
         count += 1
         print('PASS ' + message)
 
-    file_master = Image.open(ASSETS / 'fileIcon.png').convert('RGBA')
-    product_master = Image.open(ASSETS / 'icon.png').convert('RGBA')
-    ok(file_master.size == (1254, 1254), 'fileIcon.png is the full-resolution source-file artwork')
-    ok(product_master.size == (1254, 1254), 'icon.png is the full-resolution standalone Bolt artwork')
-    ok(sha(ASSETS / 'fileIcon.png') != sha(ASSETS / 'icon.png'), 'source-file and standalone Bolt masters are distinct')
+    file_master = Image.open(ASSETS / 'icon.png').convert('RGBA')
+    ok(file_master.size == (1254, 1254), 'icon.png is the full-resolution shared Bolt bird')
+    ok(file_master.getchannel('A').getextrema() == (0, 255), 'the standalone bird has a transparent background and opaque artwork')
     expected16 = file_master.resize((16, 16), Image.Resampling.LANCZOS)
     actual16 = Image.open(ASSETS / 'bolt-file-16.png').convert('RGBA')
-    ok(expected16.tobytes() == actual16.tobytes(), 'bolt-file-16.png is generated from fileIcon.png')
+    ok(expected16.tobytes() == actual16.tobytes(), 'bolt-file-16.png uses the shared bird')
     expected32 = file_master.resize((32, 32), Image.Resampling.LANCZOS)
     actual32 = Image.open(ASSETS / 'bolt-file-32.png').convert('RGBA')
-    ok(expected32.tobytes() == actual32.tobytes(), 'bolt-file-32.png is generated from fileIcon.png')
+    ok(expected32.tobytes() == actual32.tobytes(), 'bolt-file-32.png uses the shared bird')
     ok(sha(ROOT / 'editors/intellij/src/main/resources/icons/bolt.png') == sha(ASSETS / 'bolt-file-16.png'), 'IntelliJ .bolt file type uses the source-file icon')
     ok((ASSETS / 'bolt-file.ico').is_file() and (ASSETS / 'bolt-file.icns').is_file(), 'Windows and macOS source-file icon formats exist')
-    ok(Image.open(ASSETS / 'bolt.png').convert('RGBA').tobytes() == product_master.tobytes(), 'standalone bolt.png comes from icon.png, not fileIcon.png')
+    ok(Image.open(ASSETS / 'bolt.png').convert('RGBA').tobytes() == file_master.tobytes(), 'standalone bolt.png uses the same bird as source files')
 
     installer = load_installer()
     with tempfile.TemporaryDirectory(prefix='bolt-macos-icon-test-') as td:
@@ -82,7 +80,7 @@ def check_linux_install_roundtrip() -> int:
         xdg = root / 'xdg'
         fakebin = root / 'fakebin'
         fakebin.mkdir()
-        for name in ('bolt', 'libBoltCore.a', 'libBoltRuntime.so', 'BoltStart.o'):
+        for name in ('bolt', 'libBoltCore.a', 'libBoltRuntime.so', 'libBoltCompiler.so', 'BoltStart.o'):
             p = fakebin / name
             p.write_bytes(b'#!/bin/sh\nexit 0\n' if name == 'bolt' else b'fake')
             if name == 'bolt': p.chmod(0o755)

@@ -1,0 +1,24 @@
+import System
+
+static class Program {
+public:
+    int Main() {
+        SharedRandom.Seed(42ul);
+        int[] values = new int[1000];
+        long sum = 0l;
+        int lower = 0;
+        for (int batch = 0; batch < 16000; batch++) {
+            SharedRandom.Fill<int>(values, 1000);
+            for (int i = 0; i < values.Length; i++) {
+                int draw = values[i];
+                if (draw < 0 || draw >= 1000) return 1;
+                sum += (long)draw;
+                if (draw < 500) lower++;
+            }
+        }
+        if (sum < 499l * 16000000l || sum > 500l * 16000000l) return 2;
+        if (lower < 7984000 || lower > 8016000) return 3;
+        Print(16000000);
+        return 0;
+    }
+}

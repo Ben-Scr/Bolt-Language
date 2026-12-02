@@ -327,6 +327,11 @@ class Encoder {
                     byte(0x48);byte(0x01);byte(0xc8);
                 }
                 save(i.result);break;
+            case Op::AtomicLoad:
+                load(cx,i.args[0]);load_memory(ax,cx,0,8);save(i.result);break;
+            case Op::AtomicExchange:
+                load(cx,i.args[0]);load(ax,i.args[1]);
+                byte(0x48);byte(0x87);memory(ax,cx,0);save(i.result);break;
             case Op::AtomicAdd:
                 load(cx,i.args[0]);load(ax,i.args[1]);
                 byte(0xf0);byte(0x48);byte(0x0f);byte(0xc1);memory(ax,cx,0);save(i.result);break;

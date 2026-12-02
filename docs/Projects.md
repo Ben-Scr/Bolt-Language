@@ -58,6 +58,34 @@ To build a shared library directly, run `bolt compile <library-project> --no-run
 
 Constructs such as foreign C++ bindings still require `--backend cpp`. Bolt rejects dependency cycles, executable dependencies, conflicting artifact names and source files owned by multiple projects.
 
+## Test a project
+
+Run `bolt test` from a project containing `bolt.proj`, or pass the project directory. Application and library projects both support tests. The runner ships inside the Bolt compiler and builds suites with the SDK's direct native backend. Test authors write ordinary Bolt.
+
+For example, the GameMath library defines `Operations.Add`. Add this file as `tests/Addition.test.bolt` in the library project.
+
+```bolt
+import GameMath
+import System.Diagnostics
+namespace BoltTests;
+
+public static class Addition {
+public:
+    void Run() {
+        Assert.Equal(42, Operations.Add(40, 2), "Adding two positive integers");
+    }
+}
+```
+
+```sh
+bolt test examples/Projects12/Math
+bolt test examples/Projects12/Math --release
+```
+
+The runner discovers `*.test.bolt` recursively under `tests/`. Each filename prefix must be a unique Bolt identifier matching a public static class in the `BoltTests` namespace. Give that class a public parameterless `void Run()`. Other `.bolt` files in the test directory can provide shared helpers. Source discovery honors the usual exclusions for generated directories and nested projects.
+
+Bolt builds the suite once and runs each test file in a fresh process with the project root as its working directory. Use `Assert.That(condition, message)` or `Assert.Equal(expected, actual, message)` in either build profile. An uncaught assertion or other nonzero process exit marks that file as failed, and the runner continues with the remaining files. The summary gives the pass and fail counts. The command returns zero when every discovered test passes and nonzero for failures, build errors, or an empty suite. [Runnable example](../examples/Projects12/Math/tests/Addition.test.bolt)
+
 ## Configure a profile and run defaults
 
 Place this optional file at `Scoreboard/bolt.conf`.
@@ -94,6 +122,19 @@ arguments = ["Ada", "Sam Lee"]
 Profiles are named `Debug` and `Release`. The profile selects source conditionals and supplies optimization and debug information settings. `incremental = false` forces a rebuild. `parallel` controls project build locking across profiles. `build.target` accepts `"host"`. Targeted exports and cross-compilation use explicit CLI options and matching toolchains.
 
 Run arguments in `bolt.conf` apply when the command line supplies none. Arguments after `--` replace the configured list. A final `--` alone requests an empty list. Use `--working-directory PATH` with `run` to override the working directory for one invocation.
+
+## Check interpreter compatibility
+
+For a project intended to run with `bolt run . --runtime`, add this table to `bolt.conf`:
+
+```toml
+[check]
+mode = "interpreter"
+```
+
+`bolt check .` and editors using the Bolt language server will report the interpreter’s first known incompatibility after the source passes semantic analysis. For example, an abstract class can pass the default `portable` check and still require native execution. The check runs no user code. Select the execution mode separately with `bolt run`.
+
+In VS Code, `bolt.checkMode` overrides the project setting for editor diagnostics and also works for loose files. Other language-server clients can set `initializationOptions.boltCheckMode` to `interpreter` or `portable`. Omitting the option uses the project setting.
 
 ## Locate inputs and outputs
 

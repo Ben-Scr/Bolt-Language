@@ -213,7 +213,7 @@ void Builder::statement(const Stmt& s){
         }
         const auto& init = *s.expression;
         const auto array = private_arrays.find(s.local_id);
-        auto value = array != private_arrays.end() && !array->second.nullable
+        auto value = array != private_arrays.end() && !array->second.nullable && init.kind == K::New
             ? new_vector(init,&array->second.length) : expression(init);
         at = s.token.at;
         // Move a freshly allocated value into this zero-initialized local.
@@ -225,6 +225,7 @@ void Builder::statement(const Stmt& s){
             assign(s.type, dest, value);
         }
         if (array != private_arrays.end()) {
+            if (init.kind == K::Array) array->second.length = integer(Type::I64, init.args.size());
             const auto header = load(Type::Ptr, dest);
             if (array->second.nullable) load_array_view(array->second,header);
             else array->second.data = load_sequence_data(header);

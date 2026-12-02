@@ -10,7 +10,7 @@ import sys
 import tempfile
 import zipfile
 
-HELPERS = Path(__file__).resolve().parents[1] / 'tools/sdk-setup'
+HELPERS = Path(__file__).resolve().parents[1] / 'packaging/desktop-sdk'
 EXT = 'ben-schneider.bolt-language'
 SHIM = """#!/bin/sh
 set -eu

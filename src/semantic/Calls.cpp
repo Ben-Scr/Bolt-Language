@@ -50,7 +50,7 @@ void Analyzer::call_expression(Expr& e, bool callee, const std::string& expected
         e.type=target.owner;
         // Boxing preserves the implementing value, including enums and
         // optionals. A string conversion on that value must not run first.
-        if(is_interface(program,e.type) && standard_convert(e.type,*args[0])){
+        if(is_interface_type(e.type) && standard_convert(e.type,*args[0])){
             convertible(e.type,*args[0]);
             finish_expression(e,callee,expected,assignment_target);
             return;

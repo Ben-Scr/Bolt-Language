@@ -1,0 +1,13 @@
+// The file format stores an unsigned 16-bit timestamp for each event.
+int[] offsets = new int[65536];
+for (int i = 0; i < size; i++) offsets[times[i]]++;
+int total = 0;
+for (int key = 0; key < offsets.Length; key++) {
+    int count = offsets[key];
+    offsets[key] = total;
+    total += count;
+}
+for (int i = 0; i < size; i++) {
+    int key = times[i];
+    order[offsets[key]++] = i;
+}

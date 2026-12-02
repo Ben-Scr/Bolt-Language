@@ -1,4 +1,6 @@
 #include "ProjectInputs.hpp"
+#include "semantic/Analyze.hpp"
+#include "ReadSource.hpp"
 #include "ParseCache.hpp"
 #include <bolt/Path.hpp>
 #include <bolt/Project.hpp>
@@ -38,7 +40,7 @@ void read_inspection_sources(Inspection& result,const ProjectInputs& inputs,cons
         const auto name=path_to_utf8(std::filesystem::weakly_canonical(std::filesystem::absolute(p)));
         std::string source;
         if(auto it=overrides.find(name);it!=overrides.end())source=it->second;
-        else {std::ifstream in(p,std::ios::binary);if(!in)throw Error({name,1,1},"cannot open source file","BLT4001");source.assign(std::istreambuf_iterator<char>(in),{});}
+        else {std::ifstream in(p,std::ios::binary);if(!in)throw Error({name,1,1},"cannot open source file","BLT4001");source=read_source_bytes(in);}
         result.sources.insert_or_assign(name,std::move(source));
         result.source_preprocessors[name]=source_preprocessor_options(p,graph,preprocessing);
     }
@@ -50,7 +52,8 @@ Inspection inspect_project(const std::filesystem::path& root,const SourceOverrid
     catch(const std::exception& e) { Inspection result;result.diagnostics.push_back(tooling_diagnostic(e.what()));return result; }
 }
 Inspection inspect_project(const ProjectInputs& inputs,const std::filesystem::path& root,const SourceOverrides& overrides,
-                           bool require_entry,const PreprocessorOptions& preprocessing) {
+                           bool require_entry,const PreprocessorOptions& preprocessing,bool collect_references,bool warn_missing_override,
+                           std::optional<project::CheckMode> check_mode) {
     Inspection result;
     try {
         // The common valid edit needs only one parse. If a project fails to
@@ -74,8 +77,26 @@ Inspection inspect_project(const ProjectInputs& inputs,const std::filesystem::pa
         result.source_preprocessors=p.source_preprocessors;
         // Retain a partially analyzed AST for declarations / coloring when possible.
         result.program=std::make_unique<Program>(std::move(p));
-        try{analyze(*result.program,require_entry&&!result.program->library_mode);}
-        catch(Error& e){if(auto it=result.sources.find(e.location.file);it!=result.sources.end())attach_source(e.diagnostic,it->second);result.diagnostics.push_back(e.diagnostic);}
+        try {
+            const bool needs_entry = require_entry && !result.program->library_mode;
+            analyze_program(*result.program,needs_entry,collect_references,warn_missing_override?&result.diagnostics:nullptr);
+            const auto mode=check_mode.value_or(inputs.graph?inputs.graph->main.check_mode:project::CheckMode::Portable);
+            if(mode==project::CheckMode::Interpreter) {
+                const auto requirement=interpreter_requirement(*result.program);
+                if(!requirement.empty()) {
+                    auto diagnostic=tooling_diagnostic("--runtime does not support "+requirement);
+                    diagnostic.hint="Use native 'bolt run .' to run this program.";
+                    // This is a whole-program requirement. Anchor it to the checked
+                    // project's own source so editor clients can publish it.
+                    const auto& files=inputs.graph?inputs.graph->main.sources:inputs.files;
+                    if(!files.empty())diagnostic.location.file=path_to_utf8(files.front());
+                    if(auto source=result.sources.find(diagnostic.location.file);source!=result.sources.end())
+                        attach_source(diagnostic,source->second);
+                    result.diagnostics.push_back(std::move(diagnostic));
+                }
+            }
+        }
+        catch(const Error& e){result.diagnostics.push_back(e.diagnostic);}
     } catch(Error& e) { result.diagnostics.push_back(e.diagnostic); }
     catch(const std::exception& e) { result.diagnostics.push_back(tooling_diagnostic(e.what())); }
     return result;

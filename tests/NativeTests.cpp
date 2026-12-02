@@ -716,8 +716,17 @@ public:
                     Buffer<Padded> items; items.AppendRange(input, 0, 1);
                     byte* copy = (byte*)&items[0]; Print(copy[3] == (byte)0);
                     Print(items[0].Kind == (byte)3 && items[0].Id == 25ul);
+                    items.Reserve(4);
+                    items.Add(input[0]);
+                    byte* appended = (byte*)&items[1];
+                    Print(appended[3] == (byte)0 && items[1].Id == 25ul);
+                    appended[3] = (byte)99;
+                    items.Truncate(1);
+                    items.Add(items[0]);
+                    byte* reused = (byte*)&items[1];
+                    Print(reused[3] == (byte)0 && items[1].Kind == (byte)3);
                 } }
-            )") == "true\ntrue\n","native padding normalization or live fields changed");
+            )") == "true\ntrue\ntrue\ntrue\n","native padding normalization or live fields changed");
         });
         output("numeric-integer-limits", R"(
             Print(short.MinValue+","+short.MaxValue); Print(short.MinValue+","+short.MaxValue);

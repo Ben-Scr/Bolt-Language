@@ -1,0 +1,418 @@
+{
+  "warmup": 2,
+  "runs": 15,
+  "logical_cpu": 8,
+  "host": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "cpu": "AMD Ryzen 9 7900X 12-Core Processor",
+    "advertised_features": null,
+    "python": "3.13.7",
+    "cpu_affinity": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23
+    ]
+  },
+  "metric": "whole-process wall time",
+  "cases": {
+    "struct-buffer": {
+      "expected": "1376475264",
+      "order": [
+        [
+          "struct-c",
+          "struct-after",
+          "struct-explicit-before"
+        ],
+        [
+          "struct-after",
+          "struct-explicit-before",
+          "struct-c"
+        ],
+        [
+          "struct-explicit-before",
+          "struct-c",
+          "struct-after"
+        ],
+        [
+          "struct-explicit-before",
+          "struct-c",
+          "struct-after"
+        ],
+        [
+          "struct-c",
+          "struct-after",
+          "struct-explicit-before"
+        ],
+        [
+          "struct-after",
+          "struct-explicit-before",
+          "struct-c"
+        ],
+        [
+          "struct-c",
+          "struct-explicit-before",
+          "struct-after"
+        ],
+        [
+          "struct-explicit-before",
+          "struct-after",
+          "struct-c"
+        ],
+        [
+          "struct-after",
+          "struct-c",
+          "struct-explicit-before"
+        ],
+        [
+          "struct-explicit-before",
+          "struct-c",
+          "struct-after"
+        ],
+        [
+          "struct-c",
+          "struct-after",
+          "struct-explicit-before"
+        ],
+        [
+          "struct-after",
+          "struct-explicit-before",
+          "struct-c"
+        ],
+        [
+          "struct-explicit-before",
+          "struct-after",
+          "struct-c"
+        ],
+        [
+          "struct-after",
+          "struct-c",
+          "struct-explicit-before"
+        ],
+        [
+          "struct-c",
+          "struct-explicit-before",
+          "struct-after"
+        ]
+      ],
+      "profiles": {
+        "struct-explicit-before": {
+          "n": 15,
+          "median_ms": 867.0611,
+          "p95_ms": 1640.0361,
+          "min_ms": 841.8009,
+          "max_ms": 1640.0361,
+          "raw_ms": [
+            844.3637,
+            844.4263,
+            850.278,
+            867.0611,
+            847.2195,
+            853.9215,
+            841.8009,
+            847.6488,
+            1640.0361,
+            1568.6745,
+            1468.3483,
+            1394.8805,
+            1562.6059,
+            1480.938,
+            1565.4553
+          ],
+          "sha256": "ececfaaddee9e5aa748ee64150ef3d749395779a258231c37fa2b9481ede2c51"
+        },
+        "struct-after": {
+          "n": 15,
+          "median_ms": 109.7681,
+          "p95_ms": 145.7735,
+          "min_ms": 41.0078,
+          "max_ms": 145.7735,
+          "raw_ms": [
+            48.0816,
+            45.9978,
+            41.0249,
+            42.5534,
+            53.4593,
+            46.3148,
+            41.0078,
+            110.6845,
+            116.0372,
+            142.6124,
+            109.7681,
+            139.9047,
+            141.6227,
+            139.1453,
+            145.7735
+          ],
+          "sha256": "98ab0215cc39f0efa5fd3ca7e9c1ab6e54a4857bb05bbf1704cc8b078ec66552"
+        },
+        "struct-c": {
+          "n": 15,
+          "median_ms": 14.8703,
+          "p95_ms": 108.9443,
+          "min_ms": 9.3784,
+          "max_ms": 108.9443,
+          "raw_ms": [
+            12.7146,
+            11.3327,
+            10.9443,
+            12.0528,
+            12.4948,
+            10.2243,
+            9.3784,
+            73.8012,
+            14.8703,
+            85.7761,
+            108.1776,
+            108.9443,
+            107.8459,
+            26.5605,
+            94.961
+          ],
+          "sha256": "fbb22922caa281f21993de3b268bc55392ff69495409da21df9b8d0193943add"
+        }
+      },
+      "sources_sha256": {
+        "benchmarks/performance/cases/struct-buffer.bolt": "05f8305de52f85f1737a41a8371cfaa335576c05fcb48d4dde367f090c7dc754",
+        "benchmarks/performance/cases/struct-buffer.c": "64d87138d47659b6b32002e68755fc493acf296a9c5bdd8c708eddadc1379697"
+      },
+      "commands": [
+        "bolt compile struct-buffer.bolt --release --require-native --no-runtime --backend llvm --runtime-dir <SDK> -o program.exe",
+        "clang -std=c17 -O3 -DNDEBUG struct-buffer.c -o program.exe"
+      ],
+      "paired_median_ratios": {
+        "updated_over_struct-explicit-before": {
+          "ratio": 0.1265978833556251,
+          "ci95": [
+            0.053415843474006616,
+            0.13017448410990287
+          ]
+        },
+        "updated_over_struct-c": {
+          "ratio": 7.381700436440422,
+          "ci95": [
+            1.2797049527782214,
+            7.803285744067033
+          ]
+        }
+      },
+      "verified_final_text_section_sha256": "f2442cc5f5cbd2bcbcd1cc5194f82e9fc0196ad9ccf5f3d5b403fcd84703d389"
+    },
+    "set-snapshot": {
+      "expected": "20033395200",
+      "order": [
+        [
+          "set-cpp",
+          "set-after",
+          "set-before"
+        ],
+        [
+          "set-after",
+          "set-before",
+          "set-cpp"
+        ],
+        [
+          "set-before",
+          "set-cpp",
+          "set-after"
+        ],
+        [
+          "set-before",
+          "set-cpp",
+          "set-after"
+        ],
+        [
+          "set-cpp",
+          "set-after",
+          "set-before"
+        ],
+        [
+          "set-after",
+          "set-before",
+          "set-cpp"
+        ],
+        [
+          "set-cpp",
+          "set-before",
+          "set-after"
+        ],
+        [
+          "set-before",
+          "set-after",
+          "set-cpp"
+        ],
+        [
+          "set-after",
+          "set-cpp",
+          "set-before"
+        ],
+        [
+          "set-before",
+          "set-cpp",
+          "set-after"
+        ],
+        [
+          "set-cpp",
+          "set-after",
+          "set-before"
+        ],
+        [
+          "set-after",
+          "set-before",
+          "set-cpp"
+        ],
+        [
+          "set-before",
+          "set-after",
+          "set-cpp"
+        ],
+        [
+          "set-after",
+          "set-cpp",
+          "set-before"
+        ],
+        [
+          "set-cpp",
+          "set-before",
+          "set-after"
+        ]
+      ],
+      "profiles": {
+        "set-before": {
+          "n": 15,
+          "median_ms": 382.7322,
+          "p95_ms": 420.8485,
+          "min_ms": 298.916,
+          "max_ms": 420.8485,
+          "raw_ms": [
+            389.5841,
+            390.8277,
+            409.1431,
+            412.6716,
+            408.2822,
+            309.566,
+            343.7707,
+            344.9711,
+            398.3205,
+            307.9698,
+            368.9756,
+            382.7322,
+            365.7232,
+            298.916,
+            420.8485
+          ],
+          "sha256": "19991bef2fde658515058a806b2061e0489c65f7cb16a52407dcc2d0cb6d6a65"
+        },
+        "set-after": {
+          "n": 15,
+          "median_ms": 145.2687,
+          "p95_ms": 160.7124,
+          "min_ms": 64.307,
+          "max_ms": 160.7124,
+          "raw_ms": [
+            72.0076,
+            64.307,
+            152.136,
+            145.2687,
+            149.1653,
+            157.6852,
+            120.3238,
+            152.6023,
+            151.7002,
+            119.2735,
+            119.3057,
+            118.8791,
+            120.8846,
+            160.7124,
+            155.2041
+          ],
+          "sha256": "a98969c65ffbd3d1b212d141ae864ee2d47d21c894b79c16f7ad485601de6b50"
+        },
+        "set-cpp": {
+          "n": 15,
+          "median_ms": 214.897,
+          "p95_ms": 371.8195,
+          "min_ms": 123.0247,
+          "max_ms": 371.8195,
+          "raw_ms": [
+            371.8195,
+            214.897,
+            223.6897,
+            206.291,
+            123.0247,
+            241.3445,
+            244.4103,
+            214.0491,
+            214.4631,
+            247.4008,
+            213.7843,
+            243.8988,
+            212.5873,
+            280.7875,
+            170.9167
+          ],
+          "sha256": "fdde3f3eb5d617111a284791ee33523c81280ddde0050d147fee35524d9fa3fb"
+        }
+      },
+      "sources_sha256": {
+        "benchmarks/stdlib-parity/collections/set-snapshot.bolt": "6acd0f99b8725069e24b5286b1f82ee51c00f8125c00e3cd95fa8cd715cb93cb",
+        "benchmarks/stdlib-parity/collections/set-snapshot.cpp": "7e0889bfb3653feb928910dcb1cc076892f108797663d2c25d33157376a9b081"
+      },
+      "commands": [
+        "bolt compile set-snapshot.bolt --release --require-native --backend llvm --runtime-dir <SDK> -o program.exe",
+        "clang++ -std=c++20 -O3 -DNDEBUG set-snapshot.cpp -o program.exe"
+      ],
+      "paired_median_ratios": {
+        "updated_over_set-before": {
+          "ratio": 0.37955703753172587,
+          "ci95": [
+            0.30623862729510776,
+            0.44101085569196957
+          ]
+        },
+        "updated_over_set-cpp": {
+          "ratio": 0.6759922195284253,
+          "ci95": [
+            0.4923024929800422,
+            0.7101183357608529
+          ]
+        }
+      },
+      "verified_final_text_section_sha256": "19324416dcf47f242dfdd3bd0a7b99c0ebc106fb4327e62a1827deddf5469e68"
+    }
+  },
+  "compiler_version": {
+    "c": "clang version 23.1.2 (https://github.com/llvm/llvm-project 85ac560262434c9ccfc0c183ec22d4138ed647fb)",
+    "bolt": "LLVM 23.1.2 Release for windows-x64",
+    "cpp": "clang version 23.1.2 (https://github.com/llvm/llvm-project 85ac560262434c9ccfc0c183ec22d4138ed647fb)"
+  },
+  "notes": "The C struct-buffer control allocates one reusable snapshot buffer. Bolt materializes a fresh independent array each frame. The set control is Clang C++20 with std::unordered_set. Ratios divide updated Bolt time by reference time. The 95% intervals bootstrap complete measurement pairs with benchmarks/performance/suite.py and seed 65119. The final compiler relink generated identical .text sections to the timed updated executables.",
+  "date_local": "2026-12-02",
+  "worktree_head": "7c918077df20b1105b70f7925a78d942b42289da",
+  "environment": "Windows x64, shared host. Executables ran sequentially on logical CPU 8. Builds were unpinned.",
+  "sdk_sha256": {
+    "before": "f19c04e4d55cbde468413461baa76384c235700ee4bdfc7ed46adfd396959c07",
+    "final": "fe99fe60fb0c194d4486d9f845a4cd35474ac646dc79917957aa5099888643b0"
+  }
+}

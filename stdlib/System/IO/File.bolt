@@ -29,14 +29,36 @@ private:
         FileHandle writer;
         writer.Open(path, mode);
         try {
-            for (int i = 0; i < lines.Length; i++) {
-                // Keep the terminator in the same write whenever it fits in a Bolt array.
-                if (lines[i].ByteLength == int.MaxValue) {
-                    writer.WriteText(path, lines[i]);
-                    writer.WriteText(path, "\n");
-                } else {
-                    writer.WriteText(path, lines[i] + "\n");
+            for (int first = 0; first < lines.Length;) {
+                int end = first, size = 0;
+                while (end < lines.Length && lines[end].ByteLength < 16384 - size) {
+                    size += lines[end].ByteLength + 1;
+                    end++;
                 }
+                if (end == first) {
+                    // Keep a large line and its terminator in one append when possible.
+                    if (lines[first].ByteLength == int.MaxValue) {
+                        writer.WriteText(path, lines[first]);
+                        writer.WriteText(path, "\n");
+                    } else writer.WriteText(path, lines[first] + "\n");
+                    first++;
+                    continue;
+                }
+                byte[] batch = new byte[size];
+                int offset = 0;
+                while (first < end) {
+                    ulong length = 0ul;
+#ifdef BoltStandaloneCore
+                    const byte* data = Bolt.Runtime.TypedMemory.TextData(lines[first], length);
+#else
+                    const byte* data = Bolt.Runtime.NativeString.Bytes(lines[first], length);
+#endif
+                    if (length != 0ul) Bolt.Runtime.MemoryOps.Copy(&batch[offset], data, length);
+                    offset += (int)length;
+                    batch[offset++] = 10;
+                    first++;
+                }
+                writer.WriteAll(path, batch);
             }
         } finally { writer.Close(path); }
     }

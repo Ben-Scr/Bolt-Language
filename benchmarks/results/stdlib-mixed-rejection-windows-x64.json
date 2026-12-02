@@ -1,0 +1,1283 @@
+{
+  "metric": "whole-process wall time including process startup, stdout and close",
+  "date_utc": "2026-12-02T20:26:29.041252+00:00",
+  "host": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "cpu": "AMD Ryzen 9 7900X 12-Core Processor",
+    "advertised_features": null,
+    "python": "3.13.7",
+    "cpu_affinity": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23
+    ]
+  },
+  "tools": {
+    "cpp": {
+      "path": "C:\\Program Files\\LLVM\\bin\\clang++.exe",
+      "sha256": "e7956e325bc32a1a96838a19a14c58a18916e710f202776c62f27c621ec79411",
+      "version": "clang version 23.1.2 (https://github.com/llvm/llvm-project 85ac560262434c9ccfc0c183ec22d4138ed647fb)\nTarget: x86_64-pc-windows-msvc\nThread model: posix\nInstalledDir: C:\\Program Files\\LLVM\\bin\nBuild config: +alloc:rpmalloc"
+    },
+    "bolt": {
+      "path": "C:\\Users\\benso\\source\\repos\\Bolt\\build\\mixed-draw\\after\\bolt.exe",
+      "sha256": "39b12071a9dde2eb1d4964e666cfa5187fda9a243e12c659ec0f1050fbec33d0",
+      "version": "Bolt 0.1.0 (x86_64-pc-windows-msvc)",
+      "runtime_sha256": {
+        "BoltAotRuntime.lib": "06239560a84fadb96808b8a940e465f955d67a64ecef48d998f087443b4ce665",
+        "BoltRuntime.dll": "5be4ab61f16776dc6e956e78775e667ab9b43f6cac1e75d1ffefc596a46d866a",
+        "BoltRuntime.lib": "6d919a50123b6681fc6b8121ce26d700a094de626dba908aaaefe2dcf7b9a48f"
+      }
+    },
+    "before": {
+      "path": "C:\\Users\\benso\\source\\repos\\Bolt\\build\\mixed-draw\\before\\bolt.exe",
+      "sha256": "9c633d85a8b5412074dde9f756328f35449976bf2377af767c8aa7db8f235633",
+      "version": "Bolt 0.1.0 (x86_64-pc-windows-msvc)",
+      "runtime_sha256": {
+        "BoltAotRuntime.lib": "06239560a84fadb96808b8a940e465f955d67a64ecef48d998f087443b4ce665",
+        "BoltRuntime.dll": "78b959b1f750a541c47abc6eb5433d8b7bc11107b64f77a62547c552997d24aa",
+        "BoltRuntime.lib": "6d919a50123b6681fc6b8121ce26d700a094de626dba908aaaefe2dcf7b9a48f"
+      }
+    }
+  },
+  "runs": 45,
+  "warmup": 2,
+  "run_cpu": 10,
+  "cases": {
+    "random-shared-sequence": {
+      "expected_stdout": "18342371807860365904",
+      "order": [
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ]
+      ],
+      "cpp": {
+        "args": [
+          "-std=c++20",
+          "-O3",
+          "-DNDEBUG",
+          "-I",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\benchmarks\\stdlib-parity\\numeric",
+          "random-shared-sequence.cpp",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "d41b81a84e9556aa4b3047f36ac6be460294c5277a5ac4be32c23baf0700708f",
+        "exe_sha256": "052379b34425fbbff267788ecf0701e933ec98c1efc4cf01b999985e51d22d02",
+        "build_output": "",
+        "n": 45,
+        "median_ms": 21.5083,
+        "p95_ms": 27.8952,
+        "min_ms": 19.2661,
+        "max_ms": 146.5797,
+        "raw_ms": [
+          20.5212,
+          20.7684,
+          20.5361,
+          21.8504,
+          20.9408,
+          20.5854,
+          20.7499,
+          27.2958,
+          25.8474,
+          22.9193,
+          20.6491,
+          23.758,
+          22.3945,
+          23.7312,
+          20.5237,
+          21.5083,
+          24.1859,
+          27.8365,
+          23.5802,
+          22.5546,
+          20.5113,
+          21.9723,
+          20.0179,
+          22.5932,
+          146.5797,
+          24.3388,
+          22.2612,
+          24.0413,
+          20.1675,
+          19.6257,
+          19.2661,
+          20.8884,
+          19.9686,
+          19.7358,
+          20.1079,
+          20.0488,
+          22.1525,
+          20.0632,
+          26.602,
+          22.924,
+          36.7154,
+          21.4037,
+          19.6633,
+          27.8952,
+          19.5066
+        ],
+        "process_cpu": {
+          "n": 45,
+          "median_ms": 15.625,
+          "p95_ms": 31.25,
+          "min_ms": 0.0,
+          "max_ms": 31.25,
+          "raw_ms": [
+            15.625,
+            15.625,
+            31.25,
+            0.0,
+            15.625,
+            15.625,
+            31.25,
+            15.625,
+            31.25,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            31.25,
+            31.25,
+            15.625,
+            31.25,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            31.25,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            31.25,
+            15.625,
+            15.625,
+            31.25,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625
+          ]
+        }
+      },
+      "before": {
+        "args": [
+          "compile",
+          "random-shared-sequence.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\mixed-draw\\before",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "84b4b1f13f3bb1c65fd44092e86f721d508ee1ceb1d7e6859b8735600fdb440c",
+        "exe_sha256": "7262cad6256f60708881c5114363e3f9312b008c85295bbb8a6e3dcce27756b6",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-silpu5kq/random-shared-sequence/before/program.exe\r\n[bolt] Release compilation: 525.70 ms",
+        "n": 45,
+        "median_ms": 22.816,
+        "p95_ms": 28.2348,
+        "min_ms": 19.7248,
+        "max_ms": 51.2142,
+        "raw_ms": [
+          23.6956,
+          21.423,
+          27.0512,
+          25.007,
+          22.548,
+          21.3385,
+          23.6435,
+          27.2175,
+          28.2348,
+          23.6051,
+          22.5591,
+          21.4224,
+          24.0922,
+          27.3779,
+          20.9524,
+          25.2828,
+          26.6897,
+          27.6915,
+          24.4898,
+          24.7759,
+          22.1739,
+          23.7533,
+          20.9632,
+          20.9954,
+          21.3146,
+          26.1214,
+          51.2142,
+          20.8361,
+          20.1473,
+          19.7597,
+          21.2707,
+          21.1148,
+          20.2507,
+          24.2599,
+          24.797,
+          22.816,
+          21.382,
+          22.5839,
+          24.5967,
+          22.3371,
+          38.9323,
+          19.7248,
+          21.9809,
+          27.0903,
+          21.8939
+        ],
+        "process_cpu": {
+          "n": 45,
+          "median_ms": 15.625,
+          "p95_ms": 31.25,
+          "min_ms": 15.625,
+          "max_ms": 31.25,
+          "raw_ms": [
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            31.25,
+            15.625,
+            31.25,
+            15.625,
+            15.625,
+            15.625,
+            31.25,
+            15.625,
+            31.25,
+            15.625,
+            15.625,
+            15.625,
+            31.25,
+            31.25,
+            15.625,
+            31.25,
+            31.25,
+            31.25,
+            15.625,
+            31.25,
+            31.25,
+            15.625,
+            15.625,
+            15.625,
+            31.25,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            31.25,
+            15.625,
+            15.625,
+            15.625,
+            31.25
+          ]
+        }
+      },
+      "bolt": {
+        "args": [
+          "compile",
+          "random-shared-sequence.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\mixed-draw\\after",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "84b4b1f13f3bb1c65fd44092e86f721d508ee1ceb1d7e6859b8735600fdb440c",
+        "exe_sha256": "b7864edf5c4630704947b9422b616cd5c6f18171301e057bf45cfc0651ddcbab",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-silpu5kq/random-shared-sequence/bolt/program.exe\r\n[bolt] Release compilation: 565.16 ms",
+        "n": 45,
+        "median_ms": 20.4431,
+        "p95_ms": 27.7803,
+        "min_ms": 16.8624,
+        "max_ms": 37.1983,
+        "raw_ms": [
+          18.8996,
+          18.5904,
+          22.0077,
+          20.3635,
+          19.0535,
+          18.688,
+          19.1679,
+          26.2283,
+          25.571,
+          27.7803,
+          20.4431,
+          21.9635,
+          20.9584,
+          18.9526,
+          19.0396,
+          19.9237,
+          18.6505,
+          22.8914,
+          21.7297,
+          23.1541,
+          20.7469,
+          18.0628,
+          18.2157,
+          18.0391,
+          22.2709,
+          18.8831,
+          22.0461,
+          20.5505,
+          25.3911,
+          16.8624,
+          17.2551,
+          19.5044,
+          18.0529,
+          21.9372,
+          18.4967,
+          18.3517,
+          23.545,
+          22.3455,
+          22.5281,
+          37.1983,
+          33.3729,
+          18.2469,
+          21.8206,
+          20.8764,
+          18.6828
+        ],
+        "process_cpu": {
+          "n": 45,
+          "median_ms": 15.625,
+          "p95_ms": 31.25,
+          "min_ms": 0.0,
+          "max_ms": 31.25,
+          "raw_ms": [
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            31.25,
+            15.625,
+            15.625,
+            31.25,
+            31.25,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            31.25,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            0.0,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625,
+            15.625
+          ]
+        }
+      },
+      "bolt_over_cpp": 0.9504749329328678,
+      "ratio_ci95": [
+        0.8719977666312745,
+        1.0102937005714072
+      ],
+      "before_over_bolt": 1.1160733939568852,
+      "before_over_bolt_ci95": [
+        1.0381689576938475,
+        1.2392228673980978
+      ]
+    },
+    "random-shared": {
+      "expected_stdout": "16000000",
+      "order": [
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "before",
+          "cpp"
+        ],
+        [
+          "before",
+          "cpp",
+          "bolt"
+        ],
+        [
+          "cpp",
+          "bolt",
+          "before"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "cpp",
+          "before",
+          "bolt"
+        ],
+        [
+          "before",
+          "bolt",
+          "cpp"
+        ],
+        [
+          "bolt",
+          "cpp",
+          "before"
+        ]
+      ],
+      "cpp": {
+        "args": [
+          "-std=c++20",
+          "-O3",
+          "-DNDEBUG",
+          "-I",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\benchmarks\\stdlib-parity\\numeric",
+          "random-shared.cpp",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "ce2ede1ad9008f0e2dcf9977ce900ecdfa8fe781bf02290b508638493b7e0476",
+        "exe_sha256": "fe364a2df1b42d252b107ed05a0a011684868058d90518441a22d093ff02b144",
+        "build_output": "",
+        "n": 45,
+        "median_ms": 38.483,
+        "p95_ms": 48.6348,
+        "min_ms": 36.7422,
+        "max_ms": 83.6308,
+        "raw_ms": [
+          48.1901,
+          41.0049,
+          39.1235,
+          42.5906,
+          37.2779,
+          36.7422,
+          83.6308,
+          39.9368,
+          37.1999,
+          37.1854,
+          37.6867,
+          37.4194,
+          41.5075,
+          37.5346,
+          52.4285,
+          45.6857,
+          38.483,
+          39.8499,
+          36.836,
+          37.3408,
+          38.9995,
+          37.716,
+          42.909,
+          38.0342,
+          38.7525,
+          38.3051,
+          39.0598,
+          37.515,
+          45.897,
+          37.0413,
+          37.6939,
+          38.3266,
+          39.8575,
+          44.0287,
+          48.6348,
+          45.767,
+          39.3206,
+          38.9035,
+          37.6006,
+          47.0528,
+          38.1032,
+          37.6293,
+          37.6433,
+          37.061,
+          37.3545
+        ],
+        "process_cpu": {
+          "n": 45,
+          "median_ms": 31.25,
+          "p95_ms": 46.875,
+          "min_ms": 31.25,
+          "max_ms": 46.875,
+          "raw_ms": [
+            31.25,
+            31.25,
+            31.25,
+            46.875,
+            46.875,
+            31.25,
+            31.25,
+            46.875,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            46.875,
+            31.25,
+            46.875,
+            46.875,
+            46.875,
+            46.875,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            46.875,
+            31.25,
+            46.875,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            46.875,
+            31.25,
+            46.875,
+            46.875,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            46.875,
+            31.25,
+            31.25,
+            31.25
+          ]
+        }
+      },
+      "bolt": {
+        "args": [
+          "compile",
+          "random-shared.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\mixed-draw\\after",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "5b59ed00d2305d5dd7efe1baf95aaf97a90a5dfab7edf8eeae342ba537fd5abf",
+        "exe_sha256": "873be52bc50301fcf21dd5f566f53c06a6712830be157868fc22af2342bec3f1",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-silpu5kq/random-shared/bolt/program.exe\r\n[bolt] Release compilation: 551.38 ms",
+        "n": 45,
+        "median_ms": 33.4527,
+        "p95_ms": 71.45,
+        "min_ms": 29.9464,
+        "max_ms": 87.7092,
+        "raw_ms": [
+          33.3999,
+          34.6705,
+          34.4352,
+          33.0506,
+          36.7149,
+          31.944,
+          33.0775,
+          35.4898,
+          87.7092,
+          29.9464,
+          84.7078,
+          31.9381,
+          32.0505,
+          71.45,
+          31.5078,
+          38.4055,
+          33.4472,
+          34.2888,
+          32.5061,
+          34.3352,
+          34.3719,
+          34.1343,
+          33.2479,
+          36.8944,
+          32.4731,
+          33.7469,
+          33.8862,
+          31.4987,
+          33.4527,
+          31.7409,
+          31.4411,
+          34.1037,
+          32.3121,
+          32.3127,
+          35.0592,
+          33.5711,
+          34.8153,
+          35.0139,
+          33.6625,
+          32.2812,
+          38.7891,
+          31.83,
+          32.3592,
+          31.6401,
+          31.3192
+        ],
+        "process_cpu": {
+          "n": 45,
+          "median_ms": 31.25,
+          "p95_ms": 31.25,
+          "min_ms": 15.625,
+          "max_ms": 46.875,
+          "raw_ms": [
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            46.875,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            15.625,
+            31.25,
+            31.25,
+            31.25,
+            15.625
+          ]
+        }
+      },
+      "before": {
+        "args": [
+          "compile",
+          "random-shared.bolt",
+          "--release",
+          "--backend",
+          "llvm",
+          "--require-native",
+          "--runtime-dir",
+          "C:\\Users\\benso\\source\\repos\\Bolt\\build\\mixed-draw\\before",
+          "-o",
+          "program.exe"
+        ],
+        "source_sha256": "5b59ed00d2305d5dd7efe1baf95aaf97a90a5dfab7edf8eeae342ba537fd5abf",
+        "exe_sha256": "5f803184a922bc8b005b57cf579a9af16769d6a08b2701cba0036b292eed195e",
+        "build_output": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-stdlib-parity-silpu5kq/random-shared/before/program.exe\r\n[bolt] Release compilation: 555.48 ms",
+        "n": 45,
+        "median_ms": 32.3472,
+        "p95_ms": 40.2677,
+        "min_ms": 30.7799,
+        "max_ms": 76.0041,
+        "raw_ms": [
+          32.5526,
+          33.3374,
+          31.9852,
+          33.9848,
+          32.4196,
+          33.5883,
+          31.8069,
+          33.7689,
+          31.4016,
+          31.5603,
+          31.5943,
+          31.794,
+          30.9596,
+          76.0041,
+          31.8571,
+          40.2677,
+          35.5707,
+          43.0368,
+          39.1837,
+          30.7799,
+          34.1426,
+          31.9181,
+          33.0299,
+          30.8678,
+          34.5399,
+          32.4753,
+          32.3436,
+          31.6899,
+          31.5165,
+          33.1815,
+          30.8277,
+          31.2176,
+          31.4729,
+          32.3472,
+          33.919,
+          32.6862,
+          33.3562,
+          32.3509,
+          35.4587,
+          31.663,
+          31.8663,
+          32.1962,
+          33.4647,
+          31.1473,
+          31.4948
+        ],
+        "process_cpu": {
+          "n": 45,
+          "median_ms": 31.25,
+          "p95_ms": 31.25,
+          "min_ms": 15.625,
+          "max_ms": 46.875,
+          "raw_ms": [
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            46.875,
+            15.625,
+            46.875,
+            15.625,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            15.625,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            31.25,
+            15.625,
+            31.25,
+            31.25
+          ]
+        }
+      },
+      "bolt_over_cpp": 0.869285138892498,
+      "ratio_ci95": [
+        0.8393075330866211,
+        0.895838144827731
+      ],
+      "before_over_bolt": 0.9669533400891408,
+      "before_over_bolt_ci95": [
+        0.9403916638631655,
+        0.9951116867295677
+      ]
+    }
+  }
+}

@@ -132,14 +132,14 @@ public:
     [ReadOnly] bool TryCopyTo(Span<T> destination)
     {
         if (length > destination.Length) return false;
-        // Pointer equality suffices to detect a right-shifted overlapping view.
-        bool backwards = false;
-        for (int i = 1; i < length; i++)
-            if (&data[i] == destination.Data) { backwards = true; break; }
-        if (backwards) {
-            for (int i = length; i > 0; i--) destination[i - 1] = data[i - 1];
+        if (length == 0) return true;
+        T* target = destination.Data;
+        ulong sourceAddress = MemoryOps.Address((byte*)data);
+        ulong targetAddress = MemoryOps.Address((byte*)target);
+        if (targetAddress > sourceAddress && targetAddress <= MemoryOps.Address((byte*)&data[length - 1])) {
+            for (int i = length; i > 0; i--) target[i - 1] = data[i - 1];
         } else {
-            for (int i = 0; i < length; i++) destination[i] = data[i];
+            for (int i = 0; i < length; i++) target[i] = data[i];
         }
         return true;
     }

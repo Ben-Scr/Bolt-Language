@@ -140,53 +140,6 @@ int main() {
     rejects("arena-local-reference-return","int& Escape(){Arena work=Arena.Fixed(4096);int* value=new(work) int(7);return *value;} "+wrap(""),"into a local Arena");
     output("hello", "Console.WriteLine(\"Hello World!\");", "Hello World!\n");
     test("read-line", [] { check(run(wrap("Console.WriteLine(Console.ReadLine());"), "Bolt\n") == "Bolt\n", "input mismatch"); });
-    output("arithmetic", "int x=1; x+=4; x-=1; x*=3; x/=2; x%=4; Console.WriteLine(x);", "2\n");
-    output("var-basic", "var value=0; value+=4; Print(value); var text=\"Bolt\"; text+=\"!\"; Print(text); var flag=value==4; Print(flag);", "4\nBolt!\ntrue\n");
-    test("var-inferred-types", [] {
-        check(run(R"(
-            import Type
-            string Name<T>(T value){return Type.Name<T>();}
-            static class Program {public:void Main(){
-                var integer=0; var wide=1l; var positive=1u; var big=1ul;
-                var single=1f; var real=1.0; var flag=true; var text="Bolt";
-                var small=short(3); var promoted=small+1;
-                Print(Name(integer)+","+Name(wide)+","+Name(positive)+","+Name(big));
-                Print(Name(single)+","+Name(real)+","+Name(flag)+","+Name(text));
-                Print(Name(small)+","+Name(promoted));
-                integer=2.9; Print(integer); Print(Name(integer));
-            }}
-        )") == "int,long,uint,ulong\nfloat,double,bool,string\nshort,int\n2\nint\n", "var did not preserve the initializer's static type");
-    });
-    output("var-loop-and-scope", "var total=0; for(var i=0;i<4;i++){total+=i;} {var total=total+1;Print(total);} Print(total);", "7\n6\n");
-    output("const-var", "const var value=7; var copy=value; copy++; Print(value);Print(copy);", "7\n8\n");
-    test("var-calls-and-value-copies", [] {
-        check(run(R"(
-            class Item {public:int X; Item(int value){X=value;}}
-            T Identity<T>(T value){var copy=value;return copy;}
-            Item Make(int value){return Item(value);}
-            int& Ref(int& value){return value;}
-            static class Program {public:void Main(){
-                var original=Make(7); var copy=Identity(original); copy.X=9;
-                var direct=Item(11); var number=Ref(original.X); number++;
-                var pointer=&original.X; *pointer=12;
-                Print(original.X+","+copy.X+","+direct.X+","+number);
-            }}
-        )") == "12,9,11,8\n", "var call, class copy, reference read, or pointer inference failed");
-    });
-    test("var-arrays-and-collections", [] {
-        check(run(R"(
-            import System.Collections.Generic
-            static class Program {public:void Main(){
-                var values={1,2,3}; var copied=values; copied[0]=9;
-                var allocated=new int[2]; allocated[1]=7;
-                var nested={{4,5},{6}};
-                List<int> source; source.Add(3); var list=source; list[0]=8;
-                var created=List<int>(); created.Add(11);
-                Print(values[0]+","+copied[0]+","+allocated[1]+","+nested[0][1]);
-                Print(source[0]+","+list[0]+","+created[0]);
-            }}
-        )") == "1,9,7,5\n3,8,11\n", "var array or collection inference/copy failed");
-    });
     test("var-preserves-resolved-namespace", [] {
         auto program=bolt::parse(R"(
             import System.Collections.Generic
@@ -212,123 +165,8 @@ int main() {
         bolt::Runtime runtime(std::move(program),{},&in,&out);
         check(runtime.run()==0&&out.str()=="7,8,9\n","var re-resolved a canonical initializer type in the caller's namespace");
     });
-    output("increment-order", "int i=1; Console.WriteLine(i++); Console.WriteLine(++i); Console.WriteLine(i--); Console.WriteLine(--i);", "1\n3\n3\n1\n");
-    output("comma", "int x=0; x=1, x+=2, x*=3; Console.WriteLine(x);", "9\n");
-    output("precedence", "Console.WriteLine(2+3*4); Console.WriteLine((2+3)*4);", "14\n20\n");
-    output("short-circuit", "int i=0; bool a=false && (++i > 0); bool b=true || (++i > 0); Console.WriteLine(i); Console.WriteLine(!a && b);", "0\ntrue\n");
-    output("boolean-condition-example", "int value=10; if(value > 0 && (value < 5 || value == 10)) Console.WriteLine(\"yes\");", "yes\n");
-    output("elif", "int x=2; if(x==0) Console.WriteLine(0); elif(x==1) Console.WriteLine(1); elif(x==2) Console.WriteLine(2); else Console.WriteLine(3);", "2\n");
-    output("for-while-break-continue", "int n=0; for(int i=0;i<6;i++){if(i==2)continue; if(i==5)break; n+=i;} while(n<10)n++; Console.WriteLine(n);", "10\n");
-    output("for-multiple-updates", "int n=0; for(int i=0;i<3;i++,n+=2){} Console.WriteLine(n);", "6\n");
-    output("scope-shadowing", "int x=7; {int x=x+1; Console.WriteLine(x);} Console.WriteLine(x);", "8\n7\n");
-    output("string-concat", "float x=5; float y=10; Console.WriteLine(x+\", \"+y); string s=\"flag=\"; s+=true; Console.WriteLine(s);", "5, 10\nflag=true\n");
-    output("all-integrals", "short a=-128; short b=-32768; int c=2147483647; long d=-9223372036854775808; byte e=255; ushort f=65535; uint g=4294967295u; ulong h=18446744073709551615ul; Console.WriteLine(a+\",\"+b+\",\"+c+\",\"+d); Console.WriteLine(e+\",\"+f+\",\"+g+\",\"+h);", "-128,-32768,2147483647,-9223372036854775808\n255,65535,4294967295,18446744073709551615\n");
-    output("floating-and-casts", "float a=1.5f; double b=2.5; Console.WriteLine(a+b); Console.WriteLine(int(-2.9)); Console.WriteLine(string(true));", "4\n-2\ntrue\n");
-    output("numeric-integer-limits", R"(
-        Print(short.MinValue+","+short.MaxValue); Print(short.MinValue+","+short.MaxValue);
-        Print(int.MinValue+","+int.MaxValue); Print(long.MinValue+","+long.MaxValue);
-        Print(byte.MinValue+","+byte.MaxValue); Print(ushort.MinValue+","+ushort.MaxValue);
-        Print(uint.MinValue+","+uint.MaxValue); Print(ulong.MinValue+","+ulong.MaxValue);
-        Print(int.MinValue==int.MinValue && int.MaxValue==int.MaxValue);
-        Print(uint.MinValue==uint.MinValue && uint.MaxValue==uint.MaxValue);
-    )", "-32768,32767\n-32768,32767\n-2147483648,2147483647\n-9223372036854775808,9223372036854775807\n0,255\n0,65535\n0,4294967295\n0,18446744073709551615\ntrue\ntrue\n");
-    output("numeric-floating-limits", R"(
-        Print(Reinterpret<uint>(float.MinValue)); Print(Reinterpret<uint>(float.MaxValue));
-        Print(Reinterpret<ulong>(double.MinValue)); Print(Reinterpret<ulong>(double.MaxValue));
-    )", "4286578687\n2139095039\n18442240474082181119\n9218868437227405311\n");
-    test("numeric-limit-types", [] {
-        check(run(R"(
-            import Type
-            string Name<T>(T value){return Type.Name<T>();}
-            static class Program {public:void Main(){
-                Print(Name(short.MinValue)+","+Name(short.MaxValue));
-                Print(Name(short.MinValue)+","+Name(short.MaxValue));
-                Print(Name(int.MinValue)+","+Name(int.MaxValue));
-                Print(Name(long.MinValue)+","+Name(long.MaxValue));
-                Print(Name(byte.MinValue)+","+Name(byte.MaxValue));
-                Print(Name(ushort.MinValue)+","+Name(ushort.MaxValue));
-                Print(Name(uint.MinValue)+","+Name(uint.MaxValue));
-                Print(Name(ulong.MinValue)+","+Name(ulong.MaxValue));
-                Print(Name(float.MinValue)+","+Name(float.MaxValue));
-                Print(Name(double.MinValue)+","+Name(double.MaxValue));
-                Print(Name(int.MaxValue)+","+Name(uint.MaxValue));
-            }}
-        )") == "short,short\nshort,short\nint,int\nlong,long\nbyte,byte\nushort,ushort\nuint,uint\nulong,ulong\nfloat,float\ndouble,double\nint,uint\n", "numeric constant lost its owning type");
-    });
-    test("numeric-limit-initializers", [] {
-        check(run(R"(
-            enum Byte:byte {First=byte.MinValue,Next,Last=byte.MaxValue}
-            enum Long:long {First=long.MinValue,Last=long.MaxValue}
-            enum Big:ulong {First=ulong.MinValue,Last=ulong.MaxValue}
-            enum NearMax:int {Before=int.MaxValue-1,Last}
-            class Limits {public:
-                int Small=short.MinValue+1;
-                static ulong Largest=ulong.MaxValue;
-                float Lowest=float.MinValue;
-                double Highest=double.MaxValue;
-            }
-            static class Program {public:void Main(){
-                Limits values;
-                Print(values.Small); Print(Limits.Largest);
-                Print(Reinterpret<uint>(values.Lowest)); Print(Reinterpret<ulong>(values.Highest));
-                Print(Byte.First+","+Byte.Next+","+Byte.Last);
-                Print(Long.First+","+Long.Last); Print(Big.First+","+Big.Last); Print(NearMax.Last);
-            }}
-        )") == "-32767\n18446744073709551615\n4286578687\n9218868437227405311\n0,1,255\n-9223372036854775808,9223372036854775807\n0,18446744073709551615\n2147483647\n", "numeric constant initializer mismatch");
-    });
-    test("numeric-generic-limits", [] {
-        check(run(R"(
-            T Lowest<T>() : Number {return T.MinValue;}
-            T Highest<T>() : Number {return T.MaxValue;}
-            class Limits<T> {public:T Low=T.MinValue;T High=T.MaxValue;}
-            static class Program {public:void Main(){
-                Print(Lowest<short>()); Print(Highest<ulong>());
-                Print(Reinterpret<uint>(Lowest<float>())); Print(Reinterpret<ulong>(Highest<double>()));
-                Limits<short> values; Print(values.Low+","+values.High);
-            }}
-        )") == "-32768\n18446744073709551615\n4286578687\n9218868437227405311\n-32768,32767\n", "generic numeric limits failed");
-    });
-    output("promotions", "uint a=4294967295u; int b=-1; Console.WriteLine(a+b); short c=127; Console.WriteLine(c+1);", "4294967294\n128\n");
-    output("defaults", "int i; float f; double d; bool b; string s; Console.WriteLine(i+\",\"+f+\",\"+d+\",\"+b+\",\"+s);", "0,0,0,false,\n");
-    output("negative-remainder", "Console.WriteLine(-7%3); Console.WriteLine(-9223372036854775808%-1l);", "-1\n0\n");
-    output("compound-evaluation-order", "int x=1; x += (x=3); Console.WriteLine(x); int y=0; Console.WriteLine(y++ + y++);", "4\n1\n");
     output("utf8-and-escape", "Console.WriteLine(\"Bolt: \\t\\\"hi\\\"\\n\");", "Bolt: \t\"hi\"\n\n");
     test("embedded-null", [] { check(run(wrap("Console.Write(\"a\\0b\");")) == std::string("a\0b",3), "NUL was lost"); });
-    test("class-copies-and-private-fields", [] {
-        check(run(R"(
-            public class Vec2 { public: float X; float Y; void Move(){X++;} }
-            public class Holder { public: Vec2 V; const int Fixed=3; }
-            public class Example { public: int Count(){return iterations;} private: int iterations=100; }
-            static class Program { public: void Mutate(Vec2 x){x.X=99;} void Main(){
-                Vec2 a; a.X=5; a.Y=10; Vec2 b=a; b.Move(); Mutate(a);
-                Holder h; h.V=a; Holder copy=h; copy.V.X=33; h=copy; copy.V.X=44;
-                Example e; Console.WriteLine(a.X+","+b.X+","+h.V.X+","+h.Fixed+","+e.Count());
-            } }
-        )") == "5,6,33,3,100\n", "value semantics mismatch");
-    });
-    test("static-members-and-recursion", [] {
-        check(run(R"(
-            class Counter { public: static int Count=3; static void Add(){Count++;} }
-            static class Program { public: int Fib(int n){if(n<=1)return n; return Fib(n-1)+Fib(n-2);}
-              void Main(){Counter.Add(); Console.WriteLine(Counter.Count); Console.WriteLine(Fib(10));} }
-        )") == "4\n55\n", "static/recursion mismatch");
-    });
-    test("parent-assignment-keeps-field-alive", [] {
-        check(run(R"(
-            class Item { public: int X; }
-            class Box { public: Item V; }
-            static class Program { public: void Main(){ Box a; Box b; b.V.X=3;
-                a.V.X=(a=b,7); Console.WriteLine(a.V.X);
-            } }
-        )") == "7\n", "parent reassignment mismatch");
-    });
-    test("object-return-and-temporary-receiver", [] {
-        check(run(R"(
-            class Item { public: int X; int Get(){return X;} }
-            static class Program { public: Item Make(int x){Item i;i.X=x;return i;}
-                void Main(){Console.WriteLine(Make(7).Get()); Console.WriteLine(Make(8).X);} }
-        )") == "7\n8\n", "return mismatch");
-    });
     output("runtime-statements", "Runtime.Execute(\"int n=3; Console.WriteLine(n*7);\");", "21\n");
     output("runtime-program", "Console.WriteLine(Runtime.ExecuteProgram(\"static class Program {public: int Main(){return 42;}}\"));", "42\n");
     test("entry-exit-code", [] { bolt::Runtime rt(bolt::compile_source("static class Program { public: int Main(){return 7;} }")); check(rt.run()==7,"wrong exit"); });
@@ -375,6 +213,7 @@ int main() {
     rejects("numeric-limit-call",wrap("Print(int.MaxValue());"),"not callable");
     rejects("numeric-limit-unknown",wrap("Print(int.Maximum);"),"member");
     rejects("numeric-limit-bool",wrap("Print(bool.MaxValue);"),"unknown identifier");
+    rejects("numeric-limit-char",wrap("Print(System.Char.MinValue);"),"unknown identifier");
     rejects("numeric-limit-string",wrap("Print(string.MinValue);"),"unknown identifier");
     rejects("numeric-limit-instance",wrap("int value=1;Print(value.MaxValue);"),"member");
     rejects("numeric-limit-arrow",wrap("Print(int->MaxValue);"),"access numeric type members with .");

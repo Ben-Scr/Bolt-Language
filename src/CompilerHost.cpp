@@ -60,6 +60,7 @@ struct BoltCompiler {
     std::mutex compile_mutex;
     bolt::ParseCache cache;
     bolt::IncrementalFrontend frontend;
+    std::unordered_set<std::string> library_sources;
 };
 
 struct BoltCompiledModule {
@@ -96,7 +97,16 @@ template<class Frontend, class Consumer>
 static void with_program(BoltCompiler& compiler, Frontend frontend, Consumer consume) {
     bolt::ParseCacheScope use_cache(compiler.cache);
     const auto start = Clock::now();
-    auto& program = compiler.frontend.check(frontend(), compiler.cache);
+    auto syntax = frontend();
+    for (auto& owner : syntax.classes) {
+        if (!compiler.library_sources.contains(owner.token.at.file)) continue;
+        // An explicitly selected entry can live in a library. A merged namespace
+        // may also contain user functions that still require full checking.
+        owner.is_host_library = std::none_of(owner.methods.begin(), owner.methods.end(), [&](const auto& method) {
+            return method.name == "Main" || (owner.is_global && !compiler.library_sources.contains(method.token.at.file));
+        });
+    }
+    auto& program = compiler.frontend.check(std::move(syntax), compiler.cache);
     validate_host_signatures(program, compiler);
     const auto analyzed = Clock::now();
     BoltCompileStats stats{compiler.cache.parsed, compiler.cache.reused, nanoseconds(analyzed - start), 0};
@@ -190,6 +200,25 @@ extern "C" int bolt_compiler_bind_pointer(BoltCompiler *compiler, const char *na
         const auto [it, inserted] = compiler->options.pointer_bindings.emplace(name, function);
         if (inserted) compiler->edit_template.reset();
         if (!inserted && it->second != function) throw std::invalid_argument("Conflicting pointer binding");
+        return BOLT_HOST_OK;
+    });
+}
+extern "C" int bolt_compiler_set_library_sources(BoltCompiler* compiler, const char* const* names,
+    size_t count, char* error, size_t capacity) {
+    return invoke(error, capacity, [&] {
+        if (!compiler || (count && !names)) throw std::invalid_argument("Invalid library source names");
+        std::unordered_set<std::string> sources;
+        for (size_t i = 0; i < count; ++i) {
+            if (!names[i] || !*names[i]) throw std::invalid_argument("Missing library source name");
+            sources.emplace(names[i]);
+        }
+        std::lock_guard lock(compiler->compile_mutex);
+        if (sources != compiler->library_sources) {
+            compiler->library_sources = std::move(sources);
+            compiler->frontend = {};
+            compiler->edit_template.reset();
+            compiler->edit_layouts.reset();
+        }
         return BOLT_HOST_OK;
     });
 }

@@ -120,21 +120,28 @@ public final class BoltCompletion {
         return new Insertion("()", item.parameters().isEmpty() ? 2 : 1, !item.parameters().isEmpty());
     }
     /** Suppress popups in literal text/comments, but permit code inside $"... {value.} ...". */
-    public static boolean isCode(String text, int offset) {
+    public static boolean isCode(CharSequence text, int offset) {
         if (offset < 0 || offset > text.length()) return false;
-        for (int p = 0; p < text.length() && p < offset;) {
+        // Only comments and quoted literals can suppress completion. Ordinary
+        // identifiers, whitespace and operators need no token allocations here.
+        for (int p = 0; p < offset;) {
+            char c = text.charAt(p);
+            if (c != '/' && c != '"' && c != '\'' && c != '$') {
+                p++;
+                continue;
+            }
             var token = BoltScanner.next(text, p, text.length());
             if (token.end() >= offset) return codeIn(text, token, offset, 0);
             p = token.end();
         }
         return true;
     }
-    private static boolean codeIn(String text, BoltScanner.Token t, int at, int depth) {
+    private static boolean codeIn(CharSequence text, BoltScanner.Token t, int at, int depth) {
         switch (t.kind()) {
             case LINE_COMMENT, BLOCK_COMMENT: return false;
             case CHARACTER: return at == t.end() && t.end() > t.start() + 1 && text.charAt(t.end()-1) == '\'';
             case STRING:
-                if (text.startsWith("$\"", t.start()) && depth < 64) {
+                if (text.charAt(t.start()) == '$' && depth < 64) {
                     for (int p = t.start() + 2; p < t.end();) {
                         char c = text.charAt(p++);
                         if (c == '\\' && p < t.end()) { p++; continue; }
@@ -145,8 +152,8 @@ public final class BoltCompletion {
                         while (p < t.end() && braces > 0) {
                             var inner = BoltScanner.next(text, p, t.end());
                             if (inner.start() < at && at <= inner.end()) return codeIn(text, inner, at, depth + 1);
-                            String word = text.substring(inner.start(), inner.end());
-                            if (word.equals("{")) braces++; else if (word.equals("}")) braces--;
+                            if (inner.kind() == BoltScanner.Kind.BRACE)
+                                braces += text.charAt(inner.start()) == '{' ? 1 : -1;
                             p = inner.end();
                         }
                     }

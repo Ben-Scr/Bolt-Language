@@ -6,6 +6,8 @@ import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.psi.*;
 import com.intellij.psi.util.PsiTreeUtil;
+import com.intellij.psi.util.CachedValueProvider;
+import com.intellij.psi.util.CachedValuesManager;
 import com.intellij.testFramework.LightVirtualFile;
 import com.intellij.openapi.util.Key;
 import dev.bolt.idea.core.*;
@@ -19,6 +21,10 @@ public final class BoltNavigation {
     private static final Key<Resolved> ORIGIN=Key.create("bolt.navigation.origin");
     static final Key<VirtualSource> VIRTUAL_SOURCE=Key.create("bolt.virtual.source");
     record VirtualSource(String uri,Path context) { }
+    static LspPositions positionsFor(PsiFile file) {
+        return CachedValuesManager.getCachedValue(file, () ->
+            CachedValueProvider.Result.create(new LspPositions(file.getText()), file));
+    }
     static Path sourceContext(Resolved resolved) {
         var vf=resolved.file().getVirtualFile();if(vf==null)return null;
         var source=vf.getUserData(VIRTUAL_SOURCE);
@@ -29,22 +35,26 @@ public final class BoltNavigation {
     private static boolean current(Resolved resolved) {
         if(!resolved.file().isValid()||resolved.generation()!=BoltProjectService.getInstance(resolved.file().getProject()).generation())return false;
         var document=PsiDocumentManager.getInstance(resolved.file().getProject()).getDocument(resolved.file());
-        return document!=null&&document.getText().equals(resolved.source());
+        return document!=null&&BoltExternalAnnotator.snapshotText(document).equals(resolved.source());
     }
     public static Resolved resolve(PsiElement element) {
         if(element instanceof BoltDocElement e) {
             var origin=e.resolved;if(!current(origin))return null;
             var selected=origin.snapshot().selectOverload(origin.hit().symbol(),e.overload);if(selected==null)return null;
             var file=targetFile(element.getProject(),Json.string(Json.get(selected.definition(),"uri")),origin.snapshot().virtualDocuments(),sourceContext(origin));if(file==null)return null;
-            String source=file.getText();var positions=new LspPositions(source);var range=Json.get(selected.definition(),"range");
+            var positions=positionsFor(file);var range=Json.get(selected.definition(),"range");
             int start=positions.offset(Json.get(range,"start")),end=positions.offset(Json.get(range,"end"));if(start<0||end<=start)return null;
-            return new Resolved(new BoltSymbols.Hit(start,end,selected),origin.snapshot(),file,source,origin.generation());
+            return new Resolved(new BoltSymbols.Hit(start,end,selected),origin.snapshot(),file,positions.text(),origin.generation());
         }
         var name=identifier(element);if(name==null)return null;
         var file=name.getContainingFile();var vf=file.getVirtualFile();var service=BoltProjectService.getInstance(file.getProject());
         if(vf!=null) {
             var doc=PsiDocumentManager.getInstance(file.getProject()).getDocument(file);
-            if(doc!=null){var data=service.symbols(vf,doc.getText());if(data!=null){var hit=data.at(name.getTextOffset());if(hit!=null)return new Resolved(hit,data,file,doc.getText(),service.generation());}}
+            if(doc!=null){
+                String source=BoltExternalAnnotator.snapshotText(doc);
+                var data=service.symbols(vf,source);
+                if(data!=null){var hit=data.at(name.getTextOffset());if(hit!=null)return new Resolved(hit,data,file,source,service.generation());}
+            }
         }
         // IDEA invokes Find Usages on the resolved declaration, possibly in a
         // just-opened or read-only embedded source. Retain its real origin query.
@@ -73,7 +83,7 @@ public final class BoltNavigation {
     }
     public static PsiElement target(Project project,Object location,Map<String,String> sources,Path context) {
         var file=targetFile(project,Json.string(Json.get(location,"uri")),sources,context);if(file==null)return null;
-        int offset=new LspPositions(file.getText()).offset(Json.get(Json.get(location,"range"),"start"));if(offset<0||offset>=file.getTextLength())return null;
+        int offset=positionsFor(file).offset(Json.get(Json.get(location,"range"),"start"));if(offset<0||offset>=file.getTextLength())return null;
         var leaf=file.findElementAt(offset);var name=identifier(leaf);return name==null?leaf:name;
     }
     public static PsiElement[] declarations(PsiElement element){

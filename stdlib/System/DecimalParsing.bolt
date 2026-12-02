@@ -18,24 +18,30 @@ private:
         for (int i = n-1; i >= 0; i--) if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1;
         return 0;
     }
-    void Subtract(uint[]& a, int& n, const uint[]& b, int m) {
+    void SubtractMultiple(uint[]& a, int& n, const uint[]& b, int m, uint factor) {
         ulong borrow = 0ul;
         for (int i = 0; i < n; i++) {
-            ulong sub = (i < m ? (ulong)b[i] : 0ul) + borrow;
-            ulong limb = a[i]; borrow = limb < sub ? 1ul : 0ul;
-            a[i] = (uint)((limb + 4294967296ul - sub) & 4294967295ul);
+            ulong product = (i < m ? (ulong)b[i] * factor : 0ul) + borrow;
+            ulong low = product & 4294967295ul;
+            ulong limb = a[i];
+            borrow = (product >> 32) + (limb < low ? 1ul : 0ul);
+            a[i] = (uint)((limb + 4294967296ul - low) & 4294967295ul);
         }
         while (n > 0 && a[n-1] == 0u) n--;
     }
     int BitLength(const uint[]& value, int length) {
-        int bits = (length - 1) * 32;
-        uint high = value[length - 1];
-        while (high != 0u) { high >>= 1; bits++; }
-        return bits;
+        return (length - 1) * 32 + WordExponent((ulong)value[length - 1]) + 1;
     }
     void Shift(uint[]& value, int& length, int bits) {
-        while (bits >= 30) { Scale(value, length, 1073741824u, 0u); bits -= 30; }
-        if (bits > 0) Scale(value, length, 1u << bits, 0u);
+        if (length == 0) return;
+        int tail = bits & 31;
+        if (tail != 0) Scale(value, length, 1u << tail, 0u);
+        int words = bits >> 5;
+        if (words == 0) return;
+        // Move whole limbs backwards for an in-place left shift.
+        for (int i = length - 1; i >= 0; i--) value[i + words] = value[i];
+        for (int i = 0; i < words; i++) value[i] = 0u;
+        length += words;
     }
     // floor(log2(x)) for a nonzero word. The binary64 conversion can round
     // up to the next power of two, so correct that case against x itself.
@@ -43,6 +49,34 @@ private:
         int e = (int)((Reinterpret<ulong>((double)x) >> 52) & 2047ul) - 1023;
         if (e == 64 || x < (1ul << e)) return e - 1;
         return e;
+    }
+    double PowerOfTen(int exponent) {
+        double factor = 1.0, power = 10.0;
+        while (exponent != 0) {
+            if ((exponent & 1) != 0) factor *= power;
+            exponent >>= 1;
+            if (exponent != 0) power *= power;
+        }
+        return factor;
+    }
+    // Narrow a binary64 approximation only when its error interval stays on
+    // one side of the nearest binary32 midpoint. Boundary cases use exact division.
+    bool NormalSingle(ulong prefix, long scale, ulong& bits) {
+        if (scale < -64l || scale > 64l) return false;
+        double factor = PowerOfTen((int)(scale < 0l ? -scale : scale));
+        double value = scale < 0l ? (double)prefix / factor : (double)prefix * factor;
+        ulong raw = Reinterpret<ulong>(value);
+        ulong biased = raw >> 52;
+        if (biased < 897ul || biased > 1150ul) return false;
+        // Powers through 10^16 are exact. At most two further squarings,
+        // seven products, the coefficient conversion and the final scaling
+        // stay within 32 binary64 ulps, including a truncated 19-digit prefix.
+        ulong tail = raw & 536870911ul;
+        if (tail >= 268435456ul - 32ul && tail <= 268435456ul + 32ul) return false;
+        ulong rounded = (raw >> 29) - (896ul << 23) + (tail > 268435456ul ? 1ul : 0ul);
+        if (rounded >= 2139095040ul) return false;
+        bits = rounded;
+        return true;
     }
     // For scales up to 27 the power of five fits a word. Carry the power of
     // two separately and divide the exact rational in as few word-sized
@@ -88,11 +122,23 @@ public:
     }
     // Return 0 on success, 1 for invalid syntax, or 2 for a range error.
     int ParseMagnitude(const byte[]& data, int begin, int end, bool single, ulong& bits) {
+        return ReadMagnitude(data, begin, end, single, bits);
+    }
+#ifdef BoltStandaloneCore
+    int ParseMagnitude(byte* data, int begin, int end, bool single, ulong& bits) {
+        return ReadMagnitude(data, begin, end, single, bits);
+    }
+#endif
+private:
+    int ReadMagnitude<T>(const T& data, int begin, int end, bool single, ulong& bits) {
         int kept = 0, significant = 0, first = begin, last = begin, p = begin;
         long scale = 0l;
+        ulong prefix = 0ul, coefficient = 0ul;
         bool fraction = false, seenDigit = false, sticky = false;
-        while (p < end && data[p] != 101 && data[p] != 69) {
-            int c = data[p++];
+        while (p < end) {
+            int c = data[p];
+            if (c == 101 || c == 69) break;
+            p++;
             if (c == 46 && !fraction) { fraction = true; continue; }
             if (c < 48 || c > 57) return 1;
             seenDigit = true;
@@ -101,7 +147,10 @@ public:
             if (kept < 800) {
                 if (kept == 0) first = p - 1;
                 kept++;
-                if (c != 48) { last = p; significant = kept; }
+                // Every 19-digit decimal fits in one word. Remember the
+                // coefficient at its last nonzero digit to omit trailing zeros.
+                if (kept <= 19) prefix = prefix * 10ul + (ulong)(c - 48);
+                if (c != 48) { last = p; significant = kept; coefficient = prefix; }
             }
             else { scale++; if (c != 48) sticky = true; }
         }
@@ -122,6 +171,7 @@ public:
         if (kept == 0) { bits = 0ul; return 0; }
         long order = scale + kept;
         if (order > (single ? 39 : 309) || order < (single ? -45 : -323)) return 2;
+        if (single && significant > 7 && NormalSingle(prefix, order - (kept < 19 ? kept : 19), bits)) return 0;
         // Omit trailing zeros from the exact prefix and accumulate nine digits per limb pass.
         scale += kept - significant;
         // When both the coefficient and the power of ten are exactly representable,
@@ -129,19 +179,11 @@ public:
         int exactDigits = single ? 7 : 15;
         int exactPower = single ? 10 : 22;
         if (!sticky && significant <= 19 && scale >= -27l && scale <= 27l) {
-            ulong coefficient = 0ul;
-            for (int i = first; i < last; i++)
-                if (data[i] != 46) coefficient = coefficient * 10ul + (ulong)(data[i] - 48);
             if (significant > exactDigits || scale < -exactPower || scale > exactPower) {
                 if (WordMagnitude(coefficient, (int)scale, single, bits)) return 0;
             } else {
                 int exponent = (int)(scale < 0l ? -scale : scale);
-                double factor = 1.0, power = 10.0;
-                while (exponent != 0) {
-                    if ((exponent & 1) != 0) factor *= power;
-                    exponent >>= 1;
-                    if (exponent != 0) power *= power;
-                }
+                double factor = PowerOfTen(exponent);
                 if (single) {
                     float value = (float)coefficient, multiplier = (float)factor;
                     bits = (ulong)Reinterpret<uint>(scale < 0l ? value / multiplier : value * multiplier);
@@ -188,13 +230,33 @@ public:
         if (power < minNormal) count -= minNormal - power;
         if (count < 0 || power > bias) return 2;
         ulong significand = 0ul;
-        for (int i = 0; i < count; i++) {
-            significand <<= 1;
-            if (Compare(a,n,b,m) >= 0) { significand++; Subtract(a,n,b,m); }
-            if (n == 0) {
-                significand <<= count - i - 1;
-                break;
+        if (count > 0) {
+            // a/b is in [1,2). Remove its leading bit, then divide the
+            // remainder in chunks. Normalize b so its high limb is >= 2^31.
+            significand = 1ul;
+            SubtractMultiple(a,n,b,m,1u);
+            int normalize = 32 * m - BitLength(b,m);
+            Shift(a,n,normalize);
+            Shift(b,m,normalize);
+            ulong upper = (ulong)b[m-1] + 1ul;
+            int remaining = count - 1;
+            while (remaining > 0 && n > 0) {
+                int step = remaining < 16 ? remaining : 16;
+                Scale(a,n,1u << step,0u);
+                uint digit = 0u;
+                if (n >= m) {
+                    ulong top = a[m-1];
+                    if (n > m) top |= (ulong)a[m] << 32;
+                    // Dividing by high(b)+1 gives a lower bound. Since
+                    // digit < 2^16 and high(b) >= 2^31 it misses by at most one.
+                    digit = (uint)(top / upper);
+                    if (digit != 0u) SubtractMultiple(a,n,b,m,digit);
+                    if (Compare(a,n,b,m) >= 0) { digit++; SubtractMultiple(a,n,b,m,1u); }
+                }
+                significand = (significand << step) | (ulong)digit;
+                remaining -= step;
             }
+            significand <<= remaining;
             Scale(a,n,2u,0u);
         }
         int halfway = Compare(a,n,b,m);

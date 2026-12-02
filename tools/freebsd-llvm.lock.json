@@ -1,7 +1,7 @@
 {
   "llvm19-lite": {
-    "url": "https://pkg.freebsd.org/FreeBSD:14:amd64/quarterly/All/Hashed/llvm19-lite-19.1.7_4~2$7dqry9zi.pkg",
-    "sha256": "bf85d13f4efb13480061ef30427507612853a3e4d3613cdf814ca71d6f2cbffd",
+    "url": "https://pkg.freebsd.org/FreeBSD:14:amd64/quarterly/All/Hashed/llvm19-lite-19.1.7_4~2$ekyjb3ut.pkg",
+    "sha256": "1e0f0888604ad62931d4dd621a4d12fcc511103199a8b9c52f5bd30554d622a2",
     "version": "19.1.7_4",
     "member": "/usr/local/llvm19/lib/libLLVM.so.19.1",
     "output": "libLLVM.so.19.1",
@@ -17,8 +17,8 @@
     ]
   },
   "zstd": {
-    "url": "https://pkg.freebsd.org/FreeBSD:14:amd64/quarterly/All/Hashed/zstd-1.5.7_2~2$8pq3gc9g.pkg",
-    "sha256": "e9930f2de8bba45fc4df3acec6b84837df6c2dd956cd076d173f1239c669ae95",
+    "url": "https://pkg.freebsd.org/FreeBSD:14:amd64/quarterly/All/Hashed/zstd-1.5.7_2~2$kgysyode.pkg",
+    "sha256": "e8ab1b5084c968a44d1ed5783501bd0f2484e7f8f887da2d5157cbf2d50bd03b",
     "version": "1.5.7_2",
     "member": "/usr/local/lib/libzstd.so.1.5.7",
     "output": "libzstd.so.1",

@@ -1,0 +1,44 @@
+import System
+
+[Native("borrow_text")] extern "C" string Borrow(const string& value, int other);
+[Native("borrow_text")] extern "C" string ByValue(string value, int other);
+[Native("call_count")] extern "C" int CallCount();
+[Native("get_text")] extern "C" string GetText();
+[Native("change_text")] extern "C" void ChangeText();
+[Native("null_text")] extern "C" string NullText();
+[Native("invalid_text")] extern "C" string InvalidText();
+[Native("change_numbers")] extern "C" int Change(int[]& values, int count);
+[Native("change_numbers")] extern "C" int ChangeCopy(int[] values, int count);
+[Native("check_bytes")] extern "C" int CheckBytes(const byte[]& values, int count);
+[Native("copy_double")] extern "C" void CopyDouble(double[]& dest, const double[]& source);
+
+static class Program {
+public:
+    int Replace(string& value) { value = "after"; return 0; }
+    int Main() {
+        string value = "Grüße 😀";
+        if (ByValue(value, Replace(value)) != "Grüße 😀") return 1;
+        value = "before";
+        if (Borrow(value, Replace(value)) != "after") return 2;
+        if (Borrow("", 0) != "" || NullText() != "") return 3;
+        string saved = GetText();
+        ChangeText();
+        if (saved != "first" || GetText() != "First") return 4;
+        int calls = CallCount();
+        try { Borrow("a\0b", 0); return 5; } catch (ArgumentException& error) {}
+        if (CallCount() != calls) return 6;
+        try { InvalidText(); return 7; } catch (Exception& error) {}
+
+        int[] values = [10, 20];
+        if (ChangeCopy(values, 2) != 27 || values[1] != 20) return 8;
+        if (Change(values, 2) != 27 || values[1] != 27) return 9;
+        int[] empty;
+        if (Change(empty, 0) != 1 || ChangeCopy(new int[0], 0) != 1) return 10;
+        byte[] bytes = [0, 255, 42];
+        if (CheckBytes(bytes, 3) != 1) return 11;
+        double[] dest = [1.0, 2.0], source = [3.25];
+        CopyDouble(dest, source);
+        if (dest[1] != 3.25) return 12;
+        return 0;
+    }
+}

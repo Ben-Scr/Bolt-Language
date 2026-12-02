@@ -1,0 +1,85 @@
+import System
+import System.Diagnostics
+import System.IO
+import System.Security.Cryptography
+
+public static class Program {
+private:
+    ProcessOutput Run(string compiler, string directory, string[] arguments) {
+        Process child = Process.Start(compiler, arguments, directory, true);
+        ProcessOutput output = child.Capture(90000);
+        Assert.That(!output.TimedOut, "Timed out running " + arguments[0]);
+        return output;
+    }
+
+    void Expect(ProcessOutput& output, int status, string message) {
+        string log = output.StandardOutput + output.StandardError;
+        Assert.That(output.ExitCode == status && log.Contains(message), log);
+    }
+
+    void Exercise(string compiler, string root) {
+        ProcessOutput result = Run(compiler, root, ["init", "Sample"]);
+        Expect(result, 0, "Created project");
+        string app = Path.Combine(root, "Sample");
+        result = Run(compiler, app, ["test"]);
+        Expect(result, 1, "No *.test.bolt");
+
+        string tests = Path.Combine(app, "tests");
+        Directory.Create(Path.Combine(tests, "nested"));
+        Directory.Create(Path.Combine(tests, "obj"));
+        File.WriteAllText(Path.Combine(tests, "obj/Ignored.test.bolt"), "invalid source");
+        File.WriteAllText(Path.Combine(app, "src/Rules.bolt"),
+            "public static class Rules { public: int Value() {\n#if EXAMPLE\nreturn 42;\n#else\nreturn 0;\n#endif\n} }");
+        File.WriteAllText(Path.Combine(app, "bolt.conf"), "format = 1\n[language]\ndefines = [\"EXAMPLE\"]\n");
+        string good = "import System.Diagnostics\nnamespace BoltTests; public static class Good { public: void Run() { Assert.Equal(42, Rules.Value()); } }";
+        File.WriteAllText(Path.Combine(tests, "nested/Good.test.bolt"), good);
+        File.WriteAllText(Path.Combine(tests, "Bad.test.bolt"),
+            "import System.Diagnostics\nnamespace BoltTests; public static class Bad { public: void Run() { Assert.That(false, \"deliberate failure\"); } }");
+        result = Run(compiler, app, ["test", "--release"]);
+        Expect(result, 1, "deliberate failure");
+        Expect(result, 1, "FAIL Bad.test.bolt");
+        Expect(result, 1, "PASS nested/Good.test.bolt");
+        Expect(result, 1, "1 passed, 1 failed");
+        File.Delete(Path.Combine(tests, "Bad.test.bolt"));
+
+        result = Run(compiler, Path.Combine(app, "src"), ["test"]);
+        Expect(result, 0, "1 passed, 0 failed");
+        File.WriteAllText(Path.Combine(app, "bolt.proj"), "format=1\n[project]\nname=\"Sample\"\n[sources]\nroots=[\".\"]\n");
+        result = Run(compiler, root, ["test", app]);
+        Expect(result, 0, "1 passed, 0 failed");
+        File.WriteAllText(Path.Combine(tests, "Good.test.bolt"), good);
+        result = Run(compiler, app, ["test"]);
+        Expect(result, 1, "unique Bolt identifier");
+        File.Delete(Path.Combine(tests, "Good.test.bolt"));
+        File.WriteAllText(Path.Combine(tests, "nested/Good.test.bolt"), good.Replace("Rules.Value()", "Rules.Missing()"));
+        result = Run(compiler, app, ["test"]);
+        Expect(result, 1, "Missing");
+        Assert.That(!Directory.Exists(Path.Combine(app, "bin")), "Testing touched application build output.");
+
+        string lib = Path.Combine(root, "Math");
+        Directory.Create(Path.Combine(lib, "src"));
+        Directory.Create(Path.Combine(lib, "tests"));
+        File.WriteAllText(Path.Combine(lib, "bolt.proj"), "format=1\n[project]\nname=\"MathLib\"\nkind=\"shared-library\"\n");
+        File.WriteAllText(Path.Combine(lib, "src/Math.bolt"),
+            "namespace Example; public static class Arithmetic { public: int Value() { return 42; } }");
+        string useLibrary = good.Replace("Rules.Value()", "Example.Arithmetic.Value()");
+        File.WriteAllText(Path.Combine(lib, "tests/Good.test.bolt"), useLibrary);
+        result = Run(compiler, lib, ["test"]);
+        Expect(result, 0, "PASS Good.test.bolt");
+        File.WriteAllText(Path.Combine(app, "bolt.proj"), "format=1\n[project]\nname=\"Sample\"\n[dependencies]\nNumbers={path=\"../Math\"}\n");
+        File.WriteAllText(Path.Combine(tests, "nested/Good.test.bolt"), useLibrary);
+        result = Run(compiler, app, ["test"]);
+        Expect(result, 0, "1 passed, 0 failed");
+        Assert.That(!Directory.Exists(Path.Combine(lib, "bin")), "Testing touched library build output.");
+    }
+
+public:
+    int Main(string[] args) {
+        string root = Path.Combine(Environment.TemporaryDirectory, "Bolt testing ü " + RandomNumberGenerator.GetUInt64());
+        Directory.Create(root);
+        try { Exercise(args[0], root); }
+        finally { Directory.Delete(root); }
+        Print("Bolt project testing passed.");
+        return 0;
+    }
+}

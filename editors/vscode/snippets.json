@@ -4,8 +4,7 @@
     "body": [
       "static class Program",
       "{",
-      "public:",
-      "    void Main()",
+      "    public void Main()",
       "    {",
       "        ${0}",
       "    }",

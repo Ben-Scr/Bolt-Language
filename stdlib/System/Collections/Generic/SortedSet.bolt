@@ -1,0 +1,23 @@
+namespace System.Collections.Generic;
+
+[StringableElements]
+public sealed class SortedSet<T> : IStringable
+{
+private:
+    SortedDictionary<T, bool> items;
+public:
+    int Count => items.Count;
+    int Length => items.Count;
+    bool Add(T value) { return items.TryAdd(value, true); }
+    bool Contains(const T& value) { return items.ContainsKey(value); }
+    bool Remove(const T& value) { return items.Remove(value); }
+    void Clear() { items.Clear(); }
+    T ItemAt(int index) { return items.EntryAt(index).Key; }
+    T[] ToArray() { return items.Keys; }
+    SnapshotEnumerator<T> GetEnumerator() { return SnapshotEnumerator<T>(ToArray()); }
+    [SnapshotReceiver]
+    string ToString() : IStringable<T>
+    {
+        return "{" + CollectionFormatting.JoinValues<T>(ToArray()) + "}";
+    }
+}

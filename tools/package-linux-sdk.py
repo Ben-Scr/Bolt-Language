@@ -117,17 +117,16 @@ def package(build, destination, vsix, system="Linux", llvm=None):
     files.update(tree(ROOT / 'docs/licenses', 'share/bolt/docs/licenses'))
     files.update(tree(ROOT / 'examples/FunkeBolt', 'examples/FunkeBolt'))
     for name in ('setup.sh', 'uninstall.sh', 'sdk-setup.py', 'SETUP.md'):
-        files[name] = ROOT / 'tools/sdk-setup' / name
+        files[name] = ROOT / 'packaging/desktop-sdk' / name
     files['share/bolt/LICENSE'] = ROOT / 'LICENSE'
     files['share/bolt/THIRD_PARTY_NOTICES.md'] = ROOT / 'THIRD_PARTY_NOTICES.md'
-    files['share/bolt/docs/ThirdParty.md'] = ROOT / 'docs/ThirdParty.md'
+    files['share/bolt/docs/ThirdParty.md'] = b'See [Third-party notices](../THIRD_PARTY_NOTICES.md) and [licenses](licenses/).\n'
     files['Watcher.md'] = ROOT / 'docs/Watcher.md'
     if vsix is not None:
         files['Bolt-VSCode.vsix'] = vsix
     arch = MACHINES[expected]
     variant = system + ('-musl' if musl else '')
-    doc = 'Linux-musl-Desktop.md' if musl else f'{system}-SDK.md'
-    files['README.md'] = (f'# Bolt für {variant} {arch}\n\n'.encode() + (ROOT / 'docs' / doc).read_bytes().split(b'\n', 1)[1].lstrip())
+    files['README.md'] = ROOT / 'packaging/desktop-sdk/README.md'
     prefix = f'Bolt-{variant}-{arch}/'
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as temp:

@@ -1,0 +1,27 @@
+namespace System.Collections.Generic;
+
+[StringableElements]
+public sealed class Deque<T> : IStringable
+{
+private:
+    LinkedList<T> items;
+public:
+    int Count => items.Count;
+    int Length => items.Count;
+    void AddFirst(T value) { items.AddFirst(value); }
+    void AddLast(T value) { items.AddLast(value); }
+    T PeekFirst() { return items.First; }
+    T PeekLast() { return items.Last; }
+    T RemoveFirst() { return items.RemoveFirst(); }
+    T RemoveLast() { return items.RemoveLast(); }
+    bool TryRemoveFirst(T& value) { if (Count == 0) return false; value = RemoveFirst(); return true; }
+    bool TryRemoveLast(T& value) { if (Count == 0) return false; value = RemoveLast(); return true; }
+    void Clear() { items.Clear(); }
+    T[] ToArray() { return items.ToArray(); }
+    SnapshotEnumerator<T> GetEnumerator() { return items.GetEnumerator(); }
+    [SnapshotReceiver]
+    string ToString() : IStringable<T>
+    {
+        return items.ToString();
+    }
+}

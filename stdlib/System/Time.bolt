@@ -175,7 +175,11 @@ public:
     int Second => (int)((DayTicks / 10000000l) % 60l);
     int Millisecond => (int)((DayTicks / 10000l) % 1000l);
     int DayOfWeek => (int)((CalendarMath.FloorDiv(DisplayTicks, 864000000000l) + 4l) % 7l + 7l) % 7;
-    int DayOfYear => (int)(CalendarMath.FloorDiv(DisplayTicks, 864000000000l) - CalendarMath.DayNumber(Year, 1, 1)) + 1;
+    int DayOfYear { get {
+        long display = DisplayTicks;
+        int year = CalendarMath.Parts(display).Year;
+        return (int)(CalendarMath.FloorDiv(display, 864000000000l) - CalendarMath.DayNumber(year, 1, 1)) + 1;
+    } }
     static DateTime FromUnixTimeSeconds(long seconds) { return DateTime(seconds * 10000000l); }
     static DateTime FromUnixTimeMilliseconds(long milliseconds) { return DateTime(milliseconds * 10000l); }
     [ReadOnly] long ToUnixTimeSeconds() { return CalendarMath.FloorDiv(ticks, 10000000l); }
@@ -200,12 +204,13 @@ public:
     [ReadOnly] ulong GetHashCode() { return Reinterpret<ulong>(ticks); }
     [ReadOnly] string ToString()
     {
-        long display = DisplayTicks; CalendarParts date = CalendarMath.Parts(display);
+        long offset = local ? PlatformOffsetSeconds(ticks) : 0l;
+        long display = ticks + offset * 10000000l; CalendarParts date = CalendarMath.Parts(display);
         long within = display % 864000000000l; if (within < 0l) within += 864000000000l;
         string result = CalendarMath.Pad(date.Year, 4) + "-" + CalendarMath.Pad(date.Month, 2) + "-" + CalendarMath.Pad(date.Day, 2) + "T" +
             CalendarMath.Pad(within / 36000000000l, 2) + ":" + CalendarMath.Pad((within / 600000000l) % 60l, 2) + ":" + CalendarMath.Pad((within / 10000000l) % 60l, 2) + "." + CalendarMath.Pad(within % 10000000l, 7);
         if (!local) return result + "Z";
-        long offset = PlatformOffsetSeconds(ticks), magnitude = offset < 0l ? -offset : offset;
+        long magnitude = offset < 0l ? -offset : offset;
         result += (offset < 0l ? "-" : "+") + CalendarMath.Pad(magnitude / 3600l, 2) + ":" + CalendarMath.Pad((magnitude / 60l) % 60l, 2);
         if (magnitude % 60l != 0l) result += ":" + CalendarMath.Pad(magnitude % 60l, 2);
         return result;

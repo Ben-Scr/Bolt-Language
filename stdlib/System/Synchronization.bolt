@@ -7,7 +7,7 @@ private:
     ThreadHandle handle;
 public:
     Mutex() { handle=ThreadHandles.Make(ThreadResourceKind.Mutex); }
-    [ReadOnly] bool IsOwnedByCurrentThread => AtomicOps.Add(handle.Pointer->Word,0ul)==ThreadKernel.Identity();
+    [ReadOnly] bool IsOwnedByCurrentThread => AtomicOps.Load(handle.Pointer->Word)==ThreadKernel.Identity();
     void Lock() {
         if(IsOwnedByCurrentThread)throw InvalidOperationException("Mutex is non-recursive.");
         ThreadKernel.Lock(handle.Pointer);
@@ -59,7 +59,7 @@ public:
         if(AtomicOps.Cas(lease.Pointer->Word,id,0ul)!=id)throw InvalidOperationException("A LockGuard cannot move to another thread.");
         AtomicOps.Cas(lease.Pointer->Target->Word,id,0ul);ThreadKernel.Unlock(lease.Pointer->Target);
     }
-    [ReadOnly] bool IsHeld => lease.Pointer!=null && AtomicOps.Add(lease.Pointer->Word,0ul)!=0ul;
+    [ReadOnly] bool IsHeld => lease.Pointer!=null && AtomicOps.Load(lease.Pointer->Word)!=0ul;
 }
 public sealed class ConditionVariable {
 private:

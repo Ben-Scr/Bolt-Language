@@ -1,0 +1,22 @@
+import System
+import System.Security.Cryptography
+
+static class Program
+{
+public:
+    int Main(string[] args)
+    {
+        if (args.Length != 1 || (args[0] != "256" && args[0] != "512")) return 2;
+        bool sha512 = args[0] == "512";
+        byte[] data = new byte[32768];
+        int checksum = 0;
+        for (int round = 0; round < 24; round++)
+        {
+            data[round] = (byte)(round + 1);
+            byte[] digest = sha512 ? SHA512.Hash(data) : SHA256.Hash(data);
+            checksum += (int)digest[round];
+        }
+        Print(checksum);
+        return checksum == (sha512 ? 3659 : 3358) ? 0 : 1;
+    }
+}

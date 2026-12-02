@@ -1,0 +1,158 @@
+import Bolt.Runtime
+namespace System.Collections.Generic;
+
+private struct BinaryTreeEntry<T>
+{
+public:
+    T Value;
+    int Parent;
+    int Left = -1;
+    int Right = -1;
+    BinaryTreeEntry(T value, int parent) : Value(value), Parent(parent) {}
+}
+
+// Node indexes stay valid across growth and edits to other subtrees.
+[StringableElements]
+public sealed class BinaryTree<T> : IStringable
+{
+private:
+    Bolt.Runtime.Buffer<BinaryTreeEntry<T>> nodes;
+    int root = -1;
+    int count = 0;
+    int freeHead = -1;
+
+    void CheckNode(int node)
+    {
+        if (node < 0 || node >= nodes.Length || nodes[node].Parent == -2)
+            Bolt.Runtime.Failure.Index("Invalid binary tree node.");
+    }
+    int Allocate(T value, int parent)
+    {
+        int node = freeHead;
+        if (node < 0)
+        {
+            node = nodes.Length;
+            nodes.Add(BinaryTreeEntry<T>(value, parent));
+        }
+        else
+        {
+            int next = nodes[node].Left;
+            nodes[node] = BinaryTreeEntry<T>(value, parent);
+            freeHead = next;
+        }
+        count++;
+        return node;
+    }
+    int Leftmost(int node)
+    {
+        while (node >= 0 && nodes[node].Left >= 0) node = nodes[node].Left;
+        return node;
+    }
+    int Successor(int node)
+    {
+        if (nodes[node].Right >= 0) return Leftmost(nodes[node].Right);
+        int parent = nodes[node].Parent;
+        while (parent >= 0 && nodes[parent].Right == node)
+        {
+            node = parent;
+            parent = nodes[node].Parent;
+        }
+        return parent;
+    }
+public:
+    int Count => count;
+    int Length => count;
+    int Root => root;
+    int AddRoot(T value)
+    {
+        if (root >= 0) Bolt.Runtime.Failure.InvalidOperation("Binary tree already has a root.");
+        root = Allocate(value, -1);
+        return root;
+    }
+    int AddLeft(int parent, T value)
+    {
+        CheckNode(parent);
+        if (nodes[parent].Left >= 0) Bolt.Runtime.Failure.InvalidOperation("Left child already exists.");
+        int node = Allocate(value, parent);
+        nodes[parent].Left = node;
+        return node;
+    }
+    int AddRight(int parent, T value)
+    {
+        CheckNode(parent);
+        if (nodes[parent].Right >= 0) Bolt.Runtime.Failure.InvalidOperation("Right child already exists.");
+        int node = Allocate(value, parent);
+        nodes[parent].Right = node;
+        return node;
+    }
+    int LeftOf(int node) { CheckNode(node); return nodes[node].Left; }
+    int RightOf(int node) { CheckNode(node); return nodes[node].Right; }
+    int ParentOf(int node) { CheckNode(node); return nodes[node].Parent; }
+    T this[int node]
+    {
+        get { CheckNode(node); return nodes[node].Value; }
+        set { CheckNode(node); nodes[node].Value = value; }
+    }
+    void RemoveSubtree(int node)
+    {
+        CheckNode(node);
+        int stop = nodes[node].Parent;
+        // Walk back up through parent links, freeing leaves without recursive calls.
+        while (node != stop)
+        {
+            if (nodes[node].Left >= 0) { node = nodes[node].Left; continue; }
+            if (nodes[node].Right >= 0) { node = nodes[node].Right; continue; }
+            int parent = nodes[node].Parent;
+            if (parent < 0) root = -1;
+            elif (nodes[parent].Left == node) nodes[parent].Left = -1;
+            else nodes[parent].Right = -1;
+            nodes[node] = BinaryTreeEntry<T>(default, -2);
+            nodes[node].Left = freeHead;
+            freeHead = node;
+            count--;
+            node = parent;
+        }
+    }
+    void Clear() { nodes.Clear(); root = -1; freeHead = -1; count = 0; }
+    T[] ToArray()
+    {
+        T[] result = new T[count];
+        int i = 0;
+        for (int node = Leftmost(root); node >= 0; node = Successor(node)) result[i++] = nodes[node].Value;
+        return result;
+    }
+    SnapshotEnumerator<T> GetEnumerator() { return SnapshotEnumerator<T>(ToArray()); }
+    [SnapshotReceiver]
+    string ToString() : IStringable<T>
+    {
+        if (root < 0) return "[]";
+        BinaryTreeEntry<T>[] snapshot = nodes.ToArray();
+        string[] lines = new string[count];
+        int node = root;
+        int depth = 0;
+        for (int i = 0; i < lines.Length; i++)
+        {
+            int parent = snapshot[node].Parent;
+            string branch = parent < 0 ? "" : (snapshot[parent].Left == node ? "L: " : "R: ");
+            string indent = "".PadLeft(depth * 2);
+            string value = Bolt.Runtime.Values.Format<T>(snapshot[node].Value);
+            if (value.Contains("\n")) value = value.Replace("\n", "\n" + indent + "".PadLeft(branch.Length));
+            lines[i] = indent + branch + value;
+
+            // Preorder traversal using parent links also handles deeply skewed trees.
+            if (snapshot[node].Left >= 0) { node = snapshot[node].Left; depth++; }
+            elif (snapshot[node].Right >= 0) { node = snapshot[node].Right; depth++; }
+            else
+            {
+                while (parent >= 0 && (snapshot[parent].Right < 0 || snapshot[parent].Right == node))
+                {
+                    node = parent;
+                    parent = snapshot[node].Parent;
+                    depth--;
+                }
+                if (parent >= 0) node = snapshot[parent].Right;
+            }
+        }
+        return string.Join("\n", lines);
+    }
+}

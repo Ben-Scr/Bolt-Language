@@ -12,7 +12,12 @@ no external RNG library is needed by the source Random class. This is not a cryp
 
 ## Existing notices
 
-See `docs/ThirdParty.md`, `docs/licenses/` and the notices in the source headers for the retained
+The Windows x64 bootstrap SDK's `bin/windows-libs/x64/ntdll.lib` is the
+MinGW-w64 import archive from w64devkit 2.7.0 (`lib/libntdll.a`). It links
+Windows NT API calls to the operating system's `ntdll.dll`. The MinGW-w64
+notice is in `docs/licenses/MinGW-w64.txt`.
+
+See `docs/licenses/` and the notices in the source headers for the retained
 Unicode data, editor palette and other third-party materials. The macOS and FreeBSD SDKs bundle a dynamically loaded LLVM distribution. They include the original package notices, component versions and provenance under `bin/llvm/share/`. The source archive contains the fetch scripts and exact checksum locks. Other distributions can load a separately installed LLVM library. JetBrains
 SDK binaries are likewise not redistributed.
 

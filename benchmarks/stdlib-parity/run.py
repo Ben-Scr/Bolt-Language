@@ -31,7 +31,11 @@ EXPECTED = {
     "file-stream": "780288", "memory-stream": "24969216",
     "integer-format": "105851386", "string-search": "911305112", "string-replace": "51792500",
     "math-log-exp": "4960172528", "math-sqrt": "120679561564", "math-trig": "153107669",
+    "math-atan": "3711605647", "math-exp": "23771752804",
+    "math-spectral-decibels": "-20149476319",
     "random-owned": "16000000", "random-shared": "16000000",
+    "random-shared-sequence": "18342371807860365904",
+    "random-shared-fill": "16000000",
     "set-snapshot": str(512 * sum(i * 7 for i in range(4096) if i % 3)),
     **{name: EXISTING[name] for name in (
         "list-edit", "list-search", "list-materialized", "queue-worklist", "dictionary-string",
@@ -41,6 +45,7 @@ EXPECTED = {
 PRINT_SHA256 = "5207a7787f4ea7a7c6896b9e9f2e1ab5dc0d262f887b41945d69906e7cfe8e39"
 SOURCES = {src.stem: src for src in sorted(ROOT.glob("*/*.cpp"))}
 SOURCES["print-lines-flush"] = SOURCES["print-lines"]
+SOURCES["print-lines-buffered"] = SOURCES["print-lines"]
 
 
 @contextmanager
@@ -81,9 +86,11 @@ def expected_file(case):
     return None
 
 
-def build(case, label, compiler, work):
+def build(case, label, compiler, work, no_runtime=False):
     cpp = SOURCES[case]
     src = cpp if label == "cpp" else cpp.with_suffix(".bolt")
+    if case == "print-lines-buffered" and label != "cpp":
+        src = cpp.with_name("print-lines-buffered.bolt")
     if not src.is_file() and label != "cpp":
         src = PERFORMANCE / "cases" / (case + ".bolt")
     work.mkdir(parents=True)
@@ -93,6 +100,8 @@ def build(case, label, compiler, work):
     if label != "cpp":
         args = ["compile", local.name, "--release", "--backend", "llvm", "--require-native",
                 "--runtime-dir", str(compiler.parent), "-o", exe.name]
+        if no_runtime:
+            args.append("--no-runtime")
     elif compiler.stem.lower() in {"cl", "clang-cl"}:
         args = ["/nologo", "/std:c++20", "/O2", "/DNDEBUG", "/EHsc", "/utf-8",
                 "/I" + str(src.parent), local.name, "/Fe:" + exe.name]
@@ -142,7 +151,7 @@ def checked_run(exe, case, artifact, timeout):
                 cpu_ns = round(((used.ru_utime - previous.ru_utime) + (used.ru_stime - previous.ru_stime)) * 1e9)
     if proc.returncode:
         raise RuntimeError(f"{case}: exit {proc.returncode}: {stderr.decode(errors='replace')}")
-    if case in {"print-lines", "print-lines-flush"}:
+    if case.startswith("print-lines"):
         if output.stat().st_size != 2541668 or sha256_file(output) != PRINT_SHA256:
             raise ValueError(f"{case}: incorrect binary stdout from {exe}")
     else:
@@ -158,6 +167,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bolt", default="bolt")
     parser.add_argument("--before", help="also compile and run against the original Bolt SDK")
+    parser.add_argument("--no-runtime", action="store_true", help="measure the standalone Bolt implementation")
+    parser.add_argument("--baseline", help="include a second historical Bolt SDK in the same measured rounds")
     parser.add_argument("--cxx", default="cl" if os.name == "nt" else "c++")
     parser.add_argument("--cases", nargs="+", choices=sorted(SOURCES), default=sorted(SOURCES))
     parser.add_argument("--runs", type=int, default=15)
@@ -172,6 +183,8 @@ def main():
     compilers = {"cpp": executable_path(args.cxx), "bolt": executable_path(args.bolt)}
     if args.before:
         compilers["before"] = executable_path(args.before)
+    if args.baseline:
+        compilers["baseline"] = executable_path(args.baseline)
     tools = {}
     for label, compiler in compilers.items():
         version_arg = [] if compiler.stem.lower() == "cl" else ["--version"]
@@ -197,7 +210,7 @@ def main():
                 rng = random.Random("stdlib-" + case)
                 labels = list(compilers)
                 rng.shuffle(labels)
-                builds = {label: build(case, label, compilers[label], Path(temp) / case / label)
+                builds = {label: build(case, label, compilers[label], Path(temp) / case / label, args.no_runtime)
                           for label in labels}
                 samples = {label: [] for label in labels}
                 cpu_samples = {label: [] for label in labels}
@@ -224,10 +237,13 @@ def main():
                 record["bolt_over_cpp"] = ratio
                 if args.runs >= 15:
                     record["ratio_ci95"] = paired_median_interval(samples["cpp"], samples["bolt"], 1701)
-                if args.before:
-                    record["before_over_bolt"] = statistics.median(samples["before"]) / statistics.median(samples["bolt"])
+                for historical in ("before", "baseline"):
+                    if historical not in samples:
+                        continue
+                    key = historical + "_over_bolt"
+                    record[key] = statistics.median(samples[historical]) / statistics.median(samples["bolt"])
                     if args.runs >= 15:
-                        record["before_over_bolt_ci95"] = paired_median_interval(samples["bolt"], samples["before"], 1801)
+                        record[key + "_ci95"] = paired_median_interval(samples["bolt"], samples[historical], 1801)
                 print(f"{case:18s} Bolt {record['bolt']['median_ms']:9.3f} ms   "
                       f"C++ {record['cpp']['median_ms']:9.3f} ms   Bolt/C++ {ratio:.3f}", flush=True)
                 failures |= args.fail_on_slower and ratio > 1

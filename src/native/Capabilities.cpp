@@ -31,7 +31,8 @@ bool library_type_supported(const bolt::Class& c){
 bool library_primitive_method(const bolt::Class& c,const Method& m){
     if(!c.is_native||!c.token.at.file.starts_with("<bolt-stdlib>"))return false;
     if(c.name=="Bolt.Runtime.ExecutionMemory" && c.native_cpp=="bolt::platform::ExecutionMemory")return true;
-    if(c.name=="Bolt.Runtime.AtomicOps" && c.native_cpp=="bolt::platform::AtomicOps")return m.name=="Add" || m.name=="Cas";
+    if(c.name=="Bolt.Runtime.AtomicOps" && c.native_cpp=="bolt::platform::AtomicOps")
+        return m.name=="Load" || m.name=="Exchange" || m.name=="Add" || m.name=="Cas";
     if(c.name=="Bolt.Runtime.ThreadCallback"&&c.native_cpp=="bolt::platform::ThreadCallback")return m.name=="Capture"||m.name=="Entry"||m.name=="Cancel";
     if(c.name=="Bolt.Runtime.MemoryOps" && c.native_cpp=="bolt::system::MemoryOps" && m.is_static &&
        m.name=="Address" && m.type=="ulong" && m.parameters.size()==1 && m.parameters[0].type=="byte*")
@@ -90,10 +91,12 @@ std::string direct_extern_requirement(const Program&,const Method& m){
     if(symbol.empty()||!letter(symbol.front()))return label+" has an unsupported C symbol name";
     for(char c:symbol)if(!letter(c)&&(c<'0'||c>'9'))return label+" has an unsupported C symbol name";
     auto scalar=[](const std::string& t){return is_numeric(t)||t=="bool"||t=="char"||is_pointer(t);};
-    if(m.type!="void"&&!scalar(m.type))return label+" returns unsupported C ABI type "+m.type;
+    if(m.type!="void"&&m.type!="string"&&!scalar(m.type))return label+" returns unsupported C ABI type "+m.type;
     for(const auto& parameter:m.parameters){
         if(parameter.variadic||parameter.pack)return label+" uses variadic C parameters";
-        if(!scalar(referred(parameter.type)))return label+" has unsupported C ABI parameter "+parameter.type;
+        const auto type=referred(parameter.type);
+        const bool numeric_array=is_array(type)&&array_rank(type)==1&&is_numeric(element_type(type));
+        if(!scalar(type)&&type!="string"&&!numeric_array)return label+" has unsupported C ABI parameter "+parameter.type;
     }
     return {};
 }

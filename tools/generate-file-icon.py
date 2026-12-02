@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Regenerate Bolt source-file icons from assets/fileIcon.png.
+"""Regenerate Bolt source-file icons from the shared bird artwork in assets/icon.png.
 
 The master artwork is user-supplied. Pillow is required.
 """
 from pathlib import Path
 from PIL import Image
 import base64
+import shutil
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "assets"
-MASTER = OUTPUT / "fileIcon.png"
+MASTER = OUTPUT / "icon.png"
 SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 
 def main():
@@ -27,6 +28,7 @@ def main():
         encoding="utf-8",
     )
     ide = ROOT / "editors/intellij/src/main/resources/icons"
+    shutil.copyfile(OUTPUT / "bolt-file.svg", ROOT / "editors/vscode/media/file.svg")
     ide.mkdir(parents=True, exist_ok=True)
     resized[16].save(ide / "bolt.png", optimize=True)
     print(f"Generated Bolt file icons from {MASTER}")

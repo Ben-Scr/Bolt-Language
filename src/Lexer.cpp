@@ -36,6 +36,13 @@ namespace bolt {
         // A UTF-8 BOM is accepted; identifiers intentionally remain ASCII.
         if (source.size() >= 3 && static_cast<unsigned char>(source[0]) == 0xEF && static_cast<unsigned char>(source[1]) == 0xBB && static_cast<unsigned char>(source[2]) == 0xBF) { i = 3; column = 4; }
         while (i < source.size()) {
+            // Excluded preprocessor branches can contain whole lines of spaces.
+            if (source[i] == ' ') {
+                const auto start = i;
+                do { ++i; } while (i < source.size() && source[i] == ' ');
+                column += static_cast<int>(i - start);
+                continue;
+            }
             if (std::isspace(static_cast<unsigned char>(current()))) {
                 take();
                 continue;

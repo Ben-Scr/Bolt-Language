@@ -1,5 +1,8 @@
 #include <bolt/Frontend.hpp>
 #include "ParseCache.hpp"
+#include "PrimitiveTypes.hpp"
+#include "PreprocessedText.hpp"
+#include "ReadSource.hpp"
 #include "ProjectInputs.hpp"
 #include <bolt/Tooling.hpp>
 #include <bolt/Project.hpp>
@@ -63,7 +66,7 @@ namespace bolt {
             Token take() {
                 return tokens[pos++];
             }
-            Token expect(const std::string& s) {
+            void expect(std::string_view s) {
                 if(s==">"&&(is(">>")||is(">>="))) {
                     auto original=peek();auto remainder=original;
                     remainder.text=original.text.substr(1);++remainder.at.offset;++remainder.at.column;--remainder.at.length;
@@ -91,8 +94,8 @@ namespace bolt {
                         tokens[pos+1]=std::move(remainder);
                     }else tokens.insert(tokens.begin()+static_cast<std::ptrdiff_t>(pos+1),std::move(remainder));
                 }
-                if(!is(s))throw Error(peek().at,"expected '"+s+"', got '"+peek().text+"'", "BLT1101");
-                return take();
+                if(!is(s))throw Error(peek().at,"expected '"+std::string(s)+"', got '"+peek().text+"'", "BLT1101");
+                ++pos;
             }
             Token identifier() {
                 static const std::unordered_set<std::string> reserved= {
@@ -204,37 +207,48 @@ namespace bolt {
                 return r;
             }
             static int precedence(const std::string& s) {
-                if(s==",")return 1;
-                if(s=="="||s=="+="||s=="-="||s=="*="||s=="/="||s=="%="||s=="&="||s=="|="||s=="^="||s=="<<="||s==">>="||s=="?" "?=")return 2;
-                if(s=="?")return 3;
+                if(s.size()==1) {
+                    switch(s[0]) {
+                        case ',':return 1;
+                        case '=':return 2;
+                        case '?':return 3;
+                        case '|':return 7;
+                        case '^':return 8;
+                        case '&':return 9;
+                        case '<':case '>':return 11;
+                        case '+':case '-':return 13;
+                        case '*':case '/':case '%':return 14;
+                        default:return 0;
+                    }
+                }
+                if(s=="+="||s=="-="||s=="*="||s=="/="||s=="%="||s=="&="||s=="|="||s=="^="||s=="<<="||s==">>="||s=="?" "?=")return 2;
                 if(s=="??")return 4;
                 if(s=="||")return 5;
                 if(s=="&&")return 6;
-                if(s=="|")return 7;
-                if(s=="^")return 8;
-                if(s=="&")return 9;
                 if(s=="=="||s=="!=")return 10;
-                if(s=="<"||s==">"||s=="<="||s==">=")return 11;
+                if(s=="<="||s==">=")return 11;
                 if(s=="<<"||s==">>")return 12;
-                if(s=="+"||s=="-")return 13;
-                if(s=="*"||s=="/"||s=="%")return 14;
                 return 0;
             }
             ExprPtr expression(int minimum=1) {
                 Guard guard(*this);
                 auto e=unary();
-                while(peek().kind==Token::Kind::Symbol&&precedence(peek().text)>=minimum) {
-                    auto op=take();
+                while(peek().kind==Token::Kind::Symbol) {
+                    const int level=precedence(peek().text);
+                    if(level<minimum)break;
+                    const auto& op=tokens[pos++];
                     if(op.text=="?") {
                         auto n=std::make_unique<Expr>(Expr::Kind::Conditional,op,"?:");
+                        n->args.reserve(3);
                         n->args.push_back(std::move(e));
                         n->args.push_back(expression(2));expect(":");
                         n->args.push_back(expression(3));e=std::move(n);continue;
                     }
-                    auto n=std::make_unique<Expr>(precedence(op.text)==2?Expr::Kind::Assign:Expr::Kind::Binary,op,op.text);
+                    auto n=std::make_unique<Expr>(level==2?Expr::Kind::Assign:Expr::Kind::Binary,op,op.text);
+                    n->args.reserve(2);
                     n->args.push_back(std::move(e));
-                    const bool right_associative=precedence(op.text)==2||op.text=="??";
-                    n->args.push_back(expression(precedence(op.text)+(right_associative?0:1)));
+                    const bool right_associative=level==2||op.text=="??";
+                    n->args.push_back(expression(level+(right_associative?0:1)));
                     e=std::move(n);
                 }
                 return e;
@@ -276,7 +290,7 @@ namespace bolt {
                     try {
                         cast_type=type();
                         const bool closing=match(")");
-                        const bool definite=is_primitive(cast_type)||is_pointer(cast_type)||is_reference(cast_type)||is_array(cast_type);
+                        const bool definite=is_primitive(cast_type)||!primitive_keyword(cast_type).empty()||is_pointer(cast_type)||is_reference(cast_type)||is_array(cast_type);
                         const auto& next=peek();
                         const bool value_start=next.kind==Token::Kind::Identifier||next.kind==Token::Kind::Number||next.kind==Token::Kind::String||next.kind==Token::Kind::Character||is("(")||is("!");
                         const bool prefix=is("+")||is("-")||is("*")||is("&")||is("++")||is("--");
@@ -386,11 +400,11 @@ namespace bolt {
                     return e;
                 }
                 if(peek().kind==Token::Kind::Number||peek().kind==Token::Kind::String||peek().kind==Token::Kind::Character||is("true")||is("false")||is("null")) {
-                    auto t=take();
+                    const auto& t=tokens[pos++];
                     return std::make_unique<Expr>(Expr::Kind::Literal,t,t.text);
                 }
                 if(peek().kind==Token::Kind::Identifier) {
-                    auto t=take();
+                    const auto& t=tokens[pos++];
                     return std::make_unique<Expr>(Expr::Kind::Name,t,t.text);
                 }
                 throw Error(peek().at,"expected an expression, got '"+peek().text+"'", "BLT1100");
@@ -650,7 +664,7 @@ namespace bolt {
                 }
                 return m;
             }
-            Method method(const std::string& return_type,Token name,Modifiers mod,bool constructor=false,bool declaration=false) {
+            Method method(const std::string& return_type,Token name,Modifiers mod,bool constructor=false,bool declaration=false,bool intrinsic=false) {
                 Method m;
                 m.type=return_type;
                 if(mod.event)throw Error(name.at,"event declares a subscription member, not a method", "BLT2700");
@@ -721,6 +735,7 @@ namespace bolt {
                         m.constructor_initializers.push_back(std::move(initializer));
                     } while(match(","));
                 } else if(!constructor)m.constraints=constraints();
+                if(intrinsic)m.is_extern=true; // The compiler implements primitive member contracts.
                 if((declaration&&is(";"))||mod.abstract||m.is_extern) {
                     expect(";");
                     m.is_abstract=(declaration||mod.abstract)&&!m.is_extern;
@@ -731,7 +746,7 @@ namespace bolt {
                 m.body=statement();
                 return m;
             }
-            void property(Class& c,const std::string& value_type,Token name,Modifiers mod,bool indexer=false) {
+            void property(Class& c,const std::string& value_type,Token name,Modifiers mod,bool indexer=false,bool intrinsic=false) {
                 if(mod.event||mod.constant||mod.async)throw Error(name.at,"properties cannot be event, const or async; use a getter or an async method", "BLT2250");
                 if(c.is_native)throw Error(name.at,"native declarations use NativeProperty; Bolt accessors require a Bolt-defined type", "BLT2250");
                 Property p;p.type=value_type;p.name=indexer?"@indexer":name.text;p.token=name;
@@ -752,7 +767,7 @@ namespace bolt {
                     m.is_public=public_access;m.is_protected=protected_access;m.is_static=mod.stat;m.is_virtual=mod.virt;m.is_override=mod.over;m.is_sealed=mod.sealed;
                     m.is_abstract=c.is_interface||mod.abstract;m.parameters=p.parameters;m.attributes=mod.attributes;
                     if(!get){Parameter v;v.name="value";v.type=value_type;v.token=token;v.name_token=token;v.name_token.text="value";m.parameters.push_back(std::move(v));}
-                    m.body=std::move(body);
+                    m.body=std::move(body);m.is_extern=intrinsic;
                     m.readonly_receiver=get&&!mod.stat&&!is_reference(value_type)&&((automatic&&!c.is_interface&&!mod.abstract)||std::any_of(mod.attributes.begin(),mod.attributes.end(),[](const Attribute& a){return a.name=="ReadOnly";}));
                     if(get){if(!p.getter.empty())throw Error(token.at,"duplicate get accessor", "BLT2250");p.getter=m.name;auto_get=automatic;}
                     else {if(!p.setter.empty())throw Error(token.at,"duplicate set accessor", "BLT2250");p.setter=m.name;auto_set=automatic;}
@@ -791,7 +806,7 @@ namespace bolt {
                 if(accessors.empty())throw Error(name.at,"a property needs at least one accessor", "BLT2250");
                 if(is_reference(value_type)&&!p.setter.empty())throw Error(name.at,"a ref-return property cannot also have a setter", "BLT2250");
                 const bool automatic=auto_get||auto_set;
-                if(automatic&&!c.is_interface&&!mod.abstract) {
+                if(automatic&&!intrinsic&&!c.is_interface&&!mod.abstract) {
                     if(indexer||is_reference(value_type))throw Error(name.at,"indexers and ref-return properties require explicit accessor bodies", "BLT2250");
                     if((!p.getter.empty()&&!auto_get)||(!p.setter.empty()&&!auto_set)||p.getter.empty())
                         throw Error(name.at,"auto-properties require get; and optional set; (do not mix automatic and explicit bodies)", "BLT2250");
@@ -871,6 +886,14 @@ namespace bolt {
                 c.token=identifier();
                 c.short_name=c.token.text;
                 c.name=(owner.empty()?(ns.empty()?"":ns+"."):owner+".")+c.short_name;
+                const bool intrinsic=match("=");
+                if(intrinsic) {
+                    const auto keyword=primitive_keyword(c.name);
+                    if(keyword.empty()||!is(keyword)||interface||c.is_struct!=(keyword!="string"))
+                        throw Error(c.token.at,"expected the matching System declaration for this primitive type", "BLT1100");
+                    auto token=take();
+                    source_types.push_back({token,token.text,c.name,ns,imports});
+                }
                 c.declaring_type=owner;c.is_public=mod.access;c.is_template_member=dependent;
                 const auto previous_owner=source_owner,previous_pack=class_pack;
                 source_owner=c.name;
@@ -941,11 +964,11 @@ namespace bolt {
                         continue;
                     }
                     if(member.event&&(is("this")||peek(1).text=="{"||peek(1).text=="=>"))throw Error(peek().at,"event declares subscriber storage, not a property or indexer", "BLT2700");
-                    if(is("this")){auto name=take();if(!is("["))throw Error(name.at,"expected an identifier; this is reserved for the current instance and cannot name a field", "BLT1100");property(c,t,name,member,true);continue;}
+                    if(is("this")){auto name=take();if(!is("["))throw Error(name.at,"expected an identifier; this is reserved for the current instance and cannot name a field", "BLT1100");property(c,t,name,member,true,intrinsic);continue;}
                     auto name=identifier();
-                    if(is("{")||is("=>")){property(c,t,name,member);continue;}
+                    if(is("{")||is("=>")){property(c,t,name,member,false,intrinsic);continue;}
                     if(member.constant&&is("<"))c.methods.push_back(constant_template(t,name,member));
-                    else if(is("(")||is("<"))c.methods.push_back(method(t,name,member,false,interface));
+                    else if(is("(")||is("<"))c.methods.push_back(method(t,name,member,false,interface,intrinsic));
                     else {
                         if(interface)throw Error(name.at,"interfaces contain method signatures, not fields", "BLT2200");
                         if(member.sealed||member.virt||member.over)throw Error(name.at,"method modifier on a field", "BLT1100");
@@ -1097,11 +1120,11 @@ namespace bolt {
                 if(const auto* tree=cache->lookup(filename,source,configuration))
                     return validation_only?Program{}:copy_syntax_tree(*tree);
             }
-            auto processed = preprocess(source,filename,preprocessing);
-            auto result = Parser(tokenize(processed.text,filename)).program();
+            auto active = preprocess_text(source,filename,preprocessing);
+            auto result = Parser(tokenize(active,filename)).program();
             result.preprocessor = normalized_preprocessor_options(preprocessing);
             result.source_preprocessors.emplace(filename,result.preprocessor);
-            result.active_sources.emplace(filename,std::move(processed.text));
+            result.active_sources.emplace(filename,std::move(active));
             result.sources.emplace(filename, source);
             if(cache){
                 const auto& stored=cache->save(filename,std::move(configuration),std::move(result));
@@ -1154,6 +1177,7 @@ namespace bolt {
             inputs.files=inputs.graph->sources;
         }else{
             inputs.files=loose_sources(root);
+            if(overrides.empty())return inputs;
             auto base=fs::weakly_canonical(fs::absolute(root));
             if(!fs::is_directory(base))base=base.parent_path();
             for(const auto& [name,text]:overrides){
@@ -1188,9 +1212,10 @@ namespace bolt {
             if(!project_model->dependencies.empty())result.require_cpp("local separately linked project libraries");
         }
         std::unordered_map<std::string,int> state;
-        // Imports and discovered files usually share a long directory prefix.
-        // Check each exact spelling once per load, including on Windows.
-        std::unordered_set<fs::path::string_type> verified_spellings;
+        // Check path spelling even on case-insensitive hosts. Sibling sources
+        // share one directory listing for the duration of this load.
+        std::unordered_map<fs::path,std::unordered_set<fs::path::string_type>> directory_entries;
+        auto lower=[](std::string text){for(char& c:text)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));return text;};
         std::function<void(const fs::path&,const Location&,std::size_t)> visit;
         visit=[&](const fs::path& path,const Location& from,std::size_t depth) {
             if(depth>128)throw Error(from,"import nesting limit exceeded", "BLT4002");
@@ -1199,24 +1224,22 @@ namespace bolt {
             if(ec)throw Error(from,"cannot resolve import '"+path_to_utf8(path)+"'", "BLT1100");
             auto key=path_to_utf8(absolute);
             if(project_model){
-                bool belongs=project::contains_source(project_model->main,absolute);
-                for(const auto& dep:project_model->dependencies)belongs|=project::contains_source(dep,absolute);
+                const bool belongs=project::contains_source(project_model->main,absolute) ||
+                    std::any_of(project_model->dependencies.begin(),project_model->dependencies.end(),
+                        [&](const auto& dep){return project::contains_source(dep,absolute);});
                 if(!belongs)throw Error(from,"imported file is outside project sources/dependencies: '"+key+"'","BLT4102");
                 auto spelled=fs::absolute(path).lexically_normal(),prefix=spelled.root_path();
                 for(const auto& part:spelled.relative_path()){
-                    auto parent=prefix;
+                    auto [it,inserted]=directory_entries.try_emplace(prefix);
+                    auto& entries=it->second;
+                    if(inserted&&fs::is_directory(prefix))
+                        for(const auto& child:fs::directory_iterator(prefix))
+                            entries.insert(child.path().filename().native());
                     prefix/=part;
-                    if(verified_spellings.contains(prefix.native()))continue;
-                    bool exact=false,folded=false;
-                    auto lower=[](std::string text){for(char& c:text)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));return text;};
-                    const auto wanted=path_to_utf8(part), folded_part=lower(wanted);
-                    if(fs::is_directory(parent))for(const auto& child:fs::directory_iterator(parent)){
-                        const auto name=path_to_utf8(child.path().filename());
-                        if(name==wanted){exact=true;break;}
-                        if(lower(name)==folded_part)folded=true;
-                    }
-                    if(!exact&&folded)throw Error(from,"source/import path has incorrect letter case: '"+path_to_utf8(path)+"'","BLT4102");
-                    if(exact)verified_spellings.insert(prefix.native());
+                    if(entries.contains(part.native()))continue;
+                    const auto folded_part=lower(path_to_utf8(part));
+                    if(std::any_of(entries.begin(),entries.end(),[&](const auto& name){return lower(path_to_utf8(name))==folded_part;}))
+                        throw Error(from,"source/import path has incorrect letter case: '"+path_to_utf8(path)+"'","BLT4102");
                 }
             }
             if(state[key]==1)throw Error(from,"cyclic import of '"+key+"'", "BLT4002");
@@ -1226,7 +1249,7 @@ namespace bolt {
             else {
                 std::ifstream in(absolute,std::ios::binary);
                 if(!in)throw Error(from,"cannot open '"+key+"'", "BLT4001");
-                source.assign(std::istreambuf_iterator<char>(in),{});
+                source=read_source_bytes(in);
             }
             state[key]=1;
             auto p=parse(source,key,source_preprocessor_options(absolute,project_model?&*project_model:nullptr,preprocessing));
@@ -1235,7 +1258,7 @@ namespace bolt {
                 auto target=path_from_utf8(imp.name);
                 if(target.extension().empty())target+=".bolt";
                 if(target.is_relative())target=absolute.parent_path()/target;
-                if(fs::is_regular_file(target)||overrides.contains(path_to_utf8(fs::weakly_canonical(fs::absolute(target)))))visit(target,imp.token.at,depth+1);
+                if(fs::is_regular_file(target)||(!overrides.empty()&&overrides.contains(path_to_utf8(fs::weakly_canonical(fs::absolute(target))))))visit(target,imp.token.at,depth+1);
                 else if(imp.is_path)throw Error(imp.token.at,"cannot open imported source '"+imp.name+"'", "BLT4001");
                 // Non-path imports can name a namespace supplied by another project file.
             }

@@ -1,5 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
 <ImageManifest xmlns="http://schemas.microsoft.com/VisualStudio/ImageManifestSchema/2014">
-  <Images><Image Guid="{79a256bc-799b-47c4-8dfc-1fc26d70a907}" ID="1" AllowColorInversion="false">
-    <Source Uri="$(ManifestFolder)/Resources/bolt-file.png"><Size Value="256" /></Source>
-  </Image></Images>
+  <Symbols>
+    <Guid Name="BoltImages" Value="{79a256bc-799b-47c4-8dfc-1fc26d70a907}" />
+    <ID Name="BoltFile" Value="1" />
+    <String Name="Resources" Value="/Bolt.VisualStudio;component/resources" />
+  </Symbols>
+  <Images>
+    <Image Guid="$(BoltImages)" ID="$(BoltFile)" AllowColorInversion="false">
+      <Source Uri="$(Resources)/bolt-file-16.png"><Size Value="16" /></Source>
+      <Source Uri="$(Resources)/bolt-file.png" />
+    </Image>
+  </Images>
 </ImageManifest>

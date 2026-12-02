@@ -1,0 +1,68 @@
+import Bolt.Runtime
+namespace System;
+
+// Each writer owns its pending UTF-8 output. Flush before handing stdout to
+// another writer or waiting for input that depends on a visible prompt.
+public sealed class BufferedConsoleWriter
+{
+private:
+    byte[] buffer;
+    int used;
+
+    void AppendText(const string& text)
+    {
+        int size = text.ByteLength;
+        if (size == 0) return;
+        if (size > buffer.Length - used) Flush();
+        if (size >= buffer.Length) { Console.Write(text); return; }
+        byte[] bytes = text.ToUtf8();
+        for (int i = 0; i < size; i++) buffer[used + i] = bytes[i];
+        used += size;
+    }
+
+    void AppendInt(int value)
+    {
+        ulong magnitude = value < 0 ? (ulong)(-(long)value) : (ulong)value;
+        int size = DecimalDigits.Count(magnitude) + (value < 0 ? 1 : 0);
+        if (size > buffer.Length - used) Flush();
+        if (size > buffer.Length) { Console.Write(value); return; }
+        int first = used;
+        used += size;
+        int at = used;
+        while (magnitude >= 10ul) {
+            buffer[--at] = (byte)(48ul + magnitude % 10ul);
+            magnitude /= 10ul;
+        }
+        buffer[--at] = (byte)(48ul + magnitude);
+        if (value < 0) buffer[first] = 45;
+    }
+public:
+    BufferedConsoleWriter(int capacity = 16384)
+    {
+        if (capacity < 1) throw ArgumentOutOfRangeException("Console buffer capacity must be positive.");
+        buffer = new byte[capacity];
+    }
+    void Write(int value) { AppendInt(value); }
+    void WriteLine(int value) { AppendInt(value); WriteLine(); }
+    void Write<T>(const T& value) : IStringable<T> { AppendText((string)value); }
+    void WriteLine<T>(const T& value) : IStringable<T> { AppendText((string)value); WriteLine(); }
+    void WriteLine()
+    {
+        if (used == buffer.Length) Flush();
+        buffer[used++] = 10;
+    }
+    void Flush()
+    {
+        if (used == 0) return;
+        string text;
+        if (used == buffer.Length) text = string.FromUtf8(buffer);
+        else {
+            byte[] pending = new byte[used];
+            for (int i = 0; i < used; i++) pending[i] = buffer[i];
+            text = string.FromUtf8(pending);
+        }
+        // A failed OS write may already have emitted a prefix.
+        used = 0;
+        Console.Write(text);
+    }
+}

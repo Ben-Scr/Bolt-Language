@@ -48,11 +48,11 @@ set_property(SOURCE src/StandardLibrary.cpp APPEND PROPERTY OBJECT_DEPENDS
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
     file(GLOB_RECURSE BOLT_LIBRARY_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/stdlib/*.bolt")
-    add_custom_command(OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/Embedded.inc"
+    add_custom_command(OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/Embedded.inc" "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/commands/Test.inc"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed-stdlib.py"
-        DEPENDS ${BOLT_LIBRARY_SOURCES} "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed-stdlib.py"
+        DEPENDS ${BOLT_LIBRARY_SOURCES} "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/commands/Test.bolt" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed-stdlib.py"
         VERBATIM)
-    add_custom_target(BoltEmbeddedLibrary DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/Embedded.inc")
+    add_custom_target(BoltEmbeddedLibrary DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/Embedded.inc" "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/commands/Test.inc")
 endif()
 find_package(Threads REQUIRED)
 add_library(BoltObjects OBJECT ${BOLT_CORE_SOURCES})
@@ -198,6 +198,11 @@ if(MINGW)
 endif()
 if(BOLT_BUILD_TESTS)
     enable_testing()
+    add_test(NAME Bolt.Behavior COMMAND "$<TARGET_FILE:Bolt>" test "${CMAKE_CURRENT_SOURCE_DIR}/tests/behavior")
+    add_test(NAME Bolt.BehaviorInterpreter COMMAND "$<TARGET_FILE:Bolt>" run "${CMAKE_CURRENT_SOURCE_DIR}/tests/behavior/Interpreter.bolt" --runtime)
+    set_tests_properties(Bolt.Behavior Bolt.BehaviorInterpreter PROPERTIES TIMEOUT 180)
+    add_test(NAME Bolt.ProjectTesting COMMAND "$<TARGET_FILE:Bolt>" run "${CMAKE_CURRENT_SOURCE_DIR}/tests/project_testing.bolt" --jit --require-native --steps 0 -- "$<TARGET_FILE:Bolt>")
+    set_tests_properties(Bolt.ProjectTesting PROPERTIES TIMEOUT 300)
     if(Python3_Interpreter_FOUND)
         add_test(NAME Bolt.CompilerHost COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler_host.py" "$<TARGET_FILE:BoltCompiler>")
@@ -268,6 +273,12 @@ if(BOLT_BUILD_TESTS)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         if(WIN32)
+            if(TARGET BoltAotRuntime)
+                add_test(NAME Bolt.WindowsAotArguments
+                    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows_aot_arguments.py"
+                    --bolt "$<TARGET_FILE:Bolt>" --runtime-lib "$<TARGET_FILE:BoltAotRuntime>")
+                set_tests_properties(Bolt.WindowsAotArguments PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180)
+            endif()
             add_test(NAME Bolt.WindowsNativeConsole
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows_native_console.py"
                 --bolt "$<TARGET_FILE:Bolt>" --work "${CMAKE_BINARY_DIR}/windows-native-console")
@@ -306,6 +317,16 @@ if(BOLT_BUILD_TESTS)
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_cli.py"
                 --bolt "$<TARGET_FILE:Bolt>")
             set_tests_properties(Bolt.NativeCLI PROPERTIES TIMEOUT 180)
+            add_test(NAME Bolt.DirectCInterop
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/direct_c_interop.py"
+                --bolt "$<TARGET_FILE:Bolt>" --cc "${CMAKE_CXX_COMPILER}" --ar "${CMAKE_AR}")
+            set_tests_properties(Bolt.DirectCInterop PROPERTIES TIMEOUT 180)
+            add_subdirectory(examples/CppWrapper)
+            add_test(NAME Bolt.CppWrapper
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/cpp_wrapper.py"
+                --bolt "$<TARGET_FILE:Bolt>" --library "$<TARGET_LINKER_FILE:bolt_counter>"
+                --runtime "$<TARGET_FILE:bolt_counter>")
+            set_tests_properties(Bolt.CppWrapper PROPERTIES TIMEOUT 180)
             if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND
                CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64|aarch64|arm64|ARM64)$")
                 add_test(NAME Bolt.LinuxCrossObjects COMMAND "${Python3_EXECUTABLE}"
@@ -347,6 +368,12 @@ if(BOLT_BUILD_TESTS)
         set_tests_properties(Bolt.SemanticNavigation PROPERTIES TIMEOUT 120)
         add_test(NAME Bolt.TypeVisibility
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/type_visibility.py"
+            --bolt "$<TARGET_FILE:Bolt>")
+        add_test(NAME Bolt.MissingOverride
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/missing_override.py"
+            --bolt "$<TARGET_FILE:Bolt>")
+        add_test(NAME Bolt.InterpreterCheck
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/interpreter_check.py"
             --bolt "$<TARGET_FILE:Bolt>")
         add_test(NAME Bolt.NestedTypes
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/nested_types.py"

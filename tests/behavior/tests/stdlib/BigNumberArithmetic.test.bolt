@@ -1,0 +1,25 @@
+import System.Diagnostics
+import System.Numerics
+namespace BoltTests;
+
+public static class BigNumberArithmetic {
+public:
+    void Run() {
+        BigInteger value = BigInteger.Parse("-987654321123456789987654321123456789");
+        BigInteger factor = BigInteger(-999999999l);
+        BigInteger quotient, remainder;
+        BigInteger.DivRem(value, factor, quotient, remainder);
+        Assert.Equal("987654322111111112098765433", quotient.ToString());
+        Assert.Equal(BigInteger(-222222222l), remainder);
+
+        BigInteger.DivRem(BigInteger(999999998000000001l), factor, quotient, remainder);
+        Assert.Equal(factor, quotient);
+        Assert.That(remainder.IsZero && !remainder.IsNegative, "Exact division produces positive zero");
+        Assert.Equal(value, value / BigInteger.One);
+        Assert.That((value % BigInteger.One).IsZero);
+
+        BigFloat rounded = BigFloat(BigInteger.Parse("-99999999999999999995"), 1);
+        Assert.Equal(BigInteger(-1l), rounded.Mantissa);
+        Assert.Equal(20l, rounded.Exponent);
+    }
+}

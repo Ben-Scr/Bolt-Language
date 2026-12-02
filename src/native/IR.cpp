@@ -1,6 +1,7 @@
 #include <bolt/native/IR.hpp>
 #include <bolt/native/ABI.hpp>
 #include <unordered_map>
+#include <unordered_set>
 #include <algorithm>
 #include <bit>
 #include <string_view>
@@ -14,7 +15,8 @@ unsigned width(Type t) { switch(t) {case Type::Void:return 0; case Type::I8:retu
 bool floating(Type t) {return t==Type::F32||t==Type::F64;}
 const char* name(Type t) {switch(t){case Type::Void:return "void";case Type::I8:return "i8";case Type::I16:return "i16";case Type::I32:return "i32";case Type::I64:return "i64";case Type::F32:return "float";case Type::F64:return "double";case Type::Ptr:return "ptr";}throw std::runtime_error("invalid IR type");}
 void verify(const Module& m) {
-    std::set<std::string> symbols;
+    std::unordered_set<std::string_view> symbols;
+    symbols.reserve(m.globals.size()+m.externals.size()+m.functions.size());
     for(const auto& g:m.globals) {
         if(!symbols.insert(g.name).second)throw std::runtime_error("duplicate IR global: "+g.name);
         for(const auto& r:g.relocations)if(r.offset+8>g.bytes.size())throw std::runtime_error("IR relocation outside global");
@@ -44,11 +46,14 @@ void verify(const Module& m) {
                         f.registers[i.args.back()]!=Type::I64)
                         throw std::runtime_error("invalid IR storage move in "+f.name);
                 }
-                if ((i.op==Op::AtomicCompareExchange || i.op==Op::AtomicAdd) &&
-                    (i.args.size()!=(i.op==Op::AtomicAdd?2u:3u) || !i.result || i.result>=f.registers.size() ||
-                     f.registers[i.result]!=Type::I64 || f.registers[i.args[0]]!=Type::Ptr ||
-                     f.registers[i.args[1]]!=Type::I64 || f.registers[i.args.back()]!=Type::I64))
-                    throw std::runtime_error("invalid atomic word operation in "+f.name);
+                if (i.op==Op::AtomicLoad || i.op==Op::AtomicCompareExchange || i.op==Op::AtomicAdd || i.op==Op::AtomicExchange) {
+                    const auto operands=i.op==Op::AtomicLoad?1u:i.op==Op::AtomicCompareExchange?3u:2u;
+                    if (i.args.size()!=operands || !i.result || i.result>=f.registers.size() ||
+                        f.registers[i.result]!=Type::I64 || f.registers[i.args[0]]!=Type::Ptr ||
+                        (operands>=2 && f.registers[i.args[1]]!=Type::I64) ||
+                        (operands==3 && f.registers[i.args[2]]!=Type::I64))
+                        throw std::runtime_error("invalid atomic word operation in "+f.name);
+                }
                 if (i.op==Op::CopyElement && (i.args.size()!=2 || i.result || i.overflow ||
                     !i.immediate || i.immediate>128 || f.registers[i.args[0]]!=Type::Ptr ||
                     f.registers[i.args[1]]!=Type::Ptr))
@@ -317,6 +322,26 @@ std::string llvm_text(const Module& m,const std::string& triple,bool debug,bool 
     };
     const External* posix_open=nullptr;
     for(const auto& e:m.externals){
+        if(windows_x64_probe && m.runtime_free_entry && e.foreign &&
+           e.name=="bolt_executable_random_slot" && e.result==Type::Ptr && e.parameters.empty()) {
+            // The freestanding entry has no CRT startup object. Supply the PE
+            // TLS directory and its zero-initialized template. LLVM lowers the
+            // slot address with the target's normal thread-local relocation.
+            o << R"ir(
+@_tls_index = global i32 0, align 4
+@bolt.tls.start = internal global i8 0, section ".tls", align 16
+@bolt.random.slot = internal thread_local global [2 x i64] zeroinitializer, section ".tls$B", align 8
+@bolt.tls.end = internal global i8 0, section ".tls$ZZZ", align 1
+@_tls_used = constant { ptr, ptr, ptr, ptr, i32, i32 } { ptr @bolt.tls.start, ptr @bolt.tls.end, ptr @_tls_index, ptr null, i32 0, i32 0 }, section ".rdata$T", align 8
+@llvm.used = appending global [1 x ptr] [ptr @_tls_used], section "llvm.metadata"
+declare ptr @llvm.threadlocal.address.p0(ptr)
+define internal ptr @bolt_executable_random_slot() alwaysinline {
+  %slot = call ptr @llvm.threadlocal.address.p0(ptr @bolt.random.slot)
+  ret ptr %slot
+}
+)ir";
+            continue;
+        }
         if(open_varargs(e))posix_open=&e;
         const bool c_abi=darwin && e.foreign;
         if(c_abi)darwin_externals.emplace(e.name,&e);
@@ -504,6 +529,10 @@ done:
                 case Op::Address:emit(dest+"getelementptr i8, ptr "+sym(i.text)+", i64 0");break;
                 case Op::Alloca:emit(dest+"alloca i8, i64 "+std::to_string(i.immediate)+", align 8");break;
                 case Op::Offset:emit(dest+"getelementptr i8, ptr "+a(0)+", "+(i.args.size()>1?typed(i.args[1]):"i64 "+std::to_string(i.immediate)));break;
+                case Op::AtomicLoad:
+                    emit(dest+"load atomic i64, ptr "+a(0)+" seq_cst, align 8");break;
+                case Op::AtomicExchange:
+                    emit(dest+"atomicrmw xchg ptr "+a(0)+", i64 "+a(1)+" seq_cst");break;
                 case Op::AtomicAdd:
                     emit(dest+"atomicrmw add ptr "+a(0)+", i64 "+a(1)+" seq_cst");break;
                 case Op::AtomicCompareExchange:{

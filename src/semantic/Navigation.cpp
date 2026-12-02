@@ -1,9 +1,11 @@
 #include "Analyzer.hpp"
+#include "../PrimitiveTypes.hpp"
 #include "../ParseCache.hpp"
 #include <bolt/Types.hpp>
 #include <algorithm>
 #include <functional>
 #include <limits>
+#include <optional>
 
 namespace bolt::semantic {
 
@@ -98,14 +100,18 @@ void Analyzer::navigation_bindings(bool collect_references) {
             continue;
         }
         if(!collect_references)continue;
-        Class scope;scope.namespace_name=source.namespace_name;scope.imports=source.imports;
-        auto* context=find_class(source.owner);if(!context)context=&scope;
+        std::optional<Class> scope;
+        auto* context=find_class(source.owner);
+        if(!context) {
+            scope.emplace();scope->namespace_name=source.namespace_name;scope->imports=source.imports;
+            context=&*scope;
+        }
         if(source.concept_name){concept_ref(source.name,source.token,context);continue;}
         try {
-            auto name=resolve_name(source.name,context);
-            if(name.empty())name=resolve_name(generic_declaration_name(source.name),context);
+            auto name=is_primitive(source.name)?std::string(primitive_declaration(source.name)):resolve_name(source.name,context);
+            if(name.empty()&&source.name.find('<')!=std::string::npos)name=resolve_name(generic_declaration_name(source.name),context);
             if(const auto* c=find_class(name))
-                bind(source.token,"class:"+c->name,c->short_name,c->is_interface?"interface":c->is_struct?"struct":"class",c->token.at,c->name,c->declaring_type.empty()?c->namespace_name:c->declaring_type);
+                bind(source.token,"class:"+c->name,c->short_name,is_primitive(source.name)?"type":c->is_interface?"interface":c->is_struct?"struct":"class",c->token.at,c->name,c->declaring_type.empty()?c->namespace_name:c->declaring_type);
             else if(const auto* e=find_enum(name))
                 bind(source.token,"enum:"+e->name,e->short_name,"enum",e->token.at,e->name,e->declaring_type.empty()?e->namespace_name:e->declaring_type);
         }catch(const Error&) { /* Do not substitute another matching name. */ }

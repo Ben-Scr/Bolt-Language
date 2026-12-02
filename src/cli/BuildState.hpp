@@ -48,8 +48,14 @@ inline void replace_file(const fs::path& source,const fs::path& target) {
 #ifdef _WIN32
     // Replace atomically where the filesystem supports it; do not delete the old
     // receipt before publishing its replacement (a failed build must preserve it).
-    if (!MoveFileExW(source.c_str(),target.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
-        throw std::runtime_error("Cannot publish build record (Windows error "+std::to_string(GetLastError())+"): "+bolt::path_to_utf8(target));
+    // A concurrent reader can briefly hold the previous receipt without delete sharing.
+    for (DWORD delay=1;;delay*=2) {
+        if (MoveFileExW(source.c_str(),target.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) return;
+        const DWORD error=GetLastError();
+        if ((error!=ERROR_ACCESS_DENIED && error!=ERROR_SHARING_VIOLATION) || delay>128)
+            throw std::runtime_error("Cannot publish build record (Windows error "+std::to_string(error)+"): "+bolt::path_to_utf8(target));
+        Sleep(delay);
+    }
 #else
     fs::rename(source,target);
 #endif

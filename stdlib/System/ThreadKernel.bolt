@@ -204,7 +204,7 @@ public:
             if(p->Word!=Identity())Fatal();
             AtomicOps.Cas(p->Target->Word,p->Word,0ul); Unlock(p->Target);
         }
-        if(p->Kind==ThreadResourceKind.JoinLease && p->Target!=null && (AtomicOps.Add(p->Target->Published,0ul)!=0ul || AtomicOps.Add(p->Target->Word,0ul)!=Identity())){
+        if(p->Kind==ThreadResourceKind.JoinLease && p->Target!=null && (AtomicOps.Load(p->Target->Published)!=0ul || AtomicOps.Load(p->Target->Word)!=Identity())){
             Join(p->Target);
         }
         if(p->Target!=null)Release(p->Target);
@@ -340,7 +340,7 @@ public:
             ThreadResource* retired=null;
             while(*link!=null){
                 ThreadResource* p=*link;
-                if(wait || AtomicOps.Add(p->Published,0ul)!=0ul){
+                if(wait || AtomicOps.Load(p->Published)!=0ul){
                     *link=p->Next;p->Next=retired;retired=p;
                 }else link=&p->Next;
             }

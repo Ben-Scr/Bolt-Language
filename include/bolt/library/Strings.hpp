@@ -56,10 +56,30 @@ namespace bolt::library {
         }
         static std::int32_t IndexOf(std::string_view s,std::string_view value,std::int32_t start=0) {
             auto begin=offset(s,start);
-            auto p=s.find(value,begin);
+            auto cursor=begin;
+#if BOLT_HAS_UTF8_BLOCKS
+            // Count ASCII starts while searching. A block can be skipped when
+            // no position contains both the first and last bytes of the needle.
+            if (value.size() >= 2 && value.size() <= s.size() - begin) {
+                const auto limit = s.size() - value.size() + 1;
+                while (limit - cursor >= 64) {
+                    auto possible = bolt_utf8_fill(0);
+                    for (std::size_t lane = 0; lane < 64; lane += 16) {
+                        const auto* p = s.data() + cursor + lane;
+                        const auto first = bolt_utf8_load_block(p);
+                        const auto last = bolt_utf8_load_block(p + (value.size() - 1));
+                        const auto matches = bolt_utf8_both(bolt_utf8_eq(first, static_cast<unsigned char>(value.front())),
+                                                            bolt_utf8_eq(last, static_cast<unsigned char>(value.back())));
+                        possible = bolt_utf8_either(possible, bolt_utf8_either(first, matches));
+                    }
+                    if (bolt_utf8_high_bit(possible)) break;
+                    cursor += 64;
+                }
+            }
+#endif
+            auto p=s.find(value,cursor);
             if (p == std::string_view::npos) return -1;
-            // offset already validated and counted the prefix up to start.
-            return native::cast<std::int32_t>(start + unicode::length(s.substr(begin, p - begin)));
+            return native::cast<std::int32_t>(start + (cursor - begin) + unicode::length(s.substr(cursor, p - cursor)));
         }
         static std::int32_t IndexOf(std::string_view s,char32_t value,std::int32_t start=0) {
             return IndexOf(s,native::String(unicode::encode(value)),start);

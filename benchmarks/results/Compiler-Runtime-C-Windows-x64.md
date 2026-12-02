@@ -119,3 +119,27 @@ python benchmarks/performance/suite.py --regular --cc $clang --cflag=-ffp-contra
 python benchmarks/performance/suite.py --cases text-encoding string-concat list-search-long-simd-unroll4 memory-long-prefix dictionary-string-long-cached buffer-long-fused-unroll8 queue-worklist-long-ring --cc $clang --cflag=-ffp-contract=off --cflag=-fuse-ld=lld --before $before --bolt $after --build-runs 3 --warmup 2 --runs 21 --seed 261127 --json "$results/compiler-runtime-c-controls-windows-x64.json"
 python benchmarks/performance/compiler_check.py --before $before --bolt $after --warmup 1 --runs 15 --json "$results/compiler-check-windows-x64.json"
 ```
+
+## Follow-up on 2 December 2026
+
+The decimal parser now extracts up to 16 quotient bits per pass through its multi-precision integers. It keeps the exact remainder for final rounding. On the existing million-iteration `float-parse` benchmark, the median executable time across 21 runs fell from **625.3 to 506.5 ms** (19.0%). Clang C took **146.8 ms**. All three produced the same checksum. Median full compile-and-link time across seven builds was 304.2 ms before, 305.4 ms after and 112.5 ms for C. These measurements use the December source baseline and cover this workload only. [Build and runtime samples](decimal-runtime-windows-x64.json)
+
+The compiler also splits its embedded standard library into contiguous batches by source size. Across 25 paired fresh checks, the small program fell from 61.0 to 59.9 ms and the generic-heavy program from 87.2 to 85.1 ms. The latter's paired 95% interval includes an unchanged result. [Compiler check samples](decimal-compiler-check-windows-x64.json)
+
+
+## Numeric input and expression parsing, 2 December 2026
+
+On the existing million-iteration float/double workload, standalone Release executables took **45–50% less time** in two benchmark runs. Standalone float, integer and Boolean conversions now scan the UTF-8 bytes held by the original string. The decimal parser accumulates short coefficients during its first scan and uses a binary64 approximation for normal binary32 values when it can establish the rounded result. Values within 32 binary64 ulps of a binary32 midpoint take the exact path. [Numeric conversions](../../stdlib/System/NumericParsing.bolt) · [Decimal parser](../../stdlib/System/DecimalParsing.bolt)
+
+| LLVM Release executable | Run | Before (ms) | After (ms) | Clang C (ms) | Bolt time saved |
+|---|---|---:|---:|---:|---:|
+| Default | First | 1,333.3 | 1,281.4 | 548.7 | 3.9% |
+| Default | Repeat | 537.1 | 480.1 | 154.5 | 10.6% |
+| Standalone (`--no-runtime`) | First | 528.9 | 262.9 | 206.5 | 50.3% |
+| Standalone (`--no-runtime`) | Repeat | 1,146.5 | 631.0 | 458.0 | 45.0% |
+
+These are medians of 21 and 15 checksum-verified executions, respectively. The two Release SDKs shared a fixed source snapshot and compiler settings. Host load varied substantially between runs. Compare times within a row. A paired bootstrap interval included an unchanged runtime for the first default run. Both standalone intervals and the default repeat showed a reduction. [Default samples](numeric-input-runtime-windows-x64.json) · [Default repeat](numeric-input-runtime-repeat-windows-x64.json) · [Standalone samples](numeric-input-standalone-windows-x64.json) · [Standalone repeat](numeric-input-standalone-repeat-windows-x64.json)
+
+The compiler now consumes expected punctuation directly and determines operator precedence once per parsed operator. The repeat measured 70.2 to 70.8 ms for a small compiler check, 96.3 to 96.2 ms for the generic-heavy check, and 361.1 to 359.7 ms to compile and link the default executable. Neither front-end experiment established a compile-time gain. [Compiler checks](numeric-input-compiler-windows-x64.json) · [Compiler check repeat](numeric-input-compiler-repeat-windows-x64.json)
+
+An independent integer-rational reference checked both floating-point formats on 9,922 decimal inputs. It covered all normal binary32 exponents, ties and values on either side, subnormals, range errors and long decimal strings. The integrated workspace SDK passed 502 Fast JIT and LLVM Release AOT checks, all 18 conditional-compilation groups and the numeric regression fixture through the C++ backend. The frozen measurement SDKs include an intermediate console change that prevented interpreted console calls during testing. The workspace SDK includes the subsequent console fix.

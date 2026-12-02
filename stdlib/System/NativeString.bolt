@@ -9,3 +9,25 @@ public:
     byte* Bytes(const string& value, ulong& length);
     string FromUtf8(byte* bytes, ulong length);
 }
+
+#ifndef BoltCppCompatibility
+static class CInteropText
+{
+public:
+    void CheckArgument(const string& text) {
+        for (char scalar : text) {
+            if (scalar == '\0')
+                throw System.ArgumentException("An embedded NUL cannot be passed to a null-terminated C string function.");
+        }
+    }
+
+    string CopyResult(byte* data) {
+        if (data == null) return "";
+        ulong size = 0ul;
+        while (data[size] != 0) size++;
+        string result = NativeString.FromUtf8(data, size);
+        CheckArgument(result);
+        return result;
+    }
+}
+#endif

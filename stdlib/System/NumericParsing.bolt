@@ -6,11 +6,34 @@ public static class NumericParsing
 private:
     bool White(byte c) { return c == 32 || (c >= 9 && c <= 13); }
 
+#ifdef BoltStandaloneCore
+    // The parser reads synchronously while its string argument is alive.
+    byte* InputBytes(const string& text, int& length)
+    {
+        ulong size = 0ul;
+        byte* bytes = TypedMemory.TextData(text, size);
+        if (size > (ulong)int.MaxValue) throw System.OverflowException("Numeric input is too long.");
+        length = (int)size;
+        return bytes;
+    }
+#endif
+
+    void Trim<T>(const T& bytes, int& begin, int& end)
+    {
+        while (begin < end && White(bytes[begin])) begin++;
+        while (end > begin && White(bytes[end - 1])) end--;
+    }
+
     bool FloatingBits(const string& text, bool single, ulong& bits, int& error)
     {
-        byte[] bytes = text.ToUtf8();
         int begin = 0, end = 0;
-        Bounds(bytes, begin, end);
+#ifdef BoltStandaloneCore
+        byte* bytes = InputBytes(text, end);
+#else
+        byte[] bytes = text.ToUtf8();
+        end = bytes.Length;
+#endif
+        Trim(bytes, begin, end);
         bool plus = begin < end && bytes[begin] == 43;
         if (plus) begin++;
         bool negative = begin < end && bytes[begin] == 45;
@@ -27,7 +50,15 @@ private:
 public:
     bool TryValue(const string& text, bool& value, int& error)
     {
-        byte[] bytes = text.ToUtf8(); int begin = 0, end = 0; NumericParsing.Bounds(bytes, begin, end); error = 1;
+        int begin = 0, end = 0;
+#ifdef BoltStandaloneCore
+        byte* bytes = InputBytes(text, end);
+#else
+        byte[] bytes = text.ToUtf8();
+        end = bytes.Length;
+#endif
+        Trim(bytes, begin, end);
+        error = 1;
         if (end - begin == 4 && (bytes[begin] | 32) == 116 && (bytes[begin+1] | 32) == 114 && (bytes[begin+2] | 32) == 117 && (bytes[begin+3] | 32) == 101)
         { value = true; error = 0; return true; }
         if (end - begin == 5 && (bytes[begin] | 32) == 102 && (bytes[begin+1] | 32) == 97 && (bytes[begin+2] | 32) == 108 && (bytes[begin+3] | 32) == 115 && (bytes[begin+4] | 32) == 101)
@@ -65,15 +96,19 @@ public:
     {
         begin = 0;
         end = bytes.Length;
-        while (begin < end && White(bytes[begin])) begin++;
-        while (end > begin && White(bytes[end - 1])) end--;
+        Trim(bytes, begin, end);
     }
 
     bool TryInteger<T>(const string& text, T& result, int& error) : Integer<T>
     {
-        byte[] bytes = text.ToUtf8();
         int begin = 0, end = 0;
-        Bounds(bytes, begin, end);
+#ifdef BoltStandaloneCore
+        byte* bytes = InputBytes(text, end);
+#else
+        byte[] bytes = text.ToUtf8();
+        end = bytes.Length;
+#endif
+        Trim(bytes, begin, end);
         error = 1;
         if (begin == end) return false;
         bool negative = bytes[begin] == 45;
@@ -83,15 +118,31 @@ public:
         ulong limit = (ulong)T.MaxValue;
         bool overflow = negative && Type.IsUnsigned<T>();
         if (negative && !overflow) limit++;
-        ulong cutoff = limit / 10ul, lastDigit = limit % 10ul, number = 0ul;
+        // The last 19 digits always fit in a ulong. In the prefix, only
+        // the digit directly before that suffix can be nonzero.
+        int leadingDigit = 0;
+        int suffixBegin = end - 19;
+        for (; begin < suffixBegin; begin++)
+        {
+            int c = bytes[begin];
+            if (c < 48 || c > 57) return false;
+            if (leadingDigit != 0) overflow = true;
+            leadingDigit = c - 48;
+        }
+        ulong number = 0ul;
         for (int i = begin; i < end; i++)
         {
-            if (bytes[i] < 48 || bytes[i] > 57) return false;
-            ulong digit = (ulong)(bytes[i] - 48);
-            if (number > cutoff || (number == cutoff && digit > lastDigit)) overflow = true;
-            if (!overflow) number = number * 10ul + digit;
+            int c = bytes[i];
+            if (c < 48 || c > 57) return false;
+            number = number * 10ul + (ulong)(c - 48);
         }
-        if (overflow) { error = 2; return false; }
+        if (leadingDigit != 0)
+        {
+            const ulong suffixBase = 10000000000000000000ul;
+            if (leadingDigit != 1 || number > ulong.MaxValue - suffixBase) overflow = true;
+            else number += suffixBase;
+        }
+        if (overflow || number > limit) { error = 2; return false; }
         if (negative && number != 0ul) result = (T)(-(long)(number - 1ul) - 1l);
         else result = (T)number;
         error = 0;

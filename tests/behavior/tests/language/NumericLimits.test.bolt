@@ -1,0 +1,80 @@
+import System.Diagnostics
+import Type
+namespace BoltTests;
+
+enum ByteLimit : byte { First = byte.MinValue, Next, Last = byte.MaxValue }
+enum LongLimit : long { First = long.MinValue, Last = long.MaxValue }
+enum ULongLimit : ulong { First = ulong.MinValue, Last = ulong.MaxValue }
+enum NearMax : int { Before = int.MaxValue - 1, Last }
+
+class LimitFields {
+public:
+    int Small = short.MinValue + 1;
+    static ulong Largest = ulong.MaxValue;
+    float Lowest = float.MinValue;
+    double Highest = double.MaxValue;
+}
+
+class GenericLimits<T> {
+public:
+    T Low = T.MinValue;
+    T High = T.MaxValue;
+}
+
+public static class NumericLimits {
+private:
+    string Name<T>(T value) { return Type.Name<T>(); }
+    T Lowest<T>() : Number { return T.MinValue; }
+    T Highest<T>() : Number { return T.MaxValue; }
+public:
+    void Run() {
+        short a = -128, b = -32768;
+        int c = 2147483647;
+        long d = -9223372036854775808;
+        byte e = 255;
+        ushort f = 65535;
+        uint g = 4294967295u;
+        ulong h = 18446744073709551615ul;
+        Assert.Equal("-128,-32768,2147483647,-9223372036854775808", a + "," + b + "," + c + "," + d);
+        Assert.Equal("255,65535,4294967295,18446744073709551615", e + "," + f + "," + g + "," + h);
+
+        Assert.Equal("-32768,32767", short.MinValue + "," + short.MaxValue);
+        Assert.Equal("-2147483648,2147483647", int.MinValue + "," + int.MaxValue);
+        Assert.Equal("-9223372036854775808,9223372036854775807", long.MinValue + "," + long.MaxValue);
+        Assert.Equal("0,255", byte.MinValue + "," + byte.MaxValue);
+        Assert.Equal("0,65535", ushort.MinValue + "," + ushort.MaxValue);
+        Assert.Equal("0,4294967295", uint.MinValue + "," + uint.MaxValue);
+        Assert.Equal("0,18446744073709551615", ulong.MinValue + "," + ulong.MaxValue);
+        Assert.Equal(4286578687u, Reinterpret<uint>(float.MinValue));
+        Assert.Equal(2139095039u, Reinterpret<uint>(float.MaxValue));
+        Assert.Equal(18442240474082181119ul, Reinterpret<ulong>(double.MinValue));
+        Assert.Equal(9218868437227405311ul, Reinterpret<ulong>(double.MaxValue));
+
+        Assert.Equal("short,short", Name(short.MinValue) + "," + Name(short.MaxValue));
+        Assert.Equal("int,int", Name(int.MinValue) + "," + Name(int.MaxValue));
+        Assert.Equal("long,long", Name(long.MinValue) + "," + Name(long.MaxValue));
+        Assert.Equal("byte,byte", Name(byte.MinValue) + "," + Name(byte.MaxValue));
+        Assert.Equal("ushort,ushort", Name(ushort.MinValue) + "," + Name(ushort.MaxValue));
+        Assert.Equal("uint,uint", Name(uint.MinValue) + "," + Name(uint.MaxValue));
+        Assert.Equal("ulong,ulong", Name(ulong.MinValue) + "," + Name(ulong.MaxValue));
+        Assert.Equal("float,float", Name(float.MinValue) + "," + Name(float.MaxValue));
+        Assert.Equal("double,double", Name(double.MinValue) + "," + Name(double.MaxValue));
+
+        LimitFields limits;
+        Assert.Equal(-32767, limits.Small);
+        Assert.Equal(ulong.MaxValue, LimitFields.Largest);
+        Assert.Equal(4286578687u, Reinterpret<uint>(limits.Lowest));
+        Assert.Equal(9218868437227405311ul, Reinterpret<ulong>(limits.Highest));
+        Assert.Equal("0,1,255", ByteLimit.First + "," + ByteLimit.Next + "," + ByteLimit.Last);
+        Assert.Equal("-9223372036854775808,9223372036854775807", LongLimit.First + "," + LongLimit.Last);
+        Assert.Equal("0,18446744073709551615", ULongLimit.First + "," + ULongLimit.Last);
+        Assert.Equal(2147483647, int(NearMax.Last));
+
+        Assert.Equal(short.MinValue, Lowest<short>());
+        Assert.Equal(ulong.MaxValue, Highest<ulong>());
+        Assert.Equal(4286578687u, Reinterpret<uint>(Lowest<float>()));
+        Assert.Equal(9218868437227405311ul, Reinterpret<ulong>(Highest<double>()));
+        GenericLimits<short> generic;
+        Assert.Equal("-32768,32767", generic.Low + "," + generic.High);
+    }
+}

@@ -4,6 +4,8 @@ You will build a scoreboard that reads player names, assigns points and prints t
 
 ## Make the compiler available
 
+If you are starting from scratch, follow the [Windows x64 quick start](../README.md#run-your-first-program) or [install from source](Development.md#install-from-a-source-checkout). If you already have the repository or a desktop SDK, use the corresponding steps below.
+
 **From this Windows source tree**, open PowerShell at the root and add its `bin` directory to this terminal's search path. You can now follow the rest of the tutorial from a separate working directory.
 
 ```powershell
@@ -12,7 +14,7 @@ Get-Command bolt
 bolt backends
 ```
 
-**From an SDK archive**, extract the whole archive. On Windows run `.\setup.cmd` in the extracted directory. On Linux, FreeBSD or macOS run `sh ./setup.sh`. Open a new terminal afterwards. To use an extracted desktop SDK in place, run the compiler in its `bin` directory. Keep the runtime libraries and linker files alongside it. The [SDK setup guide](../tools/sdk-setup/SETUP.md) covers custom installation directories, shell setup, uninstalling and the VS Code extension.
+**From an SDK archive**, extract the whole archive. On Windows run `.\setup.cmd` in the extracted directory. On Linux, FreeBSD or macOS run `sh ./setup.sh`. Open a new terminal afterwards. To use an extracted desktop SDK in place, run the compiler in its `bin` directory. Keep the runtime libraries and linker files alongside it. The [SDK setup guide](../packaging/desktop-sdk/SETUP.md) covers custom installation directories, shell setup, uninstalling and the VS Code extension.
 
 `bolt backends` prints the host target and the native code generators that this installation can load. `bolt version --json` reports the executable path and ABI identifiers. These identify the tools involved when a terminal and an editor behave differently.
 
@@ -38,8 +40,7 @@ import System.Collections.Generic
 
 public static class Program
 {
-public:
-    int Main(string[] args)
+    public int Main(string[] args)
     {
         List<string> names;
         for (string name : args)

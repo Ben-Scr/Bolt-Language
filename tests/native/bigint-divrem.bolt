@@ -1,0 +1,8 @@
+import "../behavior/tests/stdlib/BigNumberArithmetic.test.bolt"
+
+static class Program {
+public:
+    void Main() {
+        BoltTests.BigNumberArithmetic.Run();
+    }
+}

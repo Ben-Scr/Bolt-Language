@@ -2,18 +2,72 @@
 import Type
 import System
 import System.Collections.Generic
+import System.Memory
 import Bolt.Runtime.IO
 namespace System.IO;
+
+// A reader that opened its own file can read ahead. Its copies must consume
+// the same buffered bytes because they share the underlying file position.
+class FileReadBuffer
+{
+    byte[] data = new byte[8192];
+    int start, end;
+public:
+    bool Available(StreamView& view) {
+        if (start < end) return true;
+        end = view.Read(data);
+        start = 0;
+        return end != 0;
+    }
+    string ReadLine(StreamView& view) {
+        List<byte> line;
+        while (Available(view)) {
+            int begin = start;
+            byte* bytes = &data[0];
+            while (start < end && bytes[start] != 10 && bytes[start] != 13) start++;
+            int length = start - begin;
+            if (start < end) {
+                byte terminator = bytes[start++];
+                // A CR at the end of the buffer needs a refill to check for LF.
+                // Otherwise a complete line can be decoded in place.
+                if (line.Length == 0 && (terminator != 13 || start < end)) {
+                    if (terminator == 13 && bytes[start] == 10) start++;
+                    if (length == 0) return "";
+                    byte* segment = &bytes[begin];
+                    if (Bolt.Runtime.StandaloneCore.ScalarCount(segment, (ulong)length) == ulong.MaxValue)
+                        throw FormatException("Invalid UTF-8 sequence.");
+                    return Bolt.Runtime.NativeString.FromUtf8(segment, (ulong)length);
+                }
+                line.AddRange(data, begin, length);
+                if (terminator == 13 && Available(view) && data[start] == 10) start++;
+                break;
+            }
+            line.AddRange(data, begin, length);
+        }
+        return string.FromUtf8(line.ToArray());
+    }
+    string ReadToEnd(StreamView& view) {
+        if (start == end) return string.FromUtf8(view.ReadAllBytes());
+        byte[] tail = view.ReadAllBytes();
+        int buffered = end - start;
+        if (tail.Length > int.MaxValue - buffered) throw IOException("Stream exceeds the byte-array length limit.");
+        byte[] result = new byte[buffered + tail.Length];
+        Bolt.Runtime.MemoryOps.Copy(&result[0], &data[start], (ulong)buffered);
+        if (tail.Length != 0) Bolt.Runtime.MemoryOps.Copy(&result[buffered], &tail[0], (ulong)tail.Length);
+        start = end;
+        return string.FromUtf8(result);
+    }
+}
 
 public class StreamReader
 {
 private:
     StreamView view;
+    Shared<FileReadBuffer> readAhead;
     bool leave, closed;
     int pending = -1;
-    void Check() { if (closed) throw ObjectDisposedException("The reader is closed."); }
+    void Check() { if (closed || (readAhead.HasValue && !view.CanRead)) throw ObjectDisposedException("The reader is closed."); }
     int ReadNext() {
-        Check();
         if (pending < 0) return view.ReadByte();
         int result = pending; pending = -1; return result;
     }
@@ -21,10 +75,18 @@ public:
     StreamReader(string path) {
         FileStream file = FileStream(path, FileMode.Open, FileAccess.Read);
         view = StreamView(file);
+        readAhead = Shared<FileReadBuffer>.Create();
     }
     StreamReader(Stream& stream, bool leaveOpen = false) { view = StreamView(stream); leave = leaveOpen; }
-    bool EndOfStream { get { Check(); if (pending < 0) pending = view.ReadByte(); return pending < 0; } }
+    bool EndOfStream { get {
+        Check();
+        if (readAhead.HasValue) return !readAhead.Get().Available(view);
+        if (pending < 0) pending = view.ReadByte();
+        return pending < 0;
+    } }
     string ReadLine() {
+        Check();
+        if (readAhead.HasValue) return readAhead.Get().ReadLine(view);
         List<byte> bytes;
         while (true) {
             int next = ReadNext();
@@ -36,6 +98,7 @@ public:
     }
     string ReadToEnd() {
         Check();
+        if (readAhead.HasValue) return readAhead.Get().ReadToEnd(view);
         byte[] tail = view.ReadAllBytes();
         if (pending < 0) return string.FromUtf8(tail);
         byte[] bytes = new byte[tail.Length + 1];
@@ -43,7 +106,13 @@ public:
         for (int i = 0; i < tail.Length; i++) bytes[i+1] = tail[i];
         return string.FromUtf8(bytes);
     }
-    void Close() { if (closed) return; if (!leave) view.Close(); view = StreamView(); closed = true; }
+    void Close() {
+        if (closed) return;
+        if (!leave) view.Close();
+        view = StreamView();
+        readAhead = Shared<FileReadBuffer>();
+        closed = true;
+    }
     void Dispose() { Close(); }
 }
 

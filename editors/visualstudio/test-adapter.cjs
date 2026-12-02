@@ -108,12 +108,20 @@ test('packaged editor with the real Bolt SDK', { timeout: 30000 }, async t => {
     const environment = { ...process.env, BOLT_VS_OPTIONS: JSON.stringify({ compilerPath: bolt, profile: 'Release',
         args: ['one two', ''], cwd: 'work dir' }) };
     const plan = op => JSON.parse(execFileSync(node, [adapter, op, file], { env: environment, encoding: 'utf8' }));
-    assert.deepEqual(plan('run').args.slice(-5), ['--working-directory', path.join(project, 'work dir'), '--', 'one two', '']);
+    assert.deepEqual(plan('run').args, ['compile', project, '--diagnostics', 'msbuild', '--profile', 'Release']);
+    const launch = plan('launch');
+    assert.deepEqual(launch.programArgs, ['one two', '']);
+    assert.equal(launch.cwd, path.join(project, 'work dir'));
+    execFileSync(bolt, plan('run').args);
+    assert.equal(execFileSync(launch.artifact, launch.programArgs, { encoding: 'utf8' }).trim(), '7');
     assert.ok(plan('build').args.includes('Release'));
     assert.ok(plan('debug').args.includes('--debug-info'));
     environment.BOLT_VS_OPTIONS = JSON.stringify({ compilerPath: bolt, taskTarget: 'Sample', profile: 'Debug' });
     const task = JSON.parse(execFileSync(node, [adapter, 'check', file, root], { env: environment, encoding: 'utf8' }));
     assert.deepEqual(task.args, ['check', project, '--diagnostics', 'msbuild', '--profile', 'Debug']);
+    const taskLaunch = JSON.parse(execFileSync(node, [adapter, 'launch', file, root], { env: environment, encoding: 'utf8' }));
+    assert.equal(path.basename(taskLaunch.artifact), 'Sample.exe');
+    assert.equal(path.resolve(taskLaunch.cwd), project);
     await rpc.sendRequest('shutdown');
     await rpc.sendNotification('exit');
 });
@@ -137,6 +145,13 @@ test('offline editing shares the formatter and snippets', { timeout: 10000 }, as
         contentChanges: [{ text }] });
     await restore;
     assert.equal((await rpc.sendRequest('textDocument/formatting', td))[0].newText, format(text));
+    const contexts = ['Type.', 'value->Member42', 'return ordinary', '😀.name', 'ordinary'];
+    await rpc.sendNotification('textDocument/didChange', { textDocument: { ...td.textDocument, version: 5 },
+        contentChanges: [{ text: contexts.join('\r\n') }] });
+    for (const [line, value] of contexts.entries()) {
+        const reply = await rpc.sendRequest('textDocument/completion', { ...td, position: { line, character: value.length } });
+        assert.equal(reply.items.some(item => item.kind === 15), [2, 4].includes(line), value);
+    }
     await rpc.sendRequest('shutdown');
     await rpc.sendNotification('exit');
 });

@@ -74,6 +74,21 @@ AssertionException(string message = "")
 Attribute()
 ```
 
+### BufferedConsoleWriter
+
+`public sealed class BufferedConsoleWriter` · [Declaration](../../stdlib/System/BufferedConsoleWriter.bolt)
+
+Each writer buffers UTF-8 output to stdout. The default capacity is 16 KiB. A write that exceeds the remaining space flushes pending output, and text at least as large as the buffer goes directly to stdout. Call `Flush()` when finished, before printing through another writer, or before waiting for input that depends on a visible prompt.
+
+```bolt
+BufferedConsoleWriter output = BufferedConsoleWriter();
+output.Write("Count = ");
+output.WriteLine(42);
+output.Flush();
+```
+
+The constructor accepts a positive capacity in bytes. `Write` and `WriteLine` accept printable values. The no-argument `WriteLine()` appends a newline.
+
 ### CalendarMath
 
 `public static class CalendarMath` · [Declaration](../../stdlib/System/Time.bolt#L79)
@@ -446,7 +461,7 @@ string StandardError { get; }
 
 ### Random
 
-`public sealed class Random` · [Declaration](../../stdlib/System/Random.bolt#L7)
+`public sealed class Random` · [Declaration](../../stdlib/System/Random.bolt#L86)
 
 ```text
 Random()
@@ -491,13 +506,17 @@ ReflectionException(string message = "")
 
 ### SharedRandom
 
-`public static class SharedRandom` · [Declaration](../../stdlib/System/Random.bolt#L98)
+`public static class SharedRandom` · [Declaration](../../stdlib/System/Random.bolt#L153)
 
 ```text
 void Seed(ulong seed)
 T Next<T>(T max) : Number<T>
 T Next<T>(T min, T max) : Number<T>
+void Fill<T>(T[]& values, T max) : Number<T>
+void Fill<T>(T[]& values, T min, T max) : Number<T>
 ```
+
+`Fill` writes consecutive draws from the calling thread's generator into an existing array. Given the same seed and bounds, each element matches the corresponding `Next` call and the next scalar draw continues the sequence. An empty array consumes no draws.
 
 ### SnapshotReceiverAttribute
 

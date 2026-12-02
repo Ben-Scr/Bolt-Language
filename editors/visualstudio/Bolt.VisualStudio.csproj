@@ -37,7 +37,8 @@
     <Content Include="..\vscode\media\bolt.png"><Link>Resources\bolt.png</Link><IncludeInVSIX>true</IncludeInVSIX></Content>
     <Content Include="..\vscode\language-configuration.json"><Link>Grammars\language-configuration.json</Link><IncludeInVSIX>true</IncludeInVSIX></Content>
     <Content Include="$(AdapterDir)\bolt.tmLanguage.json"><Link>Grammars\bolt.tmLanguage.json</Link><IncludeInVSIX>true</IncludeInVSIX></Content>
-    <Content Include="$(AdapterDir)\bolt-file.png"><Link>Resources\bolt-file.png</Link><IncludeInVSIX>true</IncludeInVSIX></Content>
+    <Resource Include="..\..\assets\bolt-file-16.png"><Link>Resources\bolt-file-16.png</Link></Resource>
+    <Resource Include="$(AdapterDir)\bolt-file.png"><Link>Resources\bolt-file.png</Link></Resource>
     <Content Include="$(AdapterDir)\adapter.cjs"><Link>Server\adapter.cjs</Link><IncludeInVSIX>true</IncludeInVSIX></Content>
     <Content Include="$(NodeDirectory)\node.exe;$(NodeDirectory)\LICENSE"><Link>Server\%(Filename)%(Extension)</Link><IncludeInVSIX>true</IncludeInVSIX></Content>
     <Content Include="..\vscode\node_modules\vscode-jsonrpc\License.txt"><Link>Server\jsonrpc\License.txt</Link><IncludeInVSIX>true</IncludeInVSIX></Content>

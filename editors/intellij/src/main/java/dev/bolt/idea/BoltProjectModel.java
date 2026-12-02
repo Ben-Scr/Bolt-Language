@@ -18,7 +18,8 @@ import java.util.concurrent.*;
 /** Cached CLI model. Never launches a project-selected SDK or parses TOML in Java. */
 @Service(Service.Level.PROJECT)
 public final class BoltProjectModel {
-    public record Snapshot(BoltProjectInfo info,Map<Path,String> sourceText) { }
+    public record RunMarkers(String editorText, Set<Integer> offsets) { }
+    public record Snapshot(BoltProjectInfo info,Map<Path,RunMarkers> runMarkers) { }
     private final Project project;
     private final Map<Path,Snapshot> models=new ConcurrentHashMap<>();
     private final Set<Path> pending=ConcurrentHashMap.newKeySet();
@@ -48,9 +49,7 @@ public final class BoltProjectModel {
                 if(project.isDisposed()||!BoltTrust.isTrusted(project))return;
                 Path compiler=CompilerLocator.locate(BoltSettings.getInstance().snapshot().executable());
                 BoltProjectInfo info=BoltProjectInfo.query(compiler,input);
-                Map<Path,String> current=new HashMap<>();
-                for(Path source:info.sources())if(Files.isRegularFile(source)&&Files.size(source)<=4*1024*1024)current.put(source,Files.readString(source,StandardCharsets.UTF_8));
-                Snapshot snapshot=new Snapshot(info,Map.copyOf(current));models.put(input,snapshot);lastError="";
+                Snapshot snapshot=new Snapshot(info,readRunMarkers(info));models.put(input,snapshot);lastError="";
                 ApplicationManager.getApplication().invokeLater(()->{
                     if(project.isDisposed()||!BoltTrust.isTrusted(project))return;
                     register(snapshot);DaemonCodeAnalyzer.getInstance(project).restart();
@@ -58,6 +57,25 @@ public final class BoltProjectModel {
             }catch(IOException|RuntimeException e){models.remove(input);lastError=Objects.toString(e.getMessage(),"Bolt project discovery failed");}
             finally{pending.remove(input);if(dirty.remove(input))request(input);}
         });
+    }
+    private static Map<Path,RunMarkers> readRunMarkers(BoltProjectInfo info) throws IOException {
+        if (!info.executable() || info.entries().isEmpty()) return Map.of();
+        Map<Path,List<BoltProjectInfo.Entry>> byFile = new HashMap<>();
+        for (var entry : info.entries())
+            byFile.computeIfAbsent(entry.file(), k -> new ArrayList<>()).add(entry);
+        Map<Path,RunMarkers> result = new HashMap<>();
+        for (var source : info.sources()) {
+            var entries = byFile.get(source);
+            if (entries == null || !Files.isRegularFile(source) || Files.size(source) > 4*1024*1024) continue;
+            String text = Files.readString(source, StandardCharsets.UTF_8);
+            Set<Integer> offsets = new HashSet<>();
+            for (var entry : entries) {
+                int offset = BoltProjectInfo.editorOffset(entry, text);
+                if (offset >= 0) offsets.add(offset);
+            }
+            if (!offsets.isEmpty()) result.put(source, new RunMarkers(text.replace("\r\n","\n"), Set.copyOf(offsets)));
+        }
+        return Map.copyOf(result);
     }
     private void register(Snapshot snapshot){
         var info=snapshot.info();var manager=RunManager.getInstance(project);boolean buildOnly=!info.executable();

@@ -9,7 +9,7 @@ namespace bolt::detail {
 class ExecutionBudget {
     const bool limited_;
     const std::uint64_t initial_steps_;
-    alignas(std::uint64_t) std::uint64_t local_steps_;
+    alignas(8) std::uint64_t local_steps_;
     std::uint64_t* const remaining_steps_;
     std::atomic<std::size_t> runtime_depth_{0};
 public:
@@ -18,16 +18,28 @@ public:
          local_steps_(initial_steps_),remaining_steps_(shared_steps?shared_steps:&local_steps_) {}
 
     void reset() noexcept {
-        std::atomic_ref<std::uint64_t>(*remaining_steps_).store(initial_steps_,std::memory_order_relaxed);
+#if defined(__cpp_lib_atomic_ref)
+        std::atomic_ref(*remaining_steps_).store(initial_steps_,std::memory_order_relaxed);
+#else
+        // Older NDK libc++ lacks atomic_ref. Clang provides equivalent operations on the ABI word.
+        __atomic_store_n(remaining_steps_, initial_steps_, __ATOMIC_RELAXED);
+#endif
         runtime_depth_.store(0,std::memory_order_relaxed);
     }
     bool consume_step() noexcept {return consume_steps(1);}
     bool consume_steps(std::uint64_t count) noexcept {
         if(!limited_)return true;
-        std::atomic_ref<std::uint64_t> budget(*remaining_steps_);
+#if defined(__cpp_lib_atomic_ref)
+        std::atomic_ref budget(*remaining_steps_);
         auto remaining=budget.load(std::memory_order_relaxed);
+        auto subtract = [&] { return budget.compare_exchange_weak(remaining,remaining-count,std::memory_order_relaxed); };
+#else
+        auto remaining=__atomic_load_n(remaining_steps_, __ATOMIC_RELAXED);
+        auto subtract = [&] { return __atomic_compare_exchange_n(remaining_steps_, &remaining, remaining-count,
+                                                                  true, __ATOMIC_RELAXED, __ATOMIC_RELAXED); };
+#endif
         while(remaining>=count){
-            if(budget.compare_exchange_weak(remaining,remaining-count,std::memory_order_relaxed))return true;
+            if(subtract())return true;
         }
         return false;
     }

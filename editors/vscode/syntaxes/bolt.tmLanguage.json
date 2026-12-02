@@ -7,7 +7,7 @@
     { "name": "meta.preprocessor.bolt", "match": "^[ \\t]*#.*$" },
     { "include": "#strings" },
     { "name": "keyword.control.bolt", "match": "\\b(?:if|elif|else|while|for|return|break|continue|try|catch|finally|throw|await|switch|case|do)(?![\\p{L}\\p{N}_])" },
-    { "name": "support.type.primitive.bolt", "match": "\\b(?:void|bool|char|string|float|double|byte|short|ushort|int|uint|long|ulong)(?![\\p{L}\\p{N}_])" },
+    { "name": "keyword.other.primitive.bolt", "match": "\\b(?:void|bool|char|string|float|double|byte|short|ushort|int|uint|long|ulong)(?![\\p{L}\\p{N}_])" },
     { "name": "keyword.other.bolt", "match": "\\b(?:import|namespace|class|struct|interface|enum|concept|require|operator|public|private|protected|internal|get|set|static|const|sealed|abstract|virtual|override|this|base|true|false|null|default|new|delete|var|extern|async|event|implicit|explicit|sizeof)(?![\\p{L}\\p{N}_])" },
     { "name": "constant.numeric.bolt", "match": "(?:0[xX][a-fA-F0-9_]*|0[bB][01_]*|(?:[0-9][0-9_]*(?:\\.[0-9][0-9_]*)?|\\.[0-9][0-9_]*)(?:[eE][+-]?[0-9][0-9_]*)?)[uUlLfFdD]*" },
     { "name": "variable.other.bolt", "match": "[\\p{L}_][\\p{L}\\p{N}_]*" },
