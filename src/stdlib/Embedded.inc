@@ -2466,23 +2466,12 @@ public:
     void Delete(string path, bool recursive = true)
     {
         if (!Exists(path)) Bolt.Runtime.Failure.DirectoryMissing("Directory not found: " + path);
-        if (!recursive || DirectoryOps.IsLink(path)) { DirectoryOps.RemoveOne(path); return; }
-        List<string> paths; List<bool> visited;
-        paths.Add(path); visited.Add(false);
-        while (paths.Length > 0)
-        {
-            int index = paths.Length - 1; string current = paths[index]; bool done = visited[index];
-            paths.RemoveAt(index); visited.RemoveAt(index);
-            if (done || DirectoryOps.IsLink(current) || !Exists(current)) { DirectoryOps.RemoveOne(current); continue; }
-            DirectoryEntry[] entries = DirectoryOps.Entries(current);
-            paths.Add(current); visited.Add(true);
-            for (int i = 0; i < entries.Length; i++) { paths.Add(entries[i].Path); visited.Add(false); }
-        }
+        if (recursive) DirectoryOps.RemoveTree(path);
+        else DirectoryOps.RemoveOne(path);
     }
     void Move(string source, string destination) { DirectoryOps.Move(source, destination); }
     string[] GetFiles(string path, bool recursive = false) { return Entries(path, recursive, 1); }
-    string[] GetDirectories(string path, bool recursive = false) { return Ent)BOLT_LIB"
-R"BOLT_LIB(ries(path, recursive, 2); }
+    string[] GetDirectories(string path, bool recursive = false) { return Entries(path, recursive, 2); }
     string[] GetFileSystemEntries(string path, bool recursive = false) { return Entries(path, recursive, 0); }
     string GetCurrentDirectory() { return DirectoryOps.Current(); }
     void SetCurrentDirectory(string path) { DirectoryOps.Current(path); }
@@ -3940,12 +3929,18 @@ extern "C" int Unlink(byte* name);
 extern "C" int Rename(byte* source, byte* destination);
 [Header("dirent.h"), Native("opendir")]
 extern "C" void* OpenDirectory(byte* name);
+[Header("dirent.h"), Native("fdopendir")]
+extern "C" void* OpenDirectory(int descriptor);
 [Header("dirent.h"), Native("readdir")]
 extern "C" byte* NextEntry(void* directory);
 [Header("dirent.h"), Native("closedir")]
 extern "C" int CloseDirectory(void* directory);
 [Header("fcntl.h"), Native("openat")]
 extern "C" int OpenAt(int directory, byte* name, int flags, uint mode);
+[Header("unistd.h"), Native("dup")]
+extern "C" int Duplicate(int descriptor);
+[Header("unistd.h"), Native("unlinkat")]
+extern "C" int UnlinkAt(int directory, byte* name, int flags);
 [Header("unistd.h"), Native("close")]
 extern "C" int Close(int descriptor);
 [Header("unistd.h"), Native("ftruncate")]
@@ -4089,6 +4084,54 @@ R"BOLT_LIB(Error());
 }
 public static class DirectoryOps
 {
+private:
+    bool Same(ulong[]& left, ulong[]& right) { return left[0] == right[0] && left[1] == right[1]; }
+    void Changed(const string& path) { throw IOException("Directory entry changed during recursive deletion: " + path); }
+    void RemoveContents(int descriptor, const string& path)
+    {
+        int scan = Bolt.Runtime.LinuxFile.Duplicate(descriptor);
+        if (scan < 0) LinuxPath.Fail(path, LinuxPath.Error());
+        void* directory = Bolt.Runtime.LinuxFile.OpenDirectory(scan);
+        if (directory == null) {
+            int code = LinuxPath.Error(); Bolt.Runtime.LinuxFile.Close(scan); LinuxPath.Fail(path, code);
+        }
+        int* error = Bolt.Runtime.Linux.ErrnoLocation();
+        try {
+            while (true) {
+                *error = 0;
+                byte* record = Bolt.Runtime.LinuxFile.NextEntry(directory);
+                if (record == null) {
+                    if (*error != 0) LinuxPath.Fail(path, *error);
+                    break;
+                }
+                byte* name = &record[19];
+                string item = Bolt.Runtime.NativeString.FromUtf8(name, Bolt.Runtime.StandaloneCore.CLength(name));
+                if (item == "." || item == "..") continue;
+                string childPath = Path.Combine(path, item);
+                ulong[] observed = new ulong[32];
+                if (Bolt.Runtime.LinuxFile.StatusAt(descriptor, name, &observed[0], 256) != 0)
+                    LinuxPath.Fail(childPath, LinuxPath.Error());
+                if ((LinuxPath.Mode(&observed[0]) & 61440u) == 16384u) {
+                    int child = Bolt.Runtime.LinuxFile.OpenAt(descriptor, name, 720896, 0u);
+                    if (child < 0) LinuxPath.Fail(childPath, LinuxPath.Error());
+                    try {
+                        ulong[] opened = new ulong[32];
+                        if (Bolt.Runtime.LinuxFile.Status(child, &opened[0]) != 0) LinuxPath.Fail(childPath, LinuxPath.Error());
+                        if (!Same(observed, opened)) Changed(childPath);
+                        RemoveContents(child, childPath);
+                        ulong[] current = new ulong[32];
+                        if (Bolt.Runtime.LinuxFile.StatusAt(descriptor, name, &current[0], 256) != 0)
+                      )BOLT_LIB"
+R"BOLT_LIB(      LinuxPath.Fail(childPath, LinuxPath.Error());
+                        if (!Same(opened, current)) Changed(childPath);
+                        if (Bolt.Runtime.LinuxFile.UnlinkAt(descriptor, name, 512) != 0)
+                            LinuxPath.Fail(childPath, LinuxPath.Error());
+                    } finally { Bolt.Runtime.LinuxFile.Close(child); }
+                } else if (Bolt.Runtime.LinuxFile.UnlinkAt(descriptor, name, 0) != 0)
+                    LinuxPath.Fail(childPath, LinuxPath.Error());
+            }
+        } finally { Bolt.Runtime.LinuxFile.CloseDirectory(directory); }
+    }
 public:
     bool IsDirectory(string path) { return LinuxPath.Exists(path, 16384u); }
     bool IsLink(string path)
@@ -4110,6 +4153,25 @@ public:
         int result = LinuxPath.Kind(&name[0], false, true) == 16384u
             ? Bolt.Runtime.LinuxFile.RemoveDirectory(&name[0]) : Bolt.Runtime.LinuxFile.Unlink(&name[0]);
         if (result != 0) LinuxPath.Fail(path, LinuxPath.Error());
+    }
+    void RemoveTree(string path)
+    {
+        byte[] name = LinuxPath.Name(path);
+        int root = Bolt.Runtime.LinuxFile.OpenAt(-100, &name[0], 720896, 0u);
+        if (root < 0) {
+            int code = LinuxPath.Error();
+            if ((code == 40 || code == 20) && Bolt.Runtime.LinuxFile.UnlinkAt(-100, &name[0], 0) == 0) return;
+            LinuxPath.Fail(path, code);
+        }
+        try {
+            ulong[] opened = new ulong[32];
+            if (Bolt.Runtime.LinuxFile.Status(root, &opened[0]) != 0) LinuxPath.Fail(path, LinuxPath.Error());
+            RemoveContents(root, path);
+            ulong[] current = new ulong[32];
+            if (Bolt.Runtime.LinuxFile.StatusAt(-100, &name[0], &current[0], 256) != 0) LinuxPath.Fail(path, LinuxPath.Error());
+            if (!Same(opened, current)) Changed(path);
+            if (Bolt.Runtime.LinuxFile.UnlinkAt(-100, &name[0], 512) != 0) LinuxPath.Fail(path, LinuxPath.Error());
+        } finally { Bolt.Runtime.LinuxFile.Close(root); }
     }
     void Move(string source, string destination)
     {
@@ -4143,11 +4205,11 @@ public:
                     break;
                 }
                 // LP64 Linux dirent: ino64, off64, reclen16, type8, name.
- )BOLT_LIB"
-R"BOLT_LIB(               byte* start = &record[19];
+                byte* start = &record[19];
                 string child = Bolt.Runtime.NativeString.FromUtf8(start, Bolt.Runtime.StandaloneCore.CLength(start));
                 if (child == "." || child == "..") continue;
-                DirectoryEntry entry;
+             )BOLT_LIB"
+R"BOLT_LIB(   DirectoryEntry entry;
                 entry.Path = Path.Combine(path, child);
                 byte[] childName = LinuxPath.Name(entry.Path);
                 uint kind = LinuxPath.Kind(&childName[0], false, true);
@@ -6844,6 +6906,7 @@ public:
     bool IsLink(string path);
     void CreateOne(string path);
     void RemoveOne(string path);
+    void RemoveTree(string path);
     void Move(string source, string destination);
     string Current();
     void Current(string path);
@@ -9344,10 +9407,16 @@ public sealed class AES
 {
 private:
     byte[] roundKeys;
-    byte[] sbox;
-    byte[] inverseSbox;
     int rounds;
     int keyBytes;
+
+    static uint ExpandBitToByteMask(uint bit)
+    {
+        uint mask = bit & 1u;
+        mask = mask | (mask << 1);
+        mask = mask | (mask << 2);
+        return mask | (mask << 4);
+    }
 
     static byte GfMultiply(byte a, byte b)
     {
@@ -9356,26 +9425,30 @@ private:
         uint result = 0u;
         for (int i = 0; i < 8; i++)
         {
-            if ((y & 1u) != 0u) result = result ^ x;
-            bool high = (x & 128u) != 0u;
-            x = (x << 1) & 255u;
-            if (high) x = x ^ 27u;
+            uint multiplierMask = ExpandBitToByteMask(y);
+            uint highMask = ExpandBitToByteMask(x >> 7);
+            result = result ^ (x & multiplierMask);
+            x = ((x << 1) & 255u) ^ (27u & highMask);
             y = y >> 1;
         }
         return (byte)result;
     }
 
-    static byte GfPower(byte value, int exponent)
+    static byte GfInverse(byte value)
     {
-        byte result = (byte)1;
-        byte factor = value;
-        int power = exponent;
-        while (power > 0)
-        {
-            if ((power & 1) != 0) result = GfMultiply(result, factor);
-            factor = GfMultiply(factor, factor);
-            power = power >> 1;
-        }
+        byte x2 = GfMultiply(value, value);
+        byte x4 = GfMultiply(x2, x2);
+        byte x8 = GfMultiply(x4, x4);
+        byte x16 = GfMultiply(x8, x8);
+        byte x32 = GfMultiply(x16, x16);
+        byte x64 = GfMultiply(x32, x32);
+        byte x128 = GfMultiply(x64, x64);
+        byte result = GfMultiply(x2, x4);
+        result = GfMultiply(result, x8);
+        result = GfMultiply(result, x16);
+        result = GfMultiply(result, x32);
+        result = GfMultiply(result, x64);
+        result = GfMultiply(result, x128);
         return result;
     }
 
@@ -9385,19 +9458,18 @@ private:
         return (byte)(((x << amount) | (x >> (8 - amount))) & 255u);
     }
 
-    void BuildSBoxes()
+    static byte Substitute(byte value)
     {
-        sbox = new byte[256];
-        inverseSbox = new byte[256];
-        for (int i = 0; i < 256; i++)
-        {
-            byte x = (byte)i;
-            byte inverse = x == (byte)0 ? (byte)0 : GfPower(x, 254);
-            byte transformed = (byte)((uint)inverse ^ (uint)RotateByte(inverse, 1) ^ (uint)RotateByte(inverse, 2) ^
-                                      (uint)RotateByte(inverse, 3) ^ (uint)RotateByte(inverse, 4) ^ 99u);
-            sbox[i] = transformed;
-            inverseSbox[(int)transformed] = x;
-        }
+        byte inverse = GfInverse(value);
+        return (byte)((uint)inverse ^ (uint)RotateByte(inverse, 1) ^ (uint)RotateByte(inverse, 2) ^
+                      (uint)RotateByte(inverse, 3) ^ (uint)RotateByte(inverse, 4) ^ 99u);
+    }
+
+    static byte InverseSubstitute(byte value)
+    {
+        byte transformed = (byte)((uint)RotateByte(value, 1) ^ (uint)RotateByte(value, 3) ^
+                                  (uint)RotateByte(value, 6) ^ 5u);
+        return GfInverse(transformed);
     }
 
     void ExpandKey(const byte[]& key)
@@ -9418,13 +9490,13 @@ private:
             {
                 byte first = temp[0];
                 temp[0] = temp[1]; temp[1] = temp[2]; temp[2] = temp[3]; temp[3] = first;
-                for (int i = 0; i < 4; i++) temp[i] = sbox[(int)temp[i]];
+                for (int i = 0; i < 4; i++) temp[i] = Substitute(temp[i]);
                 temp[0] = (byte)(temp[0] ^ rcon);
                 rcon = GfMultiply(rcon, (byte)2);
             }
             elif (keyBytes == 32 && (generated % keyBytes) == 16)
             {
-                for (int i = 0; i < 4; i++) temp[i] = sbox[(int)temp[i]];
+                for (int i = 0; i < 4; i++) temp[i] = Substitute(temp[i]);
             }
 
             for (int i = 0; i < 4 && generated < roundKeys.Length; i++)
@@ -9443,19 +9515,20 @@ private:
 
     void SubBytes(byte[]& state)
     {
-        for (int i = 0; i < 16; i++) state[i] = sbox[(int)state[i]];
+        for (int i = 0; i < 16; i++) state[i] = Substitute(state[i]);
     }
 
     void InverseSubBytes(byte[]& state)
     {
-        for (int i = 0; i < 16; i++) state[i] = inverseSbox[(int)state[i]];
+        for (int i = 0; i < 16; i++) state[i] = InverseSubstitute(state[i]);
     }
 
     void ShiftRows(byte[]& s)
     {
         byte t;
         t = s[1]; s[1] = s[5]; s[5] = s[9]; s[9] = s[13]; s[13] = t;
-        t = s[2]; s[2] = s[10]; s[10] = t; t = s[6]; s[6] = s[14]; s[14] = t;
+        t = s[2]; s[2] = s[10]; s[10] = t; t = s[6]; s[6] =)BOLT_LIB"
+R"BOLT_LIB( s[14]; s[14] = t;
         t = s[15]; s[15] = s[11]; s[11] = s[7]; s[7] = s[3]; s[3] = t;
     }
 
@@ -9469,8 +9542,7 @@ private:
 
     void MixColumns(byte[]& state)
     {
-     )BOLT_LIB"
-R"BOLT_LIB(   for (int c = 0; c < 4; c++)
+        for (int c = 0; c < 4; c++)
         {
             int i = c * 4;
             byte a0 = state[i], a1 = state[i + 1], a2 = state[i + 2], a3 = state[i + 3];
@@ -9499,7 +9571,6 @@ public:
     {
         if (key.Length != 16 && key.Length != 24 && key.Length != 32)
             throw ArgumentException("AES keys must contain exactly 16, 24 or 32 bytes.");
-        BuildSBoxes();
         ExpandKey(key);
     }
 
@@ -9675,6 +9746,14 @@ public:
 public static class AESGCM
 {
 private:
+    uint ExpandBitToByteMask(uint bit)
+    {
+        uint mask = bit & 1u;
+        mask = mask | (mask << 1);
+        mask = mask | (mask << 2);
+        return mask | (mask << 4);
+    }
+
     byte[] Xor16(const byte[]& a, const byte[]& b)
     {
         byte[] result = new byte[16];
@@ -9701,11 +9780,12 @@ private:
         {
             int byteIndex = bit / 8;
             int bitIndex = 7 - (bit % 8);
-            if ((((uint)x[byteIndex] >> bitIndex) & 1u) != 0u)
-                for (int i = 0; i < 16; i++) z[i] = (byte)(z[i] ^ v[i]);
-            bool lsb = (v[15] & (byte)1) != (byte)0;
+            uint inputMask = ExpandBitToByteMask((uint)x[byteIndex] >> bitIndex);
+            for (int i = 0; i < 16; i++)
+                z[i] = (byte)((uint)z[i] ^ ((uint)v[i] & inputMask));
+            uint reductionMask = ExpandBitToByteMask((uint)v[15]);
             ShiftRightOne(v);
-            if (lsb) v[0] = (byte)(v[0] ^ (byte)225);
+            v[0] = (byte)((uint)v[0] ^ (225u & reductionMask));
         }
         return z;
     }
@@ -9775,7 +9855,8 @@ private:
     byte[] Tag(AES aes, const byte[]& h, const byte[]& j0, const byte[]& aad, const byte[]& ciphertext)
     {
         byte[] mask = aes.EncryptBlock(j0);
-        byte[] hash = GHash(h, aad, ciphertext);
+        byte[] hash = )BOLT_LIB"
+R"BOLT_LIB(GHash(h, aad, ciphertext);
         return Xor16(mask, hash);
     }
 
@@ -9783,8 +9864,7 @@ public:
     AESGCMResult Encrypt(const byte[]& plaintext, const byte[]& key, const byte[]& nonce)
     { return Encrypt(plaintext, key, nonce, new byte[0]); }
 
-    AESGCMResult Encrypt(const byte[]& pl)BOLT_LIB"
-R"BOLT_LIB(aintext, const byte[]& key, const byte[]& nonce, const byte[]& associatedData)
+    AESGCMResult Encrypt(const byte[]& plaintext, const byte[]& key, const byte[]& nonce, const byte[]& associatedData)
     {
         if (nonce.Length == 0) throw ArgumentException("AES-GCM nonce cannot be empty.");
         AES aes = AES(key);
@@ -9986,7 +10066,8 @@ public static class CryptoPrimitives
 public:
     uint Add32(uint a, uint b)
     {
-        while (b != 0u)
+        // A fixed trip count keeps carry propagation independent of operand bits.
+        for (int i = 0; i < 32; i++)
         {
             uint carry = (a & b) << 1;
             a = a ^ b;
@@ -10001,7 +10082,8 @@ public:
 
     ulong Add64(ulong a, ulong b)
     {
-        while (b != 0ul)
+        // A fixed trip count keeps carry propagation independent of operand bits.
+        for (int i = 0; i < 64; i++)
         {
             ulong carry = (a & b) << 1;
             a = a ^ b;
@@ -10108,10 +10190,10 @@ public:
 
     byte[] Slice(const byte[]& input, int offset, int count)
     {
-        if (offset < 0 || count < 0 || offset > input.Length || count > input.Length - offset)
+        if)BOLT_LIB"
+R"BOLT_LIB( (offset < 0 || count < 0 || offset > input.Length || count > input.Length - offset)
             throw ArgumentOutOfRangeException("Byte-array slice is outside the source range.");
-        by)BOLT_LIB"
-R"BOLT_LIB(te[] result = new byte[count];
+        byte[] result = new byte[count];
         for (int i = 0; i < count; i++) result[i] = input[offset + i];
         return result;
     }
@@ -10957,6 +11039,17 @@ extern "C" int EndSearch(void* search);
 extern "C" uint FileType(void* handle);
 [Header("windows.h"), Native("GetFileInformationByHandleEx")]
 extern "C" int FileInformation(void* handle, int kind, void* buffer, uint size);
+[Header("windows.h"), Native("SetFileInformationByHandle")]
+extern "C" int SetFileInformation(void* handle, int kind, void* buffer, uint size);
+[Native("OBJECT_ATTRIBUTES")]
+public struct ObjectAttributes {}
+[Native("IO_STATUS_BLOCK")]
+public struct IoStatusBlock {}
+[Header("winternl.h"), Native("NtCreateFile")]
+extern "C" int OpenRelative(void** handle, uint access, ObjectAttributes* attributes, IoStatusBlock* status, Bolt.Runtime.Windows.LargeInteger* allocat)BOLT_LIB"
+R"BOLT_LIB(ion, uint fileAttributes, uint sharing, uint disposition, uint options, void* extendedAttributes, uint extendedLength);
+[Header("winternl.h"), Native("RtlNtStatusToDosError")]
+extern "C" uint StatusError(int status);
 [Header("windows.h"), Native("SetFilePointerEx")]
 extern "C" int PositionFile(void* file, long offset, long* position, uint origin);
 [Header("windows.h"), Native("SetEndOfFile")]
@@ -10965,8 +11058,7 @@ extern "C" int TruncateFile(void* file);
 extern "C" int FileSize(void* handle, Bolt.Runtime.Windows.LargeInteger* size);
 [Header("windows.h"), Native("CloseHandle")]
 extern "C" int Close(void* handle);
-[Header("windows.h"), Native("WriteFi)BOLT_LIB"
-R"BOLT_LIB(le")]
+[Header("windows.h"), Native("WriteFile")]
 extern "C" int WriteBytes(void* handle, const byte& first, uint count, uint* written, void* overlapped);
 #endif
 )BOLT_LIB"},
@@ -15508,6 +15600,69 @@ R"BOLT_LIB(ol overwrite)
 
 public static class DirectoryOps
 {
+private:
+    void FailStatus(int status, const string& path)
+    {
+        WindowsPath.Fail(Bolt.Runtime.StandaloneWindows.StatusError(status), "Open directory entry", path);
+    }
+    void* OpenRelative(void* parent, ushort* name, ushort bytes, const string& path)
+    {
+        ulong[] text = new ulong[2], object = new ulong[6], result = new ulong[2];
+        // UNICODE_STRING and OBJECT_ATTRIBUTES are fixed-layout 64-bit NT records.
+        ((ushort*)&text[0])[0] = bytes; ((ushort*)&text[0])[1] = bytes; *((ushort**)&text[1]) = name;
+        *((uint*)&object[0]) = 48u; *((void**)&object[1]) = parent; *((void**)&object[2]) = &text[0]; *((uint*)&object[3]) = 64u;
+        void* handle = null;
+        // DELETE | FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+        // FILE_OPEN_REPARSE_POINT keeps links as entries instead of targets.
+        int status = Bolt.Runtime.StandaloneWindows.OpenRelative(&handle, 1114241u,
+            (Bolt.Runtime.StandaloneWindows.ObjectAttributes*)&object[0], (Bolt.Runtime.StandaloneWindows.IoStatusBlock*)&result[0],
+            null, 0u, 7u, 1u, 2097184u, null, 0u);
+        if (status < 0) FailStatus(status, path);
+        return handle;
+    }
+    uint Attributes(void* handle, const string& path)
+    {
+        ulong info = 0ul;
+        if (Bolt.Runtime.StandaloneWindows.FileInformation(handle, 9, &info, 8u) == 0)
+            WindowsPath.Fail(Bolt.Runtime.Windows.GetLastError(), "Inspect directory entry", path);
+        return *((uint*)&info);
+    }
+    void DeleteHandle(void* handle, const string& path)
+    {
+        uint remove = 1u;
+        if (Bolt.Runtime.StandaloneWindows.SetFileInformation(handle, 4, &remove, 4u) == 0)
+            WindowsPath.Fail(Bolt.Runtime.Windows.GetLastError(), "Remove entry", path);
+    }
+    void RemoveContents(void* directory, const string& path)
+    {
+        byte[] records = new byte[65536];
+        while (true) {
+            if (Bolt.Runtime.StandaloneWindows.FileInformation(directory, 11, &records[0], 65536u) == 0) {
+                uint code = Bolt.Runtime.Windows.GetLastError();
+                if (code == 18u) return;
+                WindowsPath.Fail(code, "List directory", path);
+            }
+            int offset = 0; bool removed = false;
+            while (true) {
+                byte* record = &records[offset];
+                uint bytes = *((uint*)&record[60]); ushort* name = (ushort*)&record[104]; int units = (int)(bytes / 2u);
+                bool dot = units == 1 && name[0] == 46; bool dotdot = units == 2 && name[0] == 46 && name[1] == 46;
+                if (!dot && !dotdot) {
+                    string childPath = Path.Combine(path, Bolt.Runtime.SystemCalls.FromWide(name, units));
+                    void* child = OpenRelative(directory, name, (ushort)bytes, childPath);
+                    try {
+  )BOLT_LIB"
+R"BOLT_LIB(                      uint attributes = Attributes(child, childPath);
+                        if ((attributes & 16u) != 0u && (attributes & 1024u) == 0u) RemoveContents(child, childPath);
+                        DeleteHandle(child, childPath); removed = true;
+                    } finally { Bolt.Runtime.StandaloneWindows.Close(child); }
+                    break;
+                }
+                uint next = *((uint*)record); if (next == 0u) break; offset += (int)next;
+            }
+            if (!removed) return;
+        }
+    }
 public:
     bool IsDirectory(string path) { return WindowsPath.Exists(path, true); }
     bool IsLink(string path)
@@ -15534,6 +15689,18 @@ public:
         int success = (attributes & 16u) != 0u ? Bolt.Runtime.StandaloneWindows.RemoveDirectory(name) : Bolt.Runtime.StandaloneWindows.DeleteFile(name);
         if (success == 0) WindowsPath.Fail(Bolt.Runtime.Windows.GetLastError(), "Remove entry", path);
     }
+    void RemoveTree(string path)
+    {
+        byte[] wide = WindowsPath.Wide(path);
+        // FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT.
+        void* root = Bolt.Runtime.StandaloneWindows.OpenFile((ushort*)&wide[0], 1114241u, 7u, null, 3u, 35651584u, null);
+        if (*((long*)&root) == -1l) WindowsPath.Fail(Bolt.Runtime.Windows.GetLastError(), "Open directory", path);
+        try {
+            uint attributes = Attributes(root, path);
+            if ((attributes & 16u) != 0u && (attributes & 1024u) == 0u) RemoveContents(root, path);
+            DeleteHandle(root, path);
+        } finally { Bolt.Runtime.StandaloneWindows.Close(root); }
+    }
     void Move(string source, string destination)
     {
         if (!IsDirectory(source)) throw DirectoryNotFoundException("Source directory not found.");
@@ -15559,8 +15726,8 @@ public:
         if (targetError != 0u) WindowsPath.Fail(targetError, "List directory", path);
         if ((attributes & 16u) == 0u) throw DirectoryNotFoundException("Not a directory: " + path);
         byte[] pattern = WindowsPath.Wide(Path.Combine(path, "*"));
-        // WIN3)BOLT_LIB"
-R"BOLT_LIB(2_FIND_DATAW is 592 bytes; cFileName starts at byte 44.
+        // WIN32_FIND_DATAW is 592 bytes; cFileName starts at b)BOLT_LIB"
+R"BOLT_LIB(yte 44.
         uint[] data = new uint[148];
         List<DirectoryEntry> entries;
         void* search = Bolt.Runtime.StandaloneWindows.FindFirst((ushort*)&pattern[0], &data[0]);
