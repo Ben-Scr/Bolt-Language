@@ -2,7 +2,30 @@
 
 Bolt is a statically typed language for native programs and embedded scripts. This tree includes the compiler sources, standard library and a Windows x64 compiler.
 
+## Download Bolt
+
+| Desktop SDK | Download |
+| --- | --- |
+| Windows · x64 | [Windows SDK](https://github.com/Ben-Scr/Bolt-Language/releases/latest/download/Bolt-Windows-x64.zip) |
+| Linux · x86-64, glibc 2.38+ | [Linux SDK](https://github.com/Ben-Scr/Bolt-Language/releases/latest/download/Bolt-Linux-x64.zip) |
+| macOS 13+ · Apple Silicon | [macOS SDK](https://github.com/Ben-Scr/Bolt-Language/releases/latest/download/Bolt-macOS-arm64.zip) |
+| FreeBSD 14.4 · amd64 | [FreeBSD SDK](https://github.com/Ben-Scr/Bolt-Language/releases/latest/download/Bolt-FreeBSD-x64.zip) |
+
+Extract the ZIP and run `.\setup.cmd` on Windows or `sh ./setup.sh` on Linux, macOS or FreeBSD. Open a new terminal in your projects directory and run these commands.
+
+```sh
+bolt init Hello
+bolt check Hello
+bolt run Hello
+```
+
+You should see `Hello from Bolt!`. [First project tutorial](docs/Getting-Started.md) · [Platform requirements and release notes](https://github.com/Ben-Scr/Bolt-Language/releases/latest) · [SHA-256 checksums](https://github.com/Ben-Scr/Bolt-Language/releases/latest/download/SHA256SUMS)
+
+**Embedding Bolt on mobile?** Download the NDK libraries for Android or the XCFramework for iOS. Each archive includes integration instructions. [Android SDK](https://github.com/Ben-Scr/Bolt-Language/releases/latest/download/Bolt-Android.zip) · [iOS SDK](https://github.com/Ben-Scr/Bolt-Language/releases/latest/download/Bolt-iOS.zip)
+
 **[Read the Bolt documentation](docs/README.md)** · [Build your first project](docs/Getting-Started.md) · [Language reference](docs/Language.md) · [Library API](docs/Library-API.md) · [Embed Bolt in an engine](docs/Embedding.md)
+
+## Use the Windows x64 compiler from the checkout
 
 ```powershell
 .\bin\bolt.exe version
