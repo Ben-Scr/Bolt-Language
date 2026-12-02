@@ -1,5 +1,13 @@
 # Toolchain development and troubleshooting
 
+## Publish SDK downloads
+
+The README uses GitHub's `releases/latest/download/` links. Keep the asset names stable when updating the latest release. Desktop archives identify the host OS and CPU. Android and iOS archives are libraries for embedding Bolt in an application.
+
+1. Build the SDKs for the release revision. Collect the ZIPs in a separate directory and generate a SHA-256 list named `SHA256SUMS` with one entry per ZIP. Each SDK also carries a manifest for its contents.
+2. Create a draft GitHub Release at the intended tag. Upload the ZIPs and checksum file, then check every filename against the README download table. If the platform set changes, update the table as part of the rollout.
+3. Publish the release and mark it as latest. The **Verify SDK downloads** workflow downloads the tagged Windows x64, Linux x64 and macOS arm64 archives, verifies their contents and builds a first project on each host. You can also run the workflow manually for a published tag.
+
 ## Build the compiler
 
 Use CMake, a C++20 compiler and a native build tool for your host. Install Python for standard-library embedding and Python-based tests. A compatible shared LLVM library and target linker enable LLVM AOT/JIT workflows. From a complete Bolt source checkout, configure an out-of-source build.
