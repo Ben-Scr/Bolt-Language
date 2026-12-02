@@ -589,8 +589,12 @@ namespace bolt {
                 state->calls=0;
                 state->budget->reset();
             }
+            void charge_steps(std::size_t count,const Location& at) {
+                if(!state->budget->consume_steps(count))
+                    throw Error(at,"runtime instruction budget exceeded", "BLT3000");
+            }
             void tick(const Location& at) {
-                if(!state->budget->consume_step())throw Error(at,"runtime instruction budget exceeded", "BLT3000");
+                charge_steps(1,at);
             }
             Value convert(const std::string& t,const Value& v) {
                 if(is_primitive(t))return convert_value(t,v);
@@ -1012,6 +1016,7 @@ namespace bolt {
                             }
                             const auto size=native::array_count(dimensions);
                             if(size>result.collection().values.max_size())throw std::runtime_error("array size is too large");
+                            charge_steps(size,e.token.at);
                             result.collection().values.reserve(size);
                             for(std::size_t i=0;i<size;++i)result.collection().values.push_back(make(element_type(e.type)));
                             return result;

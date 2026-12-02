@@ -21,12 +21,13 @@ public:
         std::atomic_ref<std::uint64_t>(*remaining_steps_).store(initial_steps_,std::memory_order_relaxed);
         runtime_depth_.store(0,std::memory_order_relaxed);
     }
-    bool consume_step() noexcept {
+    bool consume_step() noexcept {return consume_steps(1);}
+    bool consume_steps(std::uint64_t count) noexcept {
         if(!limited_)return true;
         std::atomic_ref<std::uint64_t> budget(*remaining_steps_);
         auto remaining=budget.load(std::memory_order_relaxed);
-        while(remaining){
-            if(budget.compare_exchange_weak(remaining,remaining-1,std::memory_order_relaxed))return true;
+        while(remaining>=count){
+            if(budget.compare_exchange_weak(remaining,remaining-count,std::memory_order_relaxed))return true;
         }
         return false;
     }
