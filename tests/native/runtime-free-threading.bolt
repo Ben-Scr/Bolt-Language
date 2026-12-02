@@ -12,8 +12,11 @@ public class Job {
 public:
     Semaphore Signal;
     Atomic<int> Count;
-    Job(Semaphore signal, Atomic<int> count) : Signal(signal), Count(count) {}
+    Atomic<ulong> Identity;
+    Job(Semaphore signal, Atomic<int> count, Atomic<ulong> identity)
+        : Signal(signal), Count(count), Identity(identity) {}
     void Run() {
+        Identity.Store(Thread.CurrentId);
         System.SharedRandom.Seed(0ul);
         Signal.Wait();
         if (System.SharedRandom.Next<ulong>(ulong.MaxValue) != 16294208416658607535ul) return;
@@ -41,10 +44,13 @@ public:
         Semaphore gate(0, 2);
         System.SharedRandom.Seed(ulong.MaxValue);
         System.Random expected = System.Random(ulong.MaxValue);
-        Thread a = Thread.Start(Job(gate, count)), b = Thread.Start(Job(gate, count));
-        if (a.Join(0) || a.Id == Thread.CurrentId) return 1;
+        Atomic<ulong> firstId, secondId;
+        Thread a = Thread.Start(Job(gate, count, firstId)), b = Thread.Start(Job(gate, count, secondId));
+        ulong started = a.Id;
+        if (a.Join(0) || started == 0ul || started == Thread.CurrentId || started == b.Id) return 1;
         gate.Release(2);
         if (!a.Join(2000) || !b.Join(2000) || count.Load() != 2) return 2;
+        if (firstId.Load() != started || secondId.Load() != b.Id || !a.Join()) return 14;
         if (System.SharedRandom.Next<ulong>(ulong.MaxValue) != expected.Next<ulong>(ulong.MaxValue)) return 13;
 
         Task<int> success = Nested(41);

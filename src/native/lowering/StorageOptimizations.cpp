@@ -627,7 +627,6 @@ void Builder::narrow_comparison(std::vector<Reg>& values) {
 }
 
 std::vector<std::size_t> Builder::prepare_text_views(const Stmt& loop) {
-    if(lower.core())return {}; // This representation decodes UTF-8 directly.
     using S = Stmt::Kind;
     if (!lower.options.optimize_loops || lower.module.instrument_budget || !exit_actions.empty() || loop.kind != S::For ||
         !loop.init || loop.init->kind != S::Variable || loop.init->type != "int" || !loop.init->expression ||
@@ -658,6 +657,9 @@ std::vector<std::size_t> Builder::prepare_text_views(const Stmt& loop) {
     };
     inspect_statement(inspect_statement, loop);
     if (inputs.empty() || !lower.read_only.reads_only(loop)) return {};
+    const auto* strings = lower.core() ? lower.program.find_class("Bolt.Runtime.StandaloneStrings") : nullptr;
+    const auto* prepare_view = strings && emitted_class(*strings) ? find_method(*strings,"TryScalarView") : nullptr;
+    if (lower.core() && (!prepare_view || !prepare_view->analyzed)) return {};
 
     // Resolve optional dense views once before a sizeable read-only loop.
     // A small trip count, exposed bytes, an arena or invalid UTF-8 retain the
@@ -676,8 +678,14 @@ std::vector<std::size_t> Builder::prepare_text_views(const Stmt& loop) {
     current = prepare;
     for (const auto& [id, input] : inputs) {
         const auto source = reference(*input);
-        call("br_collection", Type::Void, {context, site(), type("string"), source,
-            string("TryScalarView"), slots.at(id), null(), null()});
+        if (lower.core()) {
+            const auto storage = temp("char[]");
+            call(method_symbol(*strings,*prepare_view),Type::Void,
+                 {context,source,slots.at(id),storage},true,false);
+        } else {
+            call("br_collection", Type::Void, {context, site(), type("string"), source,
+                string("TryScalarView"), slots.at(id), null(), null()});
+        }
     }
     jump(ready); current = ready;
     for (const auto& [id, slot] : slots)

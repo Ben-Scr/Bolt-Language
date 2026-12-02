@@ -149,9 +149,15 @@ public:
 #endif
     byte[] ReadToEnd(const string& path)
     {
+        byte[] bytes;
+        ReadToEnd(path, bytes);
+        return bytes;
+    }
+    void ReadToEnd(const string& path, byte[]& bytes)
+    {
         long size = LengthHint(path);
         if (size > int.MaxValue) throw IOException("File exceeds the Bolt byte-array length limit.");
-        byte[] bytes = new byte[(int)size];
+        bytes = new byte[(int)size];
         int used = 0;
         while (used < bytes.Length) {
             int count = Read(path, &bytes[used], bytes.Length - used);
@@ -161,12 +167,12 @@ public:
         // A file can shrink or grow after sizing, and a stream may report zero.
         byte next = (byte)0;
         if (used == bytes.Length) {
-            if (Read(path, &next, 1) == 0) return bytes;
+            if (Read(path, &next, 1) == 0) return;
             if (used == int.MaxValue) throw IOException("File exceeds the Bolt byte-array length limit.");
         }
         Bolt.Runtime.Buffer<byte> result;
         result.AppendRange(bytes, 0, used);
-        if (used < bytes.Length) return result.ToArray();
+        if (used < bytes.Length) { bytes = result.ToArray(); return; }
         result.Add(next);
         byte[] chunk = new byte[8192];
         while (true) {
@@ -175,7 +181,7 @@ public:
             if (result.Length > int.MaxValue - extra) throw IOException("File exceeds the Bolt byte-array length limit.");
             result.AppendRange(chunk, 0, extra);
         }
-        return result.ToArray();
+        bytes = result.ToArray();
     }
 private:
     void WriteBuffer(const string& path, const byte* data, int count)

@@ -49,6 +49,26 @@ public:
         if(n>0ul)result+="\n"+NativeString.FromUtf8(data,n);
         return result;
     }
+    // Prepare a dense scalar view for a read-only indexing loop. Unavailable
+    // storage and malformed UTF-8 both leave ordinary checked indexing active.
+    void TryScalarView(byte* slot, byte* view, char[]& storage) {
+        byte* header = StandaloneCore.Ptr(slot,0ul);
+        if (header == null || (AtomicOps.Load(*((ulong*)&header[16ul])) >> 63) != 0ul) return;
+        ulong bytes = StandaloneCore.Word(header,8ul);
+        if (bytes < 96ul || bytes > 65536ul) return;
+        try { storage = new char[(int)bytes]; }
+        catch (System.OutOfMemoryException& error) { return; }
+        uint* scalars = (uint*)&storage[0];
+        byte* data = StandaloneCore.Ptr(header,0ul);
+        ulong at = 0ul, count = 0ul;
+        while (at < bytes) {
+            uint value = StandaloneCore.ReadScalar(data,bytes,at);
+            if (value == uint.MaxValue) return;
+            scalars[count++] = value;
+        }
+        StandaloneCore.Put(view,0ul,(byte*)scalars);
+        StandaloneCore.WordSet(view,8ul,count);
+    }
     uint Decode(byte* data, ulong length, ulong& at) {
         if (at >= length) throw IndexOutOfRangeException("String index out of range.");
         uint value = StandaloneCore.ReadScalar(data,length,at);

@@ -314,6 +314,20 @@ public:
 class StreamView : Stream
 {
 public:
+    void WriteLine(const string& text) {
+        ulong size = 0ul;
+        const byte* data = TypedMemory.TextData(text, size);
+        ConsoleBuffer buffer;
+        if (resource.State->File && size < (ulong)sizeof(ConsoleBuffer)) {
+            byte* line = (byte*)&buffer;
+            if (size != 0ul) MemoryOps.Copy(line, data, size);
+            line[size] = 10;
+            WriteRaw(line, (int)size + 1);
+        } else {
+            WriteRaw(data, (int)size);
+            WriteByte(10);
+        }
+    }
     void WriteText(const string& text) {
         ulong size = 0ul;
         const byte* data = TypedMemory.TextData(text, size);

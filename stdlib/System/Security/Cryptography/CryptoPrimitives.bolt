@@ -1,8 +1,7 @@
 import System
 namespace System.Security.Cryptography;
 
-// Pure-Bolt helpers used by the cryptographic implementations in this namespace.
-// No platform, operating-system, C, C++ or Bolt.Runtime calls are used here.
+// Shared arithmetic and byte operations for the cryptographic algorithms.
 public static class CryptoPrimitives
 {
 public:
@@ -17,10 +16,7 @@ public:
 
     ulong Add64(ulong a, ulong b)
     {
-        // The two low 63-bit parts fit in a checked sum. XOR folds the
-        // operands' high bits back in, discarding the carry beyond bit 63.
-        ulong lowMask = 9223372036854775807ul;
-        return ((a & lowMask) + (b & lowMask)) ^ ((a ^ b) & ~lowMask);
+        return Bolt.Runtime.Bits.Add64(a, b);
     }
 
     ulong Add64(ulong a, ulong b, ulong c) { return Add64(Add64(a, b), c); }

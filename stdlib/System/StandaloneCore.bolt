@@ -108,6 +108,17 @@ public:
     void FreeStorage(byte* storage) {
         if(storage!=null && RegionOf(ExecutionMemory.Context(),storage)==null)Free(storage);
     }
+    // One dead snapshot allocation may be retained by an execution and its
+    // workers. The extra header word records its payload size. Live arrays
+    // retain exclusive ownership of their allocation.
+    byte* ExchangeSnapshot(byte* ctx,byte* replacement) {
+        byte* root=HeapRoot(ctx);
+        HeapLock(root);
+        byte* previous=Ptr(root,184ul);
+        Put(root,184ul,replacement);
+        HeapUnlock(root);
+        return previous;
+    }
     void br_arena_create(byte* ctx,byte* site,byte* slot,ulong initial,ulong maximum,int grow) {
         Region* region=NativeArena.Create(initial,maximum,grow);
         if(region!=null){region->Next=(Region*)Ptr(ctx,176ul);Put(ctx,176ul,(byte*)region);}
@@ -327,12 +338,27 @@ public:
     }
     int TextOrder(byte* a,byte* b) {
         ulong n=0ul,m=0ul;byte* x=br_string_data(a,&n),y=br_string_data(b,&m);
-        for(ulong i=0ul;i<n && i<m;i++){if(x[i]!=y[i])return x[i]<y[i] ? -1 : 1;}
+        ulong common=n<m ? n : m;
+        if(x!=y){
+            ulong i=0ul;
+            while(common-i>=8ul && Word(x,i)==Word(y,i))i+=8ul;
+            for(;i<common;i++){if(x[i]!=y[i])return x[i]<y[i] ? -1 : 1;}
+        }
         return n<m ? -1 : (n>m ? 1 : 0);
     }
+    bool TextEqual(byte* a,byte* b) {
+        ulong n=0ul,m=0ul;byte* x=br_string_data(a,&n),y=br_string_data(b,&m);
+        if(n!=m)return false;
+        if(x==y)return true;
+        ulong i=0ul;
+        for(;n-i>=8ul;i+=8ul)if(Word(x,i)!=Word(y,i))return false;
+        for(;i<n;i++)if(x[i]!=y[i])return false;
+        return true;
+    }
     int Compare(byte* ctx,byte* site,byte* type,byte* a,byte* b,int op) {
+        if(op==0 || op==1)return TextEqual(a,b)!=(op==1) ? 1 : 0;
         int order=TextOrder(a,b);
-        bool yes=op==0 ? order==0 : (op==1 ? order!=0 : (op==2 ? order<0 : (op==3 ? order<=0 : (op==4 ? order>0 : order>=0))));
+        bool yes=op==2 ? order<0 : (op==3 ? order<=0 : (op==4 ? order>0 : order>=0));
         return yes ? 1 : 0;
     }
     ulong EncodeScalar(uint c,byte* bytes) {
@@ -361,8 +387,9 @@ public:
         ReleaseText(Ptr(dest,0ul));Put(dest,0ul,h);
     }
     void IntegerText(byte* ctx,byte* site,byte* dest,byte* type,byte* value) {
-        ulong width=Word(type,8ul), magnitude=0ul;
-        for(ulong i=0ul;i<width;i++)magnitude|=((ulong)value[i])<<(int)(8ul*i);
+        ulong width=Word(type,8ul);
+        ulong magnitude=width==8ul ? Word(value,0ul) : (width==4ul ? (ulong)*((uint*)value) :
+                        (width==2ul ? (ulong)*((ushort*)value) : (ulong)*value));
         bool negative=Word(type,0ul)==1ul && (value[width-1ul]&128)!=0;
         if(negative) {
             ulong mask=18446744073709551615ul;
@@ -374,19 +401,7 @@ public:
         byte* h=NewText(count,RegionOf(ctx,dest));
         if(h==null){OutOfMemory(ctx,site);return;}
         byte* data=Ptr(h,0ul);
-        ulong end=count;
-        while(magnitude>=100ul){
-            uint pair=(uint)(magnitude%100ul);
-            magnitude/=100ul;
-            data[--end]=(byte)(48u+pair%10u);
-            data[--end]=(byte)(48u+pair/10u);
-        }
-        if(magnitude>=10ul){
-            data[--end]=(byte)(48ul+magnitude%10ul);
-            magnitude/=10ul;
-        }
-        data[--end]=(byte)(48ul+magnitude);
-        if(negative)data[0]=45;
+        DecimalDigits.Write(data,count,magnitude,negative);
         ReleaseText(Ptr(dest,0ul));Put(dest,0ul,h);
     }
     int br_count(byte* ctx,byte* site,byte* type,byte* slot) {
@@ -611,7 +626,9 @@ public:
                 byte* element=Ptr(type,16ul),data=Ptr(h,0ul);ulong stride=Word(element,8ul);
                 if(!BitwiseElement(element))
                     for(ulong i=0ul;i<Word(h,8ul);i++)br_drop(element,&data[i*stride]);
-                FreeStorage(h);
+                if(k==8ul && Word(type,40ul)==1ul && data==&h[40ul])
+                    Free(ExchangeSnapshot(ExecutionMemory.Context(),h));
+                else FreeStorage(h);
             }
         }
         Zero(slot,size);
@@ -634,7 +651,7 @@ public:
     void br_array_shape(byte* ctx,byte* site,byte* type,byte* dest,ulong* dims,ulong rank,int initialize) {
         ArrayInto(ctx,site,type,dest,dims,rank,RegionOf(ctx,dest));
     }
-    void ArrayInto(byte* ctx,byte* site,byte* type,byte* dest,ulong* dims,ulong rank,Region* region) {
+    void ArrayInto(byte* ctx,byte* site,byte* type,byte* dest,ulong* dims,ulong rank,Region* region,bool snapshot=false) {
         byte* element=Ptr(type,16ul);ulong stride=Word(element,8ul),count=1ul;
         for(ulong i=0ul;i<rank;i++)if(dims[i]==0ul)count=0ul;
         if(count!=0ul)for(ulong i=0ul;i<rank;i++){
@@ -643,7 +660,15 @@ public:
         }
         ulong prefix=24ul+8ul*rank;
         if(stride==0ul || count>(9223372036854775807ul-prefix)/stride){Error(ctx,site,Ptr(ctx,72ul),null);return;}
-        byte* h=Storage(region,prefix+count*stride);
+        ulong bytes=count*stride;
+        byte* h=null;
+        if(snapshot && region==null && rank==1ul && bytes>=65536ul && bytes<=1048576ul){
+            h=ExchangeSnapshot(ctx,null);
+            if(h!=null && Word(h,32ul)!=bytes){Free(h);h=null;}
+            prefix+=8ul;
+            if(h==null)h=Allocate(prefix+bytes);
+            if(h!=null)WordSet(h,32ul,bytes);
+        }else h=Storage(region,prefix+bytes);
         if(h==null){OutOfMemory(ctx,site);return;}
         Put(h,0ul,&h[prefix]);WordSet(h,8ul,count);WordSet(h,16ul,count);
         Bytes(&h[24ul],(byte*)dims,rank*8ul);
@@ -747,7 +772,8 @@ public:
         byte* h=Ptr(source,0ul), copy=null;
         if(h!=null){
             byte* element=Ptr(type,16ul);ulong rank=Word(type,40ul),stride=Word(element,8ul);
-            ArrayInto(ctx,site,type,(byte*)&copy,k==9ul ? (ulong*)&h[16ul] : (ulong*)&h[24ul],rank,region);
+            ArrayInto(ctx,site,type,(byte*)&copy,k==9ul ? (ulong*)&h[16ul] : (ulong*)&h[24ul],rank,region,
+                      k==8ul && BitwiseElement(element));
             if(*((int*)ctx)!=0)return;
             WordSet(copy,8ul,Word(h,8ul));
             byte* to=Ptr(copy,0ul),from=Ptr(h,0ul);
@@ -805,8 +831,8 @@ public:
             byte* actual=ReceiverType(a);
             return actual==ReceiverType(b) && EqualValue(actual,left,right);
         }
-        if(kind==5ul)return TextOrder(a,b)==0;
-        if(kind==15ul)return Ptr(a,0ul)==Ptr(b,0ul) && TextOrder(&a[8ul],&b[8ul])==0;
+        if(kind==5ul)return TextEqual(a,b);
+        if(kind==15ul)return Ptr(a,0ul)==Ptr(b,0ul) && TextEqual(&a[8ul],&b[8ul]);
         if(kind==3ul)return size==4ul ? *((float*)a)==*((float*)b) : *((double*)a)==*((double*)b);
         if(kind==17ul)return a[0]==b[0] && (a[0]==0 || EqualValue(Ptr(type,16ul),&a[8ul],&b[8ul]));
         if(kind==8ul || kind==9ul){
@@ -955,7 +981,7 @@ public:
             if(slot!=a){Mutated(ctx,a);Put(slot,0ul,Ptr(a,0ul));Put(a,0ul,h);}return;
         }
         if(operation==7){
-            byte* copy=null;ArrayInto(ctx,site,type,(byte*)&copy,&count,1ul,RegionOf(ctx,output));
+            byte* copy=null;ArrayInto(ctx,site,type,(byte*)&copy,&count,1ul,RegionOf(ctx,output),BitwiseElement(element));
             if(copy==null)return;
             byte* data=Ptr(copy,0ul);
             if(count>0ul){
@@ -981,7 +1007,7 @@ public:
             br_drop(element,&data[at*stride]);
             for(ulong i=at;i+1ul<count;i++)Bytes(&data[i*stride],&data[(i+1ul)*stride],stride);
             Zero(&data[(count-1ul)*stride],stride);at=count-1ul;
-        } else for(ulong i=count;i>at;i--)br_drop(element,&data[(i-1ul)*stride]);
+        } else if(!BitwiseElement(element))for(ulong i=count;i>at;i--)br_drop(element,&data[(i-1ul)*stride]);
         WordSet(h,8ul,at);Mutated(ctx,slot);
     }
     // Iterators borrow their source slot. A committed replacement invalidates all
@@ -1110,8 +1136,8 @@ public:
         ReleaseText(Ptr(stack,0ul));Put(stack,0ul,h);
     }
     int Finish(byte* ctx,int status) {
-        if(*((int*)ctx)==0)return status;
-        byte* e=Ptr(ctx,40ul);
+        bool failed=*((int*)ctx)!=0;
+        byte* e=failed ? Ptr(ctx,40ul) : null;
         if(e!=null) {
             byte* object=ErrorValue(e),site=Ptr(object,16ul),source=null;byte colon=58,space=32,lf=10;
             if(site!=null){
@@ -1128,7 +1154,8 @@ public:
             if(source!=null && source[0]!=0){WriteError(source,CLength(source));WriteError(&lf,1ul);}
             p=br_string_data(&object[24ul],&n);WriteError(p,n);DisposeError(e);
         }
-        return 1;
+        Free(ExchangeSnapshot(ctx,null));
+        return failed ? 1 : status;
     }
 }
 #endif

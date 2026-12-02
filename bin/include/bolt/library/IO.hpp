@@ -459,17 +459,54 @@ namespace bolt::library {
             open(s);
             return s.position;
         }
+        private:
+        static void begin_read(State& s) {
+            // Update streams require a positioning operation when changing I/O direction.
+            // Sequential transfers already start at the CRT's logical position.
+            if(s.cursor==Cursor::Writing || s.cursor==Cursor::NeedsSeek)seek(s,s.position,SEEK_SET);
+            std::clearerr(s.file);
+            s.cursor=Cursor::NeedsSeek;
+        }
+        public:
+        native::String ReadLine(int& pending) {
+            int c=std::exchange(pending,-1);
+            if(c=='\n')return {};
+            auto& s=state();
+            std::lock_guard lock(s.mutex);
+            open(s);
+            if(!s.read)throw NotSupportedException("This stream is not readable.");
+            begin_read(s);
+            // The state mutex protects every access to this private FILE.
+            auto next=[&] {
+#ifdef _WIN32
+                const int c=_fgetc_nolock(s.file);
+#else
+                const int c=getc_unlocked(s.file);
+#endif
+                if(c!=EOF)s.position=native::add<std::int64_t>(s.position,1);
+                else if(std::ferror(s.file))failure(s,"Read");
+                return c;
+            };
+            std::string line;
+            if(c<0)c=next();
+            for(;c!=EOF && c!='\n';c=next()) {
+                if(c=='\r') {
+                    const int after=next();
+                    if(after!='\n')pending=after;
+                    break;
+                }
+                line.push_back(static_cast<char>(c));
+            }
+            s.cursor=Cursor::Reading;
+            return line;
+        }
         std::size_t ReadRaw(std::uint8_t* data,std::size_t amount)override {
             auto& s=state();
             std::lock_guard lock(s.mutex);
             open(s);
             if(!s.read)throw NotSupportedException("This stream is not readable.");
             if(!amount)return 0;
-            // Update streams require a positioning operation when changing I/O direction.
-            // Sequential transfers already start at the CRT's logical position.
-            if(s.cursor==Cursor::Writing || s.cursor==Cursor::NeedsSeek)seek(s,s.position,SEEK_SET);
-            std::clearerr(s.file);
-            s.cursor=Cursor::NeedsSeek;
+            begin_read(s);
             const auto count=std::fread(data,1,amount,s.file);
             if(std::ferror(s.file))failure(s,"Read");
             s.position=native::add<std::int64_t>(s.position,native::cast<std::int64_t>(count));
@@ -938,6 +975,7 @@ namespace bolt::library {
         }
         native::String ReadLine() {
             check();
+            if(auto* file=dynamic_cast<FileStream*>(stream_.get()))return file->ReadLine(pending_);
             std::string s;
             for(;;) {
                 int c=byte();

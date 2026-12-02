@@ -12,6 +12,15 @@ class FileReadBuffer
 {
     byte[] data = new byte[8192];
     int start, end;
+    int ScanLine(byte* bytes) {
+        int at = start;
+        while (at < end && bytes[at] != 10 && bytes[at] != 13) at++;
+        return at;
+    }
+    void ConsumeNewline(StreamView& view) {
+        byte terminator = data[start++];
+        if (terminator == 13 && Available(view) && data[start] == 10) start++;
+    }
 public:
     bool Available(StreamView& view) {
         if (start < end) return true;
@@ -20,30 +29,28 @@ public:
         return end != 0;
     }
     string ReadLine(StreamView& view) {
-        List<byte> line;
-        while (Available(view)) {
-            int begin = start;
-            byte* bytes = &data[0];
-            while (start < end && bytes[start] != 10 && bytes[start] != 13) start++;
-            int length = start - begin;
-            if (start < end) {
-                byte terminator = bytes[start++];
-                // A CR at the end of the buffer needs a refill to check for LF.
-                // Otherwise a complete line can be decoded in place.
-                if (line.Length == 0 && (terminator != 13 || start < end)) {
-                    if (terminator == 13 && bytes[start] == 10) start++;
-                    if (length == 0) return "";
-                    byte* segment = &bytes[begin];
-                    if (Bolt.Runtime.StandaloneCore.ScalarCount(segment, (ulong)length) == ulong.MaxValue)
-                        throw FormatException("Invalid UTF-8 sequence.");
-                    return Bolt.Runtime.NativeString.FromUtf8(segment, (ulong)length);
-                }
-                line.AddRange(data, begin, length);
-                if (terminator == 13 && Available(view) && data[start] == 10) start++;
-                break;
-            }
-            line.AddRange(data, begin, length);
+        if (!Available(view)) return "";
+        byte* bytes = &data[0];
+        int begin = start;
+        start = ScanLine(bytes);
+        int length = start - begin;
+        if (start < end && (bytes[start] != 13 || start + 1 < end)) {
+            byte terminator = bytes[start++];
+            if (terminator == 13 && bytes[start] == 10) start++;
+            if (length == 0) return "";
+            byte* segment = &bytes[begin];
+            if (Bolt.Runtime.StandaloneCore.ScalarCount(segment, (ulong)length) == ulong.MaxValue)
+                throw FormatException("Invalid UTF-8 sequence.");
+            return Bolt.Runtime.NativeString.FromUtf8(segment, (ulong)length);
         }
+        // A refill can overwrite a partial line or the bytes before a trailing CR.
+        List<byte> line;
+        line.AddRange(data, begin, length);
+        while (start == end && Available(view)) {
+            start = ScanLine(&data[0]);
+            line.AddRange(data, 0, start);
+        }
+        if (start < end) ConsumeNewline(view);
         return string.FromUtf8(line.ToArray());
     }
     string ReadToEnd(StreamView& view) {

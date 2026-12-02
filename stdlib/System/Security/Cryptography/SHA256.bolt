@@ -5,6 +5,12 @@ namespace System.Security.Cryptography;
 public static class SHA256
 {
 private:
+    void ReadBlock(const byte[]& data, int offset, uint[]& words)
+    {
+        for (int i = 0; i < 16; i++)
+            words[i] = CryptoPrimitives.ReadUInt32BE(data, offset + i * 4);
+    }
+
     uint[] Constants()
     {
         return [
@@ -23,11 +29,16 @@ public:
     byte[] Hash(const byte[]& data)
     {
         uint[] k = Constants();
-        int paddedLength = ((data.Length + 9 + 63) / 64) * 64;
-        byte[] message = new byte[paddedLength];
-        for (int i = 0; i < data.Length; i++) message[i] = data[i];
-        message[data.Length] = (byte)128;
-        CryptoPrimitives.WriteUInt64BE((ulong)data.Length * 8ul, message, paddedLength - 8);
+        // Compress complete input blocks directly. Only the final one or two
+        // blocks need storage for the padding and big-endian bit length.
+        int fullBlocks = data.Length / 64;
+        int tailStart = fullBlocks * 64;
+        int remaining = data.Length - tailStart;
+        int tailLength = remaining < 56 ? 64 : 128;
+        byte[] tail = new byte[tailLength];
+        for (int i = 0; i < remaining; i++) tail[i] = data[tailStart + i];
+        tail[remaining] = (byte)128;
+        CryptoPrimitives.WriteUInt64BE((ulong)data.Length * 8ul, tail, tailLength - 8);
 
         uint h0 = 1779033703u;
         uint h1 = 3144134277u;
@@ -39,9 +50,11 @@ public:
         uint h7 = 1541459225u;
 
         uint[] w = new uint[64];
-        for (int block = 0; block < paddedLength; block += 64)
+        int blocks = fullBlocks + tailLength / 64;
+        for (int block = 0; block < blocks; block++)
         {
-            for (int i = 0; i < 16; i++) w[i] = CryptoPrimitives.ReadUInt32BE(message, block + i * 4);
+            if (block < fullBlocks) ReadBlock(data, block * 64, w);
+            else ReadBlock(tail, (block - fullBlocks) * 64, w);
             for (int i = 16; i < 64; i++)
             {
                 uint s0 = CryptoPrimitives.RotR32(w[i - 15], 7) ^ CryptoPrimitives.RotR32(w[i - 15], 18) ^ (w[i - 15] >> 3);

@@ -234,7 +234,8 @@ public:
         attributes = WindowsPath.TargetAttributes(root, attributes, targetError);
         if (targetError != 0u) WindowsPath.Fail(targetError, "List directory", path);
         if ((attributes & 16u) == 0u) throw DirectoryNotFoundException("Not a directory: " + path);
-        byte[] pattern = WindowsPath.Wide(Path.Combine(path, "*"));
+        string prefix = Path.Combine(path, "");
+        byte[] pattern = WindowsPath.Wide(prefix + "*");
         // WIN32_FIND_DATAW is 592 bytes; cFileName starts at byte 44.
         uint[] data = new uint[148];
         List<DirectoryEntry> entries;
@@ -246,10 +247,11 @@ public:
         }
         try {
             while (true) {
-                string name = Bolt.Runtime.SystemCalls.FromWide((ushort*)&data[11], -1);
-                if (name != "." && name != "..") {
+                ushort* filename = (ushort*)&data[11];
+                if (!(filename[0] == 46 && (filename[1] == 0 || (filename[1] == 46 && filename[2] == 0)))) {
+                    string name = Bolt.Runtime.SystemCalls.FromWide(filename, -1);
                     DirectoryEntry entry;
-                    entry.Path = Path.Combine(path, name);
+                    entry.Path = filename[1] == 58 ? Path.Combine(path, name) : prefix + name;
                     attributes = data[0];
                     entry.IsLink = (attributes & 1024u) != 0u;
                     if (entry.IsLink) {

@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 
@@ -33,8 +34,10 @@ int wmain(int argc,wchar_t** argv) {
         if(GetFileAttributesW(llvm.c_str())==INVALID_FILE_ATTRIBUTES){
             std::puts("SKIP no LLVM-C.dll next to the compiler DLL");return 77;
         }
-        SetEnvironmentVariableW(L"BOLT_LLVM_LIBRARY",nullptr);
-        SetEnvironmentVariableW(L"PATH",L"");
+        // The compiler reads its override through the CRT. Clearing only the
+        // Win32 environment leaves an inherited value in the CRT's snapshot.
+        if(_wputenv_s(L"BOLT_LLVM_LIBRARY",L"") || _wputenv_s(L"PATH",L""))
+            throw std::runtime_error("cannot isolate the DLL search environment");
         if(!SetDllDirectoryW(L""))throw std::runtime_error("cannot exclude the current DLL directory");
         if(GetModuleHandleW(L"LLVM-C.dll"))throw std::runtime_error("LLVM already loaded before test");
         auto library=LoadLibraryW(compiler_path.c_str());

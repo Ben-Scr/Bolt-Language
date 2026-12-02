@@ -243,6 +243,12 @@ Value Builder::expression(const Expr& e){
                 old = snapshot(old);
         }
         auto rhs=expression(b);at=e.token.at;
+        if (append_string && b.type == "string" && a.binding == B::Local &&
+            !is_reference(a.declared_type) && lower.options.optimize_loops) {
+            // Both implementations read the inputs before replacing the result.
+            call("br_concat",Type::Void,{context,site(),ptr,old.value,rhs.value});
+            return from_memory(e.type,ptr);
+        }
         if (bounded_additions.contains(&e)) {
             const auto gain = converted(std::move(rhs), "ulong");
             rhs = {"ulong", instruction(Op::Add, Type::I64, {old.value, gain.value})};
@@ -281,6 +287,13 @@ Value Builder::expression(const Expr& e){
         if(e.text=="&"||e.text=="|"||e.text=="^"||e.text=="<<"||e.text==">>"){auto left=snapshot(expression(a));auto right=expression(b);return bitwise(e.text,left,right,e.type);}
         if(e.text=="+"&&(a.type=="string"||b.type=="string")){
             auto text=[&](const Expr& expr){
+                if (!lower.core() && lower.options.optimize_loops &&
+                    expr.kind == K::Literal && expr.type == "string") {
+                    // The hosted concatenation bridge only reads the public header.
+                    const auto slot = alloc(sizeof(void*),false);
+                    store(slot,address(lower.text_literal(literal_value(expr).as_string())));
+                    return Value{"string",slot};
+                }
                 auto v=expression(expr);
                 if (v.type == "string") return v;
                 auto p=temp("string");

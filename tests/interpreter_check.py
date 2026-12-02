@@ -26,6 +26,14 @@ def main():
             result = run("check", path, "--diagnostics", "json", *args, expected=expected)
             return json.loads(result.stdout)["diagnostics"]
 
+        paths = root / "paths.bolt"
+        paths.write_text('import System.IO\nstatic class Program { public: int Main() { '
+                         'string path = Path.Combine("dir", "hä😀.txt"); '
+                         'return Path.GetFileName(path) == "hä😀.txt" && Path.GetExtension(path) == ".txt" && '
+                         'Path.GetDirectoryName(path) == "dir" && Path.GetFileNameWithoutExtension(path) == "hä😀" '
+                         '&& Path.ChangeExtension(path, "bak") == "dir/hä😀.bak" ? 0 : 1; } }', encoding="utf-8")
+        run("run", paths, "--runtime")
+
         run("init", project)
         source = project / "src/Main.bolt"
         supported = 'static class Program { public int Main() { Print("executed"); return 17; } }'

@@ -749,7 +749,8 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
             if(!bolt::emitted_class(c))return false;
             if(c.is_interface && c.name!="System.IStringable")return c.generic_parameters.empty() && c.pack_parameter.empty();
             return (!c.interfaces.empty() && !c.is_native && c.generic_parameters.empty() && c.pack_parameter.empty()) ||
-                   c.name=="System.Converter" || c.name=="Bolt.Runtime.ScalarConversion" || c.name=="Bolt.Runtime.Values" ||
+                   c.name=="System.Converter" || c.name=="Bolt.Runtime.ScalarConversion" ||
+                   c.name=="Bolt.Runtime.NumericParsing" || c.name=="Bolt.Runtime.Values" ||
                    c.name=="Bolt.Runtime.CInteropText" ||
                    c.token.at.file=="<bolt-stdlib>/System/Ecs.bolt" ||
                    c.name=="Bolt.Runtime.ThreadKernel" || c.name=="Bolt.Runtime.ValueTree" ||

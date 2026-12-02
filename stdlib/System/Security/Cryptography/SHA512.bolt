@@ -5,6 +5,12 @@ namespace System.Security.Cryptography;
 public static class SHA512
 {
 private:
+    void ReadBlock(const byte[]& data, int offset, ulong[]& words)
+    {
+        for (int i = 0; i < 16; i++)
+            words[i] = CryptoPrimitives.ReadUInt64BE(data, offset + i * 8);
+    }
+
     ulong[] Constants()
     {
         return [
@@ -34,11 +40,16 @@ private:
     byte[] HashCore(const byte[]& data, bool sha384)
     {
         ulong[] k = Constants();
-        int paddedLength = ((data.Length + 17 + 127) / 128) * 128;
-        byte[] message = new byte[paddedLength];
-        for (int i = 0; i < data.Length; i++) message[i] = data[i];
-        message[data.Length] = (byte)128;
-        CryptoPrimitives.WriteUInt64BE((ulong)data.Length * 8ul, message, paddedLength - 8);
+        // Compress complete input blocks directly. Only the final one or two
+        // blocks need storage for the padding and big-endian bit length.
+        int fullBlocks = data.Length / 128;
+        int tailStart = fullBlocks * 128;
+        int remaining = data.Length - tailStart;
+        int tailLength = remaining < 112 ? 128 : 256;
+        byte[] tail = new byte[tailLength];
+        for (int i = 0; i < remaining; i++) tail[i] = data[tailStart + i];
+        tail[remaining] = (byte)128;
+        CryptoPrimitives.WriteUInt64BE((ulong)data.Length * 8ul, tail, tailLength - 8);
 
         ulong h0, h1, h2, h3, h4, h5, h6, h7;
         if (sha384)
@@ -57,9 +68,11 @@ private:
         }
 
         ulong[] w = new ulong[80];
-        for (int block = 0; block < paddedLength; block += 128)
+        int blocks = fullBlocks + tailLength / 128;
+        for (int block = 0; block < blocks; block++)
         {
-            for (int i = 0; i < 16; i++) w[i] = CryptoPrimitives.ReadUInt64BE(message, block + i * 8);
+            if (block < fullBlocks) ReadBlock(data, block * 128, w);
+            else ReadBlock(tail, (block - fullBlocks) * 128, w);
             for (int i = 16; i < 80; i++)
             {
                 ulong s0 = CryptoPrimitives.RotR64(w[i - 15], 1) ^ CryptoPrimitives.RotR64(w[i - 15], 8) ^ (w[i - 15] >> 7);
@@ -91,12 +104,16 @@ private:
         }
 
         int outputLength = sha384 ? 48 : 64;
-        byte[] full = new byte[64];
-        CryptoPrimitives.WriteUInt64BE(h0, full, 0); CryptoPrimitives.WriteUInt64BE(h1, full, 8);
-        CryptoPrimitives.WriteUInt64BE(h2, full, 16); CryptoPrimitives.WriteUInt64BE(h3, full, 24);
-        CryptoPrimitives.WriteUInt64BE(h4, full, 32); CryptoPrimitives.WriteUInt64BE(h5, full, 40);
-        CryptoPrimitives.WriteUInt64BE(h6, full, 48); CryptoPrimitives.WriteUInt64BE(h7, full, 56);
-        return CryptoPrimitives.Slice(full, 0, outputLength);
+        byte[] result = new byte[outputLength];
+        CryptoPrimitives.WriteUInt64BE(h0, result, 0); CryptoPrimitives.WriteUInt64BE(h1, result, 8);
+        CryptoPrimitives.WriteUInt64BE(h2, result, 16); CryptoPrimitives.WriteUInt64BE(h3, result, 24);
+        CryptoPrimitives.WriteUInt64BE(h4, result, 32); CryptoPrimitives.WriteUInt64BE(h5, result, 40);
+        if (!sha384)
+        {
+            CryptoPrimitives.WriteUInt64BE(h6, result, 48);
+            CryptoPrimitives.WriteUInt64BE(h7, result, 56);
+        }
+        return result;
     }
 
 public:

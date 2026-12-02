@@ -248,6 +248,53 @@ private:
         tail = (sum - high) + tail;
         return high;
     }
+    // Pair each log_radix(n/16) with a multiple of 2^-34 and its residual.
+    // The high parts add exactly to the exponent contribution through |e|=1074.
+    static const double[] RadixCenters = {
+        -0.5405683813150972, -4.760553100919408e-11,
+        -0.4150374992750585, -3.785310626949533e-12,
+        -0.29956028185551986, -3.3879786202924484e-12,
+        -0.1926450778846629, -5.773299616330107e-11,
+        -0.09310940437717363, -1.4307838292595069e-11,
+        0.0, 0.0,
+        0.08746284124208614, 8.253265952506563e-12,
+        0.16992500139167532, 5.063703965956834e-11,
+        0.24792751343920827, 4.3772246742567274e-12,
+        0.3219280948396772, 4.768513324782187e-11,
+        0.3923174227238633, 5.4897015036684214e-11,
+        0.4594316186266951, 1.0602129904273326e-11,
+        0.5235619560116902, 4.5322672918995654e-11,
+        -0.16272729745833203, -3.936770813949987e-11,
+        -0.1249387365533039, -5.499605575162103e-11,
+        -0.09017663029953837, -4.954963770130687e-11,
+        -0.057991946930997074, -4.668968127864032e-11,
+        -0.02802872355096042, -4.928311721147175e-11,
+        0.0, 0.0,
+        0.026328938722144812, 2.043353397095547e-13,
+        0.05115252244286239, 4.518897476976329e-12,
+        0.07463361829286441, 4.039768612057218e-12,
+        0.09691001300234348, 5.712938540149283e-12,
+        0.11809931206516922, 1.282527194995704e-11,
+        0.13830269814934582, 1.693563992725111e-11,
+        0.1576078533544205, 7.24758509816394e-12
+    };
+    double LogAtExponent(double m, int exponent, int radix)
+    {
+        // Adding 2^48 rounds the mantissa to the nearest sixteenth.
+        double packed = m + 281474976710656.0;
+        double center = packed - 281474976710656.0;
+        int n = (int)(Reinterpret<ulong>(packed) & 31ul);
+        int index = (n - 11 + (radix == 2 ? 0 : 13)) * 2;
+        double z = (m - center) / (m + center);
+        double square = z * z;
+        // |z| < 1/43. The remainder after z^9 in 2*atanh(z) is < 2e-19.
+        double tail = 1.0 / 3.0 + square * (1.0 / 5.0 + square * (1.0 / 7.0 + square / 9.0));
+        double factor = radix == 2 ? 2.8853900817779268 : 0.8685889638065036;
+        double fraction = (z * factor) * (1.0 + square * tail);
+        double high = radix == 2 ? (double)exponent : (double)exponent * 0.3010299950838089;
+        double low = radix == 2 ? 0.0 : (double)exponent * 5.801722962879576e-10;
+        return (high + RadixCenters[index]) + ((low + RadixCenters[index + 1]) + fraction);
+    }
     double Logarithm(double x, int radix)
     {
         Finite(x);
@@ -259,7 +306,9 @@ private:
             return high + tail;
         }
         int exponent = 0;
-        double f = LogMantissa(x, exponent) - 1.0;
+        double m = LogMantissa(x, exponent);
+        if (exponent != 0) return LogAtExponent(m, exponent, radix);
+        double f = m - 1.0;
         double z = f / (2.0 + f), square = z * z;
         // log(1+f) = f - h + z*(h + 2*z^2*series), where h = f^2/2.
         // Keeping f as the leading term avoids recovering the division residual.
@@ -285,10 +334,7 @@ private:
         double factorLow = radix == 2 ? 1.9259629911266175e-8 : 4.798111141615973e-9;
         low = low * factor + (high + low) * factorLow;
         high *= factor;
-        double base = radix == 2 ? (double)exponent : (double)exponent * 0.3010299950838089;
-        double baseLow = radix == 2 ? 0.0 : (double)exponent * 5.801722962879576e-10;
-        double sum = base + high;
-        return sum + (((base - sum) + high) + (low + baseLow));
+        return high + low;
     }
     double Power(double x, double y)
     {

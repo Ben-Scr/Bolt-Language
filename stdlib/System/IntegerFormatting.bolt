@@ -2,6 +2,34 @@ namespace Bolt.Runtime;
 
 static class DecimalDigits {
 public:
+#ifdef BoltStandaloneCore
+    void WriteDigitPair(byte* dest,uint pair) {
+        dest[0]=(byte)(48u+pair/10u);
+        dest[1]=(byte)(48u+pair%10u);
+    }
+    ulong Write(byte* data,ulong end,ulong magnitude,bool negative) {
+        while(magnitude>=10000ul){
+            uint digits=(uint)(magnitude%10000ul);
+            magnitude/=10000ul;
+            end-=4ul;
+            WriteDigitPair(&data[end],digits/100u);
+            WriteDigitPair(&data[end+2ul],digits%100u);
+        }
+        if(magnitude>=100ul){
+            uint pair=(uint)(magnitude%100ul);
+            magnitude/=100ul;
+            end-=2ul;
+            WriteDigitPair(&data[end],pair);
+        }
+        if(magnitude>=10ul){
+            data[--end]=(byte)(48ul+magnitude%10ul);
+            magnitude/=10ul;
+        }
+        data[--end]=(byte)(48ul+magnitude);
+        if(negative)data[--end]=45;
+        return end;
+    }
+#endif
     int Count(ulong value) {
         int digits = 1;
         if (value >= 10000000000000000ul) { value /= 10000000000000000ul; digits += 16; }
@@ -13,11 +41,21 @@ public:
     }
 }
 
+#ifdef BoltStandaloneCore
+struct DecimalBuffer { ulong First; ulong Second; ulong Third; }
+#endif
+
 public static class IntegerFormatting
 {
 private:
     string Decimal(ulong magnitude, bool negative)
     {
+#ifdef BoltStandaloneCore
+        DecimalBuffer buffer;
+        byte* data = (byte*)&buffer;
+        ulong start = DecimalDigits.Write(data,20ul,magnitude,negative);
+        return NativeString.FromUtf8(&data[start],20ul-start);
+#else
         int length = DecimalDigits.Count(magnitude) + (negative ? 1 : 0);
 
         byte[] digits = new byte[length];
@@ -28,6 +66,7 @@ private:
         }
         if (negative) digits[0] = 45;
         return string.FromUtf8(digits);
+#endif
     }
 
 public:

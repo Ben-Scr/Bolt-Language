@@ -1365,7 +1365,9 @@ void br_text(BrContext* c,const char* site,void* dest,BrType* t,const void* valu
     }
     auto rendered=formatted_text(c,t,value);if(!c->failed)put_text(dest,std::move(rendered));
 });}
-void br_concat(BrContext* c,const char* site,void* dest,const void* a,const void* b)noexcept{checked(c,site,[&]{put_text(dest,text(a),text(b));});}
+void br_concat(BrContext* c,const char* site,void* dest,const void* a,const void* b)noexcept{
+    checked(c,site,[&]{put_text(dest,text(a),text(b));mutated(c,dest);});
+}
 std::int32_t br_compare(BrContext* c,const char* site,BrType* t,const void* a,const void* b,std::int32_t op)noexcept{
     if(c && !c->failed && t->kind==String && !t->equal_value && (op==0 || op==1))
         return (text(a)==text(b)) ^ (op==1);

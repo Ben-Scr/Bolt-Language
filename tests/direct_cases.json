@@ -282,6 +282,17 @@
     "stdout": ""
   },
   {
+    "name": "malformed-native-text",
+    "file": "tests/native/malformed-native-text.bolt",
+    "interpreter_unavailable": "native type Bolt.Runtime.NativeString",
+    "stdout": ""
+  },
+  {
+    "name": "sha2-padding",
+    "file": "tests/native/sha2-padding.bolt",
+    "stdout": ""
+  },
+  {
     "name": "stream-read-remaining",
     "interpreter_unavailable": "native type System.IO.Stream",
     "file": "tests/native/stream-read-remaining.bolt",

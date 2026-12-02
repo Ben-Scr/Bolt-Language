@@ -204,7 +204,7 @@ public:
             if(p->Word!=Identity())Fatal();
             AtomicOps.Cas(p->Target->Word,p->Word,0ul); Unlock(p->Target);
         }
-        if(p->Kind==ThreadResourceKind.JoinLease && p->Target!=null && (AtomicOps.Load(p->Target->Published)!=0ul || AtomicOps.Load(p->Target->Word)!=Identity())){
+        if(p->Kind==ThreadResourceKind.JoinLease && p->Target!=null && (AtomicOps.Load(p->Target->Published)!=0ul || p->Target->NativeId!=Identity())){
             Join(p->Target);
         }
         if(p->Target!=null)Release(p->Target);
@@ -313,7 +313,6 @@ public:
         catch { /* A missing saved exception is reported by Observe. */ }
     }
     void Run(ThreadResource* p) {
-        Lock(p);AtomicOps.Add(p->Word,Identity());Wake(p);Unlock(p);
         try {
             ExecutionMemory.Invoke(p->Body,p,p->Arguments[0]);
         } catch(System.OperationCanceledException& error) {
@@ -361,7 +360,9 @@ public:
     bool Start(byte* ctx,ThreadResource* p,void* entry) {
         Retain(p);
 #ifdef Windows
-        p->Thread=Bolt.Runtime.Threading.Create(null,0ul,entry,(void*)p,0u,null);
+        uint id=0u;
+        p->Thread=Bolt.Runtime.Threading.Create(null,0ul,entry,(void*)p,0u,(void*)&id);
+        p->NativeId=(ulong)id;
         bool started=p->Thread!=null;
 #else
         bool started=Bolt.Runtime.Threading.Create((void*)&p->NativeId,null,entry,(void*)p)==0;

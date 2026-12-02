@@ -54,6 +54,8 @@ public:
     }
     bool Wait(ThreadResource* p,int ms) {
         Timeout(ms);
+        if(AtomicOps.Load(p->Published)!=0ul)return true;
+        if(ms==0)return false;
         long deadline=ms<=0 ? 0l : Clock.MonotonicTicks()+(long)ms*10000l;
         ThreadKernel.Lock(p);
         try{
@@ -121,21 +123,19 @@ public:
             ThreadCallback.Cancel((void*)capture);throw InvalidOperationException("Operating system could not create a thread.");
         }
         result.lease.Pointer->Target=capture;
-        ThreadKernel.Lock(capture);
-        while(AtomicOps.Load(capture->Word)==0ul)ThreadKernel.Wait(capture,capture,-1);
-        ThreadKernel.Unlock(capture);
         return result;
     }
     bool Join(int milliseconds=-1){
-        if(Id==CurrentId() && !IsCompleted)throw InvalidOperationException("A thread cannot join itself.");
-        if(!ThreadHandles.Wait(State(),milliseconds))return false;
-        ThreadKernel.Join(State());
-        if(IsFaulted)throw InvalidOperationException("Worker failed: "+Error);
+        ThreadResource* state=State();
+        if(state->NativeId==CurrentId() && AtomicOps.Load(state->Published)==0ul)throw InvalidOperationException("A thread cannot join itself.");
+        if(milliseconds!=-1 && !ThreadHandles.Wait(state,milliseconds))return false;
+        ThreadKernel.Join(state);
+        if(state->Failed)throw InvalidOperationException("Worker failed: "+Error);
         return true;
     }
     [ReadOnly] bool IsCompleted => ThreadHandles.Wait(State(),0);
     [ReadOnly] bool IsFaulted => IsCompleted && State()->Failed;
-    [ReadOnly] ulong Id => AtomicOps.Load(State()->Word);
+    [ReadOnly] ulong Id => State()->NativeId;
     [ReadOnly] string Error {get{if(!IsFaulted)return "";if(State()->Fault==null)return "Could not retain the worker exception.";return ThreadHandles.Fault(State())->Message;}}
     static ulong CurrentId(){return ThreadKernel.Identity();}
 }

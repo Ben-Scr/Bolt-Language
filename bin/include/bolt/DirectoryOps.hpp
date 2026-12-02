@@ -1,5 +1,6 @@
 #pragma once
 #include "library/IO.hpp"
+#include <iterator>
 namespace bolt::platform {
 struct DirectoryEntry {
     std::string path; bool directory=false,file=false,link=false;
@@ -49,7 +50,7 @@ struct DirectoryOps {
             entries.push_back(std::move(entry));
         }
         if(ec)library::io_detail::error(root,ec,"List directory");
-        return native::Array<DirectoryEntry>::FromRange(entries.begin(),entries.end());
+        return native::Array<DirectoryEntry>::FromRange(std::make_move_iterator(entries.begin()),std::make_move_iterator(entries.end()));
     }
 };
 }

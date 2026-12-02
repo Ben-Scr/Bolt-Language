@@ -12,6 +12,7 @@ public:
         view.BindLease(stream, lease, leaveOpen);
     }
     void WriteText(const string& text) { StreamView view=StreamView(lease); view.WriteText(text); }
+    void WriteLine(const string& text) { StreamView view=StreamView(lease); view.WriteLine(text); }
     void Flush() { StreamView view=StreamView(lease); view.Flush(); }
     void Close() {
         if (lease.State == null || lease.State->Closed) return;

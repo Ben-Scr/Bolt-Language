@@ -50,6 +50,61 @@ private:
         if (e == 64 || x < (1ul << e)) return e - 1;
         return e;
     }
+    // floor(10^e * 2^(63 - floor(log2(10^e)))) for e from -40 through 40.
+    // These normalized lower bounds retain eleven guard bits for binary64.
+    static const ulong[] DecimalPowers = {
+        10043362776618689222ul, 12554203470773361527ul, 15692754338466701909ul, 9807971461541688693ul,
+        12259964326927110866ul, 15324955408658888583ul, 9578097130411805364ul, 11972621413014756705ul,
+        14965776766268445882ul, 9353610478917778676ul, 11692013098647223345ul, 14615016373309029182ul,
+        18268770466636286477ul, 11417981541647679048ul, 14272476927059598810ul, 17840596158824498513ul,
+        11150372599265311570ul, 13937965749081639463ul, 17422457186352049329ul, 10889035741470030830ul,
+        13611294676837538538ul, 17014118346046923173ul, 10633823966279326983ul, 13292279957849158729ul,
+        16615349947311448411ul, 10384593717069655257ul, 12980742146337069071ul, 16225927682921336339ul,
+        10141204801825835211ul, 12676506002282294014ul, 15845632502852867518ul, 9903520314283042199ul,
+        12379400392853802748ul, 15474250491067253436ul, 9671406556917033397ul, 12089258196146291747ul,
+        15111572745182864683ul, 9444732965739290427ul, 11805916207174113034ul, 14757395258967641292ul,
+        9223372036854775808ul, 11529215046068469760ul, 14411518807585587200ul, 18014398509481984000ul,
+        11258999068426240000ul, 14073748835532800000ul, 17592186044416000000ul, 10995116277760000000ul,
+        13743895347200000000ul, 17179869184000000000ul, 10737418240000000000ul, 13421772800000000000ul,
+        16777216000000000000ul, 10485760000000000000ul, 13107200000000000000ul, 16384000000000000000ul,
+        10240000000000000000ul, 12800000000000000000ul, 16000000000000000000ul, 10000000000000000000ul,
+        12500000000000000000ul, 15625000000000000000ul, 9765625000000000000ul, 12207031250000000000ul,
+        15258789062500000000ul, 9536743164062500000ul, 11920928955078125000ul, 14901161193847656250ul,
+        9313225746154785156ul, 11641532182693481445ul, 14551915228366851806ul, 18189894035458564758ul,
+        11368683772161602973ul, 14210854715202003717ul, 17763568394002504646ul, 11102230246251565404ul,
+        13877787807814456755ul, 17347234759768070944ul, 10842021724855044340ul, 13552527156068805425ul,
+        16940658945086006781ul
+    };
+    ulong HighProduct(ulong a, ulong b) {
+        const ulong mask = 4294967295ul;
+        ulong ah = a >> 32, al = a & mask, bh = b >> 32, bl = b & mask;
+        ulong first = ah * bl + ((al * bl) >> 32);
+        ulong second = al * bh + (first & mask);
+        return ah * bh + (first >> 32) + (second >> 32);
+    }
+    bool RoundedPrefix(ulong prefix, long scale, bool truncated, bool single, ulong& bits) {
+        if (scale < -40l || scale > 40l) return false;
+        int e = WordExponent(prefix);
+        int shift = 63 - e;
+        ulong power = DecimalPowers[(int)scale + 40];
+        ulong high = HighProduct(prefix << shift, power);
+        // floor(e*log2(10)) equals (e*217706)>>16 for every table index.
+        int exponent = e + (((int)scale * 217706) >> 16) + 1;
+        // The power is less than one unit low, and taking the high product
+        // drops less than one more unit. Discarded digits add less than
+        // one prefix unit, shifted by at most four for a 19-digit prefix.
+        ulong error = truncated ? 18ul : 2ul;
+        if ((high >> 63) == 0ul) { high <<= 1; error <<= 1; exponent--; }
+        int drop = single ? 40 : 11;
+        ulong half = 1ul << (drop - 1);
+        ulong tail = high & ((1ul << drop) - 1ul);
+        if (tail >= half - error && tail <= half) return false;
+        int bias = single ? 127 : 1023;
+        if (exponent <= -bias || exponent >= bias) return false;
+        ulong rounded = (high >> drop) + (tail > half ? 1ul : 0ul);
+        bits = ((ulong)(exponent + bias - 1) << (63 - drop)) + rounded;
+        return true;
+    }
     double PowerOfTen(int exponent) {
         double factor = 1.0, power = 10.0;
         while (exponent != 0) {
@@ -149,7 +204,7 @@ private:
                 kept++;
                 // Every 19-digit decimal fits in one word. Remember the
                 // coefficient at its last nonzero digit to omit trailing zeros.
-                if (kept <= 19) prefix = prefix * 10ul + (ulong)(c - 48);
+                if (kept <= 19) prefix = Bits.Add64(Bits.Multiply64(prefix, 10ul), (ulong)(c - 48));
                 if (c != 48) { last = p; significant = kept; coefficient = prefix; }
             }
             else { scale++; if (c != 48) sticky = true; }
@@ -171,7 +226,10 @@ private:
         if (kept == 0) { bits = 0ul; return 0; }
         long order = scale + kept;
         if (order > (single ? 39 : 309) || order < (single ? -45 : -323)) return 2;
-        if (single && significant > 7 && NormalSingle(prefix, order - (kept < 19 ? kept : 19), bits)) return 0;
+        long prefixScale = order - (kept < 19 ? kept : 19);
+        if ((significant > (single ? 7 : 15) || prefixScale < -22l || prefixScale > 22l) &&
+            RoundedPrefix(prefix, prefixScale, significant > 19 || sticky, single, bits)) return 0;
+        if (single && significant > 7 && NormalSingle(prefix, prefixScale, bits)) return 0;
         // Omit trailing zeros from the exact prefix and accumulate nine digits per limb pass.
         scale += kept - significant;
         // When both the coefficient and the power of ten are exactly representable,

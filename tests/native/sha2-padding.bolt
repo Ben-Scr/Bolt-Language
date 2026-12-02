@@ -1,0 +1,43 @@
+import System
+import System.Security.Cryptography
+import System.Text
+
+static class Program
+{
+private:
+    byte[] Message(int length)
+    {
+        byte[] bytes = new byte[length];
+        for (int i = 0; i < length; i++) bytes[i] = (byte)(i & 255);
+        return bytes;
+    }
+
+public:
+    int Main()
+    {
+        // Digests from hashlib for bytes 0, 1, ... at each padding boundary.
+        if (HexEncoding.Encode(SHA256.Hash(Message(0))) !=
+            "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855") return 1;
+        if (HexEncoding.Encode(SHA256.Hash(Message(64))) !=
+            "FDEAB9ACF3710362BD2658CDC9A29E8F9C757FCF9811603A8C447CD1D9151108") return 2;
+        if (HexEncoding.Encode(SHA256.Hash(Message(119))) !=
+            "DA18797ED7C3A777F0847F429724A2D8CD5138E6ED2895C3FA1A6D39D18F7EC6") return 3;
+        if (HexEncoding.Encode(SHA256.Hash(Message(120))) !=
+            "F52B23DB1FBB6DED89EF42A23CE0C8922C45F25C50B568A93BF1C075420BBB7C") return 4;
+        if (HexEncoding.Encode(SHA384.Hash(Message(111))) !=
+            "F5F9FE110D809D34029DE262A01B208356CAEC6E054C7F926B2591F6C9780579D4B59F5578C6F531A84F158A33660CEF") return 5;
+        if (HexEncoding.Encode(SHA384.Hash(Message(112))) !=
+            "33BA080EC0CCB378E4E95FED3B26C23AA1A280476E007519EE47F60CD9C5C8A65D627259A9AA2FD33CA06D3C14EE5548") return 6;
+        if (HexEncoding.Encode(SHA384.Hash(Message(128))) !=
+            "CA2385773319124534111A36D0581FC3F00815E907034B90CFF9C3A861E126A741D5DFCFF65A417B6D7296863AC0EC17") return 7;
+        if (HexEncoding.Encode(SHA512.Hash(Message(0))) !=
+            "CF83E1357EEFB8BDF1542850D66D8007D620E4050B5715DC83F4A921D36CE9CE47D0D13C5D85F2B0FF8318D2877EEC2F63B931BD47417A81A538327AF927DA3E") return 8;
+        if (HexEncoding.Encode(SHA512.Hash(Message(128))) !=
+            "1DFFD5E3ADB71D45D2245939665521AE001A317A03720A45732BA1900CA3B8351FC5C9B4CA513EBA6F80BC7B1D1FDAD4ABD13491CB824D61B08D8C0E1561B3F7") return 9;
+        if (HexEncoding.Encode(SHA512.Hash(Message(239))) !=
+            "CB4C7FD522756D5781AD3A4F590A1D862906B960E7720136CB3FB36B563CAA1EA5689134291FA79C80CCC2B4092B41DF32EBDCB36DBE79DB483440228C1622A8") return 10;
+        if (HexEncoding.Encode(SHA512.Hash(Message(240))) !=
+            "6C48466C9F6C07E4AB762C696B7EEB35CFE236FCA73683E5FAB873AC3489B4D2EB3D7AFCCE7E8165DBBF37ADED3B5B0C889C0B7E0F1790A8330D8677429D91A5") return 11;
+        return 0;
+    }
+}

@@ -16,6 +16,9 @@ public:
         if (Path.Combine("dir", "") != "dir/" || Path.GetFullPath("a/../ü😀") != Path.GetFullPath("ü😀")) return 6;
         try { Path.GetFullPath("a\0b"); return 7; } catch (ArgumentException& error) {}
 #ifdef Windows
+        byte[] invalid = [(byte)65, (byte)255, (byte)66];
+        string malformed = Bolt.Runtime.NativeString.FromUtf8(&invalid[0], 3ul);
+        try { Path.IsPathRooted(malformed); return 16; } catch (Exception& error) {}
         if (Path.IsPathRooted("C:foo") || !Path.IsPathRooted("C:/foo") || !Path.IsPathRooted("//server")) return 8;
         if (Path.Combine("C:/foo", "/bar") != "C:/bar" || Path.Combine("C:", "bar") != "C:bar") return 9;
         if (Path.GetExtension("a.txt:stream") != ".txt" || Path.GetDirectoryName("//host/share") != "//host/") return 10;

@@ -1,0 +1,26 @@
+import System
+
+static class Program {
+public:
+    int Main() {
+        byte[] raw = new byte[128];
+        for (int i = 0; i < raw.Length; i++) raw[i] = 97;
+        raw[110] = 255;
+        string malformed = Bolt.Runtime.NativeString.FromUtf8(&raw[0], 128ul);
+
+        // An optional scalar index must still allow reads from the valid prefix.
+        int sum = 0;
+        for (int i = 0; i < 50; i++) sum += (int)malformed[i];
+        if (sum != 4850) return 1;
+
+        BufferedConsoleWriter writer = BufferedConsoleWriter(256);
+        writer.Write<string>(malformed);
+        try { writer.Flush(); return 2; }
+#ifdef BoltCppCompatibility
+        catch (ArgumentException& error) {}
+#else
+        catch (FormatException& error) {}
+#endif
+        return 0;
+    }
+}

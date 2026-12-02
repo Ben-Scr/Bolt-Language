@@ -1,5 +1,7 @@
 # Bolt standard library performance on Windows x64
 
+A subsequent pass compared the updated SDK with this version across the same 38 regular C workloads and the 37 C++ library workloads. [Follow-up measurements and remaining gaps](stdlib-followup-windows-x64.md)
+
 ## Comparisons with C11
 
 Bolt had a lower median runtime than optimized C in **23 of 38** workloads. The paired 95% bootstrap intervals favored Bolt in 16, favored C in 7, and included parity in 15. Four workloads met the suite’s 200 ms minimum median duration for both implementations. Shorter workloads include a larger contribution from process startup.

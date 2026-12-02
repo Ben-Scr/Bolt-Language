@@ -61,6 +61,12 @@ public:
         StreamReader reader=StreamReader("data"); if(reader.EndOfStream || reader.ReadLine()!="one" || reader.ReadLine()!="two")return 10;
         if(reader.ReadToEnd()!="\nrest" || !reader.EndOfStream)return 11;
         reader.Dispose(); reader.Close();
+        File.WriteAllText("pending-line", "\nz");
+        FileStream underlying=File.OpenRead("pending-line");
+        StreamReader pending=StreamReader(underlying,true);
+        if(pending.EndOfStream)return 32;
+        underlying.Close();
+        if(pending.ReadLine()!="")return 33;
         MemoryStream text; StreamWriter w=StreamWriter(text,true); w.WriteLine<int>(42); w.Close();
         text.Seek(0); StreamReader sr=StreamReader(text,true);
         if(sr.ReadLine()!="42")return 12; sr.Close(); if(!text.CanRead)return 13;

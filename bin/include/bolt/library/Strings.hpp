@@ -58,28 +58,40 @@ namespace bolt::library {
             auto begin=offset(s,start);
             auto cursor=begin;
 #if BOLT_HAS_UTF8_BLOCKS
-            // Count ASCII starts while searching. A block can be skipped when
-            // no position contains both the first and last bytes of the needle.
+            // Search candidate end bytes. The same loads also record whether
+            // byte and scalar offsets agree across the scanned blocks.
             if (value.size() >= 2 && value.size() <= s.size() - begin) {
-                const auto limit = s.size() - value.size() + 1;
+                const auto tail = value.size() - 1;
+                const auto limit = s.size() - tail;
+                const auto last = static_cast<unsigned char>(value.back());
+                auto seen = bolt_utf8_fill(0);
                 while (limit - cursor >= 64) {
-                    auto possible = bolt_utf8_fill(0);
-                    for (std::size_t lane = 0; lane < 64; lane += 16) {
-                        const auto* p = s.data() + cursor + lane;
-                        const auto first = bolt_utf8_load_block(p);
-                        const auto last = bolt_utf8_load_block(p + (value.size() - 1));
-                        const auto matches = bolt_utf8_both(bolt_utf8_eq(first, static_cast<unsigned char>(value.front())),
-                                                            bolt_utf8_eq(last, static_cast<unsigned char>(value.back())));
-                        possible = bolt_utf8_either(possible, bolt_utf8_either(first, matches));
+                    const char* p = s.data() + cursor + tail;
+                    const auto a = bolt_utf8_load_block(p), b = bolt_utf8_load_block(p + 16);
+                    const auto c = bolt_utf8_load_block(p + 32), d = bolt_utf8_load_block(p + 48);
+                    const auto either_pair = [&](auto x, auto y) {
+                        return bolt_utf8_either(bolt_utf8_eq(x,last), bolt_utf8_eq(y,last));
+                    };
+                    seen = bolt_utf8_either(seen,bolt_utf8_either(bolt_utf8_either(a,b),bolt_utf8_either(c,d)));
+                    if (bolt_utf8_high_bit(bolt_utf8_either(either_pair(a,b),either_pair(c,d)))) {
+                        const auto match = s.substr(cursor,64 + tail).find(value);
+                        if (match != std::string_view::npos) {
+                            const auto bytes = cursor + match - begin;
+                            bool ascii = !bolt_utf8_high_bit(seen);
+                            // The block loads started at begin + tail. They
+                            // also guarantee eight readable bytes after it.
+                            for (std::size_t i = 0; ascii && i < tail; i += 8)
+                                ascii = unicode::eight_ascii(s.data() + begin + i);
+                            return native::cast<std::int32_t>(start + (ascii ? bytes : unicode::length(s.substr(begin,bytes))));
+                        }
                     }
-                    if (bolt_utf8_high_bit(possible)) break;
                     cursor += 64;
                 }
             }
 #endif
             auto p=s.find(value,cursor);
             if (p == std::string_view::npos) return -1;
-            return native::cast<std::int32_t>(start + (cursor - begin) + unicode::length(s.substr(cursor, p - cursor)));
+            return native::cast<std::int32_t>(start + unicode::length(s.substr(begin, p - begin)));
         }
         static std::int32_t IndexOf(std::string_view s,char32_t value,std::int32_t start=0) {
             return IndexOf(s,native::String(unicode::encode(value)),start);

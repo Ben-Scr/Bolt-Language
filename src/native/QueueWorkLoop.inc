@@ -24,7 +24,7 @@ static const Expr* queue_receiver(const Expr& call, const char* name, std::size_
 bool Builder::queue_work_loop(const Stmt& loop, const Expr& limit) {
     using S=Stmt::Kind;
     const auto& body=loop.body->statements;
-    if (lower.core() || body.size()<2 || limit.type!="int" ||
+    if (body.size()<2 || limit.type!="int" ||
         (limit.kind!=K::Literal && !(limit.kind==K::Name && queue_scalar(limit)))) return false;
     const auto& pop=*body.front();
     if (pop.kind!=S::Variable || !is_numeric(pop.type) || !pop.expression || pop.expression->type!=pop.type) return false;

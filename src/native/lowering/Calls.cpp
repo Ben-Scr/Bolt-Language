@@ -631,7 +631,11 @@ void Builder::append_plain_range(const Expr& e, Reg slot, Reg array, Reg index, 
     const auto size = integer(Type::I64,stride);
     const auto tail = instruction(Op::Offset,Type::Ptr,{load_sequence_data(dst),instruction(Op::Mul,Type::I64,{count,size})});
     const auto from = instruction(Op::Offset,Type::Ptr,{load_sequence_data(src),instruction(Op::Mul,Type::I64,{offset64,size})});
-    call("br_memory_move",Type::Void,{context,site(),tail,from,instruction(Op::Mul,Type::I64,{n,size})});
+    const auto bytes = instruction(Op::Mul,Type::I64,{n,size});
+    // Both stores are live allocations. Even for a self-append the source
+    // ends before the first unused destination element.
+    if (lower.core()) lower.core_call(*this,"Bytes",Type::Void,{tail,from,bytes},false);
+    else call("br_memory_move",Type::Void,{context,site(),tail,from,bytes});
     store(count_slot,new_count,"sequence header"); jump(done);
     current = slow;
     call("br_buffer_append",Type::Void,{context,site(),type(e.owner),slot,array,index,amount});

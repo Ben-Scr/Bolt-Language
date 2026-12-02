@@ -10,6 +10,15 @@ namespace System.IO;
 public static class File
 {
 private:
+#ifdef BoltStandaloneCore
+    void ReadBytes(const string& path, byte[]& bytes)
+    {
+        FileHandle reader;
+        reader.Open(path, FileMode.Open);
+        try { reader.ReadToEnd(path, bytes); }
+        finally { reader.Close(path); }
+    }
+#endif
     void WriteBytes(string path, const byte[]& bytes, FileMode mode)
     {
         FileHandle writer;
@@ -86,14 +95,25 @@ public:
     }
     byte[] ReadAllBytes(string path)
     {
+#ifdef BoltStandaloneCore
+        byte[] bytes;
+        ReadBytes(path, bytes);
+        return bytes;
+#else
         FileHandle reader;
         reader.Open(path, FileMode.Open);
         try { return reader.ReadToEnd(path); }
         finally { reader.Close(path); }
+#endif
     }
     string ReadAllText(string path)
     {
+#ifdef BoltStandaloneCore
+        byte[] bytes;
+        ReadBytes(path, bytes);
+#else
         byte[] bytes = ReadAllBytes(path);
+#endif
         string text = string.FromUtf8(bytes);
         if (bytes.Length >= 3 && bytes[0] == (byte)239 && bytes[1] == (byte)187 && bytes[2] == (byte)191) return text.Substring(1);
         return text;

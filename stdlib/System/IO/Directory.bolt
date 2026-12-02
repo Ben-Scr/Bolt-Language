@@ -12,6 +12,9 @@ private:
     {
         int count = items.Length;
         if (count < 2) return;
+        int ordered = 1;
+        while (ordered < count && string.Compare(items[ordered - 1], items[ordered]) <= 0) ordered++;
+        if (ordered == count) return;
         string[] scratch;
         for (int width = 1; width < count;)
         {
@@ -41,6 +44,24 @@ private:
     }
     string[] Entries(string path, bool recursive, int kind)
     {
+        if (!recursive) {
+            DirectoryEntry[] entries = DirectoryOps.Entries(path);
+            // Most directory listings consist entirely of the requested kind.
+            string[] items = new string[entries.Length];
+            int count = 0;
+            for (int i = 0; i < entries.Length; i++) {
+                if (kind == 0 || (kind == 1 && entries[i].IsFile) || (kind == 2 && entries[i].IsDirectory))
+                    items[count++] = entries[i].Path;
+            }
+            if (count != items.Length) {
+                string[] filtered = new string[count];
+                for (int i = 0; i < count; i++) filtered[i] = items[i];
+                Sort(filtered);
+                return filtered;
+            }
+            Sort(items);
+            return items;
+        }
         List<string> pending, result;
         pending.Add(path);
         while (pending.Length > 0)
@@ -50,7 +71,7 @@ private:
             for (int i = 0; i < entries.Length; i++)
             {
                 if (kind == 0 || (kind == 1 && entries[i].IsFile) || (kind == 2 && entries[i].IsDirectory)) result.Add(entries[i].Path);
-                if (recursive && entries[i].IsDirectory && !entries[i].IsLink) pending.Add(entries[i].Path);
+                if (entries[i].IsDirectory && !entries[i].IsLink) pending.Add(entries[i].Path);
             }
         }
         string[] items = result.ToArray(); Sort(items); return items;

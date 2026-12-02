@@ -15,8 +15,14 @@ private:
         if (size == 0) return;
         if (size > buffer.Length - used) Flush();
         if (size >= buffer.Length) { Console.Write(text); return; }
+#ifdef BoltStandaloneCore
+        ulong length = 0ul;
+        byte* bytes = TypedMemory.TextData(text, length);
+        MemoryOps.Copy(&buffer[used], bytes, length);
+#else
         byte[] bytes = text.ToUtf8();
         for (int i = 0; i < size; i++) buffer[used + i] = bytes[i];
+#endif
         used += size;
     }
 
@@ -54,6 +60,12 @@ public:
     void Flush()
     {
         if (used == 0) return;
+#ifdef BoltStandaloneCore
+        byte* bytes = &buffer[0];
+        if (StandaloneCore.ScalarCount(bytes, (ulong)used) == ulong.MaxValue)
+            throw FormatException("Invalid UTF-8 sequence.");
+        string text = NativeString.FromUtf8(bytes, (ulong)used);
+#else
         string text;
         if (used == buffer.Length) text = string.FromUtf8(buffer);
         else {
@@ -61,6 +73,7 @@ public:
             for (int i = 0; i < used; i++) pending[i] = buffer[i];
             text = string.FromUtf8(pending);
         }
+#endif
         // A failed OS write may already have emitted a prefix.
         used = 0;
         Console.Write(text);

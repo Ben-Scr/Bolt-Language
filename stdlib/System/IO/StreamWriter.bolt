@@ -17,7 +17,13 @@ public:
     StreamWriter(Stream& stream, bool leaveOpen = false) : lease(WriterLease(stream, leaveOpen)) {}
     void Write<T>(const T& value) : IStringable<T> { lease.WriteText((string)value); }
     void WriteLine() { lease.WriteText("\n"); }
-    void WriteLine<T>(const T& value) : IStringable<T> { Write<T>(value); WriteLine(); }
+    void WriteLine<T>(const T& value) : IStringable<T> {
+#if BoltStandaloneCore && (Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64)))
+        lease.WriteLine((string)value);
+#else
+        Write<T>(value); WriteLine();
+#endif
+    }
     void Flush() { lease.Flush(); }
     void Close() { lease.Close(); }
     void Dispose() { Close(); }

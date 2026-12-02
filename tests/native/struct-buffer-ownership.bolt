@@ -8,6 +8,27 @@ class Saved { public: Buffer<Pair> Entries; }
 
 static class Program {
 public:
+    bool LargeSnapshots() {
+        int[] source = new int[16385];
+        Buffer<int> items;
+        items.Reserve(source.Length);
+        for (int pass = 0; pass < 6; pass++) {
+            int n = 16384 + (pass & 1);
+            source[0] = pass + 1;
+            source[n - 1] = pass + 21;
+            items.Clear();
+            items.AppendRange(source, 0, n);
+            int[] first = items.ToArray();
+            int[] second = first;
+            items[0] = 123;
+            first[n - 1] = 456;
+            int[] blank = new int[n];
+            if (first[0] != pass + 1 || second[n - 1] != pass + 21 || second.GetLength(0) != n ||
+                blank[0] != 0 || blank[n - 1] != 0) return false;
+        }
+        return true;
+    }
+
     void Main() {
         Wide w;
         w.A.A = 11ul;
@@ -54,6 +75,6 @@ public:
         Pair[] outside = owner->Entries.ToArray();
         arena.Reset();
         ok = ok && outside[0].A == 17ul && outside[0].B == 109ul;
-        Print(ok);
+        Print(ok && LargeSnapshots());
     }
 }

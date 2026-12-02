@@ -249,9 +249,6 @@ std::string Lower::thread_entry(){
     auto activate=[&](Reg ctx){return core()?core_call(b,"br_context_activate",Type::Ptr,{ctx},false):
         b.call("br_context_activate",Type::Ptr,{ctx},false);};
     const auto previous=activate(b.context);
-    thread_call(b,"Lock",Type::Void,{1});
-    b.instruction(Op::AtomicAdd,Type::I64,{slot("Word"),thread_call(b,"Identity",Type::I64,{})});
-    thread_call(b,"Wake",Type::Void,{1});thread_call(b,"Unlock",Type::Void,{1});
     b.instruction(Op::CallIndirect,Type::Void,{get("Body"),b.context,get("Result"),get("Arguments")});
     const auto fault=b.block(),finish=b.block();
     b.branch(b.load(Type::I32,b.context),fault,finish);b.current=fault;
