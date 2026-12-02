@@ -7354,7 +7354,7 @@ public sealed class ProcessHandle {
         if(n<=0)return false;
         if(n>left)throw IOException("Captured output exceeds the total byte limit.");
         left-=n;
-        for(int i=0;i<n;i++)destination.Add(buffer[i]);
+        destination.AddRange(buffer,0,n);
         return true;
     }
 public:
@@ -7397,10 +7397,10 @@ public:
         try {
             if(Poll(s))return;
 #ifdef Windows
-            if(Bolt.Runtime.ProcessApi.Kill(*((void**)&s->Descriptor),137u)==0 && SystemCalls.Error()!=5)throw IOException("TerminateProcess failed."))BOLT_LIB"
-R"BOLT_LIB(;
+            if(Bolt.Runtime.ProcessApi.Kill(*((void**)&s->Descriptor),137u)==0 && SystemCalls.Error()!=5)throw IOException("TerminateProcess failed.");
 #else
-            if(Bolt.Runtime.ProcessApi.Kill((int)s->Id,9)!=0 && SystemCalls.Error()!=3)throw IOException("kill failed.");
+      )BOLT_LIB"
+R"BOLT_LIB(      if(Bolt.Runtime.ProcessApi.Kill((int)s->Id,9)!=0 && SystemCalls.Error()!=3)throw IOException("kill failed.");
 #endif
         } finally { SystemCalls.Unlock(s); }
         Wait();

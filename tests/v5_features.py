@@ -19,7 +19,7 @@ def main() -> int:
     def run(*argv):
         return subprocess.run([bolt,*map(str,argv)],input='',capture_output=True,text=True,
                               encoding='utf-8',errors='replace',timeout=30)
-    cases=json.loads((ROOT/'tests/v5_cases.json').read_text())+json.loads((ROOT/'tests/arena_cases.json').read_text())
+    cases=json.loads((ROOT/'tests/v5_cases.json').read_text(encoding='utf-8'))+json.loads((ROOT/'tests/arena_cases.json').read_text(encoding='utf-8'))
     for case in cases:
         try:
             r=run('run',ROOT/case['file'],'--runtime')

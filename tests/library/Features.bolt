@@ -204,7 +204,7 @@ public:
         Check(CryptoPrimitives.FixedTimeEquals(aes128.DecryptBlock(encrypted128),plaintext),"AES-128 decryption vector");
 
         byte[] commonPlaintext={107,193,190,226,46,64,159,150,233,61,126,17,115,147,23,42};
-        byte[] key192={142,115,176,247,218,14,100,82,200,16,243,43,128,144,121,229,98,242,234,210,82,44,107,123};
+        byte[] key192={142,115,176,247,218,14,100,82,200,16,243,43,128,144,121,229,98,248,234,210,82,44,107,123};
         byte[] encrypted192={189,51,79,29,110,69,242,95,247,18,162,20,87,31,165,204};
         AES aes192=AES(key192);
         Check(CryptoPrimitives.FixedTimeEquals(aes192.EncryptBlock(commonPlaintext),encrypted192),"AES-192 encryption vector");

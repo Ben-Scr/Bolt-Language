@@ -81,7 +81,7 @@ def pack_sdk(binary_dir, tools, llvm, output, vsix=None, arch="x64", windows_lin
     files = {f"bin/{name}": binary_dir/name for name in
              ("bolt.exe", "BoltCompiler.dll", "BoltCompiler.lib", "BoltRuntime.dll", "BoltRuntime.lib", "libBoltCore.a")}
     files.update({f"bin/{name}": path for name, path in runtime_files.items()})
-    for name in ("kernel32", "bcrypt", "shell32", "ws2_32"):
+    for name in ("kernel32", "bcrypt", "shell32", "ws2_32", "ntdll"):
         files[f"bin/windows-libs/{arch}/{name}.lib"] = syslibs/f"lib{name}.a"
 
     def add_tree(source, destination, ignored=()):

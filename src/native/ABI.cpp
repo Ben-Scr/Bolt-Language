@@ -1074,9 +1074,13 @@ BrContext* br_create(std::uint64_t steps,std::uint32_t depth) noexcept {
 #endif
         c->steps=steps;
         c->max_depth=depth;
-        p->options.max_steps=static_cast<std::size_t>(steps);
-        p->options.max_call_depth=depth;
-        p->budget=std::make_shared<bolt::detail::ExecutionBudget>(p->options.max_steps,&c->steps);
+        // AOT entry points omit native instrumentation. Give nested scripts
+        // their ordinary execution limits and a separate instruction counter.
+        if(steps || depth) {
+            p->options.max_steps=static_cast<std::size_t>(steps);
+            p->options.max_call_depth=depth;
+        }
+        p->budget=std::make_shared<bolt::detail::ExecutionBudget>(p->options.max_steps,steps ? &c->steps : nullptr);
         c->implementation=p.release();
         return c.release();
     } catch (...) { return nullptr; }
@@ -1532,8 +1536,11 @@ std::int32_t br_runtime(BrContext* c,const char* site,std::int32_t mode,const vo
 namespace bolt::native_abi {
 
 void configure_execution(BrContext* c,const ExecutionOptions& options,detail::SharedExecutionBudget inherited){
-    auto& state=impl(c);state.options=options;
+    auto& state=impl(c);
     if(inherited){state.budget=std::move(inherited);state.owns_budget=false;}
+    else if(state.options.max_steps!=options.max_steps)
+        state.budget=std::make_shared<detail::ExecutionBudget>(options.max_steps,&c->steps);
+    state.options=options;
 }
 void reset_execution(BrContext* c) noexcept {if(c&&impl(c).owns_budget)impl(c).budget->reset();}
 

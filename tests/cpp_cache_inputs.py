@@ -114,8 +114,13 @@ def main():
         build('unchanged file timestamp can still hit', 21, hit=True)
         # __BASE_FILE__ names the actual generated translation unit even when
         # the normal build can consume a preprocessed snapshot.
-        stamp_header.write_text('#include <string_view>\ninline int probe(){return std::string_view(__BASE_FILE__).ends_with(".bolt.cpp") ? 14 : 0;}\n')
-        build('base-file macro retains the original generated filename', 14)
+        if Path(args.cxx).name.lower() in ('cl', 'cl.exe'):
+            # MSVC provides __FILE__ in the header and does not implement __BASE_FILE__.
+            stamp_header.write_text('#include <string_view>\ninline int probe(){return std::string_view(__FILE__).ends_with("stamp.hpp") ? 14 : 0;}\n')
+            build('file macro retains the original header filename', 14)
+        else:
+            stamp_header.write_text('#include <string_view>\ninline int probe(){return std::string_view(__BASE_FILE__).ends_with(".bolt.cpp") ? 14 : 0;}\n')
+            build('base-file macro retains the original generated filename', 14)
         if os.name != 'nt':
             # Debuggers can retain checksums for the original native sources.
             # Edit only a comment in a dependency with UTF-8 and Make metacharacters.

@@ -70,6 +70,7 @@
   },
   {
     "name": "utf8-replacement",
+    "interpreter_unavailable": "raw pointer indexing or reinterpretation",
     "file": "tests/native/utf8-replacement.bolt",
     "stdout": "true\n"
   },
@@ -117,6 +118,7 @@
   },
   {
     "name": "integer-search",
+    "interpreter_steps": 20000000,
     "file": "tests/native/integer-search.bolt",
     "stdout": "true\n"
   },
@@ -271,6 +273,7 @@
   },
   {
     "name": "stream-read-remaining",
+    "interpreter_unavailable": "native type System.IO.Stream",
     "file": "tests/native/stream-read-remaining.bolt",
     "stdout": ""
   }

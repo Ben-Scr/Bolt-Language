@@ -22,7 +22,11 @@ def main():
   for case,out in expected.items():
    source=work/(case+'.bolt');source.write_text((ROOT/'tests/nine'/source.name).read_text())
    for mode,flags in modes:
-    result=run(['run',source,'--no-timings',*flags],timeout=300)
+    if mode=='cpp':
+     run(['compile',source,*flags,'--no-timings'],timeout=300)
+     result=run(['run',source,'--no-compile','--no-timings'])
+    else:
+     result=run(['run',source,'--no-timings',*flags],timeout=300)
     generated=source.stem+('.exe' if os.name=='nt' else '')+'.bolt.cpp'
     actual='\n'.join(line for line in result.stdout.splitlines() if not line.startswith('Built ') and line!=generated)+'\n'
     assert actual==out,(mode,case,actual,out)

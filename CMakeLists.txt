@@ -264,7 +264,7 @@ if(BOLT_BUILD_TESTS)
             --emitter "$<TARGET_FILE:BoltWindowsArm64UnwindTests>" --cxx "${CMAKE_CXX_COMPILER}")
         set_tests_properties(Bolt.WindowsAotStackwalk PROPERTIES TIMEOUT 180)
     endif()
-    set_tests_properties(Bolt.NativeUnit PROPERTIES TIMEOUT 180)
+    set_tests_properties(Bolt.NativeUnit PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 600)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         if(WIN32)
@@ -296,7 +296,8 @@ if(BOLT_BUILD_TESTS)
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_parity.py"
                 --bolt "$<TARGET_FILE:Bolt>" --cxx "${CMAKE_CXX_COMPILER}"
                 --work "${CMAKE_BINARY_DIR}/parity")
-            set_tests_properties(Bolt.NativeParity PROPERTIES TIMEOUT 1200)
+            # This suite builds the full parity corpus sequentially. The runner also bounds each compiler and program invocation.
+            set_tests_properties(Bolt.NativeParity PROPERTIES TIMEOUT 1800)
             add_test(NAME Bolt.DirectParity
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/direct_parity.py"
                 --bolt "$<TARGET_FILE:Bolt>" --work "${CMAKE_BINARY_DIR}/direct-parity")

@@ -36,7 +36,7 @@ def main():
             if relocated:
                 env['BOLT_BUILD_ROOT'] = str(external)
             result = subprocess.run([str(bolt), *map(str, argv)], env=env, cwd=work,
-                                    capture_output=True, text=True, timeout=240)
+                                    capture_output=True, text=True, encoding='utf-8', timeout=240)
             if (result.returncode == 0) != success:
                 raise AssertionError(f'{argv}\n{result.stdout}{result.stderr}')
             return result

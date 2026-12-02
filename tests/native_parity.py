@@ -71,7 +71,8 @@ def main() -> int:
         folder = Path(temporary.name) if temporary else work
         target = folder / (name + " native" + (".exe" if os.name == "nt" else ""))
         try:
-            interpreted = execute([bolt, "run", str(source), "--runtime"], case.get("stdin", ""))
+            limits = ["--steps", str(case["interpreter_steps"])] if "interpreter_steps" in case else []
+            interpreted = execute([bolt, "run", str(source), "--runtime", *limits], case.get("stdin", ""))
             compiled = execute([bolt, "build", str(source), "-o", str(target), "--cxx", args.cxx], timeout=args.compile_timeout)
             error = case.get("error")
             if case.get("phase") == "compile":
