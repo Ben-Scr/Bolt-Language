@@ -1,3 +1,7 @@
+<p>
+  <img src="assets/icon.png" width="64" alt="Funke logo">
+</p>
+
 # Bolt
 
 Bolt is a statically typed language for native programs and embedded scripts. This tree includes the compiler sources, standard library and a Windows x64 compiler.
