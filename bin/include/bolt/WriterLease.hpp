@@ -25,8 +25,11 @@ public:
         state_=std::make_shared<State>(value,leave_open);
     }
     const void* Identity()const noexcept{return state_.get();}
+    static void WriteRaw(library::Stream& stream,std::string_view text) {
+        stream.WriteRaw(reinterpret_cast<const std::uint8_t*>(text.data()),text.size());
+    }
     void WriteText(std::string_view text){
-        check();state_->stream->WriteRaw(reinterpret_cast<const std::uint8_t*>(text.data()),text.size());
+        check();WriteRaw(*state_->stream,text);
     }
     void Flush(){check();state_->stream->Flush();}
     void Close(){

@@ -102,10 +102,20 @@ public:
 #endif
 #endif
     }
-    ThreadResource* Create(ThreadResourceKind kind) {
-        ThreadResource* p=(ThreadResource*)Allocate((ulong)sizeof(ThreadResource));
+    ThreadResource* Create(ThreadResourceKind kind,ulong count=0ul) {
+        ulong header=(ulong)sizeof(ThreadResource);
+        ulong pairBytes=2ul*(ulong)sizeof(byte*);
+        if(count>(ulong.MaxValue-header)/pairBytes)return null;
+        ThreadResource* p=(ThreadResource*)Allocate(header+count*pairBytes);
         if(p==null)return null;
         p->References=1ul; p->Kind=kind;
+        // The capture and descriptor tables have the same lifetime as the
+        // completion. Place both after the header in its zeroed allocation.
+        if(count!=0ul){
+            p->Arguments=(byte**)&p[1];
+            p->Types=&p->Arguments[count];
+            p->Count=count;
+        }
         if((kind==ThreadResourceKind.Mutex || kind==ThreadResourceKind.Completion) && !InitGate((void*)&p->Gate)){Free((byte*)p);return null;}
         if((kind==ThreadResourceKind.Condition || kind==ThreadResourceKind.Completion) && !InitCondition((void*)&p->Changed)){
 #ifndef Windows
@@ -158,20 +168,9 @@ public:
     void DropValue(byte* type,byte* value) {
         if(value!=null){ExecutionMemory.Drop(type,value);Free(value);}
     }
-    bool AllocateArguments(ThreadResource* p,ulong count) {
-        if(count==0ul)return true;
-        ulong pairBytes=2ul*(ulong)sizeof(byte*);
-        if(count>ulong.MaxValue/pairBytes)return false;
-        p->Arguments=(byte**)Allocate(count*pairBytes);
-        if(p->Arguments==null)return false;
-        p->Types=&p->Arguments[count];
-        p->Count=count;
-        return true;
-    }
     void DropArguments(ThreadResource* p) {
         if(p->Arguments!=null && p->Types!=null)
             for(ulong i=0ul;i<p->Count;i++)DropValue(p->Types[i],p->Arguments[i]);
-        Free((byte*)p->Arguments);
         p->Arguments=null;p->Types=null;
     }
     // Exactly one caller consumes the OS join token. Concurrent joins wait
@@ -240,11 +239,11 @@ public:
     }
 #if !(BoltCppCompatibility || Android || IOS || Web)
     ThreadResource* Prepare(byte* ctx,byte* resultType,void* body,byte** types,byte** values,ulong count) {
-        ThreadResource* p=Create(ThreadResourceKind.Completion);
+        ThreadResource* p=Create(ThreadResourceKind.Completion,count);
         if(p==null){ExecutionMemory.OutOfMemory(ctx);return null;}
         p->Context=ExecutionMemory.Child(ctx);p->Body=body;p->ResultType=resultType;
         if(resultType!=null)p->Result=Allocate(ExecutionMemory.Size(resultType));
-        if(p->Context==null || (resultType!=null && p->Result==null) || !AllocateArguments(p,count)){
+        if(p->Context==null || (resultType!=null && p->Result==null)){
             Release(p);ExecutionMemory.OutOfMemory(ctx);return null;
         }
         for(ulong i=0ul;i<count;i++){
@@ -301,11 +300,10 @@ public:
     }
 #if BoltCppCompatibility || Android || IOS || Web
     ThreadResource* Capture(byte* type,byte* value,void* body) {
-        ThreadResource* p=Create(ThreadResourceKind.Completion);
+        ThreadResource* p=Create(ThreadResourceKind.Completion,1ul);
         if(p==null)throw OutOfMemoryException("Cannot allocate a worker.");
         p->Body=body;p->Context=ExecutionMemory.Context();
         try {
-            if(!AllocateArguments(p,1ul))throw OutOfMemoryException("Cannot allocate a worker capture.");
             p->Types[0]=type;
             p->Arguments[0]=CopyValue(ExecutionMemory.Context(),type,value);
         } catch { Release(p);throw; }

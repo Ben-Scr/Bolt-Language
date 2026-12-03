@@ -15,6 +15,17 @@ public:
         if (Path.ChangeExtension("dir/über.旧", ".neu") != "dir/über.neu" || Path.GetExtension("dir/über.旧") != ".旧") return 12;
         if (Path.Combine("dir", "") != "dir/" || Path.GetFullPath("a/../ü😀") != Path.GetFullPath("ü😀")) return 6;
         try { Path.GetFullPath("a\0b"); return 7; } catch (ArgumentException& error) {}
+#ifdef BoltStandaloneCore
+        string borrowed = Path.Combine("dir", "file.é");
+        if (Path.GetExtension(borrowed) != ".é") return 18;
+        ulong expectedHash = Bolt.Runtime.Values.Hash<string>("dir/file.é");
+        ulong byteLength = 0ul;
+        byte* data = Bolt.Runtime.NativeString.Bytes(borrowed, byteLength);
+        data[byteLength - 1ul] = (byte)255;
+        try { Path.GetExtension(borrowed); return 19; } catch (FormatException& error) {}
+        data[byteLength - 1ul] = (byte)169;
+        if (Path.GetExtension(borrowed) != ".é" || Bolt.Runtime.Values.Hash<string>(borrowed) != expectedHash) return 20;
+#endif
 #ifdef Windows
         byte[] invalid = [(byte)65, (byte)255, (byte)66];
         string malformed = Bolt.Runtime.NativeString.FromUtf8(&invalid[0], 3ul);

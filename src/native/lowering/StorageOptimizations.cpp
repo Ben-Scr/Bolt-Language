@@ -71,6 +71,22 @@ void Builder::promote_private_updates() {
     }
     current=saved;
 }
+// The standard one-argument span constructor borrows elements without
+// capturing the array handle. Accept only the embedded standard type.
+const Expr* Builder::borrowed_span_array(const Expr& e) {
+    if (e.kind != K::Call || e.binding != B::Construct || e.args.size() != 2) return nullptr;
+    const auto& array = *e.args[1];
+    if (array.kind != K::Name || array.binding != B::Local || !is_array(array.type) ||
+        array_rank(array.type) != 1) return nullptr;
+    const auto owner = generic_base(e.type);
+    if (owner != "System.Span" && owner != "System.ReadOnlySpan") return nullptr;
+    const auto* cls = lower.program.find_class(e.type);
+    if (!cls || cls->token.at.file != "<bolt-stdlib>/System/Span.bolt") return nullptr;
+    const auto* method = method_by_id(*cls,e.resolved);
+    return method && method->parameters.size() == 1 && method->parameters[0].type == array.type + "&"
+        ? &array : nullptr;
+}
+
 // A new array has stable storage and length while its owning array local
 // cannot be replaced or borrowed. Track an optional upper bound for every
 // element as well: fresh integers start at zero and a bounded store can only
@@ -97,7 +113,8 @@ void Builder::find_private_arrays(const Stmt& scope) {
         // the owning handle that could replace it. Element construction, copy
         // and destruction still follow the ordinary value-type paths.
         if (!allocation && !literal_array &&
-            (!is_numeric(element) || e->kind!=K::Call || e->type!=st.type || !fresh_handle(*e))) return;
+            ((!is_numeric(element) && !lower.layout(element).plain_struct) ||
+             e->kind!=K::Call || e->type!=st.type || !fresh_handle(*e))) return;
         auto& candidate = candidates[st.local_id];
         candidate.nullable = !allocation && !literal_array;
         candidate.confined_elements = !candidate.nullable;
@@ -119,6 +136,12 @@ void Builder::find_private_arrays(const Stmt& scope) {
     };
     enum class Use { Unknown, Value, Store };
     auto inspect = [&](auto&& visit, const Expr& e, Use use, const Expr* rhs, bool by_value) -> void {
+        if (const auto* array = borrowed_span_array(e); array && candidates.contains(array->local_id)) {
+            auto& view = candidates.at(array->local_id);
+            view.confined_elements = false;
+            view.maximum.reset();
+            return;
+        }
         if (e.kind == K::Member && e.binding == B::Property && e.text == "Length" &&
             e.args.size() == 1 && e.args[0]->kind == K::Name && e.args[0]->binding == B::Local &&
             candidates.contains(e.args[0]->local_id)) return;

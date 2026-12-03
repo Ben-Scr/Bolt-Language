@@ -180,6 +180,11 @@
     "stdout": ""
   },
   {
+    "name": "rolling-remainder",
+    "file": "tests/native/rolling-remainder.bolt",
+    "stdout": ""
+  },
+  {
     "name": "finite-loop-proof",
     "file": "tests/native/finite-loop-proof.bolt",
     "stdout": "4598527063266164736\noverflow\n"

@@ -8,6 +8,7 @@
 #include <memory>
 #include <memory_resource>
 #include <cstring>
+#include <utility>
 
 namespace bolt::native_abi {
 
@@ -49,26 +50,33 @@ class NativeText {
     enum class SearchText : unsigned char { first, unchecked, ascii, general };
     mutable std::atomic<SearchText> search_text_{SearchText::first};
     const bool arena_owned_;
-    const std::size_t capacity_;
+    const std::size_t capacity_; // Inline payload capacity. Zero for a separately allocated payload.
     bool owns_separate_bytes_ = false;
     mutable std::atomic<std::size_t> length_{unknown};
     mutable std::atomic<std::size_t> hash_{0};
     mutable std::atomic<Index*> index_{nullptr};
 
-    // Keep a few empty heap blocks for short-lived names and formatted numbers.
+    // Keep a few small blocks and one bounded block for repeated document reads.
     // A live string always has independent storage, including across threads.
     static constexpr std::size_t short_capacity = 32;
+    static constexpr std::size_t reuse_min = 64 * 1024, reuse_max = 1024 * 1024;
     inline static thread_local bool cache_closed_ = false;
-    struct ShortBlocks {
+    struct HeapBlocks {
         void* blocks[4]{};
         std::size_t count = 0;
-        ~ShortBlocks() {
+        void* large = nullptr;
+        std::size_t large_capacity = 0;
+        void release_large() noexcept {
+            ::operator delete(large, std::align_val_t(alignof(std::max_align_t)));
+        }
+        ~HeapBlocks() {
             cache_closed_ = true;
             while (count) ::operator delete(blocks[--count]);
+            release_large();
         }
     };
-    static ShortBlocks& short_blocks() {
-        static thread_local ShortBlocks cache;
+    static HeapBlocks& heap_blocks() {
+        static thread_local HeapBlocks cache;
         return cache;
     }
 
@@ -94,6 +102,24 @@ class NativeText {
         return ready;
     }
 
+    // Short strings commonly consist of several small pieces. Two overlapping
+    // word copies cover the range without reading or writing past its ends.
+    template<class Word> static void copy_ends(char* dst, const char* src, std::size_t n) noexcept {
+        Word first, last;
+        std::memcpy(&first, src, sizeof(Word));
+        std::memcpy(&last, src + n - sizeof(Word), sizeof(Word));
+        std::memcpy(dst, &first, sizeof(Word));
+        std::memcpy(dst + n - sizeof(Word), &last, sizeof(Word));
+    }
+    static void copy_piece(char* dst, std::string_view piece) noexcept {
+        const auto n = piece.size();
+        if (n > 16) std::memmove(dst, piece.data(), n);
+        else if (n >= 8) copy_ends<std::uint64_t>(dst, piece.data(), n);
+        else if (n >= 4) copy_ends<std::uint32_t>(dst, piece.data(), n);
+        else if (n >= 2) copy_ends<std::uint16_t>(dst, piece.data(), n);
+        else if (n) *dst = piece[0];
+    }
+
     NativeText(bool arena_owned, std::string_view storage, std::size_t capacity) noexcept
         : header_{storage.data(),storage.size()}, arena_owned_(arena_owned), capacity_(capacity) {}
 
@@ -113,7 +139,7 @@ public:
         if (!owner && size <= short_capacity) {
             capacity = short_capacity;
             static_assert(alignof(NativeText) <= alignof(std::max_align_t));
-            auto* cache = cache_closed_ ? nullptr : &short_blocks();
+            auto* cache = cache_closed_ ? nullptr : &heap_blocks();
             allocation = cache && cache->count ? cache->blocks[--cache->count] :
                 ::operator new(sizeof(NativeText) + short_capacity + 1);
         } else if (!owner && growing && size > short_capacity && size <= max_bytes-size/2) {
@@ -126,14 +152,19 @@ public:
                 capacity = size;
                 allocation = memory::allocate_bytes(nullptr,sizeof(NativeText)+size+1,alignof(NativeText));
             }
+        } else if (!owner && !cache_closed_ && size >= reuse_min && size <= reuse_max &&
+                   heap_blocks().large && heap_blocks().large_capacity >= size) {
+            auto& cache = heap_blocks();
+            allocation = std::exchange(cache.large, nullptr);
+            capacity = cache.large_capacity;
         } else {
             allocation = memory::allocate_bytes(owner, sizeof(NativeText) + size + 1, alignof(NativeText));
         }
         auto* block = static_cast<std::byte*>(allocation);
         auto* data = reinterpret_cast<char*>(block + sizeof(NativeText));
-        if (!a.empty()) std::memcpy(data, a.data(), a.size());
-        if (!b.empty()) std::memcpy(data + a.size(), b.data(), b.size());
-        if (!c.empty()) std::memcpy(data + a.size() + b.size(), c.data(), c.size());
+        copy_piece(data, a);
+        copy_piece(data + a.size(), b);
+        copy_piece(data + a.size() + b.size(), c);
         data[size] = 0;
         return ::new(block) NativeText(owner != nullptr, {data, size}, capacity);
     }
@@ -153,12 +184,21 @@ public:
     static void destroy(NativeText* value) noexcept {
         if (!value) return;
         if (value->arena_owned_ || value->view().size() > short_capacity) {
+            if (!cache_closed_ && !value->arena_owned_ && value->capacity_ >= reuse_min &&
+                value->capacity_ <= reuse_max) {
+                auto& cache = heap_blocks();
+                cache.release_large();
+                cache.large_capacity = value->capacity_;
+                value->~NativeText();
+                cache.large = value;
+                return;
+            }
             memory::destroy(value);
             return;
         }
         value->~NativeText();
         if (!cache_closed_) {
-            auto& cache = short_blocks();
+            auto& cache = heap_blocks();
             if (cache.count < std::size(cache.blocks)) {
                 cache.blocks[cache.count++] = value;
                 return;
@@ -174,7 +214,7 @@ public:
             exposed_.load(std::memory_order_acquire)) return false;
         if (!suffix.empty()) {
             auto* data = const_cast<char*>(header_.data);
-            std::memmove(data+size,suffix.data(),suffix.size());
+            copy_piece(data+size, suffix);
             const auto joined = size+suffix.size();
             const auto capacity = capacity_;
             data[joined] = 0;
@@ -315,7 +355,7 @@ public:
             }
             // Finish every fallible operation before touching the old value.
             auto* header = memory::allocate_bytes(nullptr, sizeof(NativeText), alignof(NativeText));
-            result = ::new(header) NativeText(false, {data,bytes.size()},bytes.size());
+            result = ::new(header) NativeText(false, {data,bytes.size()},0);
             if (end != first) std::memcpy(data+first, bytes.data()+first, end-first);
             previous->owns_separate_bytes_ = false;
             result->owns_separate_bytes_ = true;

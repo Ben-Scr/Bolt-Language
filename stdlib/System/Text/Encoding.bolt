@@ -631,8 +631,19 @@ public:
             char c1 = compact[input + 1];
             char c2 = compact[input + 2];
             char c3 = compact[input + 3];
-            bool last = input + 4 == useful;
+            // The common case is a complete, unpadded quartet. Keep its
+            // bounds and alphabet checks together, including the final group.
+            if (c2 != '=' && c3 != '=') {
+                int a = Value(c0), b = Value(c1), c = Value(c2), d = Value(c3);
+                if ((a | b | c | d) < 0) throw FormatException("Invalid Base64 character.");
+                result[output++] = (byte)((a << 2) | (b >> 4));
+                result[output++] = (byte)(((b & 15) << 4) | (c >> 2));
+                result[output++] = (byte)(((c & 3) << 6) | d);
+                input += 4;
+                continue;
+            }
 
+            bool last = input + 4 == useful;
             int v0 = Value(c0);
             int v1 = Value(c1);
             int v2 = c2 == '=' ? 0 : Value(c2);

@@ -1,0 +1,429 @@
+{
+  "schema": 1,
+  "utc": "2026-12-03T20:45:19.425012+00:00",
+  "host": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "cpu": "AMD Ryzen 9 7900X 12-Core Processor",
+    "advertised_features": null,
+    "python": "3.13.7",
+    "cpu_affinity": [
+      18
+    ]
+  },
+  "toolchains": {
+    "c": "clang version 23.1.2 (https://github.com/llvm/llvm-project 85ac560262434c9ccfc0c183ec22d4138ed647fb)\nTarget: x86_64-pc-windows-msvc\nThread model: posix\nInstalledDir: C:\\Program Files\\LLVM\\bin\nBuild config: +alloc:rpmalloc",
+    "c_sha256": "e7956e325bc32a1a96838a19a14c58a18916e710f202776c62f27c621ec79411",
+    "bolt_version": "Bolt 0.1.0 (x86_64-pc-windows-msvc)",
+    "bolt_backends": "Host: x86_64-pc-windows-msvc\nFast: available (AOT/JIT)\nLLVM: 23.1.2 (AOT/JIT)\nShared runtime ABI: core/collections, IO, memory/arenas, legacy system adapters\nProcesses, pipes, DNS and sockets: Bolt with direct platform calls\nNative threads: Bolt completion and synchronization, OS threads and atomic instructions\nC++: compatibility backend for unsupported features/FFI; requires an external C++20 compiler",
+    "bolt_sha256": "af5ce657be94bc0e0c293ab0388426a77c04c2f3c97f2fef33199496e43f7e88",
+    "bolt_sdk_sha256": {
+      "BoltCompiler.dll": "d2f47cb5faa0723d09e2e3e1207b1ae180db0e17e015c17293999e762ada1212",
+      "BoltAotRuntime.lib": "29f53b5cd4b128fe9cb043e4eebb48bad1bf45f6c52c86b6c9301f99d0b3bb6f"
+    },
+    "before_version": "Bolt 0.1.0 (x86_64-pc-windows-msvc)",
+    "before_backends": "Host: x86_64-pc-windows-msvc\nFast: available (AOT/JIT)\nLLVM: 23.1.2 (AOT/JIT)\nShared runtime ABI: core/collections, IO, memory/arenas, legacy system adapters\nProcesses, pipes, DNS and sockets: Bolt with direct platform calls\nNative threads: Bolt completion and synchronization, OS threads and atomic instructions\nC++: compatibility backend for unsupported features/FFI; requires an external C++20 compiler",
+    "before_sha256": "d51231e3bed1a9ef1fff1eb6dced219006644f3829a10d617b60d9b45c89843e",
+    "before_sdk_sha256": {
+      "BoltCompiler.dll": "a941ae5224a629873661e611990de1be194032d32f4aff460c08453f1333ffec",
+      "BoltAotRuntime.lib": "bbb19209c6d1b61e3f39444c52a295f69fcef3d34ae95edea55753a348f00710"
+    }
+  },
+  "metric": "whole process wall time including startup and output",
+  "environment": {
+    "BOLT_LINKER": "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\link.exe",
+    "BOLT_LLVM_LIBRARY": "C:\\Program Files\\LLVM\\bin\\LLVM-C.dll"
+  },
+  "seed": 442109,
+  "warmup": 3,
+  "runs": 31,
+  "timeout_s": 120,
+  "build_runs": 1,
+  "build_warmup": 0,
+  "min_duration_ms": 200,
+  "min_speedup": null,
+  "workload": "regular",
+  "cases": {
+    "dictionary-string-long": {
+      "expected_stdout": "120242307072",
+      "profiles": {
+        "c": {
+          "fixture": "dictionary-string.c",
+          "fixture_sha256": "6388357a487011fc7a345e78309d205a4fc937cb70cd34fe72c3b18bd304071c",
+          "command": [
+            "C:\\Program Files\\LLVM\\bin\\clang.exe",
+            "-std=c11",
+            "-O3",
+            "-DNDEBUG",
+            "-ffp-contract=off",
+            "dictionary-string-long.c",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "8f6e689bab77382d59581e85a9ea962431b89a714d09fe3b573d7a755f2a5eac",
+          "executable_sha256": "5bf8ccac56fc1da3fa2d705e0cdcc8eb90ba377e3567a9191de81a1dd1c8fce4",
+          "build_ms": 317.0508,
+          "build_log": "",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 317.0508,
+            "p95_ms": 317.0508,
+            "min_ms": 317.0508,
+            "max_ms": 317.0508,
+            "raw_ms": [
+              317.0508
+            ]
+          },
+          "n": 31,
+          "median_ms": 1226.7599,
+          "p95_ms": 1533.0356,
+          "min_ms": 1169.9646,
+          "max_ms": 1860.9639,
+          "raw_ms": [
+            1860.9639,
+            1396.059,
+            1533.0356,
+            1409.3293,
+            1400.6649,
+            1424.8494,
+            1238.2592,
+            1375.2377,
+            1362.4689,
+            1213.4221,
+            1219.7664,
+            1192.5402,
+            1204.2963,
+            1273.6897,
+            1208.7642,
+            1181.3751,
+            1226.7599,
+            1205.0454,
+            1214.9839,
+            1169.9646,
+            1172.4965,
+            1237.8092,
+            1247.0582,
+            1199.9106,
+            1192.1132,
+            1281.1124,
+            1263.0,
+            1199.461,
+            1189.6115,
+            1182.952,
+            1265.8372
+          ]
+        },
+        "release": {
+          "fixture": "dictionary-string.bolt",
+          "fixture_sha256": "f36c58d7ad13221907262a0bbaa876354e2661d0a2e4fe37207b3e363d84792b",
+          "command": [
+            "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-dec03\\src\\bin\\bolt.exe",
+            "compile",
+            "dictionary-string-long.bolt",
+            "--release",
+            "--backend",
+            "llvm",
+            "--require-native",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "b4664c63098cba7c3a6fed5d60e880fadcf382a54eb04e89e6feaf0c1711a00c",
+          "executable_sha256": "cd41604b6c4e7b37c3204a32cbc15e8bc9200f328e063d2bbb9d46a029391d0c",
+          "build_ms": 1151.7631,
+          "build_log": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-suite-xru7enmz/dictionary-string-long/release/program.exe\n\n[bolt] Release compilation: 1077.86 ms",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 1151.7631,
+            "p95_ms": 1151.7631,
+            "min_ms": 1151.7631,
+            "max_ms": 1151.7631,
+            "raw_ms": [
+              1151.7631
+            ]
+          },
+          "n": 31,
+          "median_ms": 372.0808,
+          "p95_ms": 675.2904,
+          "min_ms": 316.462,
+          "max_ms": 783.0347,
+          "raw_ms": [
+            675.2904,
+            367.6393,
+            630.2171,
+            372.0808,
+            505.4093,
+            363.3688,
+            394.5737,
+            441.6208,
+            783.0347,
+            344.8105,
+            339.3349,
+            316.462,
+            379.7727,
+            328.8437,
+            374.6471,
+            343.2567,
+            337.973,
+            374.3755,
+            339.5664,
+            321.6743,
+            328.7361,
+            322.5931,
+            411.9927,
+            473.0717,
+            407.547,
+            377.7572,
+            381.2508,
+            344.589,
+            378.0134,
+            318.1393,
+            337.8236
+          ]
+        },
+        "before-release": {
+          "fixture": "dictionary-string.bolt",
+          "fixture_sha256": "f36c58d7ad13221907262a0bbaa876354e2661d0a2e4fe37207b3e363d84792b",
+          "command": [
+            "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-dec03-round3\\before\\bolt.exe",
+            "compile",
+            "dictionary-string-long.bolt",
+            "--release",
+            "--backend",
+            "llvm",
+            "--require-native",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "b4664c63098cba7c3a6fed5d60e880fadcf382a54eb04e89e6feaf0c1711a00c",
+          "executable_sha256": "dc6944464047a7fb45d0137628cd5eecc75693aa994563431bfb7581f8777def",
+          "build_ms": 1209.7134,
+          "build_log": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-suite-xru7enmz/dictionary-string-long/before-release/program.exe\n\n[bolt] Release compilation: 1114.79 ms",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 1209.7134,
+            "p95_ms": 1209.7134,
+            "min_ms": 1209.7134,
+            "max_ms": 1209.7134,
+            "raw_ms": [
+              1209.7134
+            ]
+          },
+          "n": 31,
+          "median_ms": 307.1727,
+          "p95_ms": 680.1238,
+          "min_ms": 274.4288,
+          "max_ms": 837.5343,
+          "raw_ms": [
+            343.1485,
+            400.7671,
+            680.1238,
+            837.5343,
+            557.1615,
+            324.7797,
+            311.2672,
+            664.3722,
+            315.8655,
+            302.2753,
+            307.1727,
+            302.5809,
+            356.3945,
+            317.4604,
+            285.2985,
+            289.5708,
+            289.7703,
+            297.7518,
+            305.3432,
+            278.5144,
+            289.391,
+            274.4288,
+            288.4668,
+            385.3779,
+            293.8245,
+            465.9283,
+            297.6143,
+            299.6188,
+            317.0379,
+            282.3851,
+            309.1934
+          ]
+        }
+      },
+      "build_order": [
+        [
+          "c",
+          "release",
+          "before-release"
+        ]
+      ],
+      "measurement_order": [
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "release",
+          "before-release",
+          "c"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "release",
+          "before-release",
+          "c"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ]
+      ],
+      "c_over_release": {
+        "speedup": 3.297025538538941,
+        "valid_duration_and_sample_count": true,
+        "bolt_over_c_median_ci95_paired_bootstrap": [
+          0.2783862003934047,
+          0.3115267144054818
+        ],
+        "p95_speedup": 2.2701871668840545
+      }
+    }
+  }
+}

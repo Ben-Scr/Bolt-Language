@@ -244,14 +244,15 @@ public:
     }
     byte[] ReadToEnd(const string& path)
     {
+#ifdef BoltCppCompatibility
         if (stream.Length > int.MaxValue) Bolt.Runtime.Failure.IO("File exceeds the Bolt byte-array length limit.");
+#endif
         return stream.ReadAllBytes();
     }
     void WriteAll(const string& path, const byte[]& bytes) { stream.Write(bytes); }
     void WriteText(const string& path, const string& text)
     {
-        WriterLease writer = WriterLease(stream, true);
-        writer.WriteText(text);
+        WriterLease.WriteRaw(stream, text);
     }
     void Close(const string& path) { stream.Close(); }
 }
@@ -308,6 +309,7 @@ public:
     WriterLease();
     WriterLease(Stream& stream, bool leaveOpen);
     void WriteText(const string& text);
+    static void WriteRaw(Stream& stream, const string& text);
     void Flush();
     void Close();
 }

@@ -10,11 +10,9 @@ private:
     int Units(const string& path)
     {
 #ifdef BoltStandaloneCore
-        ulong length = 0ul;
-        byte* data = Bolt.Runtime.TypedMemory.TextData(path, length);
-        if (Bolt.Runtime.StandaloneCore.ScalarCount(data, length) == ulong.MaxValue)
+        if (!Bolt.Runtime.TypedMemory.ValidText(path))
             throw FormatException("Invalid UTF-8 sequence.");
-        return (int)length;
+        return path.ByteLength;
 #else
         return path.Length;
 #endif
@@ -158,6 +156,8 @@ private:
             byte value = b[first + i];
             destination[at + (ulong)i] = value == 92 ? (byte)47 : value;
         }
+        // The input slices were validated and replacing an ASCII byte preserves UTF-8.
+        Bolt.Runtime.StandaloneCore.WordSet(header, 24ul, Bolt.Runtime.StandaloneCore.ValidUtf8Marker());
         return result;
     }
 #endif
@@ -276,7 +276,15 @@ public:
         int root = RootNameEnd(path, length);
         while (root < end && Slash(path, root)) root++;
         while (end > root && Slash(path, end - 1)) end--;
+#if Windows && BoltStandaloneCore
+        ulong bytes = 0ul;
+        const byte* data = Bolt.Runtime.TypedMemory.TextData(path, bytes);
+        for (int i = 0; i < end; i++)
+            if (data[i] == 92) return JoinParts(path, end, (byte)0, path, 0, 0);
+        return Slice(path, length, 0, end);
+#else
         return Generic(Separators(Slice(path, length, 0, end)));
+#endif
     }
     string GetTempPath() { return Environment.TemporaryDirectory; }
     string GetFullPath(string path)

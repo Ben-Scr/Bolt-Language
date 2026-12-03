@@ -114,9 +114,9 @@ public:
 #else
         byte[] bytes = ReadAllBytes(path);
 #endif
-        string text = string.FromUtf8(bytes);
-        if (bytes.Length >= 3 && bytes[0] == (byte)239 && bytes[1] == (byte)187 && bytes[2] == (byte)191) return text.Substring(1);
-        return text;
+        if (bytes.Length >= 3 && bytes[0] == (byte)239 && bytes[1] == (byte)187 && bytes[2] == (byte)191)
+            return string.FromUtf8(bytes).Substring(1);
+        return string.FromUtf8(bytes);
     }
     string[] ReadAllLines(string path)
     {

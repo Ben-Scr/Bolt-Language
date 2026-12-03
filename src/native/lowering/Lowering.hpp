@@ -184,6 +184,10 @@ public:
     bool select_array_cursor(const Stmt&);
     bool conditional_increment(const Stmt&);
     bool updates_tested_element(const Stmt&) const;
+    struct RotatingIndex { const Expr* expression = nullptr; Reg cursor = 0, size = 0, stride = 0; };
+    RotatingIndex rotating_index;
+    std::set<const Expr*> in_range_text_reads;
+    bool rolling_remainder(const Stmt&, const Expr& limit);
     bool modular_sequence_sum(const Stmt& loop, const Expr& limit);
     bool widening_sequence_sum(const Stmt& loop, const Expr& limit);
     const Expr* stable_loop_limit = nullptr;
@@ -213,6 +217,7 @@ public:
     std::unordered_map<const Stmt*,FrozenTable> frozen_tables;
     std::size_t table_bytes = 0;
     void find_frozen_tables(const Stmt&);
+    const Expr* borrowed_span_array(const Expr&);
     void find_private_arrays(const Stmt&);
     void load_array_view(PrivateArray&, Reg header);
     std::vector<std::size_t> loop_array_views(const Stmt&);

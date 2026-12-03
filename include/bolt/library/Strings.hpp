@@ -261,9 +261,17 @@ namespace bolt::library {
             return Split(s,native::String(unicode::encode(separator)),removeEmpty);
         }
         static native::Array<char32_t> ToCharArray(std::string_view s) {
-            auto result=native::Array<char32_t>::Create(Length(s));
-            std::size_t offset=0;
-            for(std::int32_t i=0;i<result.Count();++i)result.At(i)=unicode::decode(s,offset);
+            const auto count = Length(s);
+            // Length validates the entire UTF-8 input. Equal byte and scalar
+            // counts mean every byte can be widened independently.
+            if (count == 0) return {};
+            if (static_cast<std::size_t>(count) == s.size()) {
+                const auto* bytes = reinterpret_cast<const unsigned char*>(s.data());
+                return native::Array<char32_t>::FromRange(bytes, bytes + s.size());
+            }
+            auto result = native::Array<char32_t>::Create(count);
+            std::size_t offset = 0;
+            for (auto& scalar : result) scalar = unicode::decode(s, offset);
             return result;
         }
         static native::Array<std::uint8_t> ToUtf8(std::string_view text) {

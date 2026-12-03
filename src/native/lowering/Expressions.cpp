@@ -31,6 +31,15 @@ Value Builder::expression(const Expr& e){
     if (e.kind == K::Index && !forwarded_utf8_reads.empty()) {
         if (auto it=forwarded_utf8_reads.find(&e); it!=forwarded_utf8_reads.end()) return {"byte",it->second};
     }
+    if (&e == rotating_index.expression) {
+        const auto previous = load(Type::I32,rotating_index.cursor);
+        // previous < size and stride <= size, so this sum fits in uint32.
+        const auto next = instruction(Op::Add,Type::I32,{previous,rotating_index.stride});
+        const auto wrapped = instruction(Op::Sub,Type::I32,{next,rotating_index.size});
+        store(rotating_index.cursor,instruction(Op::Select,Type::I32,
+            {cmp("uge",next,rotating_index.size),wrapped,next}));
+        return {"int",previous};
+    }
     if (&e == stable_loop_limit) return {"int",stable_loop_value};
     if (e.kind == K::Postfix && affine_ops.contains(&e)) {
         const auto slot = locals.at(e.args[0]->local_id);
@@ -189,6 +198,10 @@ Value Builder::expression(const Expr& e){
             if (input.kind != K::Name || input.binding != B::Local || it == text_views.end()) return ordinary();
             const auto view = it->second;
             const auto i = cast(index.value, Type::I64, "sext");
+            if (in_range_text_reads.contains(&e)) {
+                const auto bytes = instruction(Op::Mul,Type::I64,{i,integer(Type::I64,sizeof(char32_t))});
+                return {"char",load(Type::I32,instruction(Op::Offset,Type::Ptr,{view.data,bytes}))};
+            }
             const auto fast = block(), slow = block(), done = block();
             const auto result = temp("char", false);
             // A missing view has length zero. An invalid index takes the same

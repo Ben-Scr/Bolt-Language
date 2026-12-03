@@ -20,6 +20,28 @@ struct FloatLoopProof {
     const Class* scalar_math;
     std::map<std::size_t,double> bounds;
     std::set<const Expr*> proven;
+    std::map<std::size_t,double> minimums;
+    // Track lower bounds for nonnegative expressions within this iteration.
+    // Loop-carried values start unknown, even when their initializer was positive.
+    double minimum(const Expr& e) const {
+        constexpr double unknown = -std::numeric_limits<double>::infinity();
+        if (e.kind==K::Literal) {
+            if (e.type=="int") return double(literal_value(e).as_int());
+            if (e.type=="double") return std::get<double>(literal_value(e).data);
+        }
+        if (e.kind==K::Name && e.binding==B::Local && !is_reference(e.declared_type)) {
+            const auto found=minimums.find(e.local_id);
+            return found==minimums.end() ? unknown : found->second;
+        }
+        if (e.type!="double") return unknown;
+        if (e.kind==K::Call && e.binding==B::Cast && e.args.size()==2 && e.args[1]->type=="int")
+            return minimum(*e.args[1]);
+        if (e.kind!=K::Binary || e.binding!=B::None || e.args.size()!=2 ||
+            (e.text!="+" && e.text!="*")) return unknown;
+        const double left=minimum(*e.args[0]), right=minimum(*e.args[1]);
+        if (!(left>=0.0 && right>=0.0)) return unknown;
+        return std::nextafter(e.text=="+" ? left+right : left*right,0.0);
+    }
     double bound(const Expr& e) {
         const double unknown = std::numeric_limits<double>::infinity();
         if (is_integer(e.type) && pure_scalar_value(e)) {
@@ -53,9 +75,14 @@ struct FloatLoopProof {
                 proven.insert(&e);
                 return 0x1p70; // exp(48) < 2^70
             }
-            // These are bounds on a successful return. Keep the domain check.
-            if (method->name=="Log" || method->name=="Log2" || method->name=="Log10") return 1075.0;
-            if (method->name=="Sqrt") return std::nextafter(std::sqrt(input),unknown);
+            if (method->name=="Log" || method->name=="Log2" || method->name=="Log10") {
+                if (minimum(*e.args[1])>0.0) proven.insert(&e);
+                return 1075.0;
+            }
+            if (method->name=="Sqrt") {
+                if (minimum(*e.args[1])>=0.0) proven.insert(&e);
+                return std::nextafter(std::sqrt(input),unknown);
+            }
             return unknown;
         }
         if (e.kind==K::Binary && e.binding==B::None && e.text=="/" && e.args[1]->kind==K::Literal &&
@@ -81,6 +108,7 @@ struct FloatLoopProof {
             return std::all_of(s.statements.begin(),s.statements.end(),[&](const auto& child){return statement(*child);});
         if (s.kind==S::Variable && s.type=="double") {
             const double value = s.expression ? bound(*s.expression) : 0.0;
+            minimums[s.local_id]=s.expression ? minimum(*s.expression) : 0.0;
             bounds[s.local_id]=value;
             return std::isfinite(value);
         }
@@ -98,10 +126,12 @@ struct FloatLoopProof {
             // Monotonicity then keeps every smaller input inside the interval.
             if (bounds[dest.local_id]>limit || value>0x1p74) return false;
             proven.insert(&e);
+            minimums.erase(dest.local_id);
             bounds[dest.local_id]=limit;
             return true;
         }
         if (e.text!="=") return false;
+        minimums[dest.local_id]=minimum(*e.args[1]);
         bounds[dest.local_id]=value;
         return true;
     }
@@ -125,12 +155,13 @@ void Builder::prove_finite_loops(const Stmt& block) {
             s.increment->args[0]->binding==B::Local && s.increment->args[0]->local_id==s.init->local_id && s.body) {
             const auto* math=lower.program.find_class("Bolt.Runtime.ScalarMath");
             if (math && math->token.at.file!="<bolt-stdlib>/System/ScalarMath.bolt") math=nullptr;
-            FloatLoopProof proof{math,fresh,{}};
+            FloatLoopProof proof{math,fresh,{},{}};
             const auto& cond=*s.condition;
             if (s.init->expression->kind==K::Literal && s.init->expression->type=="int" &&
                 cond.kind==K::Binary && (cond.text=="<" || cond.text=="<=") &&
                 cond.args[0]->kind==K::Name && cond.args[0]->local_id==s.init->local_id &&
                 cond.args[1]->kind==K::Literal && cond.args[1]->type=="int") {
+                proof.minimums[s.init->local_id]=double(literal_value(*s.init->expression).as_int());
                 proof.bounds[s.init->local_id]=std::max(std::abs(double(literal_value(*s.init->expression).as_int())),
                                                        std::abs(double(literal_value(*cond.args[1]).as_int())));
             }
@@ -599,6 +630,90 @@ static bool named_local(const Expr& expression, std::size_t id) {
     return expression.kind == K::Name && expression.binding == B::Local && expression.local_id == id;
 }
 
+// Strength-reduce (i * stride + start) % limit in a counted loop. Keep the
+// checked loop as a fallback whenever the numerator could overflow or change
+// sign. The cursor advances at its single unconditional use in the body.
+bool Builder::rolling_remainder(const Stmt& s, const Expr& limit) {
+    using S = Stmt::Kind;
+    const auto plain_int = [](const Expr& e) {
+        return e.kind == K::Name && e.binding == B::Local && e.type == "int" && !is_reference(e.declared_type);
+    };
+    const auto binary = [](const Expr& e, const char* op) {
+        return e.kind == K::Binary && e.binding == B::None && e.type == "int" && e.text == op && e.args.size() == 2;
+    };
+    if (!plain_int(limit) || !s.init->expression || s.init->expression->kind != K::Literal ||
+        s.init->expression->type != "int" || literal_value(*s.init->expression).as_int() != 0 ||
+        s.body->kind != S::Block || s.body->statements.empty()) return false;
+    const auto& first = *s.body->statements.front();
+    if (first.kind != S::Variable || first.type != "int" || !first.expression) return false;
+    const auto& rem = *first.expression;
+    if (!binary(rem,"%") || !named_local(*rem.args[1],limit.local_id)) return false;
+    const auto& numerator = *rem.args[0];
+    if (!binary(numerator,"+")) return false;
+    const auto& product = *numerator.args[0];
+    const auto& start = *numerator.args[1];
+    if (!binary(product,"*") || !named_local(*product.args[0],s.init->local_id) ||
+        product.args[1]->kind != K::Literal || product.args[1]->type != "int" ||
+        !plain_int(start) || named_local(start,s.init->local_id) || named_local(limit,s.init->local_id)) return false;
+    const auto stride = literal_value(*product.args[1]).as_int();
+    if (stride <= 0) return false;
+
+    // Simple scalar statements may read arrays or strings. Reject calls,
+    // borrows, indirect writes, and changes to any of the induction inputs.
+    std::vector<const Expr*> reads;
+    const auto stable = [&](auto&& visit, const Expr& e) -> bool {
+        if (e.arena || e.lambda || (e.kind == K::Call && e.binding != B::Cast)) return false;
+        if (e.kind == K::Index && e.owner == "string" && e.args.size() == 2 &&
+            e.args[0]->kind == K::Name && e.args[0]->binding == B::Local &&
+            text_views.contains(e.args[0]->local_id) && named_local(*e.args[1],first.local_id))
+            reads.push_back(&e);
+        if (e.kind == K::Assign || e.kind == K::Postfix ||
+            (e.kind == K::Unary && (e.text == "++" || e.text == "--"))) {
+            const auto& lhs = *e.args[0];
+            if (lhs.kind != K::Name || lhs.binding != B::Local || is_reference(lhs.declared_type) ||
+                named_local(lhs,s.init->local_id) || named_local(lhs,limit.local_id) ||
+                named_local(lhs,start.local_id) || named_local(lhs,first.local_id))
+                return false;
+        }
+        return std::all_of(e.args.begin(),e.args.end(),[&](const auto& a){return visit(visit,*a);});
+    };
+    if (!lower.read_only.reads_only(*s.body)) return false;
+    for (const auto& stmt : s.body->statements)
+        if ((stmt->kind != S::Variable && stmt->kind != S::Expression) || is_reference(stmt->type) ||
+            !stmt->expression || !stable(stable,*stmt->expression)) return false;
+
+    const auto size = expression(limit).value, offset_value = expression(start).value;
+    const auto fast = block(), slow = block(), done = block();
+    // size * stride - stride + start fits in int64 for any pair of int32 operands.
+    const auto wide_count = cast(size,Type::I64,"sext");
+    const auto last = instruction(Op::Sub,Type::I64,{wide_count,integer(Type::I64,1)});
+    const auto scaled = instruction(Op::Mul,Type::I64,{last,integer(Type::I64,stride)});
+    const auto high = instruction(Op::Add,Type::I64,{scaled,cast(offset_value,Type::I64,"sext")});
+    const auto valid = instruction(Op::And,Type::I32,{cmp("sge",size,integer(Type::I32,stride)),
+                                                     cmp("sge",offset_value,integer(Type::I32,0))});
+    auto guard = instruction(Op::And,Type::I32,{valid,cmp("sle",high,integer(Type::I64,INT32_MAX))});
+    for (const auto* read : reads) {
+        const auto view = text_views.at(read->args[0]->local_id);
+        guard = instruction(Op::And,Type::I32,{guard,cmp("ule",wide_count,view.count)});
+    }
+    branch(guard,fast,slow);
+    current = fast;
+    const auto cursor = alloc(4);
+    store(cursor,instruction(Op::URem,Type::I32,{offset_value,size}));
+    const auto saved = rotating_index;
+    rotating_index = {&rem,cursor,size,integer(Type::I32,stride)};
+    in_range_text_reads.insert(reads.begin(),reads.end());
+    ordinary_for(s,1);
+    for (const auto* read : reads) in_range_text_reads.erase(read);
+    rotating_index = saved;
+    jump(done);
+    current = slow;
+    ordinary_for(s);
+    jump(done);
+    current = done;
+    return true;
+}
+
 // Sum a regularly spaced sequence of samples, wrapping at the array length.
 // If the whole run spans at most one revolution, its offsets are independent
 // after the first division. Each needs at most one conditional subtraction.
@@ -839,6 +954,7 @@ bool Builder::optimize_counted_loop(const Stmt& s) {
     if (body->kind == S::Block && body->statements.size() == 1) body = body->statements[0].get();
     if (body->kind == S::If && optimize_search(s, *body)) return true;
     if (body->kind == S::Block && queue_work_loop(s,*cond.args[1])) return true;
+    if (rolling_remainder(s,*cond.args[1])) return true;
     if (modular_sequence_sum(s,*cond.args[1]) || widening_sequence_sum(s,*cond.args[1])) return true;
     if ((body->kind == S::Block || body->kind == S::If) && version_array_loop(s,1)) return true;
     if (body->kind == S::Block && body->statements.size() >= 3) {

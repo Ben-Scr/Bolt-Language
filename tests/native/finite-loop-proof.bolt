@@ -31,6 +31,20 @@ public:
         } catch {}
         try {
             double total = 0.0;
+            for (int i = -1; i < 4; i++) total += Math.Sqrt((double)i);
+            Print("missed sqrt domain error");
+        } catch {}
+        try {
+            double carried = 1.0;
+            double total = 0.0;
+            for (int i = 0; i < 4; i++) {
+                total += Math.Log(carried);
+                carried -= 1.0;
+            }
+            Print("missed loop-carried domain error");
+        } catch {}
+        try {
+            double total = 0.0;
             for (int i = 700; i < 720; i++) total += Math.Exp((double)i);
             Print("missed exp overflow");
         } catch {}

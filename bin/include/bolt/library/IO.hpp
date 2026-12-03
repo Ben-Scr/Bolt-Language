@@ -498,6 +498,8 @@ namespace bolt::library {
                 return c;
             };
             std::string line;
+            char chunk[128];
+            std::size_t used=0;
             if(c<0)c=next();
             for(;c!=EOF && c!='\n';c=next()) {
                 if(c=='\r') {
@@ -505,9 +507,15 @@ namespace bolt::library {
                     if(after!='\n')pending=after;
                     break;
                 }
-                line.push_back(static_cast<char>(c));
+                chunk[used++]=static_cast<char>(c);
+                if(used==sizeof(chunk)) {
+                    line.append(chunk,used);
+                    used=0;
+                }
             }
             s.cursor=Cursor::Reading;
+            if(line.empty())return std::string(chunk,used);
+            line.append(chunk,used);
             return line;
         }
         std::size_t ReadRaw(std::uint8_t* data,std::size_t amount)override {

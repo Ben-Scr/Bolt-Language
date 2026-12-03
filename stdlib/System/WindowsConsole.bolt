@@ -165,6 +165,18 @@ public:
         ConsoleBuffer buffer;
         byte* bytes = (byte*)&buffer;
         int at = 20;
+        // A 64-bit divide yields four digits. The remaining divisions
+        // operate on a small unsigned group.
+        while (magnitude >= 10000ul) {
+            uint group = (uint)(magnitude % 10000ul);
+            magnitude /= 10000ul;
+            uint low = group % 100u;
+            uint high = group / 100u;
+            bytes[--at] = (byte)(48u + low % 10u);
+            bytes[--at] = (byte)(48u + low / 10u);
+            bytes[--at] = (byte)(48u + high % 10u);
+            bytes[--at] = (byte)(48u + high / 10u);
+        }
         // Write digit pairs so long integers need fewer full-width divisions.
         while (magnitude >= 100ul) {
             uint pair = (uint)(magnitude % 100ul);

@@ -1562,5 +1562,9 @@
   {
     "id": 390,
     "signature": "bolt::platform::DirectoryOps::RemoveTree(string)->void"
+  },
+  {
+    "id": 391,
+    "signature": "bolt::platform::WriterLease::WriteRaw(System.IO.Stream,string)->void"
   }
 ]

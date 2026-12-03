@@ -185,10 +185,11 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
                 const auto* arg=start+n<arguments.size()?arguments[start+n].get():p.default_value.get();
                 if(!arg&&p.variadic)arg=&empty;
                 if(!arg)throw Error(p.token.at,"missing native method argument '"+p.name+"'","BLT2500");
-                if (!lower.core() && lower.options.optimize_loops && c.native_cpp == "bolt::platform::Failure" &&
-                    p.type == "string" && arg->kind == K::Literal && arg->type == "string") {
-                    // The failure bridge immediately copies these bytes into the
-                    // exception. The caller never owns or mutates the literal.
+                if (!lower.core() && lower.options.optimize_loops && arg->kind == K::Literal && arg->type == "string" &&
+                    ((c.native_cpp == "bolt::platform::Failure" && p.type == "string") ||
+                     (c.native_cpp == "bolt::platform::WriterLease" && m.is_static && m.name == "WriteRaw" && t == "string"))) {
+                    // These bridges read the UTF-8 bytes synchronously without
+                    // taking ownership or accessing private string metadata.
                     ptr = alloc(sizeof(void*),false);
                     store(ptr,address(lower.text_literal(literal_value(*arg).as_string())));
                 } else if(is_reference(p.type)&&arg->lvalue)ptr=borrow(arg->type,t,reference(*arg));
@@ -655,7 +656,21 @@ void Builder::append_plain_range(const Expr& e, Reg slot, Reg array, Reg index, 
 Value Builder::call_expr(const Expr& e){
     at=e.token.at;const auto& target=*e.args[0];
     if(e.binding==B::Cast){auto v=expression(*e.args[1]);at=e.token.at;if(e.type=="string"){auto p=temp("string");call("br_text",Type::Void,{context,site(),p,type(v.type),memory(v)});return {e.type,p};}return converted(std::move(v),e.type);}
-    if(e.binding==B::Construct){auto p=temp(e.type);auto* c=lower.program.find_class(e.type);if(c&&!e.resolved.empty()){clear_value(e.type,p,"br_reset");invoke(*c,*method_by_id(*c,e.resolved),p,e.args,1,false);}else initialize(e.type,p);return {e.type,p};}
+    if(e.binding==B::Construct){
+        if (!private_arrays.empty()) {
+            if (const auto* array = borrowed_span_array(e); array && private_arrays.contains(array->local_id)) {
+                const auto& view = private_arrays.at(array->local_id);
+                if (view.length && view.data) {
+                    const auto p = temp(e.type);
+                    const auto length = converted({"ulong",view.length},"int").value;
+                    const auto empty = cmp("eq",length,integer(Type::I32,0));
+                    store(lower.field(*this,e.type,"data",p),instruction(Op::Select,Type::Ptr,{empty,null(),view.data}));
+                    store(lower.field(*this,e.type,"length",p),length);
+                    return {e.type,p};
+                }
+            }
+        }
+        auto p=temp(e.type);auto* c=lower.program.find_class(e.type);if(c&&!e.resolved.empty()){clear_value(e.type,p,"br_reset");invoke(*c,*method_by_id(*c,e.resolved),p,e.args,1,false);}else initialize(e.type,p);return {e.type,p};}
     if(e.binding==B::Builtin){
         if(e.owner=="String"){
             if (lower.options.optimize_loops && !lower.module.instrument_budget && !e.is_static &&

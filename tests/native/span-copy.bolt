@@ -18,6 +18,17 @@ public:
         destination.CopyTo(destination);
         words[2] = "changed";
         if (other[2] != "two" || !view.Slice(5).TryCopyTo(Span<string>.Empty)) return 4;
+        int[] numbers = new int[3];
+        Span<int> mutableView = Span<int>(numbers);
+        ReadOnlySpan<int> readView = ReadOnlySpan<int>(numbers);
+        mutableView[1] = int.MaxValue;
+        if (readView.Length != 3 || readView[1] != int.MaxValue) return 5;
+        bool overflow = false;
+        try { numbers[2] = numbers[1] + 1; }
+        catch (OverflowException e) { overflow = true; }
+        if (!overflow || numbers[2] != 0) return 6;
+        int[] empty = new int[0];
+        if (Span<int>(empty).Data != null || !ReadOnlySpan<int>(empty).IsEmpty) return 7;
         return 0;
     }
 }

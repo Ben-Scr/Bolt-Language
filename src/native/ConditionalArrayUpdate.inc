@@ -35,12 +35,20 @@ bool Builder::conditional_increment(const Stmt& s) {
         return false;
     const auto& body = s.body->kind == S::Block && s.body->statements.size() == 1 ? *s.body->statements[0] : *s.body;
     const auto* e = body.expression.get();
-    if (body.kind != S::Expression || !e || (e->kind != K::Postfix && e->kind != K::Unary) || e->binding != B::None ||
-        e->text != "++" || e->type != "int" || e->args.size() != 1) return false;
+    if (body.kind != S::Expression || !e || e->binding != B::None || e->type != "int") return false;
+    const bool increment = (e->kind == K::Postfix || e->kind == K::Unary) && e->text == "++" && e->args.size() == 1;
+    const bool add_constant = e->kind == K::Assign && e->text == "+=" && e->args.size() == 2 &&
+                              e->args[1]->kind == K::Literal && e->args[1]->type == "int";
+    if (!increment && !add_constant) return false;
     const auto& item = *e->args[0];
     if (item.kind == K::Name && item.binding == B::Local && stack_ints.contains(item.local_id)) {
         const auto choice = expression(*s.condition).value;
         const auto predicate = cmp("ne",choice,integer(fn.registers[choice],0));
+        auto delta = predicate;
+        if (add_constant) {
+            const auto amount = integer(Type::I32,literal_value(*e->args[1]).as_int());
+            delta = instruction(Op::Select,Type::I32,{predicate,amount,integer(Type::I32,0)});
+        }
         const auto header = current, increment = block(), done = block();
         branch(choice,increment,done);
         current = increment;
@@ -52,12 +60,13 @@ bool Builder::conditional_increment(const Stmt& s) {
         const auto& code = fn.blocks[increment].code;
         for (std::size_t i = 0; i < code.size(); ++i) {
             if (code[i].op == Op::CheckedAdd) {
-                conditional_increments.push_back({header,increment,i,locals.at(item.local_id),predicate});
+                conditional_increments.push_back({header,increment,i,locals.at(item.local_id),delta});
                 break;
             }
         }
         return true;
     }
+    if (!increment) return false;
     const auto* view = private_array(item);
     if (!view || !view->data || !view->confined_elements) return false;
     const auto& index = *item.args[1];

@@ -14,6 +14,9 @@ public:
     byte* TextData(const string& value, ulong& length) {
         return StandaloneCore.br_string_data(Address<string>(value), &length);
     }
+    bool ValidText(const string& value) {
+        return StandaloneCore.ValidText(StandaloneCore.Ptr(Address<string>(value), 0ul));
+    }
 #endif
     void InvalidDelete() { throw System.InvalidOperationException("delete requires a live allocation created with new; an arena allocation is released by Reset or Dispose."); }
     T* Copy<T>(const T& value) {

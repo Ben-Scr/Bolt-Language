@@ -1414,8 +1414,9 @@ static void library_op_232(BridgeCall& call) {
     library_object<bolt::platform::WriterLease>(call.self).Flush();
 }
 static void library_op_233(BridgeCall& call) {
-    if(call.count!=1)throw std::runtime_error("writer argument count mismatch");
-    library_object<bolt::platform::WriterLease>(call.self).WriteText(text(call.args[0]));
+    if(call.count!=1)throw std::runtime_error("native library argument count mismatch");
+    auto a0=BridgeCodec<std::string_view>::get(call.types[0],call.args[0]);
+    library_object<bolt::platform::WriterLease>(call.self).WriteText(a0);
 }
 static void library_op_234(BridgeCall& call) {
     if(call.count!=1)throw std::runtime_error("native library argument count mismatch");
@@ -2309,6 +2310,12 @@ static void library_op_390(BridgeCall& call) {
     auto a0=BridgeCodec<bolt::native::String>::get(call.types[0],call.args[0]);
     bolt::platform::DirectoryOps::RemoveTree(a0);
 }
+static void library_op_391(BridgeCall& call) {
+    if(call.count!=2)throw std::runtime_error("native library argument count mismatch");
+    auto& a0=library_object<bolt::library::Stream>(call.args[0]);
+    auto a1=BridgeCodec<std::string_view>::get(call.types[1],call.args[1]);
+    bolt::platform::WriterLease::WriteRaw(a0,a1);
+}
 using BridgeFunction=void(*)(BridgeCall&);
 static const BridgeFunction library_operations[] = {
     &library_op_0,
@@ -2702,4 +2709,5 @@ static const BridgeFunction library_operations[] = {
     &library_op_388,
     &library_op_389,
     &library_op_390,
+    &library_op_391,
 };

@@ -414,7 +414,7 @@ struct Sequence : BrSequenceHeader {
         data = replacement;
         capacity = n;
     }
-    // Both callers overwrite the entire payload from an existing allocation.
+    // Callers initialize every element before making it visible through count.
     // The cache owns only dead storage and a hit transfers it to this sequence.
     void reserve_snapshot(Context& context, std::size_t n, std::size_t minimum) {
         if (!data && uses_heap_realloc() && element->size &&
@@ -925,9 +925,11 @@ void stream_read_all_bytes(BridgeCall& call) {
     if ((dynamic_cast<bolt::library::FileStream*>(&stream) || dynamic_cast<bolt::library::MemoryStream*>(&stream)) &&
         stream.CanRead() && stream.CanSeek()) {
         const auto remaining = stream.Length() - stream.Position();
-        if (remaining > 0 && static_cast<std::uint64_t>(remaining) <= limit) {
+        if (remaining > static_cast<std::int64_t>(limit))
+            throw bolt::library::IOException("File exceeds the Bolt byte-array length limit.");
+        if (remaining > 0) {
             const auto size = static_cast<std::size_t>(remaining);
-            result->reserve(size, Sequence::Spare::Overwritten);
+            result->reserve_snapshot(*call.context, size, 4096);
             while (result->count < size) {
                 const auto n = stream.ReadRaw(static_cast<std::uint8_t*>(result->at(result->count)), size - result->count);
                 if (!n) { eof = true; break; }

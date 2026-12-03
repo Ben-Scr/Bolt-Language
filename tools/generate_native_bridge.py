@@ -139,10 +139,9 @@ for i,rec in enumerate(records):
    '    auto* data=count?static_cast<std::uint8_t*>(seq->at(static_cast<std::size_t>(offset))):nullptr;']
   if reading: lines.append('    auto countRead=stream.ReadRaw(data,static_cast<std::size_t>(count)); BridgeCodec<std::int32_t>::put(call.result,call.output,bolt::native::cast<std::int32_t>(countRead));')
   else: lines.append('    stream.WriteRaw(data,static_cast<std::size_t>(count));')
- if rec['owner']=='bolt::platform::WriterLease' and rec['operation']=='WriteText':
-  lines=[f'static void library_op_{i}(BridgeCall& call) {{',
-    '    if(call.count!=1)throw std::runtime_error("writer argument count mismatch");',
-    '    library_object<bolt::platform::WriterLease>(call.self).WriteText(text(call.args[0]));']
+ if rec['owner']=='bolt::platform::WriterLease' and rec['operation'] in ('WriteText','WriteRaw'):
+  # The writer borrows each UTF-8 argument for this synchronous write.
+  lines=[line.replace('BridgeCodec<bolt::native::String>::get','BridgeCodec<std::string_view>::get') for line in lines]
  if rec['owner']=='bolt::platform::Terminal':
   # Preserve embedding/JIT stream redirection; never clear arbitrary captured output.
   lines=[f'static void library_op_{i}(BridgeCall& call) {{', f'    if(call.count!={len(rec["params"])})throw std::runtime_error("terminal argument count mismatch");']

@@ -212,6 +212,18 @@ public:
         for(ulong i=0ul;i<n;i++)hash=(hash^(ulong)data[i])*1099511628211ul;
         return hash;
     }
+    // A validated string may use its empty hash slot to remember validation.
+    // Computing a hash replaces that hint. Exposing writable bytes disables both.
+    ulong ValidUtf8Marker() { return 18446744073709551614ul; }
+    bool ValidText(byte* header) {
+        if(header==null)return true;
+        ulong& cache=*((ulong*)&header[24ul]);
+        ulong state=AtomicOps.Load(cache);
+        if(state==ValidUtf8Marker())return true;
+        if(ScalarCount(Ptr(header,0ul),Word(header,8ul))==ulong.MaxValue)return false;
+        if(state==0ul)AtomicOps.Cas(cache,0ul,ValidUtf8Marker());
+        return true;
+    }
     ulong HashText(byte* slot) {
         byte* header=Ptr(slot,0ul);
         if(header==null)return 14695981039346656037ul;
@@ -219,10 +231,11 @@ public:
         // writable native pointer has escaped. Both remain valid hash results.
         ulong& cache=*((ulong*)&header[24ul]);
         ulong cached=AtomicOps.Load(cache);
-        if(cached!=0ul && cached!=ulong.MaxValue)return cached;
+        if(cached>0ul && cached<ValidUtf8Marker())return cached;
         byte* data=Ptr(header,0ul);
         ulong hash=HashBytes(14695981039346656037ul,data,Word(header,8ul));
-        if(cached==0ul && hash!=ulong.MaxValue)AtomicOps.Cas(cache,0ul,hash);
+        if((cached==0ul || cached==ValidUtf8Marker()) && hash<ValidUtf8Marker())
+            AtomicOps.Cas(cache,cached,hash);
         return hash;
     }
     void WriteError(byte* data, ulong size) {
