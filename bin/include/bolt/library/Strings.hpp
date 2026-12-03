@@ -126,18 +126,22 @@ namespace bolt::library {
         }
         static native::String Replace(std::string_view s,std::string_view oldValue,std::string_view newValue) {
             if(oldValue.empty())throw ArgumentException("Replace needs a non-empty old value.");
+            auto pos=s.find(oldValue);
+            if(pos==std::string_view::npos)return s;
             std::string result;
+            // Reserve a guaranteed lower bound, including when every remaining
+            // non-overlapping occurrence shrinks to a shorter string.
+            const auto shrink = oldValue.size() > newValue.size() ? oldValue.size()-newValue.size() : 0;
+            result.reserve(s.size() - ((s.size()-pos)/oldValue.size())*shrink);
             std::size_t start=0;
             for(;;) {
-                auto pos=s.find(oldValue,start);
-                if(pos==std::string_view::npos) {
-                    result.append(s.data()+start,s.size()-start);
-                    break;
-                }
                 result.append(s.data()+start,pos-start);
                 result.append(newValue.data(),newValue.size());
                 start=pos+oldValue.size();
+                pos=s.find(oldValue,start);
+                if(pos==std::string_view::npos)break;
             }
+            result.append(s.substr(start));
             return result;
         }
         static native::String Replace(std::string_view s,char32_t oldValue,char32_t newValue) {

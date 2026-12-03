@@ -103,6 +103,29 @@ public:
 
 public static class Latin1Encoding
 {
+#ifdef BoltStandaloneCore
+private:
+    // The high bit of each byte contributes one to the word's byte sum.
+    ulong HighByteCount(byte* data, ulong length)
+    {
+        ulong i = 0ul, count = 0ul;
+        while (length - i >= 8ul)
+        {
+            ulong flags = (Bolt.Runtime.StandaloneCore.Word(data, i) >> 7) & 72340172838076673ul;
+            count += Bolt.Runtime.Bits.Multiply64(flags, 72340172838076673ul) >> 56;
+            i += 8ul;
+        }
+        while (i < length) count += (ulong)(data[i++] >> 7);
+        return count;
+    }
+
+    void InvalidLatin1(const string& value)
+    {
+        // A malformed suffix takes precedence over an unrepresentable scalar.
+        int validated = value.Length;
+        throw FormatException("Character cannot be represented in ISO-8859-1.");
+    }
+#endif
 public:
     byte[] GetBytes(const string& value)
     {
@@ -110,41 +133,26 @@ public:
         ulong byteCount = 0ul;
         byte* utf8 = Bolt.Runtime.TypedMemory.TextData(value, byteCount);
         if (byteCount == 0ul) return new byte[0];
-        ulong count = 0ul;
-        ulong p = 0ul;
-        while (p < byteCount)
-        {
-            if (utf8[p] < 128)
-            {
-                ulong end = Bolt.Runtime.StandaloneCore.AsciiEnd(utf8, p, byteCount);
-                count += end - p;
-                p = end;
-            }
-            elif ((utf8[p] == 194 || utf8[p] == 195) && byteCount - p >= 2ul && (utf8[p + 1ul] & 192) == 128)
-            {
-                p += 2ul;
-                count++;
-            }
-            else
-            {
-                // Preserve UTF-8 validation errors even after an unrepresentable scalar.
-                int validated = value.Length;
-                throw FormatException("Character cannot be represented in ISO-8859-1.");
-            }
-        }
+        // Every non-ASCII Latin-1 scalar contributes exactly two high bytes.
+        // Validation during conversion preserves the native-string diagnostics.
+        ulong high = HighByteCount(utf8, byteCount);
+        ulong count = byteCount - high / 2ul;
+        if (count > (ulong)int.MaxValue) InvalidLatin1(value);
         byte[] result = new byte[(int)count];
         byte* output = &result[0];
-        if (count == byteCount)
+        if (high == 0ul)
         {
             Bolt.Runtime.StandaloneCore.Bytes(output, utf8, count);
             return result;
         }
-        p = 0ul;
-        for (ulong i = 0ul; i < count; i++)
+        ulong p = 0ul, i = 0ul;
+        while (p < byteCount)
         {
             byte first = utf8[p++];
-            if (first < 128) output[i] = first;
-            else output[i] = (byte)((((int)first & 3) << 6) | ((int)utf8[p++] & 63));
+            if (first < 128) output[i++] = first;
+            elif ((first == 194 || first == 195) && p < byteCount && (utf8[p] & 192) == 128)
+                output[i++] = (byte)((((int)first & 3) << 6) | ((int)utf8[p++] & 63));
+            else InvalidLatin1(value);
         }
 #else
         int count = value.Length;
@@ -165,8 +173,7 @@ public:
         int count = bytes.Length;
         if (count == 0) return "";
         byte* input = Bolt.Runtime.TypedMemory.ArrayData(bytes, 0);
-        ulong extra = 0ul;
-        for (int i = 0; i < count; i++) extra += (ulong)(input[i] >> 7);
+        ulong extra = HighByteCount(input, (ulong)count);
         if (extra == 0ul) return Bolt.Runtime.NativeString.FromUtf8(input, (ulong)count);
         ulong length = (ulong)count + extra;
         if (length > (ulong)int.MaxValue) throw OverflowException("UTF-8 output is too long.");

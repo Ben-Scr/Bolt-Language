@@ -35,9 +35,29 @@ bool Builder::conditional_increment(const Stmt& s) {
         return false;
     const auto& body = s.body->kind == S::Block && s.body->statements.size() == 1 ? *s.body->statements[0] : *s.body;
     const auto* e = body.expression.get();
-    if (body.kind != S::Expression || !e || e->kind != K::Postfix || e->binding != B::None ||
+    if (body.kind != S::Expression || !e || (e->kind != K::Postfix && e->kind != K::Unary) || e->binding != B::None ||
         e->text != "++" || e->type != "int" || e->args.size() != 1) return false;
     const auto& item = *e->args[0];
+    if (item.kind == K::Name && item.binding == B::Local && stack_ints.contains(item.local_id)) {
+        const auto choice = expression(*s.condition).value;
+        const auto predicate = cmp("ne",choice,integer(fn.registers[choice],0));
+        const auto header = current, increment = block(), done = block();
+        branch(choice,increment,done);
+        current = increment;
+        statement(body);
+        jump(done);
+        current = done;
+        // Record the ordinary increment first. A whole-function use check
+        // later decides whether a false-case write is unobservable.
+        const auto& code = fn.blocks[increment].code;
+        for (std::size_t i = 0; i < code.size(); ++i) {
+            if (code[i].op == Op::CheckedAdd) {
+                conditional_increments.push_back({header,increment,i,locals.at(item.local_id),predicate});
+                break;
+            }
+        }
+        return true;
+    }
     const auto* view = private_array(item);
     if (!view || !view->data || !view->confined_elements) return false;
     const auto& index = *item.args[1];

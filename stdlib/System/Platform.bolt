@@ -10,6 +10,18 @@ public:
     ulong Add64(ulong a, ulong b);
     ulong Multiply64(ulong a, ulong b);
 }
+// The upper word of the exact 128-bit product, including on portable backends.
+static class WordMath
+{
+public:
+    ulong HighProduct(ulong a, ulong b) {
+        const ulong mask = 4294967295ul;
+        ulong ah = a >> 32, al = a & mask, bh = b >> 32, bl = b & mask;
+        ulong first = ah * bl + ((al * bl) >> 32);
+        ulong second = al * bh + (first & mask);
+        return ah * bh + (first >> 32) + (second >> 32);
+    }
+}
 // Type-erased value operations use the compiler's normal type descriptors.
 [Native("bolt::platform::Values")]
 public static class Values

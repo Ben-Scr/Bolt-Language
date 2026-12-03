@@ -392,10 +392,31 @@ void Lower::method(const Class& c,const Method& m) {
     if(c.name=="Bolt.Runtime.TypedMemory" && c.token.at.file=="<bolt-stdlib>/System/TypedMemory.bolt" && m.name=="Address"){
         b.store(b.return_slot,2);b.finish();return;
     }
+    if (!module.instrument_budget && c.name=="Bolt.Runtime.WordMath" &&
+        c.token.at.file=="<bolt-stdlib>/System/Platform.bolt" && m.name=="HighProduct") {
+        b.store(b.return_slot,b.instruction(Op::UMulHigh,Type::I64,{2,3}));b.finish();return;
+    }
     if (!module.instrument_budget && c.name=="Bolt.Runtime.ScalarMath" &&
-        c.token.at.file=="<bolt-stdlib>/System/ScalarMath.bolt" && m.name=="PositiveRoot") {
-        // Root has already checked the domain and handled signed zero.
-        b.store(b.return_slot,b.instruction(Op::FSqrt,Type::F64,{2}));b.finish();return;
+        c.token.at.file=="<bolt-stdlib>/System/ScalarMath.bolt") {
+        if (m.name=="PositiveRoot") {
+            b.store(b.return_slot,b.instruction(Op::FSqrt,Type::F64,{2}));b.finish();return;
+        }
+        if (m.type=="double" && m.parameters.size()==1 && m.parameters[0].type=="double") {
+            Reg result=0;
+            if (m.name=="Sqrt") result=b.instruction(Op::FSqrt,Type::F64,{2});
+            else if (!core()) {
+                static const std::map<std::string,std::string> hosted={
+                    {"Atan","br_math_atan"},{"Exp","br_math_exp"},{"Log","br_math_log"},
+                    {"Log2","br_math_log2"},{"Log10","br_math_log10"},{"Sin","br_math_sin"},{"Cos","br_math_cos"}};
+                if (auto it=hosted.find(m.name);it!=hosted.end())
+                    result=b.call(it->second,Type::F64,{2},false);
+            }
+            if (result) {
+                // Invalid domains and overflow yield nonfinite results. atan of
+                // either infinity and exp of minus infinity remain valid.
+                b.store(b.return_slot,b.check_finite(result));b.finish();return;
+            }
+        }
     }
     if(&c==core() && m.name=="InvokeLifetime"){
         b.instruction(Op::CallIndirect,Type::Void,{2,b.context,3});b.finish();return;

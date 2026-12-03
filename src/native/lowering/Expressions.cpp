@@ -169,6 +169,23 @@ Value Builder::expression(const Expr& e){
             };
             const auto& input = *e.args[0];
             auto it = text_views.find(input.local_id);
+            if (lower.options.optimize_loops && !lower.module.instrument_budget &&
+                e.args[1]->kind == K::Literal && is_integer(e.args[1]->type) &&
+                literal_value(*e.args[1]).to_string() == "0") {
+                // An ASCII byte at offset zero is the first Unicode scalar, even
+                // when a string from native code has a malformed suffix.
+                const auto header = text_header(load(Type::Ptr,value.value));
+                const auto length = load(Type::I64,offset(header,offsetof(BrTextHeader,size)));
+                const auto read = block(), ascii = block(), slow = block(), done = block();
+                const auto result = temp("char",false);
+                branch(cmp("ne",length,integer(Type::I64,0)),read,slow);
+                current = read;
+                const auto first = load(Type::I8,load(Type::Ptr,offset(header,offsetof(BrTextHeader,data))));
+                branch(cmp("ult",first,integer(Type::I8,128)),ascii,slow);
+                current = ascii; store(result,cast(first,Type::I32,"zext")); jump(done);
+                current = slow; store(result,ordinary().value); jump(done);
+                current = done; return {"char",load(Type::I32,result)};
+            }
             if (input.kind != K::Name || input.binding != B::Local || it == text_views.end()) return ordinary();
             const auto view = it->second;
             const auto i = cast(index.value, Type::I64, "sext");
@@ -304,6 +321,13 @@ Value Builder::expression(const Expr& e){
             if (a.type == "string" && !fresh_handle(a) && (b.type != "string" || !cannot_change_string(b)))
                 left=snapshot(left);
             auto right=text(b);
+            if (lower.options.optimize_loops && a.kind == K::Binary && a.binding == B::None &&
+                a.text == "+" && a.type == "string") {
+                // A preceding string concatenation already produced a private
+                // owning slot. Reuse it for the next pair of operands.
+                call("br_concat",Type::Void,{context,site(),left.value,left.value,right.value});
+                return left;
+            }
             return arithmetic("+",std::move(left),std::move(right));
         }
         if(e.text==","){(void)expression(a);return expression(b);}

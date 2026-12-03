@@ -265,8 +265,10 @@ public:
     void drop_since(std::size_t first);
     struct ConditionalSwap {Label header,done;Reg condition,first,second;};
     std::vector<ConditionalSwap> conditional_swaps;
+    struct ConditionalIncrement {Label header,increment; std::size_t add; Reg slot,predicate;};
+    std::vector<ConditionalIncrement> conditional_increments;
     bool lower_pointer_swap(const Stmt&);
-    void promote_private_swaps();
+    void promote_private_updates();
     void statement(const Stmt&);
 };
 

@@ -22,7 +22,7 @@ enum class Op {
     CheckedAdd, CheckedSub, CheckedMul,
     Compare, Cast, Call, CallIndirect, Jump, Branch, Return, Select,
     // A fixed-size copy between whole array elements, identical or disjoint.
-    CopyElement, AtomicCompareExchange, AtomicAdd, FSqrt, AtomicLoad, AtomicExchange
+    CopyElement, AtomicCompareExchange, AtomicAdd, FSqrt, AtomicLoad, AtomicExchange, UMulHigh
 };
 struct Instruction {
     Op op{};
@@ -34,6 +34,8 @@ struct Instruction {
     Location at;
     // Nonzero for a move of whole scalar elements within one live allocation.
     std::uint8_t storage_move_stride = 0;
+    // Both ranges are valid and disjoint, including self-appends into spare capacity.
+    bool disjoint_copy = false;
 };
 struct Block {
     std::vector<Instruction> code;

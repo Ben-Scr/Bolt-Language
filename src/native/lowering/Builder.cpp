@@ -98,7 +98,11 @@ Reg Builder::call(const std::string& name,Type result,std::vector<Reg> args,bool
             const auto formatter=primitive_formatter(t->second);
             const auto* cls=formatter.owner?lower.program.find_class(formatter.owner):nullptr;
             const auto* method=cls?find_method(*cls,formatter.method):nullptr;
-            if(method && method->analyzed) {
+            // The hosted ABI formats primitive integers directly into the
+            // destination string, without building and revalidating a byte array.
+            const bool native_integer = !lower.core() && lower.options.optimize_loops &&
+                is_integer(t->second) && t->second != "char";
+            if(method && method->analyzed && !native_integer) {
                 auto value=converted(from_memory(t->second,args[4]),method->parameters.front().type);
                 return call(method_symbol(*cls,*method),Type::Void,{args[0],args[2],value.value},inspect,false);
             }
@@ -248,7 +252,7 @@ void Builder::finish(){
     drop_since(0);
     if(entered_slot)call("br_leave",Type::Void,{context,load(Type::I32,entered_slot)},false);
     Instruction ret;ret.op=Op::Return;if(fn.result!=Type::Void){if(!return_slot)throw std::runtime_error("missing native return slot for "+fn.name);ret.args={load(fn.result,return_slot)};}emit(ret);
-    promote_private_swaps();
+    promote_private_updates();
     auto& start=fn.blocks[0].code;start.insert(start.begin(),prologue.begin(),prologue.end());lower.module.functions.push_back(std::move(fn));
 }
 

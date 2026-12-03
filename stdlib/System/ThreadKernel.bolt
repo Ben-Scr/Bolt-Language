@@ -158,10 +158,20 @@ public:
     void DropValue(byte* type,byte* value) {
         if(value!=null){ExecutionMemory.Drop(type,value);Free(value);}
     }
+    bool AllocateArguments(ThreadResource* p,ulong count) {
+        if(count==0ul)return true;
+        ulong pairBytes=2ul*(ulong)sizeof(byte*);
+        if(count>ulong.MaxValue/pairBytes)return false;
+        p->Arguments=(byte**)Allocate(count*pairBytes);
+        if(p->Arguments==null)return false;
+        p->Types=&p->Arguments[count];
+        p->Count=count;
+        return true;
+    }
     void DropArguments(ThreadResource* p) {
         if(p->Arguments!=null && p->Types!=null)
             for(ulong i=0ul;i<p->Count;i++)DropValue(p->Types[i],p->Arguments[i]);
-        Free((byte*)p->Arguments); Free((byte*)p->Types);
+        Free((byte*)p->Arguments);
         p->Arguments=null;p->Types=null;
     }
     // Exactly one caller consumes the OS join token. Concurrent joins wait
@@ -232,10 +242,9 @@ public:
     ThreadResource* Prepare(byte* ctx,byte* resultType,void* body,byte** types,byte** values,ulong count) {
         ThreadResource* p=Create(ThreadResourceKind.Completion);
         if(p==null){ExecutionMemory.OutOfMemory(ctx);return null;}
-        p->Context=ExecutionMemory.Child(ctx);p->Count=count;p->Body=body;p->ResultType=resultType;
+        p->Context=ExecutionMemory.Child(ctx);p->Body=body;p->ResultType=resultType;
         if(resultType!=null)p->Result=Allocate(ExecutionMemory.Size(resultType));
-        if(count!=0ul){p->Arguments=(byte**)Allocate(count*(ulong)sizeof(byte*));p->Types=(byte**)Allocate(count*(ulong)sizeof(byte*));}
-        if(p->Context==null || (resultType!=null && p->Result==null) || (count!=0ul && (p->Arguments==null || p->Types==null))){
+        if(p->Context==null || (resultType!=null && p->Result==null) || !AllocateArguments(p,count)){
             Release(p);ExecutionMemory.OutOfMemory(ctx);return null;
         }
         for(ulong i=0ul;i<count;i++){
@@ -296,10 +305,8 @@ public:
         if(p==null)throw OutOfMemoryException("Cannot allocate a worker.");
         p->Body=body;p->Context=ExecutionMemory.Context();
         try {
-            p->Types=(byte**)Allocate((ulong)sizeof(byte*));
-            p->Arguments=(byte**)Allocate((ulong)sizeof(byte*));
-            if(p->Types==null || p->Arguments==null)throw OutOfMemoryException("Cannot allocate a worker capture.");
-            p->Count=1ul;p->Types[0]=type;
+            if(!AllocateArguments(p,1ul))throw OutOfMemoryException("Cannot allocate a worker capture.");
+            p->Types[0]=type;
             p->Arguments[0]=CopyValue(ExecutionMemory.Context(),type,value);
         } catch { Release(p);throw; }
         return p;

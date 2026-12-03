@@ -165,6 +165,13 @@ public:
         ConsoleBuffer buffer;
         byte* bytes = (byte*)&buffer;
         int at = 20;
+        // Write digit pairs so long integers need fewer full-width divisions.
+        while (magnitude >= 100ul) {
+            uint pair = (uint)(magnitude % 100ul);
+            magnitude /= 100ul;
+            bytes[--at] = (byte)(48u + pair % 10u);
+            bytes[--at] = (byte)(48u + pair / 10u);
+        }
         while (magnitude >= 10ul) {
             bytes[--at] = (byte)(48ul + magnitude % 10ul);
             magnitude /= 10ul;

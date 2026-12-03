@@ -363,6 +363,9 @@ class Encoder {
                 auto tail=i.immediate>=64?0:pos;while(pos<i.immediate){store_memory(r10,static_cast<std::int32_t>(tail++),ax,1);++pos;}break;}
             case Op::Add:case Op::Sub:case Op::Mul:case Op::SDiv:case Op::UDiv:case Op::SRem:case Op::URem:case Op::And:case Op::Or:case Op::Xor:case Op::Shl:case Op::LShr:case Op::AShr:case Op::CheckedAdd:case Op::CheckedSub:case Op::CheckedMul:binary_integer(i);break;
             case Op::FAdd:case Op::FSub:case Op::FMul:case Op::FDiv:fp_binary(i);break;
+            case Op::UMulHigh:
+                load(ax,i.args[0]);load(cx,i.args[1]);
+                byte(0x48);byte(0xf7);byte(0xe1);save(i.result,dx);break; // mul rcx -> rdx:rax
             case Op::FSqrt:
                 fp_load(0,i.args[0]);byte(type(i.result)==Type::F32?0xf3:0xf2);
                 byte(0x0f);byte(0x51);byte(0xc0);fp_save(i.result);break; // sqrtss/sqrtsd xmm0,xmm0

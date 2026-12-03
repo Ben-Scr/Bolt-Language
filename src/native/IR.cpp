@@ -46,6 +46,9 @@ void verify(const Module& m) {
                         f.registers[i.args.back()]!=Type::I64)
                         throw std::runtime_error("invalid IR storage move in "+f.name);
                 }
+                if (i.op==Op::UMulHigh && (i.args.size()!=2 || !i.result || i.result>=f.registers.size() ||
+                    f.registers[i.result]!=Type::I64 || f.registers[i.args[0]]!=Type::I64 || f.registers[i.args[1]]!=Type::I64))
+                    throw std::runtime_error("invalid high-word multiplication in "+f.name);
                 if (i.op==Op::AtomicLoad || i.op==Op::AtomicCompareExchange || i.op==Op::AtomicAdd || i.op==Op::AtomicExchange) {
                     const auto operands=i.op==Op::AtomicLoad?1u:i.op==Op::AtomicCompareExchange?3u:2u;
                     if (i.args.size()!=operands || !i.result || i.result>=f.registers.size() ||
@@ -597,6 +600,15 @@ done:
                 case Op::And:binary("and");break;case Op::Or:binary("or");break;case Op::Xor:binary("xor");break;case Op::Shl:binary("shl");break;case Op::LShr:binary("lshr");break;case Op::AShr:binary("ashr");break;
                 case Op::FAdd:binary("fadd");break;case Op::FSub:binary("fsub");break;case Op::FMul:binary("fmul");break;case Op::FDiv:binary("fdiv");break;
                 case Op::FNeg:emit(dest+"fneg "+typed(i.args[0]));break;
+                case Op::UMulHigh: {
+                    const auto id=r(i.result);
+                    emit(id+".a = zext i64 "+a(0)+" to i128");
+                    emit(id+".b = zext i64 "+a(1)+" to i128");
+                    emit(id+".product = mul i128 "+id+".a, "+id+".b");
+                    emit(id+".hi = lshr i128 "+id+".product, 64");
+                    emit(dest+"trunc i128 "+id+".hi to i64");
+                    break;
+                }
                 case Op::FSqrt: {
                     const auto intrinsic = ty == Type::F64 ? "@llvm.sqrt.f64" : "@llvm.sqrt.f32";
                     emit(dest+"call "+name(ty)+" "+intrinsic+"("+typed(i.args[0])+")");
@@ -622,6 +634,11 @@ done:
                 }
                 case Op::Cast:emit(dest+i.text+" "+typed(i.args[0])+" to "+name(ty));break;
                 case Op::Call:case Op::CallIndirect:{
+                    if (i.disjoint_copy && release && !windows_freestanding && i.op == Op::Call && i.text == "br_memory_move") {
+                        emit("call void @llvm.memcpy.p0.p0.i64(ptr "+a(2)+", ptr "+a(3)+", i64 "+a(4)+", i1 false)");
+                        intrinsic_declarations.insert("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)");
+                        break;
+                    }
                     if (i.storage_move_stride && release && (i.text=="br_memory_move" ? !windows_freestanding : windows_x64_probe)) {
                         const auto first=i.args.size()-3;
                         const auto args="ptr "+a(first)+", ptr "+a(first+1)+", i64 "+a(first+2);

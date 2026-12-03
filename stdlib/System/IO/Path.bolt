@@ -2,6 +2,10 @@ import System
 import System.Text
 namespace System.IO;
 
+#if Windows && BoltStandaloneCore
+struct PathBuffer { ulong A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P; }
+#endif
+
 public static class Path
 {
 private:
@@ -79,8 +83,17 @@ private:
     int FilenameStart(const string& path, int length)
     {
 #ifdef BoltStandaloneCore
+        ulong bytes = 0ul;
+        const byte* data = Bolt.Runtime.TypedMemory.TextData(path, bytes);
         int start = length;
-        while (start > 0 && !Slash(path, start - 1)) start--;
+        while (start > 0) {
+            byte unit = data[start - 1];
+#ifdef Windows
+            if (unit == 92) break;
+#endif
+            if (unit == 47) break;
+            start--;
+        }
 #else
         int start = path.LastIndexOf("/") + 1;
 #ifdef Windows
@@ -125,6 +138,38 @@ private:
         return dot;
     }
 
+#if Windows && BoltStandaloneCore
+    // Both slices end at validated UTF-8 boundaries. Windows path separators
+    // occupy a single byte, so conversion and joining can share one pass.
+    string JoinParts(const string& left, int prefix, byte separator,
+                     const string& right, int first, int end)
+    {
+        int rightLength = end - first;
+        ulong length = (ulong)prefix + (separator == 0 ? 0ul : 1ul) + (ulong)rightLength;
+        if (length == 0ul) return "";
+        PathBuffer local;
+        byte* destination = (byte*)&local;
+        if (length > (ulong)sizeof(PathBuffer)) {
+            destination = Bolt.Runtime.StandaloneCore.Allocate(length);
+            if (destination == null) throw OutOfMemoryException("Cannot allocate the path buffer.");
+        }
+        try {
+            ulong size = 0ul;
+            const byte* a = Bolt.Runtime.TypedMemory.TextData(left, size);
+            const byte* b = Bolt.Runtime.TypedMemory.TextData(right, size);
+            for (int i = 0; i < prefix; i++) destination[i] = a[i] == 92 ? (byte)47 : a[i];
+            ulong at = (ulong)prefix;
+            if (separator != 0) destination[at++] = separator;
+            for (int i = 0; i < rightLength; i++) {
+                byte value = b[first + i];
+                destination[at + (ulong)i] = value == 92 ? (byte)47 : value;
+            }
+            return Bolt.Runtime.NativeString.FromUtf8(destination, length);
+        } finally {
+            if (destination != (byte*)&local) Bolt.Runtime.StandaloneCore.Free(destination);
+        }
+    }
+#endif
     string Separators(const string& path)
     {
 #ifdef Windows
@@ -183,11 +228,19 @@ public:
         int leftRoot = RootNameEnd(left, leftSize), rightRoot = RootNameEnd(right, rightSize);
         if (Absolute(right, rightSize, rightRoot) || (rightRoot != 0 &&
             Slice(left, leftSize, 0, leftRoot) != Slice(right, rightSize, 0, rightRoot))) return Generic(Separators(right));
+#if Windows && BoltStandaloneCore
+        int prefix = leftSize;
+        byte separator = 0;
+        if (rightRoot < rightSize && Slash(right, rightRoot)) prefix = leftRoot;
+        else if ((leftSize > leftRoot && !Slash(left, leftSize - 1)) || (leftSize == leftRoot && leftRoot >= 3)) separator = 47;
+        return JoinParts(left, prefix, separator, right, rightRoot, rightSize);
+#else
         string prefix;
         if (rightRoot < rightSize && Slash(right, rightRoot)) prefix = Slice(left, leftSize, 0, leftRoot);
         else if ((leftSize > leftRoot && !Slash(left, leftSize - 1)) || (leftSize == leftRoot && leftRoot >= 3)) prefix = left + "/";
         else prefix = left;
         return Generic(Separators(prefix + Slice(right, rightSize, rightRoot, rightSize)));
+#endif
     }
     string GetFileName(string path)
     {
@@ -213,10 +266,16 @@ public:
         int length = Units(path);
         int start = FilenameStart(path, length), end = length;
         int ext = ExtensionStart(path, start, end);
+#if Windows && BoltStandaloneCore
+        int suffixLength = Units(extension);
+        byte dot = suffixLength > 0 && At(extension, 0) != (int)'.' ? (byte)46 : (byte)0;
+        return JoinParts(path, ext, dot, extension, 0, suffixLength);
+#else
         string prefix = Separators(Slice(path, length, 0, ext));
         if (extension == "") return Generic(prefix);
         string suffix = Separators(extension);
         return Generic(prefix + (suffix.StartsWith(".") ? suffix : "." + suffix));
+#endif
     }
     string GetDirectoryName(string path)
     {

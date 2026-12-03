@@ -66,6 +66,33 @@ private:
         return value % range;
     }
 public:
+    void Fill<T>(T[]& values, T min, T max, ulong& committed) : Number<T>
+    {
+        if (!(min < max)) InvalidBounds();
+        ulong low = Type.IsUnsigned<T>() ? (ulong)min : Reinterpret<ulong>((long)min);
+        ulong high = Type.IsUnsigned<T>() ? (ulong)max : Reinterpret<ulong>((long)max);
+        ulong range = Bits.Add64(high, Bits.Add64(~low, 1ul));
+        ulong mask = range - 1ul;
+        ulong threshold = Bits.Add64(~range, 1ul) % range;
+        // For a non-power-of-two range, floor((2^64-1)/range) also equals
+        // floor(2^64/range). The approximate quotient can be only one low.
+        ulong reciprocal = ulong.MaxValue / range;
+        int length = values.Length;
+        ulong state = committed;
+        for (int i = 0; i < length; i++) {
+            ulong word = Raw(state);
+            while (word < threshold) word = Raw(state);
+            ulong offset = word & mask;
+            if ((range & mask) != 0ul) {
+                ulong quotient = WordMath.HighProduct(word, reciprocal);
+                offset = word - Bits.Multiply64(quotient, range);
+                if (offset >= range) offset -= range;
+            }
+            ulong result = Bits.Add64(low, offset);
+            values[i] = Type.IsUnsigned<T>() ? (T)result : (T)Reinterpret<long>(result);
+            committed = state;
+        }
+    }
     void InvalidBounds() { Bolt.Runtime.Failure.Range("Random bounds must satisfy min < max."); }
     T Next<T>(ulong& state, T min, T max) : Number<T>
     {
@@ -164,8 +191,12 @@ public:
     {
         if (values.Length == 0) return;
         ulong initial = Bolt.Runtime.RandomState.Get(), committed = initial;
-        System.Random random = System.Random(initial);
         try {
+            if (Type.IsInteger<T>()) {
+                RandomIntegers.Fill<T>(values, min, max, committed);
+                return;
+            }
+            System.Random random = System.Random(initial);
             for (int i = 0; i < values.Length; i++) {
                 values[i] = random.Next<T>(min, max);
                 committed = random.State;

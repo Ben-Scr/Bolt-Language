@@ -161,38 +161,59 @@ private:
         }
         return Scale(estimate, exponent / 2);
     }
+    // Rounded 2^(k/32) and its residual, in pairs for k in [0,31].
+    static const double[] ExpFactors = {
+        1.0, 0.0,
+        1.0218971486541166, 5.109225028973444e-17,
+        1.0442737824274138, 8.551889705537965e-17,
+        1.0671404006768237, -7.899853966841582e-17,
+        1.0905077326652577, -3.046782079812471e-17,
+        1.1143867425958924, 1.0410278456845571e-16,
+        1.1387886347566916, 8.912812676025408e-17,
+        1.1637248587775775, 3.8292048369240935e-17,
+        1.189207115002721, 3.982015231465646e-17,
+        1.215247359980469, -7.712630692681488e-17,
+        1.241857812073484, 4.658027591836937e-17,
+        1.2690509571917332, 2.667932131342186e-18,
+        1.2968395546510096, 2.5382502794888315e-17,
+        1.3252366431597413, -2.8587312100388614e-17,
+        1.3542555469368927, 7.70094837980299e-17,
+        1.383909881963832, -6.770511658794786e-17,
+        1.4142135623730951, -9.667293313452913e-17,
+        1.4451808069770467, -3.0237581349939873e-17,
+        1.4768261459394993, -3.483994556892796e-17,
+        1.5091644275934228, -1.016455327754295e-16,
+        1.5422108254079407, 7.949834809697621e-17,
+        1.5759808451078865, -1.0136916471278304e-17,
+        1.6104903319492543, 2.4707192569797888e-17,
+        1.645755478153965, -1.0125679913674773e-16,
+        1.681792830507429, 8.199010020581497e-17,
+        1.718619298122478, -1.851380418263111e-17,
+        1.7562521603732995, 2.960140695448873e-17,
+        1.7947090750031072, 1.8227458427912087e-17,
+        1.8340080864093424, 3.283107224245627e-17,
+        1.8741676341103, -6.122763413004143e-17,
+        1.9152065613971474, -1.0619946056195963e-16,
+        1.9571441241754002, 8.960767791036668e-17
+    };
     double Exponential(double x, double tail = 0.0)
     {
         if (x > 710.0) Failure.Overflow("floating-point overflow");
         if (x < -746.0) return 0.0;
         Finite(x);
-        double scaled = x * 1.442695040888963407359924681001892137;
-        // The range checks above bound the conversion to about 1,077.
-        // Handle the central interval before adding a half: the adjacent
-        // binary64 value below 0.5 would otherwise round up to 1.
-        int exponent = scaled >= 0.5 ? (int)(scaled + 0.5) :
-                       (scaled <= -0.5 ? (int)(scaled - 0.5) : 0);
-        double r = (x - (double)exponent * 0.69314718036912381649017333984375)
-                   + (tail - (double)exponent * 1.90821492927058770002e-10);
-        // |r| <= log(2)/2. The degree-14 Taylor remainder is below 2e-19.
-        // Constant reciprocal factorials avoid a division at each term.
+        double scaled = x * 46.16624130844683;
+        int n = (int)(scaled < 0.0 ? scaled - 0.5 : scaled + 0.5);
+        // The high part of ln(2)/32 times this 16-bit integer is exact.
+        double r = (x - (double)n * 0.02166084938653512)
+                   + (tail - (double)n * 5.9631716539705866e-12);
+        // |r| <= ln(2)/64. Exp(r)-1 needs only seven terms in this interval.
         double square = r * r;
-        double even = 1.0 / 87178291200.0;
-        even = even * square + 1.0 / 479001600.0;
-        even = even * square + 1.0 / 3628800.0;
-        even = even * square + 1.0 / 40320.0;
-        even = even * square + 1.0 / 720.0;
-        even = even * square + 1.0 / 24.0;
-        double odd = 1.0 / 6227020800.0;
-        odd = odd * square + 1.0 / 39916800.0;
-        odd = odd * square + 1.0 / 362880.0;
-        odd = odd * square + 1.0 / 5040.0;
-        odd = odd * square + 1.0 / 120.0;
-        odd = odd * square + 1.0 / 6.0;
-        double p = 0.5 + r * (odd + r * even);
-        // Recover the rounding residual of the leading sum before adding the tail.
-        double high = 1.0 + r;
-        return Scale(high + (((1.0 - high) + r) + square * p), exponent);
+        double even = 0.5 + square * (1.0 / 24.0 + square / 720.0);
+        double odd = 1.0 / 6.0 + square * (1.0 / 120.0 + square / 5040.0);
+        double delta = r + square * (even + r * odd);
+        int index = (n & 31) * 2;
+        double high = ExpFactors[index];
+        return Scale(high + (high * delta + ExpFactors[index + 1]), n >> 5);
     }
     // Integral of u^2/(1 - t*u^2) for u in [0,1]. Log uses t=z^2 and
     // atan uses t=-a^2 after range reduction. Interpolate at 13 Chebyshev
@@ -276,7 +297,20 @@ private:
         0.09691001300234348, 5.712938540149283e-12,
         0.11809931206516922, 1.282527194995704e-11,
         0.13830269814934582, 1.693563992725111e-11,
-        0.1576078533544205, 7.24758509816394e-12
+        0.1576078533544205, 7.24758509816394e-12,
+        -0.3746934494120069, -2.940380879367619e-11,
+        -0.2876820724341087, -1.767222311068202e-11,
+        -0.20763936475850642, -1.9738084340965946e-11,
+        -0.13353139261016622, -1.4356401289272698e-11,
+        -0.06453852111008018, -2.749098912058627e-11,
+        0.0, 0.0,
+        0.0606246218085289, 7.905942434121756e-12,
+        0.11778303561732173, 3.906172487875993e-11,
+        0.17185025691287592, 1.3783301805965035e-11,
+        0.22314355126582086, 4.838889490356316e-11,
+        0.2719337154412642, 4.237754670016925e-11,
+        0.31845373107353225, 4.500236230644777e-11,
+        0.36290549364639446, 4.297399174446802e-11
     };
     double LogAtExponent(double m, int exponent, int radix)
     {
@@ -284,27 +318,21 @@ private:
         double packed = m + 281474976710656.0;
         double center = packed - 281474976710656.0;
         int n = (int)(Reinterpret<ulong>(packed) & 31ul);
-        int index = (n - 11 + (radix == 2 ? 0 : 13)) * 2;
+        int index = (n - 11 + (radix == 2 ? 0 : (radix == 10 ? 13 : 26))) * 2;
         double z = (m - center) / (m + center);
         double square = z * z;
         // |z| < 1/43. The remainder after z^9 in 2*atanh(z) is < 2e-19.
         double tail = 1.0 / 3.0 + square * (1.0 / 5.0 + square * (1.0 / 7.0 + square / 9.0));
-        double factor = radix == 2 ? 2.8853900817779268 : 0.8685889638065036;
+        double factor = radix == 2 ? 2.8853900817779268 : (radix == 10 ? 0.8685889638065036 : 2.0);
         double fraction = (z * factor) * (1.0 + square * tail);
-        double high = radix == 2 ? (double)exponent : (double)exponent * 0.3010299950838089;
-        double low = radix == 2 ? 0.0 : (double)exponent * 5.801722962879576e-10;
+        double high = radix == 2 ? (double)exponent : (double)exponent * (radix == 10 ? 0.3010299950838089 : 0.6931471803691238);
+        double low = radix == 2 ? 0.0 : (double)exponent * (radix == 10 ? 5.801722962879576e-10 : 1.9082149292705877e-10);
         return (high + RadixCenters[index]) + ((low + RadixCenters[index + 1]) + fraction);
     }
     double Logarithm(double x, int radix)
     {
         Finite(x);
         if (x <= 0.0) Failure.Overflow("floating-point overflow");
-        if (radix == 0)
-        {
-            double tail = 0.0;
-            double high = NaturalLog(x, tail);
-            return high + tail;
-        }
         int exponent = 0;
         double m = LogMantissa(x, exponent);
         if (exponent != 0) return LogAtExponent(m, exponent, radix);
@@ -326,6 +354,7 @@ private:
         odd = 0.200000000000005 + fourth * odd;
         double h = 0.5 * f * f;
         double correction = z * (h + 2.0 * square * (even + square * odd));
+        if (radix == 0) return f - (h - correction);
         // Split 1/ln(radix) into a 26-bit high part and its residual.
         // Truncating the other factor to 26 bits makes their product exact.
         double high = Reinterpret<double>(Reinterpret<ulong>(f - h) & 18446744073575333888ul);

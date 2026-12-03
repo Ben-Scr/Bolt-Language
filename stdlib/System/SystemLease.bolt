@@ -106,6 +106,18 @@ public:
 #ifdef Windows
     string FromWide(ushort* wide,int units) {
         if(units==0)return "";
+        if(wide!=null && (units==-1 || (units>0 && units<=sizeof(ConsoleBuffer)))) {
+            ConsoleBuffer local;
+            byte* bytes=(byte*)&local;
+            int count=0;
+            while(count<sizeof(ConsoleBuffer) && (units==-1 || count<units)) {
+                ushort unit=wide[count];
+                if(unit>=128)break;
+                if(units==-1 && unit==0)return NativeString.FromUtf8(bytes,(ulong)count);
+                bytes[count++]=(byte)unit;
+            }
+            if(count==units)return NativeString.FromUtf8(bytes,(ulong)count);
+        }
         int n=Bolt.Runtime.Windows.WideCharToMultiByte(65001u,128u,wide,units,null,0,null,null);
         if(n<=0)throw FormatException("Invalid UTF-16 text.");
         byte[] bytes=new byte[n];

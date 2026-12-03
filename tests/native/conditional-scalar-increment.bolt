@@ -1,0 +1,36 @@
+import System
+
+static class Program {
+public:
+    bool Next(int& calls) { calls++; return calls == 3; }
+    bool Reset(int& value) { value = 17; return false; }
+
+    int Main() {
+        int counter = int.MaxValue;
+        int calls = 0, finished = 0;
+        try {
+            for (int i = 0; i < 4; i++) {
+                if (Next(calls)) counter++;
+                finished++;
+            }
+            return 1;
+        } catch (OverflowException e) {
+            if (counter != int.MaxValue || calls != 3 || finished != 2) return 2;
+        }
+
+        int prefixed = -3;
+        for (int i = 0; i < 6; i++) {
+            if ((i & 1) != 0) ++prefixed;
+        }
+        if (prefixed != 0) return 3;
+
+        int shared = 0;
+        int* alias = &shared;
+        for (int i = 0; i < 3; i++) {
+            if (Reset(shared)) shared++;
+            if (*alias != 17) return 4;
+            *alias = i;
+        }
+        return shared == 2 ? 0 : 5;
+    }
+}

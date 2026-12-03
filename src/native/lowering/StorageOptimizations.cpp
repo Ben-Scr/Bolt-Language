@@ -40,13 +40,24 @@ bool Builder::lower_pointer_swap(const Stmt& s) {
     conditional_swaps.push_back({header,done,cond,a,b});
     return true;
 }
-void Builder::promote_private_swaps() {
-    if (conditional_swaps.empty()) return;
+void Builder::promote_private_updates() {
+    if (conditional_swaps.empty() && conditional_increments.empty()) return;
     std::set<Reg> private_slots;
     for (const auto& s:conditional_swaps) {private_slots.insert(s.first);private_slots.insert(s.second);}
+    for (const auto& update : conditional_increments) private_slots.insert(update.slot);
     for (const auto& block:fn.blocks) for (const auto& i:block.code) {
         for (std::size_t n=0;n<i.args.size();++n)
             if (n!=0 || (i.op!=Op::Load && i.op!=Op::Store && i.op!=Op::Zero)) private_slots.erase(i.args[n]);
+    }
+    for (const auto& update : conditional_increments) {
+        if (!private_slots.contains(update.slot)) continue;
+        // A false predicate now adds zero. Keep the original overflow guard
+        // and store, including the diagnostic location and exception target.
+        fn.blocks[update.increment].code[update.add].args[1] = update.predicate;
+        auto& branch = fn.blocks[update.header].code.back();
+        branch.op = Op::Jump;
+        branch.args.clear();
+        branch.no = 0;
     }
     const auto saved=current;
     for (const auto& s:conditional_swaps) {

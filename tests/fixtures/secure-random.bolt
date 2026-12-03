@@ -31,6 +31,16 @@ public:
         int[] emptyBatch = new int[0];
         Random.Fill<int>(emptyBatch, -100, 100);
         if (Random.Next<int>(-100, 100) != owned.Next<int>(-100, 100)) return 19;
+        int[] signedBatch = new int[67];
+        Random.Fill<int>(signedBatch, int.MinValue, 123456789);
+        for (int i = 0; i < signedBatch.Length; i++)
+            if (signedBatch[i] != owned.Next<int>(int.MinValue, 123456789)) return 31;
+        Random.Fill<ulong>(batch, ulong.MaxValue);
+        for (int i = 0; i < batch.Length; i++)
+            if (batch[i] != owned.Next<ulong>(ulong.MaxValue)) return 32;
+        Random.Fill<ulong>(batch, 1ul << 63);
+        for (int i = 0; i < batch.Length; i++)
+            if (batch[i] != owned.Next<ulong>(1ul << 63)) return 33;
         // The first state transition wraps exactly to zero. The following
         // shared draw must reuse that state without fetching fresh entropy.
         Random.Seed(7046029254386353131ul);

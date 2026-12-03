@@ -36,6 +36,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <cstring>
 #include <cstdlib>
 #include <deque>
@@ -560,7 +561,7 @@ char32_t text_at(const void* slot,std::int32_t index) {
 }
 Text* put_text(void* dest,std::string_view value,std::string_view suffix = {}) {
     auto* next = Text::create(bolt::memory::owner_of(dest), value, suffix);
-    bolt::memory::destroy(read<Text*>(dest));
+    Text::destroy(read<Text*>(dest));
     write(dest, next);
     return next;
 }
@@ -611,7 +612,7 @@ void drop(BrType* t,void* p)noexcept{
     case ErrorState:delete read<ExceptionRecord*>(p);break;
     case LibraryValue:if(auto* ops=slot_ops(p))ops->destroy(library_data(p));break;
     case Arena:delete read<bolt::memory::Arena*>(p);break;
-    case String:bolt::memory::destroy(read<Text*>(p));break;
+    case String:Text::destroy(read<Text*>(p));break;
     case Interface:
         if(auto* boxed=interface_box(p)) {
             if(bolt::capture_cell_type(t->name)) {
@@ -706,7 +707,7 @@ void assign(BrType* t,void* dest,const void* src){
     if (t->kind == String) {
         const auto* source = read<Text*>(src);
         auto* next = source ? source->clone(bolt::memory::owner_of(dest)) : nullptr;
-        bolt::memory::destroy(read<Text*>(dest));
+        Text::destroy(read<Text*>(dest));
         write(dest, next);
         return;
     }
@@ -861,7 +862,7 @@ void replace_utf8(Context& context, void* dest, const void* array, std::size_t f
     } catch (const std::invalid_argument& invalid) {
         throw bolt::library::FormatException(invalid.what());
     }
-    bolt::memory::destroy(previous);
+    Text::destroy(previous);
     write(dest, next);
     mutated(context, dest);
 }
@@ -947,7 +948,7 @@ std::string formatted_text(BrContext* c,BrType* t,const void* p){
     if(actual->kind==Class||actual->kind==Struct){
         if(!actual->format)throw std::runtime_error("type '"+actual->name+"' does not implement IStringable");
         Box copy(actual,data);
-        struct Result{Text* value=nullptr;~Result(){bolt::memory::destroy(value);}} result;
+        struct Result{Text* value=nullptr;~Result(){Text::destroy(value);}} result;
         actual->format(c,&result.value,copy.data());
         return c->failed||!result.value?std::string{}:std::string(result.value->view());
     }
@@ -1339,7 +1340,7 @@ void br_edit_utf8_byte(BrContext* c, const char* site, void* dest, std::uint64_t
         std::string bytes(previous->view());
         bytes[offset] = static_cast<char>(byte);
         auto* next = Text::from_utf8(owner,previous,bytes,offset,offset+1);
-        bolt::memory::destroy(previous);
+        Text::destroy(previous);
         write(dest,next);
         mutated(c,dest);
     });
@@ -1366,7 +1367,15 @@ void br_text(BrContext* c,const char* site,void* dest,BrType* t,const void* valu
     auto rendered=formatted_text(c,t,value);if(!c->failed)put_text(dest,std::move(rendered));
 });}
 void br_concat(BrContext* c,const char* site,void* dest,const void* a,const void* b)noexcept{
-    checked(c,site,[&]{put_text(dest,text(a),text(b));mutated(c,dest);});
+    checked(c,site,[&]{
+        const auto suffix=text(b);
+        if (dest==a && !c->active_ranges) {
+            auto* previous=read<Text*>(dest);
+            if (previous && previous->append_short(suffix)) return;
+        }
+        put_text(dest,text(a),suffix);
+        mutated(c,dest);
+    });
 }
 std::int32_t br_compare(BrContext* c,const char* site,BrType* t,const void* a,const void* b,std::int32_t op)noexcept{
     if(c && !c->failed && t->kind==String && !t->equal_value && (op==0 || op==1))
@@ -1385,6 +1394,17 @@ void br_read(BrContext* c,const char* site,void* dest) noexcept {bolt_read_strea
 std::int32_t br_count(BrContext* c,const char* site,BrType* t,const void* p)noexcept{std::int32_t result=0;checked(c,site,[&]{result=bolt::native::cast<std::int32_t>(size(t,p));});return result;}
 void br_cast(BrContext* c,const char* site,BrType* target,void* dest,BrType* source,const void* p)noexcept{checked(c,site,[&]{if(target->name=="char"){numeric(source,[&]<class U>(){write(dest,bolt::native::cast<char32_t>(read<U>(p)));});return;}
     numeric(target,[&]<class T>(){numeric(source,[&]<class U>(){write(dest,bolt::native::cast<T>(read<U>(p)));});});});}
+double br_math_atan(double x) noexcept { return std::atan(x); }
+double br_math_exp(double x) noexcept { return std::exp(x); }
+double br_math_log(double x) noexcept { return std::log(x); }
+double br_math_log2(double x) noexcept { return std::log2(x); }
+double br_math_log10(double x) noexcept {
+    // Some libm implementations lose more than a binary64 ulp near one.
+    // Use their extended-precision kernel when the host provides one.
+    return static_cast<double>(std::log10(static_cast<long double>(x)));
+}
+double br_math_sin(double x) noexcept { return std::sin(x); }
+double br_math_cos(double x) noexcept { return std::cos(x); }
 void br_parse(BrContext* c,const char* site,BrType* target,void* dest,const void* input)noexcept{checked(c,site,[&]{numeric(target,[&]<class T>(){write(dest,bolt::native::parse_number<T>(text(input)));});});}
 std::int32_t br_try_parse(BrContext* c,const char* site,BrType* target,void* dest,const void* input)noexcept{
     std::int32_t result=0;
@@ -1396,10 +1416,16 @@ void br_array_shape(BrContext* c,const char* site,BrType* t,void* dest,const std
     if(t->kind!=Array||rank!=t->rank||!dimensions)throw std::runtime_error("incorrect array rank");
     auto* owner=bolt::memory::owner_of(dest);
     bolt::memory::Unique<Sequence> a(bolt::memory::make<Sequence>(owner,t->key,owner));
-    bool empty=false;
-    for(std::size_t d=0;d<t->rank;++d){if(dimensions[d]>std::numeric_limits<std::size_t>::max())throw std::runtime_error("array size is too large");a->dimensions.push_back(static_cast<std::size_t>(dimensions[d]));empty|=dimensions[d]==0;}
-    std::size_t count=empty?0:1;
-    if(!empty)for(auto length:a->dimensions){if(count>std::numeric_limits<std::size_t>::max()/length)throw std::runtime_error("array size is too large");count*=length;}
+    // Rank-one arrays store their only dimension in the sequence count.
+    if (rank > 1) a->dimensions.reserve(t->rank);
+    std::size_t count = std::find(dimensions, dimensions + rank, 0) == dimensions + rank ? 1 : 0;
+    for (std::size_t d = 0; d < t->rank; ++d) {
+        if (dimensions[d] > std::numeric_limits<std::size_t>::max()) throw std::runtime_error("array size is too large");
+        const auto length = static_cast<std::size_t>(dimensions[d]);
+        if (rank > 1) a->dimensions.push_back(length);
+        if (count && count > std::numeric_limits<std::size_t>::max() / length) throw std::runtime_error("array size is too large");
+        count *= length;
+    }
     if(t->key->size&&count>static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max())/t->key->size)throw std::runtime_error("array size is too large");
     a->reserve(count);a->count=count;
     if(init && t->key->initialize)for(std::size_t i=0;i<count&&!c->failed;++i)initialize(c,t->key,a->at(i));
@@ -1480,6 +1506,25 @@ void br_collection(BrContext* c,const char* site,BrType* t,void* slot,const char
         write(result, value ? value->scalar_view() : BrTextView{});
         return;
     }
+    if (t->kind == String && std::strcmp(name, "IndexOfString") == 0) {
+        const auto* source = read<Text*>(slot);
+        const auto haystack = text(slot), needle = text(a);
+        const auto start = b ? read<std::int32_t>(b) : 0;
+        char pattern[64];
+        if (source && start >= 0 && static_cast<std::size_t>(start) <= haystack.size() &&
+            !needle.empty() && needle.size() < sizeof(pattern) && source->ascii_c_string() &&
+            !std::memchr(needle.data(),0,needle.size())) {
+            // Read only the bounded needle view. Raw or embedded descriptors
+            // do not have to supply a terminator after their declared length.
+            std::memcpy(pattern,needle.data(),needle.size());
+            pattern[needle.size()] = 0;
+            const auto* found = std::strstr(haystack.data()+start,pattern);
+            write(result,found ? bolt::native::cast<std::int32_t>(found-haystack.data()) : std::int32_t{-1});
+        } else {
+            write(result,bolt::library::Strings::IndexOf(haystack,needle,start));
+        }
+        return;
+    }
     if (std::strcmp(name, "FindInteger") == 0) {
         if ((t->kind != Array && t->kind != List) || !t->key ||
             (t->key->kind != Signed && t->key->kind != Unsigned && t->key->kind != Bool))
@@ -1544,7 +1589,6 @@ void br_collection(BrContext* c,const char* site,BrType* t,void* slot,const char
             out.reserve_snapshot(impl(c), d.count, 64*1024);
             if (!out.copy_trivial_from(d))
                 for (std::size_t i = 0; i < d.count; ++i) out.add(d.at(i));
-            out.dimensions = {out.count};
             return;
         }
         if(op=="Insert"){auto pos=index(read<std::int32_t>(a),d.count,true);d.insert(pos,b);return;}
@@ -1595,6 +1639,7 @@ void arguments(BrContext* c,const std::vector<std::string>& args){
 void streams(BrContext* c,std::istream* in,std::ostream* out){if(in)impl(c).input=in;if(out)impl(c).output=out;}
 std::vector<native_backend::Symbol> symbols(){std::vector<native_backend::Symbol> s;
 #define S(n) s.push_back({#n,reinterpret_cast<void*>(&n)})
+S(br_math_atan);S(br_math_exp);S(br_math_log);S(br_math_log2);S(br_math_log10);S(br_math_sin);S(br_math_cos);
 S(br_string_data);S(br_string_at);S(br_replace_utf8_edits);S(br_edit_utf8_byte);
 S(br_context_child);S(br_context_activate);S(br_context_registry);S(br_type_size);S(br_context_cleanup);S(br_shared_hooks);S(br_destructor);S(br_new_failed);S(br_base);S(br_raise);S(br_exception_match);S(br_catch_begin);S(br_catch_end);S(br_rethrow);S(br_error_suspend);S(br_error_restore);S(br_reflected_type);S(br_reflected_field);S(br_reflected_method);S(br_serialization_method);S(br_reflection);S(br_tree_object);S(br_library_schema);S(br_process_arguments);S(br_arguments);S(br_range);S(br_range_next);S(br_abi_version);S(br_library);S(br_create);S(br_destroy);S(br_finish);S(br_process_exit);S(br_fail);S(br_frame);S(br_tick);S(br_enter);S(br_leave);S(br_project_bind);S(br_project_lookup);S(br_type);S(br_field);S(br_elements);S(br_initializer);S(br_virtual);S(br_dispatch);S(br_box);S(br_unbox);S(br_formatter);S(br_value_contract);S(br_memory_copy);S(br_memory_move);S(br_memory_set);S(br_memory_compare);S(br_zero);S(br_drop);S(br_reset);S(br_copy);S(br_new);S(br_arena_create);S(br_arena_action);S(br_arena_stat);S(br_arena_new);S(br_delete);S(br_string);S(br_text);S(br_concat);S(br_compare);S(br_write);S(br_read);S(br_count);S(br_capacity);S(br_value_hash);S(br_cast);S(br_parse);S(br_try_parse);S(br_array);S(br_array_shape);S(br_array_length);S(br_array_index);S(br_index);S(br_key);S(br_buffer_append);S(br_collection);S(br_runtime);
 #undef S

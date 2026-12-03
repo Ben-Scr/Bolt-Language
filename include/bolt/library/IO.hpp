@@ -507,7 +507,11 @@ namespace bolt::library {
             if(!s.read)throw NotSupportedException("This stream is not readable.");
             if(!amount)return 0;
             begin_read(s);
+#ifdef _WIN32
+            const auto count=_fread_nolock(data,1,amount,s.file);
+#else
             const auto count=std::fread(data,1,amount,s.file);
+#endif
             if(std::ferror(s.file))failure(s,"Read");
             s.position=native::add<std::int64_t>(s.position,native::cast<std::int64_t>(count));
             s.cursor=Cursor::Reading;
@@ -523,7 +527,12 @@ namespace bolt::library {
             else if(s.cursor==Cursor::Reading || s.cursor==Cursor::NeedsSeek)seek(s,s.position,SEEK_SET);
             s.cursor=Cursor::NeedsSeek;
             std::clearerr(s.file);
-            if(std::fwrite(data,1,amount,s.file)!=amount)failure(s,"Write");
+#ifdef _WIN32
+            const auto written=_fwrite_nolock(data,1,amount,s.file);
+#else
+            const auto written=std::fwrite(data,1,amount,s.file);
+#endif
+            if(written!=amount)failure(s,"Write");
             s.position=s.append?tell(s):native::add<std::int64_t>(s.position,native::cast<std::int64_t>(amount));
             s.cursor=Cursor::Writing;
         }
@@ -650,6 +659,12 @@ namespace bolt::library {
             open(s);
             if(!length)return;
             if(s.position>static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())||length>static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())-s.position)throw IOException("Memory stream exceeds the array size limit.");
+            const auto end=s.position+length;
+            if(end>s.bytes.capacity()) {
+                const auto limit=static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
+                const auto capacity=s.bytes.capacity();
+                s.bytes.reserve(std::max(end,capacity+std::min(capacity,limit-capacity)));
+            }
             if(s.position==s.bytes.size())s.bytes.insert(s.bytes.end(),data,data+length);
             else {
                 if(s.position+length>s.bytes.size())s.bytes.resize(s.position+length);

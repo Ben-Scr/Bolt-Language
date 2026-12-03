@@ -105,6 +105,7 @@ def main():
                    'fixtures/HostedTaskCompletion':'','systems14/Threading':'THREADING14:24\n',
                    'native/array-range-replacement':'true\n','native/utf8-replacement':'true\n',
                    'native/buffer-scalar-append':'','native/copied-memory-compare':'','native/scalar-list-shifts':'',
+                   'native/conditional-scalar-increment':'',
                    'native/array-loop-versioning':'','native/checked-array-reduction':'',
                    'native/string-equality-widths':'true\n','portable/exceptions':'portable-exceptions-ok\n'}
             if os.name == "nt" or platform.system() in ("Linux", "Darwin", "FreeBSD"):

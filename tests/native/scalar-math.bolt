@@ -54,6 +54,13 @@ public:
             !Near(Math.Exp(-0.3465735902799727), 0.7071067811865475, 1.12e-16)) return 33;
         if (!Near(Math.Sin(1048575.9999999999), 0.3304931399118609, 1.12e-16) ||
             !Near(Math.Cos(1048576.0), 0.943808393901312, 2.23e-16)) return 34;
+        double inf = Reinterpret<double>(9218868437227405312ul);
+        if (Math.Exp(Reinterpret<double>(18442240474082181120ul)) != 0.0 || Math.Atan(inf) != Math.Pi * 0.5) return 35;
+        if (Reinterpret<ulong>(Math.Sqrt(negativeZero)) != Reinterpret<ulong>(negativeZero)) return 36;
+        try { Math.Sqrt(inf); return 37; } catch (System.OverflowException e) {}
+        try { Math.Log(inf); return 38; } catch (System.OverflowException e) {}
+        try { Math.Cos(inf); return 39; } catch (System.OverflowException e) {}
+        try { Math.Atan(nan); return 40; } catch (System.OverflowException e) {}
         return 0;
     }
 }

@@ -35,6 +35,10 @@ bool pure_scalar_value(const Expr& e) {
 // initializers still require the regular owning snapshot.
 bool cannot_change_string(const Expr& e) {
     if (e.kind == K::Literal || (e.kind == K::Name && e.binding == B::Local) || pure_scalar_value(e)) return true;
+    // Built-in numeric casts can fail, but cannot run a formatter or mutate
+    // a previously evaluated string. Their input can still have side effects.
+    if (e.kind == K::Call && e.binding == B::Cast && is_numeric(e.type) && e.args.size() == 2 &&
+        is_numeric(e.args[1]->type)) return cannot_change_string(*e.args[1]);
     bool read = (e.kind == K::Name || e.kind == K::Member) && e.binding == B::Field && !e.is_static;
     if (e.kind == K::Index && e.binding == B::None)
         read = is_array(e.owner) || collection_kind(e.owner) == "List" || e.owner == "string";

@@ -75,19 +75,12 @@ private:
         13877787807814456755ul, 17347234759768070944ul, 10842021724855044340ul, 13552527156068805425ul,
         16940658945086006781ul
     };
-    ulong HighProduct(ulong a, ulong b) {
-        const ulong mask = 4294967295ul;
-        ulong ah = a >> 32, al = a & mask, bh = b >> 32, bl = b & mask;
-        ulong first = ah * bl + ((al * bl) >> 32);
-        ulong second = al * bh + (first & mask);
-        return ah * bh + (first >> 32) + (second >> 32);
-    }
     bool RoundedPrefix(ulong prefix, long scale, bool truncated, bool single, ulong& bits) {
         if (scale < -40l || scale > 40l) return false;
         int e = WordExponent(prefix);
         int shift = 63 - e;
         ulong power = DecimalPowers[(int)scale + 40];
-        ulong high = HighProduct(prefix << shift, power);
+        ulong high = WordMath.HighProduct(prefix << shift, power);
         // floor(e*log2(10)) equals (e*217706)>>16 for every table index.
         int exponent = e + (((int)scale * 217706) >> 16) + 1;
         // The power is less than one unit low, and taking the high product
@@ -250,6 +243,27 @@ private:
                     bits = Reinterpret<ulong>(scale < 0l ? value / factor : value * factor);
                 }
                 return 0;
+            }
+        }
+        // A long exact binary fraction often ends in a multiple of 5^k.
+        // Split off k digits: (upper*10^k + lower)/5^k = upper*2^k + lower/5^k.
+        // Retaining 16 leading digits leaves room for up to nine binary shifts.
+        if (!sticky && significant >= 20 && significant <= 25 && scale >= -27l && scale < 0l) {
+            int k = significant - 16;
+            int pos = last;
+            ulong lower = 0ul, place = 1ul, five = 1ul;
+            for (int i = 0; i < k; i++) {
+                if (data[--pos] == 46) pos--;
+                lower += (ulong)(data[pos] - 48) * place;
+                place *= 10ul;
+                five *= 5ul;
+            }
+            if (lower % five == 0ul) {
+                ulong reduced = ((prefix / 1000ul) << k) + lower / five;
+                if (WordMagnitude(reduced, (int)scale + k, single, bits)) {
+                    bits -= (ulong)k << (single ? 23 : 52);
+                    return 0;
+                }
             }
         }
         uint[] a = new uint[120], b = new uint[120];

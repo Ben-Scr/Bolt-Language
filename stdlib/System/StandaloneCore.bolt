@@ -791,16 +791,18 @@ public:
         Bytes((byte*)&wanted,key,(ulong)sizeof(T));
         T* values=(T*)data;
         ulong i=0ul;
-        // Test eight elements together so LLVM can compare adjacent lanes.
-        // Resolve hits and the final partial group in original index order.
-        while(count-i>=8ul){
+        // Combine independent lane comparisons before resolving the first match.
+        while(count-i>=16ul){
             T* group=&values[i];
-            uint first=(group[0]==wanted ? 1u : 0u) | (group[1]==wanted ? 1u : 0u) |
-                       (group[2]==wanted ? 1u : 0u) | (group[3]==wanted ? 1u : 0u);
-            uint last=(group[4]==wanted ? 1u : 0u) | (group[5]==wanted ? 1u : 0u) |
-                      (group[6]==wanted ? 1u : 0u) | (group[7]==wanted ? 1u : 0u);
-            if((first | last)!=0u)break;
-            i+=8ul;
+            uint hits=0u;
+            for(ulong lane=0ul;lane<4ul;lane++){
+                hits |= (group[lane]==wanted ? 1u : 0u) |
+                        (group[4ul+lane]==wanted ? 1u : 0u) |
+                        (group[8ul+lane]==wanted ? 1u : 0u) |
+                        (group[12ul+lane]==wanted ? 1u : 0u);
+            }
+            if(hits!=0u)break;
+            i+=16ul;
         }
         for(;i<count;i++)if(values[i]==wanted)return (int)i;
         return -1;

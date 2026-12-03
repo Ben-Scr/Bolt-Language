@@ -635,7 +635,10 @@ void Builder::append_plain_range(const Expr& e, Reg slot, Reg array, Reg index, 
     // Both stores are live allocations. Even for a self-append the source
     // ends before the first unused destination element.
     if (lower.core()) lower.core_call(*this,"Bytes",Type::Void,{tail,from,bytes},false);
-    else call("br_memory_move",Type::Void,{context,site(),tail,from,bytes});
+    else {
+        call("br_memory_move",Type::Void,{context,site(),tail,from,bytes},false);
+        fn.blocks[current].code.back().disjoint_copy = true;
+    }
     store(count_slot,new_count,"sequence header"); jump(done);
     current = slow;
     call("br_buffer_append",Type::Void,{context,site(),type(e.owner),slot,array,index,amount});
@@ -671,6 +674,13 @@ Value Builder::call_expr(const Expr& e){
             if (lower.options.optimize_loops && e.text == "Equals" && values.size() == 2 &&
                 values[0].type == "string" && values[1].type == "string")
                 return {"bool",string_equal(values[0].value,values[1].value)};
+            if (lower.options.optimize_loops && lower.options.standalone_executable && !lower.core() &&
+                e.text == "IndexOf" && (values.size() == 2 || values.size() == 3) && values[1].type == "string") {
+                const auto result = temp("int",false);
+                call("br_collection",Type::Void,{context,site(),type("string"),values[0].value,
+                    string("IndexOfString"),result,values[1].value,values.size() == 3 ? memory(values[2]) : null()});
+                return {"int",load(Type::I32,result)};
+            }
             return string_call(e.text,e.type,std::move(values));
         }
         if(e.owner=="Array"&&e.text=="GetLength"){

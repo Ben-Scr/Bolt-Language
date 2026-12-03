@@ -46,11 +46,30 @@ class NativeText {
 
     std::atomic<bool> exposed_{false};
     mutable std::atomic<unsigned char> visits_{0};
+    enum class SearchText : unsigned char { first, unchecked, ascii, general };
+    mutable std::atomic<SearchText> search_text_{SearchText::first};
     const bool arena_owned_;
     bool owns_separate_bytes_ = false;
     mutable std::atomic<std::size_t> length_{unknown};
     mutable std::atomic<std::size_t> hash_{0};
     mutable std::atomic<Index*> index_{nullptr};
+
+    // Keep a few empty heap blocks for short-lived names and formatted numbers.
+    // A live string always has independent storage, including across threads.
+    static constexpr std::size_t short_capacity = 32;
+    inline static thread_local bool cache_closed_ = false;
+    struct ShortBlocks {
+        void* blocks[4]{};
+        std::size_t count = 0;
+        ~ShortBlocks() {
+            cache_closed_ = true;
+            while (count) ::operator delete(blocks[--count]);
+        }
+    };
+    static ShortBlocks& short_blocks() {
+        static thread_local ShortBlocks cache;
+        return cache;
+    }
 
     // Exactly one reader wins the visits_ transition to 2. Other readers
     // retain the regular UTF-8 scan until the fully built index is published.
@@ -87,7 +106,16 @@ public:
         if (a.size() > max_bytes || b.size() > max_bytes - a.size())
             throw std::length_error("string is too long");
         const auto size = a.size() + b.size();
-        auto* block = static_cast<std::byte*>(memory::allocate_bytes(owner, sizeof(NativeText) + size + 1, alignof(NativeText)));
+        void* allocation;
+        if (!owner && size <= short_capacity) {
+            static_assert(alignof(NativeText) <= alignof(std::max_align_t));
+            auto* cache = cache_closed_ ? nullptr : &short_blocks();
+            allocation = cache && cache->count ? cache->blocks[--cache->count] :
+                ::operator new(sizeof(NativeText) + short_capacity + 1);
+        } else {
+            allocation = memory::allocate_bytes(owner, sizeof(NativeText) + size + 1, alignof(NativeText));
+        }
+        auto* block = static_cast<std::byte*>(allocation);
         auto* data = reinterpret_cast<char*>(block + sizeof(NativeText));
         if (!a.empty()) std::memcpy(data, a.data(), a.size());
         if (!b.empty()) std::memcpy(data + a.size(), b.data(), b.size());
@@ -107,12 +135,62 @@ public:
         delete index_.load(std::memory_order_relaxed);
         if (owns_separate_bytes_) delete[] header_.data;
     }
+    static void destroy(NativeText* value) noexcept {
+        if (!value) return;
+        if (value->arena_owned_ || value->view().size() > short_capacity) {
+            memory::destroy(value);
+            return;
+        }
+        value->~NativeText();
+        if (!cache_closed_) {
+            auto& cache = short_blocks();
+            if (cache.count < std::size(cache.blocks)) {
+                cache.blocks[cache.count++] = value;
+                return;
+            }
+        }
+        ::operator delete(value);
+    }
+    // The caller has sole ownership of the destination and has excluded live
+    // iterators. Short heap blocks always have short_capacity writable bytes.
+    bool append_short(std::string_view suffix) noexcept {
+        const auto size = header_.size;
+        if (arena_owned_ || size > short_capacity || suffix.size() > short_capacity-size ||
+            exposed_.load(std::memory_order_acquire)) return false;
+        if (!suffix.empty()) {
+            auto* data = const_cast<char*>(header_.data);
+            std::memmove(data+size,suffix.data(),suffix.size());
+            const auto joined = size+suffix.size();
+            data[joined] = 0;
+            this->~NativeText();
+            ::new(static_cast<void*>(this)) NativeText(false,{data,joined});
+        }
+        return true;
+    }
 
     const char* expose() noexcept {
         // NativeString.Bytes returns a mutable raw pointer for the remaining
         // lifetime. Further writes through it are invisible to the runtime.
         exposed_.store(true, std::memory_order_release);
         return header_.data;
+    }
+    // A validated ASCII string without embedded NUL has identical byte and
+    // scalar offsets, so repeated searches can use the platform's strstr.
+    bool ascii_c_string() const noexcept {
+        const auto bytes = view();
+        if (bytes.size() < 128 || exposed_.load(std::memory_order_acquire)) return false;
+        const auto state = search_text_.load(std::memory_order_relaxed);
+        if (state == SearchText::ascii || state == SearchText::general) return state == SearchText::ascii;
+        if (state == SearchText::first) {
+            search_text_.store(SearchText::unchecked,std::memory_order_relaxed);
+            return false;
+        }
+        std::size_t i = 0;
+        while (bytes.size()-i >= 8 && unicode::eight_ascii(bytes.data()+i)) i += 8;
+        while (i < bytes.size() && static_cast<unsigned char>(bytes[i]) < 128) ++i;
+        const bool ascii = i == bytes.size() && !std::memchr(bytes.data(),0,bytes.size());
+        search_text_.store(ascii ? SearchText::ascii : SearchText::general,std::memory_order_relaxed);
+        return ascii;
     }
     std::size_t hash() const noexcept {
         const auto bytes = view();
@@ -188,6 +266,7 @@ public:
         if ((old | next) >= 128) return false;
         if (old != next) {
             const_cast<char*>(header_.data)[first] = static_cast<char>(next);
+            if (!old || !next) search_text_.store(SearchText::unchecked,std::memory_order_relaxed);
             hash_.store(0,std::memory_order_relaxed);
             delete index_.exchange(nullptr,std::memory_order_relaxed);
             visits_.store(0,std::memory_order_relaxed);

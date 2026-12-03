@@ -337,6 +337,9 @@ class ArmEncoder {
         }
         case Op::Load: load(left,i.args[0]);memory(false,result,left,0,width(type(i.result)));save(i.result);break;
         case Op::Store: load(left,i.args[0]);load(right,i.args[1]);memory(true,right,left,0,width(type(i.args[1])));break;
+        case Op::UMulHigh:
+            load(left,i.args[0]);load(right,i.args[1]);
+            emit(registers(0x9bc07c00u,result,left,right));save(i.result);break; // umulh
         case Op::CopyElement:
             load(left,i.args[0]);load(right,i.args[1]);
             for (unsigned pos=0;pos<i.immediate;) {

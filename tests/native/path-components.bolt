@@ -28,6 +28,10 @@ public:
             Path.ChangeExtension("C:\\ä/mix\\é.txt:s.a", "bak") != "C:/ä/mix/é.bak") return 14;
         if (Path.GetDirectoryName("\\\\sérver\\share") != "//sérver/" ||
             Path.GetDirectoryName("C:/é\\\\\\") != "C:/é") return 15;
+        string longName = "abcdefgh";
+        for (int i = 0; i < 5; i++) longName += longName;
+        if (Path.Combine("C:\\é", longName) != "C:/é/" + longName ||
+            Path.ChangeExtension(longName + ".old:stream", "ü\\x") != longName + ".ü/x") return 17;
 #else
         if (!Path.IsPathRooted("/a") || Path.IsPathRooted("C:/foo") || Path.GetFileName("a\\b") != "a\\b") return 8;
         if (Path.Combine("dir", "/bar") != "/bar" || Path.GetFullPath("/a/b/..") != "/a/") return 9;

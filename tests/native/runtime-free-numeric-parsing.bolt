@@ -88,6 +88,11 @@ public:
         try { Converter.To<byte>("99999999999999999999x"); return 52; } catch (FormatException e) {}
         if (ulong.TryParse("20000000000000000000", natural) || natural != ulong.MaxValue) return 53;
         if (ulong.TryParse("100000000000000000000", natural) || natural != ulong.MaxValue) return 54;
+        // A 22-digit significand can be reduced exactly by a power of five.
+        // This is a binary32 midpoint, with distinct results on either side.
+        if (Reinterpret<uint>(float.Parse("17.00000095367431640624")) != 1099431936u) return 55;
+        if (Reinterpret<uint>(float.Parse("17.00000095367431640625")) != 1099431936u) return 56;
+        if (Reinterpret<uint>(float.Parse("17.00000095367431640626")) != 1099431937u) return 57;
         return 0;
     }
 }

@@ -130,6 +130,14 @@ BOLT_NATIVE_EXPORT void br_memory_copy(BrContext*, const char*, std::uint8_t*, c
 BOLT_NATIVE_EXPORT void br_memory_move(BrContext*, const char*, std::uint8_t*, const std::uint8_t*, std::uint64_t) noexcept;
 BOLT_NATIVE_EXPORT void br_memory_set(BrContext*, const char*, std::uint8_t*, std::uint8_t, std::uint64_t) noexcept;
 BOLT_NATIVE_EXPORT std::int32_t br_memory_compare(BrContext*, const char*, const std::uint8_t*, const std::uint8_t*, std::uint64_t) noexcept;
+// Hosted binary64 math. The generated caller validates the result before exposing it.
+BOLT_NATIVE_EXPORT double br_math_atan(double) noexcept;
+BOLT_NATIVE_EXPORT double br_math_exp(double) noexcept;
+BOLT_NATIVE_EXPORT double br_math_log(double) noexcept;
+BOLT_NATIVE_EXPORT double br_math_log2(double) noexcept;
+BOLT_NATIVE_EXPORT double br_math_log10(double) noexcept;
+BOLT_NATIVE_EXPORT double br_math_sin(double) noexcept;
+BOLT_NATIVE_EXPORT double br_math_cos(double) noexcept;
 BOLT_NATIVE_EXPORT void br_zero(void* address,std::uint64_t size) noexcept;
 BOLT_NATIVE_EXPORT void br_drop(BrType*,void* address) noexcept;
 BOLT_NATIVE_EXPORT void br_reset(BrType*,void* address) noexcept;

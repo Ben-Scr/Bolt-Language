@@ -32,6 +32,15 @@ public:
         ok = ok && Values.Hash<string>(pointerKey) == Values.Hash<string>(changed);
         data[0] = (byte)112;
         ok = ok && Values.Hash<string>(pointerKey) == before;
+        // A writable native pointer can introduce an embedded NUL after an ASCII search.
+        string searchable = "a";
+        for (int i = 0; i < 7; i++) searchable += searchable;
+        searchable += "marker";
+        for (int i = 0; i < 3; i++)
+            ok = ok && searchable.IndexOf("marker", i) == 128;
+        data = NativeString.Bytes(searchable, size);
+        data[8] = 0;
+        ok = ok && searchable.IndexOf("marker") == 128 && searchable.IndexOf("\0a") == 8;
         Print(ok);
     }
 }

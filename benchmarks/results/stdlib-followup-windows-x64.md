@@ -1,5 +1,7 @@
 # Bolt standard library performance follow-up on Windows x64
 
+The December 3 comparison reran this SDK alongside its successor on the same inputs and includes paired intervals for all 37 C++ workloads. [December 3 measurements](stdlib-dec03-windows-x64.md)
+
 The updated Bolt SDK had lower whole-process median times than Clang C11 in **27 of 38** regular workloads and lower times than Clang C++20 in **14 of 37** library workloads. The SDK from `d540d80` was faster than the same controls in 23 and 15 workloads respectively in these runs.
 
 Release builds now batch eligible numeric queue operations and can reuse a decoded view of an unmodified string within an indexing loop. Decimal parsing handles common scales with integer arithmetic and retains the existing fallback for difficult rounding cases. Thread creation uses the identity returned by the OS, which removes a wait between the parent and the new worker. The standalone runtime also reuses storage from a released array snapshot while preserving independent storage for live arrays.
