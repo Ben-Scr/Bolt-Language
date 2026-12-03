@@ -2,10 +2,6 @@ import System
 import System.Text
 namespace System.IO;
 
-#if Windows && BoltStandaloneCore
-struct PathBuffer { ulong A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P; }
-#endif
-
 public static class Path
 {
 private:
@@ -147,27 +143,22 @@ private:
         int rightLength = end - first;
         ulong length = (ulong)prefix + (separator == 0 ? 0ul : 1ul) + (ulong)rightLength;
         if (length == 0ul) return "";
-        PathBuffer local;
-        byte* destination = (byte*)&local;
-        if (length > (ulong)sizeof(PathBuffer)) {
-            destination = Bolt.Runtime.StandaloneCore.Allocate(length);
-            if (destination == null) throw OutOfMemoryException("Cannot allocate the path buffer.");
+        string result = "";
+        byte* header = Bolt.Runtime.StandaloneCore.NewText(length, null);
+        if (header == null) throw OutOfMemoryException("Cannot allocate the joined path.");
+        Bolt.Runtime.StandaloneCore.Put((byte*)&result, 0ul, header);
+        byte* destination = Bolt.Runtime.StandaloneCore.Ptr(header, 0ul);
+        ulong size = 0ul;
+        const byte* a = Bolt.Runtime.TypedMemory.TextData(left, size);
+        const byte* b = Bolt.Runtime.TypedMemory.TextData(right, size);
+        for (int i = 0; i < prefix; i++) destination[i] = a[i] == 92 ? (byte)47 : a[i];
+        ulong at = (ulong)prefix;
+        if (separator != 0) destination[at++] = separator;
+        for (int i = 0; i < rightLength; i++) {
+            byte value = b[first + i];
+            destination[at + (ulong)i] = value == 92 ? (byte)47 : value;
         }
-        try {
-            ulong size = 0ul;
-            const byte* a = Bolt.Runtime.TypedMemory.TextData(left, size);
-            const byte* b = Bolt.Runtime.TypedMemory.TextData(right, size);
-            for (int i = 0; i < prefix; i++) destination[i] = a[i] == 92 ? (byte)47 : a[i];
-            ulong at = (ulong)prefix;
-            if (separator != 0) destination[at++] = separator;
-            for (int i = 0; i < rightLength; i++) {
-                byte value = b[first + i];
-                destination[at + (ulong)i] = value == 92 ? (byte)47 : value;
-            }
-            return Bolt.Runtime.NativeString.FromUtf8(destination, length);
-        } finally {
-            if (destination != (byte*)&local) Bolt.Runtime.StandaloneCore.Free(destination);
-        }
+        return result;
     }
 #endif
     string Separators(const string& path)

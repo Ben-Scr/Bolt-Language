@@ -150,6 +150,10 @@ Reg Builder::call(const std::string& name,Type result,std::vector<Reg> args,bool
             return lower.core_call(*this,"CompareValue",result,{args[2],args[3],args[4],args[5]},inspect);
         if(name=="br_value_hash" && core_types[args[2]]=="string")
             return lower.core_call(*this,"HashText",result,{args[3]},inspect);
+        if (name=="br_value_hash" && is_integer(core_types.at(args[2]))) {
+            const auto width=lower.layout(core_types.at(args[2])).size;
+            return lower.core_call(*this,"ScalarHash",result,{args[3],integer(Type::I64,width)},inspect);
+        }
         if(name=="br_value_hash")
             return lower.core_call(*this,"ValueHash",result,{args[2],args[3]},inspect);
         if(name=="br_text") {

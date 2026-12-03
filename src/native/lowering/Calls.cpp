@@ -420,12 +420,19 @@ Value Builder::library_call(const std::string& key,const std::string& result,Reg
     Reg pointers=values.empty()?null():alloc(values.size()*8,false),types=values.empty()?null():alloc(values.size()*8,false);
     for(std::size_t i=0;i<values.size();++i){store(offset(pointers,i*8),values[i].second);store(offset(types,i*8),type(values[i].first));}
     if(!output)output=result=="void"?null():temp(result);
+    // Every registered Failure method raises a Bolt exception. Its ABI call
+    // returns with the error recorded so catch and finally still run normally.
+    const bool raises = key.starts_with("bolt::platform::Failure::");
 #if defined(_M_X64)
     if(lower.options.standalone_executable)
-        call("br_static_library_"+std::to_string(id),Type::Void,{context,site(),result=="void"?null():type(result),output,object?object:null(),types,pointers,integer(Type::I64,values.size())});
+        call("br_static_library_"+std::to_string(id),Type::Void,{context,site(),result=="void"?null():type(result),output,object?object:null(),types,pointers,integer(Type::I64,values.size())},!raises);
     else
 #endif
-        call("br_library",Type::Void,{context,site(),integer(Type::I32,static_cast<std::uint64_t>(id)),result=="void"?null():type(result),output,object?object:null(),types,pointers,integer(Type::I64,values.size())});
+        call("br_library",Type::Void,{context,site(),integer(Type::I32,static_cast<std::uint64_t>(id)),result=="void"?null():type(result),output,object?object:null(),types,pointers,integer(Type::I64,values.size())},!raises);
+    if (raises) {
+        jump(failure);
+        current = block();
+    }
     return result=="void"?Value{"void",0}:from_memory(result,output);
 }
 Value Builder::string_call(const std::string& method,const std::string& result,std::vector<Value> values,Reg output){
@@ -802,6 +809,11 @@ Value Builder::call_expr(const Expr& e){
             types,values,integer(Type::I64,1)},true)};
     }
     const auto& c=*lower.program.find_class(e.owner);const auto& m=*method_by_id(c,e.resolved);Reg object=0;if(!m.is_static)object=target.kind==K::Member?receiver(target):self;
+    if (finite_operations.contains(&e) && !lower.core() && !lower.module.instrument_budget) {
+        const auto input=expression(*e.args[1]);
+        at=e.token.at;
+        return {e.type,scalar_math(m.name,input.value)};
+    }
     if (object && lower.options.optimize_loops && !lower.module.instrument_budget &&
         (m.name=="Insert" || m.name=="RemoveAt") && generic_base(c.name)=="System.Collections.Generic.List" &&
         c.token.at.file=="<bolt-stdlib>/System/Collections/Generic/List.bolt") {

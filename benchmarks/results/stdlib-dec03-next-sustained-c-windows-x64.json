@@ -1,0 +1,2328 @@
+{
+  "schema": 1,
+  "utc": "2026-12-03T19:30:11.502576+00:00",
+  "host": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "cpu": "AMD Ryzen 9 7900X 12-Core Processor",
+    "advertised_features": null,
+    "python": "3.13.7",
+    "cpu_affinity": [
+      20
+    ]
+  },
+  "toolchains": {
+    "c": "clang version 23.1.2 (https://github.com/llvm/llvm-project 85ac560262434c9ccfc0c183ec22d4138ed647fb)\nTarget: x86_64-pc-windows-msvc\nThread model: posix\nInstalledDir: C:\\Program Files\\LLVM\\bin\nBuild config: +alloc:rpmalloc",
+    "c_sha256": "e7956e325bc32a1a96838a19a14c58a18916e710f202776c62f27c621ec79411",
+    "bolt_version": "Bolt 0.1.0 (x86_64-pc-windows-msvc)",
+    "bolt_backends": "Host: x86_64-pc-windows-msvc\nFast: available (AOT/JIT)\nLLVM: 23.1.2 (AOT/JIT)\nShared runtime ABI: core/collections, IO, memory/arenas, legacy system adapters\nProcesses, pipes, DNS and sockets: Bolt with direct platform calls\nNative threads: Bolt completion and synchronization, OS threads and atomic instructions\nC++: compatibility backend for unsupported features/FFI; requires an external C++20 compiler",
+    "bolt_sha256": "d51231e3bed1a9ef1fff1eb6dced219006644f3829a10d617b60d9b45c89843e",
+    "bolt_sdk_sha256": {
+      "BoltCompiler.dll": "a941ae5224a629873661e611990de1be194032d32f4aff460c08453f1333ffec",
+      "BoltAotRuntime.lib": "bbb19209c6d1b61e3f39444c52a295f69fcef3d34ae95edea55753a348f00710"
+    },
+    "before_version": "Bolt 0.1.0 (x86_64-pc-windows-msvc)",
+    "before_backends": "Host: x86_64-pc-windows-msvc\nFast: available (AOT/JIT)\nLLVM: 23.1.2 (AOT/JIT)\nShared runtime ABI: core/collections, IO, memory/arenas, legacy system adapters\nProcesses, pipes, DNS and sockets: Bolt with direct platform calls\nNative threads: Bolt completion and synchronization, OS threads and atomic instructions\nC++: compatibility backend for unsupported features/FFI; requires an external C++20 compiler",
+    "before_sha256": "0b937f05c7cfb581a16ca04c04765aac9485cb21eeb90d81d5c4f8f09bd89fdb",
+    "before_sdk_sha256": {
+      "BoltCompiler.dll": "f9927cfca3b08199a51387a107ad1be9ad2344ae5ece09b6b512031bdbc84201",
+      "BoltAotRuntime.lib": "6d95219b8a59876a1cc6f3f253331a62ff091b42cf90cefe88348fd2918c95fd"
+    }
+  },
+  "metric": "whole process wall time including startup and output",
+  "environment": {
+    "BOLT_LINKER": "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\link.exe",
+    "BOLT_LLVM_LIBRARY": "C:\\Program Files\\LLVM\\bin\\LLVM-C.dll"
+  },
+  "seed": 442109,
+  "warmup": 2,
+  "runs": 15,
+  "timeout_s": 120,
+  "build_runs": 1,
+  "build_warmup": 0,
+  "min_duration_ms": 200,
+  "min_speedup": null,
+  "workload": "sustained",
+  "cases": {
+    "struct-copy-wide": {
+      "expected_stdout": "1696767",
+      "profiles": {
+        "c": {
+          "fixture": "struct-copy-wide.c",
+          "fixture_sha256": "622698ac42cf7a4b0d279a325e0409a4c8ecc9e5829f8cb2c651f6586b4b84ae",
+          "command": [
+            "C:\\Program Files\\LLVM\\bin\\clang.exe",
+            "-std=c11",
+            "-O3",
+            "-DNDEBUG",
+            "-ffp-contract=off",
+            "struct-copy-wide.c",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "dbaf79cb32910e910da1a54af2d0ba082735431978f6815a561469a3041011a4",
+          "executable_sha256": "198a841c16566334a78904e5e8c824961a0b0662c5439744b9ec26ecd037baca",
+          "build_ms": 1683.2432,
+          "build_log": "",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 1683.2432,
+            "p95_ms": 1683.2432,
+            "min_ms": 1683.2432,
+            "max_ms": 1683.2432,
+            "raw_ms": [
+              1683.2432
+            ]
+          },
+          "n": 15,
+          "median_ms": 454.7597,
+          "p95_ms": 1172.9757,
+          "min_ms": 368.0067,
+          "max_ms": 1172.9757,
+          "raw_ms": [
+            368.0067,
+            420.9841,
+            710.428,
+            409.9493,
+            407.0392,
+            409.2927,
+            545.326,
+            535.0519,
+            413.5522,
+            698.0908,
+            465.8745,
+            530.1998,
+            398.016,
+            454.7597,
+            1172.9757
+          ]
+        },
+        "release": {
+          "fixture": "struct-copy-wide.bolt",
+          "fixture_sha256": "3c36a53d42a723ce1c4c3b9b574babc4cbed5b8b0a83ec9e2355882bcc71a61b",
+          "command": [
+            "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-dec03\\src\\bin\\bolt.exe",
+            "compile",
+            "struct-copy-wide.bolt",
+            "--release",
+            "--backend",
+            "llvm",
+            "--require-native",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "eaf072b3f6699fad8084370f9b73f1f4455351d16f555dac8835f54cca74f781",
+          "executable_sha256": "0df62a262134021ef6e264a089ce0e16a6e41c1995e8d4e45856d93ade9cc16c",
+          "build_ms": 4943.3185,
+          "build_log": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-suite-ctgdmwk2/struct-copy-wide/release/program.exe\n\n[bolt] Release compilation: 4859.89 ms",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 4943.3185,
+            "p95_ms": 4943.3185,
+            "min_ms": 4943.3185,
+            "max_ms": 4943.3185,
+            "raw_ms": [
+              4943.3185
+            ]
+          },
+          "n": 15,
+          "median_ms": 416.6544,
+          "p95_ms": 1302.3876,
+          "min_ms": 346.4797,
+          "max_ms": 1302.3876,
+          "raw_ms": [
+            390.7175,
+            351.5092,
+            346.4797,
+            1302.3876,
+            1092.2467,
+            399.9177,
+            441.6098,
+            376.3321,
+            403.9681,
+            440.8805,
+            468.1099,
+            416.6544,
+            648.5296,
+            405.3128,
+            658.8379
+          ]
+        },
+        "before-release": {
+          "fixture": "struct-copy-wide.bolt",
+          "fixture_sha256": "3c36a53d42a723ce1c4c3b9b574babc4cbed5b8b0a83ec9e2355882bcc71a61b",
+          "command": [
+            "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-dec03-next\\before\\bolt.exe",
+            "compile",
+            "struct-copy-wide.bolt",
+            "--release",
+            "--backend",
+            "llvm",
+            "--require-native",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "eaf072b3f6699fad8084370f9b73f1f4455351d16f555dac8835f54cca74f781",
+          "executable_sha256": "de45740d409e382ff6cb7e6a3f982900a961189dfd8227f040836c1977690ed6",
+          "build_ms": 1692.4057,
+          "build_log": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-suite-ctgdmwk2/struct-copy-wide/before-release/program.exe\n\n[bolt] Release compilation: 1577.52 ms",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 1692.4057,
+            "p95_ms": 1692.4057,
+            "min_ms": 1692.4057,
+            "max_ms": 1692.4057,
+            "raw_ms": [
+              1692.4057
+            ]
+          },
+          "n": 15,
+          "median_ms": 425.129,
+          "p95_ms": 5098.5875,
+          "min_ms": 392.1673,
+          "max_ms": 5098.5875,
+          "raw_ms": [
+            425.129,
+            417.8239,
+            5098.5875,
+            412.4912,
+            492.8052,
+            412.3405,
+            402.7289,
+            507.2234,
+            1016.8574,
+            959.7451,
+            401.0592,
+            392.1673,
+            393.3469,
+            1056.2652,
+            1057.8473
+          ]
+        }
+      },
+      "build_order": [
+        [
+          "c",
+          "release",
+          "before-release"
+        ]
+      ],
+      "measurement_order": [
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "release",
+          "before-release",
+          "c"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "release",
+          "c",
+          "before-release"
+        ]
+      ],
+      "c_over_release": {
+        "speedup": 1.0914554124473423,
+        "valid_duration_and_sample_count": true,
+        "bolt_over_c_median_ci95_paired_bootstrap": [
+          0.7542773497839871,
+          1.1418726657174436
+        ],
+        "p95_speedup": 0.9006348801232443
+      }
+    },
+    "queue-worklist": {
+      "expected_stdout": "7864123242860",
+      "profiles": {
+        "c": {
+          "fixture": "queue-worklist.c",
+          "fixture_sha256": "b6ea98caa55ee7b09d3cc41c8c8ade07fa4c4bfffd8cc67be297775508444813",
+          "command": [
+            "C:\\Program Files\\LLVM\\bin\\clang.exe",
+            "-std=c11",
+            "-O3",
+            "-DNDEBUG",
+            "-ffp-contract=off",
+            "queue-worklist.c",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "3c215fd793832df51916c2fcd6bf9774f40859c85590d9f743fa5de3869cfabf",
+          "executable_sha256": "c14199e611f4a512333ad135c520c69dc5c1e909917e4155fe4bfa7a563176c9",
+          "build_ms": 667.5925,
+          "build_log": "",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 667.5925,
+            "p95_ms": 667.5925,
+            "min_ms": 667.5925,
+            "max_ms": 667.5925,
+            "raw_ms": [
+              667.5925
+            ]
+          },
+          "n": 15,
+          "median_ms": 311.638,
+          "p95_ms": 907.2374,
+          "min_ms": 253.9771,
+          "max_ms": 907.2374,
+          "raw_ms": [
+            907.2374,
+            717.0797,
+            531.679,
+            285.9512,
+            373.1172,
+            267.3228,
+            311.638,
+            483.204,
+            337.6096,
+            324.7651,
+            256.6621,
+            254.5632,
+            255.1947,
+            253.9771,
+            254.3159
+          ]
+        },
+        "release": {
+          "fixture": "queue-worklist.bolt",
+          "fixture_sha256": "a1250cdb4c84dcf24063131e08e2ca6ea83c99c7a104efe43f9dff52e34429cb",
+          "command": [
+            "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-dec03\\src\\bin\\bolt.exe",
+            "compile",
+            "queue-worklist.bolt",
+            "--release",
+            "--backend",
+            "llvm",
+            "--require-native",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "429827fee66bcd7c9b869f1af335652a03e13573d13dda1ef5f7137dcaa9ea3f",
+          "executable_sha256": "3d7f77693b1efce63a9d261387468da7c644b9782472e7133b74e06214dd5ef4",
+          "build_ms": 3905.0353,
+          "build_log": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-suite-ctgdmwk2/queue-worklist/release/program.exe\n\n[bolt] Release compilation: 3769.77 ms",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 3905.0353,
+            "p95_ms": 3905.0353,
+            "min_ms": 3905.0353,
+            "max_ms": 3905.0353,
+            "raw_ms": [
+              3905.0353
+            ]
+          },
+          "n": 15,
+          "median_ms": 136.7686,
+          "p95_ms": 629.9096,
+          "min_ms": 122.7558,
+          "max_ms": 629.9096,
+          "raw_ms": [
+            265.1808,
+            629.9096,
+            176.3847,
+            167.951,
+            220.5671,
+            134.4114,
+            128.9362,
+            170.4801,
+            144.5349,
+            136.7686,
+            124.6339,
+            122.7879,
+            123.8281,
+            122.7558,
+            122.7896
+          ]
+        },
+        "before-release": {
+          "fixture": "queue-worklist.bolt",
+          "fixture_sha256": "a1250cdb4c84dcf24063131e08e2ca6ea83c99c7a104efe43f9dff52e34429cb",
+          "command": [
+            "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-dec03-next\\before\\bolt.exe",
+            "compile",
+            "queue-worklist.bolt",
+            "--release",
+            "--backend",
+            "llvm",
+            "--require-native",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "429827fee66bcd7c9b869f1af335652a03e13573d13dda1ef5f7137dcaa9ea3f",
+          "executable_sha256": "39213b5ababe76e91040bf8812da90cdf7fb2a7f290d1434f94b7a5b914376ed",
+          "build_ms": 7075.9935,
+          "build_log": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-suite-ctgdmwk2/queue-worklist/before-release/program.exe\n\n[bolt] Release compilation: 6937.88 ms",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 7075.9935,
+            "p95_ms": 7075.9935,
+            "min_ms": 7075.9935,
+            "max_ms": 7075.9935,
+            "raw_ms": [
+              7075.9935
+            ]
+          },
+          "n": 15,
+          "median_ms": 133.6801,
+          "p95_ms": 517.2784,
+          "min_ms": 122.6822,
+          "max_ms": 517.2784,
+          "raw_ms": [
+            517.2784,
+            412.484,
+            234.2809,
+            163.9316,
+            209.0884,
+            129.6328,
+            130.6017,
+            158.3795,
+            168.3494,
+            133.6801,
+            125.8234,
+            123.6644,
+            124.7249,
+            122.7297,
+            122.6822
+          ]
+        }
+      },
+      "build_order": [
+        [
+          "c",
+          "release",
+          "before-release"
+        ]
+      ],
+      "measurement_order": [
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "release",
+          "before-release",
+          "c"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ]
+      ],
+      "c_over_release": {
+        "speedup": 2.2785785626232924,
+        "valid_duration_and_sample_count": false,
+        "bolt_over_c_median_ci95_paired_bootstrap": [
+          0.4137370923956642,
+          0.5873414764477295
+        ],
+        "p95_speedup": 1.440266031824249
+      }
+    },
+    "queue-worklist-ring": {
+      "expected_stdout": "7864123242860",
+      "profiles": {
+        "c": {
+          "fixture": "queue-worklist.c",
+          "fixture_sha256": "b6ea98caa55ee7b09d3cc41c8c8ade07fa4c4bfffd8cc67be297775508444813",
+          "command": [
+            "C:\\Program Files\\LLVM\\bin\\clang.exe",
+            "-std=c11",
+            "-O3",
+            "-DNDEBUG",
+            "-ffp-contract=off",
+            "queue-worklist-ring.c",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "aa639f038b3c74d1d58cffc883a7e228ea872b88c049c021b6e86440c1660c4c",
+          "executable_sha256": "ee01d5603c6eea22555daf0d0c08dee44ce71d59c7e5549e3c7cd62074908b6d",
+          "build_ms": 1914.7616,
+          "build_log": "",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 1914.7616,
+            "p95_ms": 1914.7616,
+            "min_ms": 1914.7616,
+            "max_ms": 1914.7616,
+            "raw_ms": [
+              1914.7616
+            ]
+          },
+          "n": 15,
+          "median_ms": 540.9679,
+          "p95_ms": 1073.0314,
+          "min_ms": 213.7777,
+          "max_ms": 1073.0314,
+          "raw_ms": [
+            241.7172,
+            213.7777,
+            382.8447,
+            428.2344,
+            713.7878,
+            285.5317,
+            540.9679,
+            813.4791,
+            1015.6787,
+            444.0276,
+            528.3936,
+            1073.0314,
+            1002.3386,
+            647.4614,
+            777.2924
+          ]
+        },
+        "release": {
+          "fixture": "queue-worklist.bolt",
+          "fixture_sha256": "a1250cdb4c84dcf24063131e08e2ca6ea83c99c7a104efe43f9dff52e34429cb",
+          "command": [
+            "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-dec03\\src\\bin\\bolt.exe",
+            "compile",
+            "queue-worklist-ring.bolt",
+            "--release",
+            "--backend",
+            "llvm",
+            "--require-native",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "429827fee66bcd7c9b869f1af335652a03e13573d13dda1ef5f7137dcaa9ea3f",
+          "executable_sha256": "7dab8484719ed16168a4d67093100a4c3c30f8e87b262567976fc962bbb4e481",
+          "build_ms": 2731.3357,
+          "build_log": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-suite-ctgdmwk2/queue-worklist-ring/release/program.exe\n\n[bolt] Release compilation: 2667.80 ms",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 2731.3357,
+            "p95_ms": 2731.3357,
+            "min_ms": 2731.3357,
+            "max_ms": 2731.3357,
+            "raw_ms": [
+              2731.3357
+            ]
+          },
+          "n": 15,
+          "median_ms": 523.0883,
+          "p95_ms": 1734.017,
+          "min_ms": 231.4692,
+          "max_ms": 1734.017,
+          "raw_ms": [
+            278.3383,
+            231.4692,
+            373.9418,
+            773.9627,
+            523.0883,
+            1452.1913,
+            488.61,
+            493.4138,
+            339.8652,
+            1057.0393,
+            965.5143,
+            1011.5323,
+            1734.017,
+            927.2786,
+            520.2551
+          ]
+        },
+        "before-release": {
+          "fixture": "queue-worklist.bolt",
+          "fixture_sha256": "a1250cdb4c84dcf24063131e08e2ca6ea83c99c7a104efe43f9dff52e34429cb",
+          "command": [
+            "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-dec03-next\\before\\bolt.exe",
+            "compile",
+            "queue-worklist-ring.bolt",
+            "--release",
+            "--backend",
+            "llvm",
+            "--require-native",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "429827fee66bcd7c9b869f1af335652a03e13573d13dda1ef5f7137dcaa9ea3f",
+          "executable_sha256": "5782160e7ceee8ae5e491da03b53166f646f79ed73010d5e76a7c3e0df954f0e",
+          "build_ms": 4223.2844,
+          "build_log": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-suite-ctgdmwk2/queue-worklist-ring/before-release/program.exe\n\n[bolt] Release compilation: 4132.61 ms",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 4223.2844,
+            "p95_ms": 4223.2844,
+            "min_ms": 4223.2844,
+            "max_ms": 4223.2844,
+            "raw_ms": [
+              4223.2844
+            ]
+          },
+          "n": 15,
+          "median_ms": 543.9894,
+          "p95_ms": 1049.4627,
+          "min_ms": 221.4276,
+          "max_ms": 1049.4627,
+          "raw_ms": [
+            221.4276,
+            275.1418,
+            381.205,
+            363.8381,
+            1049.4627,
+            354.4574,
+            820.98,
+            541.1335,
+            649.8157,
+            307.3179,
+            701.9902,
+            731.7793,
+            823.5595,
+            786.1861,
+            543.9894
+          ]
+        }
+      },
+      "build_order": [
+        [
+          "c",
+          "release",
+          "before-release"
+        ]
+      ],
+      "measurement_order": [
+        [
+          "release",
+          "before-release",
+          "c"
+        ],
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "release",
+          "before-release",
+          "c"
+        ]
+      ],
+      "c_over_release": {
+        "speedup": 1.0341808448019196,
+        "valid_duration_and_sample_count": true,
+        "bolt_over_c_median_ci95_paired_bootstrap": [
+          0.6430261084765423,
+          2.0883354998653236
+        ],
+        "p95_speedup": 0.6188125029916085
+      }
+    },
+    "list-search-simd-unroll4": {
+      "expected_stdout": "2146697216",
+      "profiles": {
+        "c": {
+          "fixture": "list-search.c",
+          "fixture_sha256": "e0757d1b265a382bad320afe2d8e1696812f57a13b0cf0cb6817947d71cf5f0e",
+          "command": [
+            "C:\\Program Files\\LLVM\\bin\\clang.exe",
+            "-std=c11",
+            "-O3",
+            "-DNDEBUG",
+            "-ffp-contract=off",
+            "list-search-simd-unroll4.c",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "e8c8ee4197ec3fd6f793d79eec90f754b9acd4dc284c1fd3e27ea86ac11853a7",
+          "executable_sha256": "65a60d1b0855972adfc4f083056491fddce1b452e3dbb23c6d62d14ed3f27f4e",
+          "build_ms": 1539.5874,
+          "build_log": "",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 1539.5874,
+            "p95_ms": 1539.5874,
+            "min_ms": 1539.5874,
+            "max_ms": 1539.5874,
+            "raw_ms": [
+              1539.5874
+            ]
+          },
+          "n": 15,
+          "median_ms": 843.3955,
+          "p95_ms": 1454.4331,
+          "min_ms": 558.7718,
+          "max_ms": 1454.4331,
+          "raw_ms": [
+            720.8055,
+            600.7931,
+            776.4876,
+            843.3955,
+            1033.9225,
+            848.1609,
+            558.7718,
+            862.3056,
+            989.4525,
+            774.3732,
+            1454.4331,
+            867.1467,
+            560.2419,
+            836.7693,
+            843.5918
+          ]
+        },
+        "release": {
+          "fixture": "list-search.bolt",
+          "fixture_sha256": "7f056bbdfdef268b6883ddaf66f02db039940b83195b1996c9fb7f7ec5a0abe8",
+          "command": [
+            "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-dec03\\src\\bin\\bolt.exe",
+            "compile",
+            "list-search-simd-unroll4.bolt",
+            "--release",
+            "--backend",
+            "llvm",
+            "--require-native",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "c2708fa7c21979c623f1d83908e0db994d55909ac7695daa2e9c4cd6dfeb0664",
+          "executable_sha256": "199a78f78b8d2ba2509408770e70a4be00b3081406cb792243c872843a2059ee",
+          "build_ms": 1915.9065,
+          "build_log": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-suite-ctgdmwk2/list-search-simd-unroll4/release/program.exe\n\n[bolt] Release compilation: 1669.07 ms",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 1915.9065,
+            "p95_ms": 1915.9065,
+            "min_ms": 1915.9065,
+            "max_ms": 1915.9065,
+            "raw_ms": [
+              1915.9065
+            ]
+          },
+          "n": 15,
+          "median_ms": 822.722,
+          "p95_ms": 1345.8,
+          "min_ms": 600.3302,
+          "max_ms": 1345.8,
+          "raw_ms": [
+            879.3917,
+            1345.8,
+            677.483,
+            822.722,
+            847.2842,
+            1024.558,
+            600.3302,
+            803.1599,
+            886.1269,
+            1263.6427,
+            863.2017,
+            713.4421,
+            662.1444,
+            676.2556,
+            757.5934
+          ]
+        },
+        "before-release": {
+          "fixture": "list-search.bolt",
+          "fixture_sha256": "7f056bbdfdef268b6883ddaf66f02db039940b83195b1996c9fb7f7ec5a0abe8",
+          "command": [
+            "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-dec03-next\\before\\bolt.exe",
+            "compile",
+            "list-search-simd-unroll4.bolt",
+            "--release",
+            "--backend",
+            "llvm",
+            "--require-native",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "c2708fa7c21979c623f1d83908e0db994d55909ac7695daa2e9c4cd6dfeb0664",
+          "executable_sha256": "75f936932332bf4adddbe9edec1404eb59c240783585160e0f83b70dd4f968b7",
+          "build_ms": 2909.3701,
+          "build_log": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-suite-ctgdmwk2/list-search-simd-unroll4/before-release/program.exe\n\n[bolt] Release compilation: 2045.97 ms",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 2909.3701,
+            "p95_ms": 2909.3701,
+            "min_ms": 2909.3701,
+            "max_ms": 2909.3701,
+            "raw_ms": [
+              2909.3701
+            ]
+          },
+          "n": 15,
+          "median_ms": 737.3535,
+          "p95_ms": 1508.5874,
+          "min_ms": 568.5894,
+          "max_ms": 1508.5874,
+          "raw_ms": [
+            911.4369,
+            745.5688,
+            651.972,
+            847.4679,
+            774.5372,
+            723.5363,
+            691.6832,
+            737.3535,
+            837.9923,
+            1508.5874,
+            774.3628,
+            617.9283,
+            568.5894,
+            606.1377,
+            694.1738
+          ]
+        }
+      },
+      "build_order": [
+        [
+          "c",
+          "release",
+          "before-release"
+        ]
+      ],
+      "measurement_order": [
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "release",
+          "before-release",
+          "c"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ]
+      ],
+      "c_over_release": {
+        "speedup": 1.0251281720921526,
+        "valid_duration_and_sample_count": true,
+        "bolt_over_c_median_ci95_paired_bootstrap": [
+          0.8526150517233364,
+          1.1356174258096743
+        ],
+        "p95_speedup": 1.080720092138505
+      }
+    },
+    "utf8-roundtrip-simd": {
+      "expected_stdout": "1620154368",
+      "profiles": {
+        "c": {
+          "fixture": "utf8-roundtrip.c",
+          "fixture_sha256": "a524220ba8b3aa4ce417868cad74a7a977c5a1ae864d005d43c63b635a1ebbaf",
+          "command": [
+            "C:\\Program Files\\LLVM\\bin\\clang.exe",
+            "-std=c11",
+            "-O3",
+            "-DNDEBUG",
+            "-ffp-contract=off",
+            "utf8-roundtrip-simd.c",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "6b500dc11f389948d8203939e722cd59cdd3aeea88ea5c1aa541a55bc3d9acc3",
+          "executable_sha256": "f57326b8871c7341be2decc74d4ed1dca4e427841000f3c5732b3f88d5be3591",
+          "build_ms": 1947.2923,
+          "build_log": "",
+          "runtime_sha256": {},
+          "header_sha256": {
+            "Utf8Block.h": "ad542ef1ad3ee0e028d28277c8b87a0737645d6c8e38d2f351b83dcf01551efb"
+          },
+          "compile_link": {
+            "n": 1,
+            "median_ms": 1947.2923,
+            "p95_ms": 1947.2923,
+            "min_ms": 1947.2923,
+            "max_ms": 1947.2923,
+            "raw_ms": [
+              1947.2923
+            ]
+          },
+          "n": 15,
+          "median_ms": 840.7568,
+          "p95_ms": 1225.1145,
+          "min_ms": 510.7538,
+          "max_ms": 1225.1145,
+          "raw_ms": [
+            887.7495,
+            913.1028,
+            1045.0409,
+            840.7568,
+            1045.9397,
+            1225.1145,
+            779.3069,
+            657.8559,
+            825.5322,
+            735.3022,
+            844.9079,
+            802.8579,
+            744.6543,
+            510.7538,
+            911.1776
+          ]
+        },
+        "release": {
+          "fixture": "utf8-roundtrip.bolt",
+          "fixture_sha256": "4c35b6771effe09e4aaef28a6ee807ec76bdeaf0db4ce6b0f45a6a0b2193a10a",
+          "command": [
+            "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-dec03\\src\\bin\\bolt.exe",
+            "compile",
+            "utf8-roundtrip-simd.bolt",
+            "--release",
+            "--backend",
+            "llvm",
+            "--require-native",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "d05ed1dec562a7200d90b53f837f5fd9ccb77a278f7b6506ced05e1619471b98",
+          "executable_sha256": "462f226a7c61e627d740b306003a7ebecf1ce279eb9d2bd555087e090698d17a",
+          "build_ms": 2225.7363,
+          "build_log": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-suite-ctgdmwk2/utf8-roundtrip-simd/release/program.exe\n\n[bolt] Release compilation: 2107.38 ms",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 2225.7363,
+            "p95_ms": 2225.7363,
+            "min_ms": 2225.7363,
+            "max_ms": 2225.7363,
+            "raw_ms": [
+              2225.7363
+            ]
+          },
+          "n": 15,
+          "median_ms": 103.185,
+          "p95_ms": 377.6337,
+          "min_ms": 26.2166,
+          "max_ms": 377.6337,
+          "raw_ms": [
+            77.7513,
+            279.1964,
+            246.0899,
+            377.6337,
+            93.5101,
+            87.6831,
+            193.154,
+            26.2166,
+            217.2341,
+            149.4148,
+            103.185,
+            101.1177,
+            32.8117,
+            121.2752,
+            27.5165
+          ]
+        },
+        "before-release": {
+          "fixture": "utf8-roundtrip.bolt",
+          "fixture_sha256": "4c35b6771effe09e4aaef28a6ee807ec76bdeaf0db4ce6b0f45a6a0b2193a10a",
+          "command": [
+            "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-dec03-next\\before\\bolt.exe",
+            "compile",
+            "utf8-roundtrip-simd.bolt",
+            "--release",
+            "--backend",
+            "llvm",
+            "--require-native",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "d05ed1dec562a7200d90b53f837f5fd9ccb77a278f7b6506ced05e1619471b98",
+          "executable_sha256": "e0005d1e507cadd87d4505ba564ca6bbcc04a436119601a0fccafeb7638db6e9",
+          "build_ms": 2438.5454,
+          "build_log": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-suite-ctgdmwk2/utf8-roundtrip-simd/before-release/program.exe\n\n[bolt] Release compilation: 1962.14 ms",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 2438.5454,
+            "p95_ms": 2438.5454,
+            "min_ms": 2438.5454,
+            "max_ms": 2438.5454,
+            "raw_ms": [
+              2438.5454
+            ]
+          },
+          "n": 15,
+          "median_ms": 133.4233,
+          "p95_ms": 452.3954,
+          "min_ms": 40.7772,
+          "max_ms": 452.3954,
+          "raw_ms": [
+            391.8338,
+            193.1198,
+            252.1838,
+            330.9695,
+            452.3954,
+            269.7935,
+            49.9271,
+            102.3274,
+            104.6835,
+            133.4233,
+            102.6465,
+            146.8833,
+            40.7772,
+            70.5554,
+            120.7442
+          ]
+        }
+      },
+      "build_order": [
+        [
+          "c",
+          "release",
+          "before-release"
+        ]
+      ],
+      "measurement_order": [
+        [
+          "release",
+          "before-release",
+          "c"
+        ],
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "release",
+          "before-release",
+          "c"
+        ],
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ]
+      ],
+      "c_over_release": {
+        "speedup": 8.148052527014585,
+        "valid_duration_and_sample_count": false,
+        "bolt_over_c_median_ci95_paired_bootstrap": [
+          0.09418324324599331,
+          0.24470202461392543
+        ],
+        "p95_speedup": 3.244187422891548
+      }
+    },
+    "float-parse": {
+      "expected_stdout": "11358106450416173224",
+      "profiles": {
+        "c": {
+          "fixture": "float-parse.c",
+          "fixture_sha256": "0f9e2e64dd3ea7ab36f1923188a2ff3d95f9cc69645aed3319d285b9c89c07ff",
+          "command": [
+            "C:\\Program Files\\LLVM\\bin\\clang.exe",
+            "-std=c11",
+            "-O3",
+            "-DNDEBUG",
+            "-ffp-contract=off",
+            "float-parse.c",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "61a2c9d27a5a41ec6feee1a12e531d37c8ef6c9103bc0cb98f0260fe883e1b07",
+          "executable_sha256": "988b4f4ae3b0b73b63143e5c42dfffe3074bc409081eef339ede28b89641a239",
+          "build_ms": 2709.1716,
+          "build_log": "",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 2709.1716,
+            "p95_ms": 2709.1716,
+            "min_ms": 2709.1716,
+            "max_ms": 2709.1716,
+            "raw_ms": [
+              2709.1716
+            ]
+          },
+          "n": 15,
+          "median_ms": 1669.1352,
+          "p95_ms": 2473.8977,
+          "min_ms": 658.3645,
+          "max_ms": 2473.8977,
+          "raw_ms": [
+            1838.3059,
+            658.3645,
+            2473.8977,
+            813.1221,
+            1836.3483,
+            1682.3851,
+            1718.9667,
+            686.9103,
+            949.955,
+            997.7641,
+            1669.1352,
+            1918.8873,
+            1299.9901,
+            1811.977,
+            1560.0851
+          ]
+        },
+        "release": {
+          "fixture": "float-parse.bolt",
+          "fixture_sha256": "8822d62147bdbb9a56895a5ceca51549adf6daea662e8077fb4921c38c2023ba",
+          "command": [
+            "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-dec03\\src\\bin\\bolt.exe",
+            "compile",
+            "float-parse.bolt",
+            "--release",
+            "--backend",
+            "llvm",
+            "--require-native",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "123684365404600e6956c265c4d18b02b5d6db92a57b131c571e1730f479ae2a",
+          "executable_sha256": "3af044f32650ed8399b56c27600c45514159c0ed9df64fbe0eb5bc7b81a434c0",
+          "build_ms": 4521.7744,
+          "build_log": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-suite-ctgdmwk2/float-parse/release/program.exe\n\n[bolt] Release compilation: 3142.96 ms",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 4521.7744,
+            "p95_ms": 4521.7744,
+            "min_ms": 4521.7744,
+            "max_ms": 4521.7744,
+            "raw_ms": [
+              4521.7744
+            ]
+          },
+          "n": 15,
+          "median_ms": 1294.4077,
+          "p95_ms": 1792.9455,
+          "min_ms": 401.2577,
+          "max_ms": 1792.9455,
+          "raw_ms": [
+            1313.0769,
+            1294.4077,
+            1041.2618,
+            1379.7887,
+            642.1898,
+            1294.8274,
+            1121.1116,
+            401.2577,
+            632.2075,
+            1290.9905,
+            1301.6485,
+            1473.2813,
+            1214.0787,
+            1792.9455,
+            1744.5365
+          ]
+        },
+        "before-release": {
+          "fixture": "float-parse.bolt",
+          "fixture_sha256": "8822d62147bdbb9a56895a5ceca51549adf6daea662e8077fb4921c38c2023ba",
+          "command": [
+            "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-dec03-next\\before\\bolt.exe",
+            "compile",
+            "float-parse.bolt",
+            "--release",
+            "--backend",
+            "llvm",
+            "--require-native",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "123684365404600e6956c265c4d18b02b5d6db92a57b131c571e1730f479ae2a",
+          "executable_sha256": "e83b8ce686a7b4870d58b00e912fee3f1a7985974f281a0f97ef96e9e9631200",
+          "build_ms": 3542.8716,
+          "build_log": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-suite-ctgdmwk2/float-parse/before-release/program.exe\n\n[bolt] Release compilation: 2696.72 ms",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 3542.8716,
+            "p95_ms": 3542.8716,
+            "min_ms": 3542.8716,
+            "max_ms": 3542.8716,
+            "raw_ms": [
+              3542.8716
+            ]
+          },
+          "n": 15,
+          "median_ms": 1219.0571,
+          "p95_ms": 1796.9766,
+          "min_ms": 345.843,
+          "max_ms": 1796.9766,
+          "raw_ms": [
+            1127.211,
+            1273.1752,
+            1218.9536,
+            1518.1868,
+            601.7666,
+            589.1509,
+            1219.0571,
+            345.843,
+            1045.8986,
+            847.8072,
+            1439.3974,
+            1427.0854,
+            1282.5009,
+            1373.4788,
+            1796.9766
+          ]
+        }
+      },
+      "build_order": [
+        [
+          "c",
+          "release",
+          "before-release"
+        ]
+      ],
+      "measurement_order": [
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "release",
+          "before-release",
+          "c"
+        ],
+        [
+          "release",
+          "before-release",
+          "c"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "release",
+          "before-release",
+          "c"
+        ],
+        [
+          "release",
+          "before-release",
+          "c"
+        ],
+        [
+          "release",
+          "before-release",
+          "c"
+        ],
+        [
+          "release",
+          "before-release",
+          "c"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ]
+      ],
+      "c_over_release": {
+        "speedup": 1.2894972735406318,
+        "valid_duration_and_sample_count": true,
+        "bolt_over_c_median_ci95_paired_bootstrap": [
+          0.6522008832399139,
+          1.2973083517436637
+        ],
+        "p95_speedup": 1.3797952586958164
+      }
+    },
+    "string-equality": {
+      "expected_stdout": "3996488",
+      "profiles": {
+        "c": {
+          "fixture": "string-equality.c",
+          "fixture_sha256": "0f3bf57cf7f17ee43299801a0164efd03469cfdf8e68557748cc835082a47e4e",
+          "command": [
+            "C:\\Program Files\\LLVM\\bin\\clang.exe",
+            "-std=c11",
+            "-O3",
+            "-DNDEBUG",
+            "-ffp-contract=off",
+            "string-equality.c",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "e97a34ef64a3535b961df70426fa34db4e3c5acecbd64a073027b64c4b56fee4",
+          "executable_sha256": "c4bf68c2961c9185d56e6190b1e5929595e314d65d4c9c6f4d1cd52e2a5f8e3e",
+          "build_ms": 1655.7786,
+          "build_log": "",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 1655.7786,
+            "p95_ms": 1655.7786,
+            "min_ms": 1655.7786,
+            "max_ms": 1655.7786,
+            "raw_ms": [
+              1655.7786
+            ]
+          },
+          "n": 15,
+          "median_ms": 663.7212,
+          "p95_ms": 1089.2458,
+          "min_ms": 298.1218,
+          "max_ms": 1089.2458,
+          "raw_ms": [
+            742.1215,
+            638.2817,
+            736.0218,
+            533.752,
+            580.8055,
+            831.6067,
+            814.3085,
+            982.5488,
+            298.1218,
+            310.94,
+            760.3452,
+            1089.2458,
+            646.1399,
+            663.7212,
+            420.342
+          ]
+        },
+        "release": {
+          "fixture": "string-equality.bolt",
+          "fixture_sha256": "2ea820eeb842903d425616e91844c425483a433b7df15cd6767f914ac47de563",
+          "command": [
+            "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-dec03\\src\\bin\\bolt.exe",
+            "compile",
+            "string-equality.bolt",
+            "--release",
+            "--backend",
+            "llvm",
+            "--require-native",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "249943a2843938a591c0662c4fa7abdee88a6334d53eb57a00bea1bf7599def4",
+          "executable_sha256": "b2c98ff21dd51af0b9b324fbf855f6b717360dbe19253f7f51ea3378b9d0a1e1",
+          "build_ms": 3542.024,
+          "build_log": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-suite-ctgdmwk2/string-equality/release/program.exe\n\n[bolt] Release compilation: 3456.53 ms",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 3542.024,
+            "p95_ms": 3542.024,
+            "min_ms": 3542.024,
+            "max_ms": 3542.024,
+            "raw_ms": [
+              3542.024
+            ]
+          },
+          "n": 15,
+          "median_ms": 649.1,
+          "p95_ms": 1043.0547,
+          "min_ms": 289.442,
+          "max_ms": 1043.0547,
+          "raw_ms": [
+            591.8792,
+            638.6005,
+            649.1,
+            723.5161,
+            575.0735,
+            779.0188,
+            836.0637,
+            652.6264,
+            460.8223,
+            289.442,
+            1043.0547,
+            940.9295,
+            706.783,
+            596.8342,
+            645.9175
+          ]
+        },
+        "before-release": {
+          "fixture": "string-equality.bolt",
+          "fixture_sha256": "2ea820eeb842903d425616e91844c425483a433b7df15cd6767f914ac47de563",
+          "command": [
+            "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-dec03-next\\before\\bolt.exe",
+            "compile",
+            "string-equality.bolt",
+            "--release",
+            "--backend",
+            "llvm",
+            "--require-native",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "249943a2843938a591c0662c4fa7abdee88a6334d53eb57a00bea1bf7599def4",
+          "executable_sha256": "8c4b167e47009aee78e1caa4f1907f30cc818ebaaf084e62670a5e5576193a03",
+          "build_ms": 1619.114,
+          "build_log": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-suite-ctgdmwk2/string-equality/before-release/program.exe\n\n[bolt] Release compilation: 1293.34 ms",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 1619.114,
+            "p95_ms": 1619.114,
+            "min_ms": 1619.114,
+            "max_ms": 1619.114,
+            "raw_ms": [
+              1619.114
+            ]
+          },
+          "n": 15,
+          "median_ms": 721.6022,
+          "p95_ms": 999.4159,
+          "min_ms": 272.8778,
+          "max_ms": 999.4159,
+          "raw_ms": [
+            693.1549,
+            999.4159,
+            653.1615,
+            391.5718,
+            773.7204,
+            730.7702,
+            932.2116,
+            808.741,
+            721.6022,
+            272.8778,
+            903.1519,
+            892.9063,
+            642.8276,
+            532.9188,
+            546.5208
+          ]
+        }
+      },
+      "build_order": [
+        [
+          "c",
+          "release",
+          "before-release"
+        ]
+      ],
+      "measurement_order": [
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "release",
+          "before-release",
+          "c"
+        ],
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "release",
+          "before-release",
+          "c"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "release",
+          "before-release",
+          "c"
+        ],
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ]
+      ],
+      "c_over_release": {
+        "speedup": 1.022525342782314,
+        "valid_duration_and_sample_count": true,
+        "bolt_over_c_median_ci95_paired_bootstrap": [
+          0.8583290852628517,
+          1.1964367346632894
+        ],
+        "p95_speedup": 1.0442844464437004
+      }
+    },
+    "struct-buffer": {
+      "expected_stdout": "90453590232",
+      "profiles": {
+        "c": {
+          "fixture": "struct-buffer.c",
+          "fixture_sha256": "3668f03be0930f59f1836823989ccde6fcfede750e862761a5e3b8293fd549fa",
+          "command": [
+            "C:\\Program Files\\LLVM\\bin\\clang.exe",
+            "-std=c11",
+            "-O3",
+            "-DNDEBUG",
+            "-ffp-contract=off",
+            "struct-buffer.c",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "888ea29b9d140829ab11cdbbf6b49f74e84469801499de71a5a0dbccf247d298",
+          "executable_sha256": "84e649b0cf593bb7001f48835e7b5ed831f00ea061ffc708e10e85099e187fb6",
+          "build_ms": 814.0644,
+          "build_log": "",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 814.0644,
+            "p95_ms": 814.0644,
+            "min_ms": 814.0644,
+            "max_ms": 814.0644,
+            "raw_ms": [
+              814.0644
+            ]
+          },
+          "n": 15,
+          "median_ms": 415.0919,
+          "p95_ms": 636.3563,
+          "min_ms": 278.9393,
+          "max_ms": 636.3563,
+          "raw_ms": [
+            363.5615,
+            415.0919,
+            574.5278,
+            321.676,
+            278.9393,
+            319.4793,
+            400.3937,
+            419.8946,
+            394.4905,
+            441.1982,
+            485.5376,
+            454.9455,
+            333.6484,
+            570.3637,
+            636.3563
+          ]
+        },
+        "release": {
+          "fixture": "struct-buffer.bolt",
+          "fixture_sha256": "ac5293dc6bb3e4b2c487dd067c032a8c96ea4df1f8efb028421fae8b5a148eca",
+          "command": [
+            "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-dec03\\src\\bin\\bolt.exe",
+            "compile",
+            "struct-buffer.bolt",
+            "--release",
+            "--backend",
+            "llvm",
+            "--require-native",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "25dc506de14559f35f356c814fd42293662e954f354e77f7febd1353a9df8f7d",
+          "executable_sha256": "78ff37d4a0f7afb99236588da534f3b74529e32745650aea1e1c01f99100efb8",
+          "build_ms": 1632.7017,
+          "build_log": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-suite-ctgdmwk2/struct-buffer/release/program.exe\n\n[bolt] Release compilation: 1489.80 ms",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 1632.7017,
+            "p95_ms": 1632.7017,
+            "min_ms": 1632.7017,
+            "max_ms": 1632.7017,
+            "raw_ms": [
+              1632.7017
+            ]
+          },
+          "n": 15,
+          "median_ms": 593.7707,
+          "p95_ms": 1038.8646,
+          "min_ms": 359.6318,
+          "max_ms": 1038.8646,
+          "raw_ms": [
+            708.4247,
+            743.0406,
+            593.7707,
+            578.7629,
+            528.5791,
+            495.3016,
+            646.3379,
+            833.9192,
+            381.8613,
+            359.6318,
+            515.7462,
+            748.7258,
+            370.4841,
+            901.7389,
+            1038.8646
+          ]
+        },
+        "before-release": {
+          "fixture": "struct-buffer.bolt",
+          "fixture_sha256": "ac5293dc6bb3e4b2c487dd067c032a8c96ea4df1f8efb028421fae8b5a148eca",
+          "command": [
+            "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-dec03-next\\before\\bolt.exe",
+            "compile",
+            "struct-buffer.bolt",
+            "--release",
+            "--backend",
+            "llvm",
+            "--require-native",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "25dc506de14559f35f356c814fd42293662e954f354e77f7febd1353a9df8f7d",
+          "executable_sha256": "b0120ba7e31825ac949267624aa570fb69b218121f324641d2b101167f67acaa",
+          "build_ms": 4361.1377,
+          "build_log": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-suite-ctgdmwk2/struct-buffer/before-release/program.exe\n\n[bolt] Release compilation: 4164.67 ms",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 4361.1377,
+            "p95_ms": 4361.1377,
+            "min_ms": 4361.1377,
+            "max_ms": 4361.1377,
+            "raw_ms": [
+              4361.1377
+            ]
+          },
+          "n": 15,
+          "median_ms": 624.8129,
+          "p95_ms": 855.1361,
+          "min_ms": 332.9993,
+          "max_ms": 855.1361,
+          "raw_ms": [
+            689.4552,
+            534.317,
+            504.6723,
+            633.2482,
+            449.1913,
+            364.4403,
+            492.0493,
+            716.1681,
+            624.8129,
+            332.9993,
+            593.6905,
+            639.1894,
+            686.8811,
+            855.1361,
+            749.8964
+          ]
+        }
+      },
+      "build_order": [
+        [
+          "c",
+          "release",
+          "before-release"
+        ]
+      ],
+      "measurement_order": [
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "release",
+          "before-release",
+          "c"
+        ],
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "release",
+          "before-release",
+          "c"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "release",
+          "before-release",
+          "c"
+        ],
+        [
+          "release",
+          "c",
+          "before-release"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ]
+      ],
+      "c_over_release": {
+        "speedup": 0.6990777753095597,
+        "valid_duration_and_sample_count": true,
+        "bolt_over_c_median_ci95_paired_bootstrap": [
+          1.192004285558935,
+          1.7900628752331713
+        ],
+        "p95_speedup": 0.6125497971535463
+      }
+    },
+    "struct-zero": {
+      "expected_stdout": "28226804265",
+      "profiles": {
+        "c": {
+          "fixture": "struct-zero.c",
+          "fixture_sha256": "877ae9ecfbab6ea17bc7da8ac5a7a795e76ecfc9370ba3f308fe985dc7fefa04",
+          "command": [
+            "C:\\Program Files\\LLVM\\bin\\clang.exe",
+            "-std=c11",
+            "-O3",
+            "-DNDEBUG",
+            "-ffp-contract=off",
+            "struct-zero.c",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "d05b15e75ea0d098848d592b0ea933e7acdf66046e8c9d67250a743b27c6f034",
+          "executable_sha256": "b5a8d5c030724abfd4aa600acf64a6a3014b57f667be28ea1eb0c8b702886bf3",
+          "build_ms": 830.5785,
+          "build_log": "",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 830.5785,
+            "p95_ms": 830.5785,
+            "min_ms": 830.5785,
+            "max_ms": 830.5785,
+            "raw_ms": [
+              830.5785
+            ]
+          },
+          "n": 15,
+          "median_ms": 5703.6018,
+          "p95_ms": 8247.4703,
+          "min_ms": 4327.8284,
+          "max_ms": 8247.4703,
+          "raw_ms": [
+            8247.4703,
+            6274.2984,
+            5703.6018,
+            7435.7324,
+            6157.073,
+            5358.0206,
+            5351.399,
+            6361.2706,
+            5590.9553,
+            6036.4752,
+            5521.2052,
+            6452.2713,
+            5512.467,
+            4327.8284,
+            5381.7333
+          ]
+        },
+        "release": {
+          "fixture": "struct-zero.bolt",
+          "fixture_sha256": "6944a69cc2b02ebbe970837b1f873e662bf716aa563a74fd92ae8a8e2617f10c",
+          "command": [
+            "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-dec03\\src\\bin\\bolt.exe",
+            "compile",
+            "struct-zero.bolt",
+            "--release",
+            "--backend",
+            "llvm",
+            "--require-native",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "990ce9f4af30f7e9d3d5faaf7ea354b50ed62da3426c77249c12830ec32434cf",
+          "executable_sha256": "bfcac0d04ba70320880e086212ba389a6b7890b1fc81580f7551530e2bec1486",
+          "build_ms": 1666.7689,
+          "build_log": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-suite-ctgdmwk2/struct-zero/release/program.exe\n\n[bolt] Release compilation: 1512.48 ms",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 1666.7689,
+            "p95_ms": 1666.7689,
+            "min_ms": 1666.7689,
+            "max_ms": 1666.7689,
+            "raw_ms": [
+              1666.7689
+            ]
+          },
+          "n": 15,
+          "median_ms": 6130.5346,
+          "p95_ms": 8185.162,
+          "min_ms": 3991.6942,
+          "max_ms": 8185.162,
+          "raw_ms": [
+            6433.7724,
+            5907.0373,
+            5447.1013,
+            8185.162,
+            6148.8868,
+            6130.5346,
+            4802.8906,
+            6325.4848,
+            6257.8885,
+            7009.2463,
+            4975.6749,
+            5280.1783,
+            6981.6797,
+            5194.6721,
+            3991.6942
+          ]
+        },
+        "before-release": {
+          "fixture": "struct-zero.bolt",
+          "fixture_sha256": "6944a69cc2b02ebbe970837b1f873e662bf716aa563a74fd92ae8a8e2617f10c",
+          "command": [
+            "C:\\Users\\benso\\source\\repos\\Bolt\\build\\stdlib-dec03-next\\before\\bolt.exe",
+            "compile",
+            "struct-zero.bolt",
+            "--release",
+            "--backend",
+            "llvm",
+            "--require-native",
+            "-o",
+            "program.exe"
+          ],
+          "source_sha256": "990ce9f4af30f7e9d3d5faaf7ea354b50ed62da3426c77249c12830ec32434cf",
+          "executable_sha256": "8ad328f3f75c4c63c2604fc0669211de9df664edf07e6838f448f00c3ab00376",
+          "build_ms": 2548.985,
+          "build_log": "Built Release (LLVM 23.1.2): C:/Users/benso/AppData/Local/Temp/bolt-suite-ctgdmwk2/struct-zero/before-release/program.exe\n\n[bolt] Release compilation: 1590.34 ms",
+          "runtime_sha256": {},
+          "compile_link": {
+            "n": 1,
+            "median_ms": 2548.985,
+            "p95_ms": 2548.985,
+            "min_ms": 2548.985,
+            "max_ms": 2548.985,
+            "raw_ms": [
+              2548.985
+            ]
+          },
+          "n": 15,
+          "median_ms": 6021.1018,
+          "p95_ms": 8649.1379,
+          "min_ms": 4487.288,
+          "max_ms": 8649.1379,
+          "raw_ms": [
+            6779.4791,
+            5564.4998,
+            6021.1018,
+            5657.6209,
+            7247.7422,
+            8649.1379,
+            4487.288,
+            6367.0542,
+            6713.9371,
+            5691.6446,
+            4661.3076,
+            4784.5821,
+            6782.5425,
+            7182.2971,
+            5979.4187
+          ]
+        }
+      },
+      "build_order": [
+        [
+          "c",
+          "release",
+          "before-release"
+        ]
+      ],
+      "measurement_order": [
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ],
+        [
+          "release",
+          "before-release",
+          "c"
+        ],
+        [
+          "release",
+          "before-release",
+          "c"
+        ],
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "c",
+          "release",
+          "before-release"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "c",
+          "before-release",
+          "release"
+        ],
+        [
+          "before-release",
+          "release",
+          "c"
+        ],
+        [
+          "before-release",
+          "c",
+          "release"
+        ]
+      ],
+      "c_over_release": {
+        "speedup": 0.9303596133361681,
+        "valid_duration_and_sample_count": true,
+        "bolt_over_c_median_ci95_paired_bootstrap": [
+          0.9023645620212272,
+          1.1334279877878837
+        ],
+        "p95_speedup": 1.0076123478069219
+      }
+    }
+  }
+}

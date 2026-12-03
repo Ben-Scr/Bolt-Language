@@ -315,6 +315,19 @@ Value Builder::new_vector(const Expr& e, Reg* length) {
     return {e.type,slot};
 }
 Value Builder::snapshot(Value v){if(!lower.layout(v.type).aggregate)return v;auto p=temp(v.type);copy_value(v.type,p,v.value);return {v.type,p};}
+Value Builder::concat_operand(const Expr& expr) {
+    if (!lower.core() && lower.options.optimize_loops && expr.kind == K::Literal && expr.type == "string") {
+        // The hosted concatenation bridges only read the public literal header.
+        const auto slot = alloc(sizeof(void*),false);
+        store(slot,address(lower.text_literal(literal_value(expr).as_string())));
+        return {"string",slot};
+    }
+    auto value=expression(expr);
+    if (value.type=="string") return value;
+    const auto formatted=temp("string");
+    call("br_text",Type::Void,{context,site(),formatted,type(value.type),memory(value)});
+    return {"string",formatted};
+}
 
 Reg Builder::check_finite(Reg value) {
     const bool single = fn.registers[value] == Type::F32;

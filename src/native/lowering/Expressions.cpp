@@ -259,7 +259,7 @@ Value Builder::expression(const Expr& e){
             if (!append_string || b.type != "string" || !cannot_change_string(b))
                 old = snapshot(old);
         }
-        auto rhs=expression(b);at=e.token.at;
+        auto rhs=append_string && b.type=="string" ? concat_operand(b) : expression(b);at=e.token.at;
         if (append_string && b.type == "string" && a.binding == B::Local &&
             !is_reference(a.declared_type) && lower.options.optimize_loops) {
             // Both implementations read the inputs before replacing the result.
@@ -269,7 +269,7 @@ Value Builder::expression(const Expr& e){
         if (bounded_additions.contains(&e)) {
             const auto gain = converted(std::move(rhs), "ulong");
             rhs = {"ulong", instruction(Op::Add, Type::I64, {old.value, gain.value})};
-        } else if(e.text!="="){const auto op=e.text.substr(0,e.text.size()-1);rhs=(op=="&"||op=="|"||op=="^"||op=="<<"||op==">>")?bitwise(op,old,rhs,e.type):arithmetic(op,old,rhs);}
+        } else if(e.text!="="){const auto op=e.text.substr(0,e.text.size()-1);rhs=(op=="&"||op=="|"||op=="^"||op=="<<"||op==">>")?bitwise(op,old,rhs,e.type):arithmetic(op,old,rhs,finite_operations.contains(&e));}
         if (append_string && a.binding == B::Local && !is_reference(a.declared_type))
             take_handle(ptr,rhs);
         else assign(e.type,ptr,rhs);
@@ -303,24 +303,25 @@ Value Builder::expression(const Expr& e){
         }
         if(e.text=="&"||e.text=="|"||e.text=="^"||e.text=="<<"||e.text==">>"){auto left=snapshot(expression(a));auto right=expression(b);return bitwise(e.text,left,right,e.type);}
         if(e.text=="+"&&(a.type=="string"||b.type=="string")){
-            auto text=[&](const Expr& expr){
-                if (!lower.core() && lower.options.optimize_loops &&
-                    expr.kind == K::Literal && expr.type == "string") {
-                    // The hosted concatenation bridge only reads the public header.
-                    const auto slot = alloc(sizeof(void*),false);
-                    store(slot,address(lower.text_literal(literal_value(expr).as_string())));
-                    return Value{"string",slot};
-                }
-                auto v=expression(expr);
-                if (v.type == "string") return v;
-                auto p=temp("string");
-                call("br_text",Type::Void,{context,site(),p,type(v.type),memory(v)});
-                return Value{"string",p};
-            };
-            auto left=text(a);
+            if (lower.options.optimize_loops && lower.options.standalone_executable && !lower.core() &&
+                a.kind == K::Binary && a.binding == B::None && a.text == "+" &&
+                a.args[0]->type == "string" && a.args[1]->type == "string" && b.type == "string" &&
+                cannot_change_string(*a.args[1]) && cannot_change_string(b)) {
+                // Later reads cannot modify an earlier operand. Construct the
+                // complete result once after evaluating all three in order.
+                const auto first = concat_operand(*a.args[0]), middle = concat_operand(*a.args[1]), last = concat_operand(b);
+                const auto result = temp("string");
+#if defined(_M_X64)
+                call("br_static_concat3",Type::Void,{context,site(),result,first.value,middle.value,last.value});
+#else
+                call("br_collection",Type::Void,{context,site(),type("string"),first.value,string("Concat3"),result,middle.value,last.value});
+#endif
+                return {"string",result};
+            }
+            auto left=concat_operand(a);
             if (a.type == "string" && !fresh_handle(a) && (b.type != "string" || !cannot_change_string(b)))
                 left=snapshot(left);
-            auto right=text(b);
+            auto right=concat_operand(b);
             if (lower.options.optimize_loops && a.kind == K::Binary && a.binding == B::None &&
                 a.text == "+" && a.type == "string") {
                 // A preceding string concatenation already produced a private

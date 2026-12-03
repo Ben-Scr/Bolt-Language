@@ -308,7 +308,7 @@ namespace bolt::library {
             mutable std::mutex mutex;
             std::int64_t position=0;
             Cursor cursor=Cursor::Positioned;
-            bool read=false,write=false,closed=true,append=false;
+            bool read=false,write=false,closed=true,append=false,clear_status=false;
             ~State() {
                 if(file)std::fclose(file);
             }
@@ -321,7 +321,8 @@ namespace bolt::library {
         static void open(const State& s) {
             if(s.closed||!s.file)throw ObjectDisposedException("The file stream is closed.");
         }
-        [[noreturn]] static void failure(const State& s,const char* operation) {
+        [[noreturn]] static void failure(State& s,const char* operation) {
+            s.clear_status=true;
             io_detail::error(s.path,std::error_code(errno?errno:EIO,std::generic_category()),operation);
         }
         static void seek(State& s,std::int64_t offset,int origin) {
@@ -460,11 +461,17 @@ namespace bolt::library {
             return s.position;
         }
         private:
+        static void clear_status(State& s) {
+            if (s.clear_status) {
+                std::clearerr(s.file);
+                s.clear_status=false;
+            }
+        }
         static void begin_read(State& s) {
             // Update streams require a positioning operation when changing I/O direction.
             // Sequential transfers already start at the CRT's logical position.
             if(s.cursor==Cursor::Writing || s.cursor==Cursor::NeedsSeek)seek(s,s.position,SEEK_SET);
-            std::clearerr(s.file);
+            clear_status(s);
             s.cursor=Cursor::NeedsSeek;
         }
         public:
@@ -484,7 +491,10 @@ namespace bolt::library {
                 const int c=getc_unlocked(s.file);
 #endif
                 if(c!=EOF)s.position=native::add<std::int64_t>(s.position,1);
-                else if(std::ferror(s.file))failure(s,"Read");
+                else {
+                    s.clear_status=true;
+                    if(std::ferror(s.file))failure(s,"Read");
+                }
                 return c;
             };
             std::string line;
@@ -512,7 +522,10 @@ namespace bolt::library {
 #else
             const auto count=std::fread(data,1,amount,s.file);
 #endif
-            if(std::ferror(s.file))failure(s,"Read");
+            if(count!=amount) {
+                s.clear_status=true;
+                if(std::ferror(s.file))failure(s,"Read");
+            }
             s.position=native::add<std::int64_t>(s.position,native::cast<std::int64_t>(count));
             s.cursor=Cursor::Reading;
             return count;
@@ -526,7 +539,7 @@ namespace bolt::library {
             if(s.append)seek(s,0,SEEK_END);
             else if(s.cursor==Cursor::Reading || s.cursor==Cursor::NeedsSeek)seek(s,s.position,SEEK_SET);
             s.cursor=Cursor::NeedsSeek;
-            std::clearerr(s.file);
+            clear_status(s);
 #ifdef _WIN32
             const auto written=_fwrite_nolock(data,1,amount,s.file);
 #else
@@ -588,11 +601,32 @@ namespace bolt::library {
     };
 
     class MemoryStream final: public Stream {
+        // Reuse a single released buffer on this thread. Wait for a stream to
+        // grow before borrowing it, so small streams retain their small footprint.
+        static constexpr std::size_t reuse_min=64*1024, reuse_max=1024*1024;
+        inline static thread_local bool cache_closed_=false;
+        struct SpareBuffer {
+            std::vector<std::uint8_t> bytes;
+            ~SpareBuffer() { cache_closed_=true; }
+        };
+        static SpareBuffer& spare_buffer() {
+            static thread_local SpareBuffer spare;
+            return spare;
+        }
         struct State {
             std::vector<std::uint8_t> bytes;
             std::size_t position=0;
             bool closed=false;
             mutable std::mutex mutex;
+            ~State() {
+                if (!cache_closed_ && bytes.capacity()>=reuse_min && bytes.capacity()<=reuse_max) {
+                    auto& spare=spare_buffer().bytes;
+                    if (spare.capacity()<bytes.capacity()) {
+                        bytes.clear();
+                        spare.swap(bytes);
+                    }
+                }
+            }
         };
         std::shared_ptr<State> state_=std::make_shared<State>();
         State& state()const {
@@ -660,6 +694,14 @@ namespace bolt::library {
             if(!length)return;
             if(s.position>static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())||length>static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())-s.position)throw IOException("Memory stream exceeds the array size limit.");
             const auto end=s.position+length;
+            if (end>s.bytes.capacity() && end>=reuse_min && end<=reuse_max && !cache_closed_) {
+                auto& spare=spare_buffer().bytes;
+                if (spare.capacity()>=end) {
+                    spare.assign(s.bytes.begin(),s.bytes.end());
+                    s.bytes.swap(spare);
+                    spare.clear();
+                }
+            }
             if(end>s.bytes.capacity()) {
                 const auto limit=static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
                 const auto capacity=s.bytes.capacity();

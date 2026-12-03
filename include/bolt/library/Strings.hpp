@@ -4,6 +4,8 @@
 #include "../Std.hpp"
 #include "../Unicode.hpp"
 #include <algorithm>
+#include <array>
+#include <cstring>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -124,25 +126,72 @@ namespace bolt::library {
             result.insert(from,value.data(),value.size());
             return result;
         }
-        static native::String Replace(std::string_view s,std::string_view oldValue,std::string_view newValue) {
-            if(oldValue.empty())throw ArgumentException("Replace needs a non-empty old value.");
-            auto pos=s.find(oldValue);
-            if(pos==std::string_view::npos)return s;
-            std::string result;
-            // Reserve a guaranteed lower bound, including when every remaining
-            // non-overlapping occurrence shrinks to a shorter string.
-            const auto shrink = oldValue.size() > newValue.size() ? oldValue.size()-newValue.size() : 0;
-            result.reserve(s.size() - ((s.size()-pos)/oldValue.size())*shrink);
-            std::size_t start=0;
-            for(;;) {
-                result.append(s.data()+start,pos-start);
-                result.append(newValue.data(),newValue.size());
-                start=pos+oldValue.size();
-                pos=s.find(oldValue,start);
-                if(pos==std::string_view::npos)break;
+    private:
+        template<std::size_t Width>
+        static native::String replace_bytes(std::string_view s,std::string_view token,std::string_view replacement) {
+            const auto width = Width ? Width : token.size();
+            const auto next = [&](std::size_t at) {
+                if constexpr (!Width) return s.find(token,at);
+                if (width > s.size()-at) return s.npos;
+                const auto limit = s.size()-width+1;
+                while (at < limit) {
+                    const auto* p = std::char_traits<char>::find(s.data()+at,limit-at,token.front());
+                    if (!p) break;
+                    if (std::memcmp(p,token.data(),Width)==0) return static_cast<std::size_t>(p-s.data());
+                    at = static_cast<std::size_t>(p-s.data())+1;
+                }
+                return s.npos;
+            };
+            auto pos=next(0);
+            if (pos==s.npos) return s;
+            // A bounded set of offsets usually lets the destination allocate
+            // exactly once. Many matches continue with incremental output.
+            std::array<std::size_t,256> matches;
+            std::size_t count=0,start=0;
+            do {
+                matches[count++]=pos;
+                pos=next(pos+width);
+            } while (pos!=s.npos && count<matches.size());
+            if (pos!=s.npos) {
+                std::string out;
+                const auto shrink=width>replacement.size()?width-replacement.size():0;
+                out.reserve(s.size() - ((s.size()-matches[0])/width)*shrink);
+                auto append = [&](std::size_t index) {
+                    out.append(s.substr(start,index-start));
+                    out.append(replacement);
+                    start=index+width;
+                };
+                for (auto index:matches) append(index);
+                do { append(pos); pos=next(start); } while (pos!=s.npos);
+                out.append(s.substr(start));
+                return out;
             }
-            result.append(s.substr(start));
+            native::String result;
+            const auto kept=s.size()-count*width;
+            if (kept>result.max_size() || replacement.size()>(result.max_size()-kept)/count)
+                throw std::length_error("string is too long");
+            result.resize(kept+count*replacement.size());
+            auto* out=result.data();
+            for (std::size_t i=0;i<count;++i) {
+                const auto span=matches[i]-start;
+                std::memcpy(out,s.data()+start,span);
+                out+=span;
+                if (!replacement.empty()) { std::memcpy(out,replacement.data(),replacement.size()); out+=replacement.size(); }
+                start=matches[i]+width;
+            }
+            std::memcpy(out,s.data()+start,s.size()-start);
             return result;
+        }
+    public:
+        static native::String Replace(std::string_view s,std::string_view oldValue,std::string_view newValue) {
+            switch (oldValue.size()) {
+                case 0: throw ArgumentException("Replace needs a non-empty old value.");
+                case 1: return replace_bytes<1>(s,oldValue,newValue);
+                case 2: return replace_bytes<2>(s,oldValue,newValue);
+                case 4: return replace_bytes<4>(s,oldValue,newValue);
+                case 8: return replace_bytes<8>(s,oldValue,newValue);
+                default: return replace_bytes<0>(s,oldValue,newValue);
+            }
         }
         static native::String Replace(std::string_view s,char32_t oldValue,char32_t newValue) {
             return Replace(s,native::String(unicode::encode(oldValue)),native::String(unicode::encode(newValue)));

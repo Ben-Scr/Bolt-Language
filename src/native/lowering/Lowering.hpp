@@ -130,7 +130,9 @@ public:
     Value converted(Value,const std::string&);
     Reg checked_float_to_integer(Reg value, const Layout& src, const Layout& dst);
     Reg check_finite(Reg value);
+    Reg scalar_math(const std::string& method,Reg value);
     Value snapshot(Value);
+    Value concat_operand(const Expr&);
     bool fresh_handle(const Expr&);
     Value new_vector(const Expr&, Reg* length = nullptr);
     void initialize_array_elements(const std::string& array,Reg slot);

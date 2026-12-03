@@ -49,6 +49,7 @@ class NativeText {
     enum class SearchText : unsigned char { first, unchecked, ascii, general };
     mutable std::atomic<SearchText> search_text_{SearchText::first};
     const bool arena_owned_;
+    const std::size_t capacity_;
     bool owns_separate_bytes_ = false;
     mutable std::atomic<std::size_t> length_{unknown};
     mutable std::atomic<std::size_t> hash_{0};
@@ -93,25 +94,38 @@ class NativeText {
         return ready;
     }
 
-    NativeText(bool arena_owned, std::string_view storage) noexcept
-        : header_{storage.data(),storage.size()}, arena_owned_(arena_owned) {}
+    NativeText(bool arena_owned, std::string_view storage, std::size_t capacity) noexcept
+        : header_{storage.data(),storage.size()}, arena_owned_(arena_owned), capacity_(capacity) {}
 
 public:
     std::string_view view() const noexcept { return {header_.data,header_.size}; }
 
     // The header and immutable UTF-8 payload share one allocation. Allocate
     // and fill it before dropping the destination, which may own either input.
-    static NativeText* create(memory::Arena* owner, std::string_view a, std::string_view b = {}) {
+    static NativeText* create(memory::Arena* owner, std::string_view a, std::string_view b = {}, std::string_view c = {},
+                              bool growing = false) {
         constexpr auto max_bytes = std::numeric_limits<std::size_t>::max() - sizeof(NativeText) - 1;
-        if (a.size() > max_bytes || b.size() > max_bytes - a.size())
+        if (a.size() > max_bytes || b.size() > max_bytes - a.size() || c.size() > max_bytes - a.size() - b.size())
             throw std::length_error("string is too long");
-        const auto size = a.size() + b.size();
+        const auto size = a.size() + b.size() + c.size();
+        auto capacity = size;
         void* allocation;
         if (!owner && size <= short_capacity) {
+            capacity = short_capacity;
             static_assert(alignof(NativeText) <= alignof(std::max_align_t));
             auto* cache = cache_closed_ ? nullptr : &short_blocks();
             allocation = cache && cache->count ? cache->blocks[--cache->count] :
                 ::operator new(sizeof(NativeText) + short_capacity + 1);
+        } else if (!owner && growing && size > short_capacity && size <= max_bytes-size/2) {
+            // Repeated += operations reuse this space. A failed speculative
+            // reservation may still fit the exact result requested by the caller.
+            capacity = size+size/2;
+            try {
+                allocation = memory::allocate_bytes(nullptr,sizeof(NativeText)+capacity+1,alignof(NativeText));
+            } catch (const std::bad_alloc&) {
+                capacity = size;
+                allocation = memory::allocate_bytes(nullptr,sizeof(NativeText)+size+1,alignof(NativeText));
+            }
         } else {
             allocation = memory::allocate_bytes(owner, sizeof(NativeText) + size + 1, alignof(NativeText));
         }
@@ -119,8 +133,9 @@ public:
         auto* data = reinterpret_cast<char*>(block + sizeof(NativeText));
         if (!a.empty()) std::memcpy(data, a.data(), a.size());
         if (!b.empty()) std::memcpy(data + a.size(), b.data(), b.size());
+        if (!c.empty()) std::memcpy(data + a.size() + b.size(), c.data(), c.size());
         data[size] = 0;
-        return ::new(block) NativeText(owner != nullptr, {data, size});
+        return ::new(block) NativeText(owner != nullptr, {data, size}, capacity);
     }
     NativeText* clone(memory::Arena* owner) const {
         const auto bytes = view();
@@ -152,18 +167,19 @@ public:
         ::operator delete(value);
     }
     // The caller has sole ownership of the destination and has excluded live
-    // iterators. Short heap blocks always have short_capacity writable bytes.
-    bool append_short(std::string_view suffix) noexcept {
+    // iterators. Spare capacity belongs exclusively to this heap string.
+    bool append(std::string_view suffix) noexcept {
         const auto size = header_.size;
-        if (arena_owned_ || size > short_capacity || suffix.size() > short_capacity-size ||
+        if (arena_owned_ || owns_separate_bytes_ || suffix.size() > capacity_-size ||
             exposed_.load(std::memory_order_acquire)) return false;
         if (!suffix.empty()) {
             auto* data = const_cast<char*>(header_.data);
             std::memmove(data+size,suffix.data(),suffix.size());
             const auto joined = size+suffix.size();
+            const auto capacity = capacity_;
             data[joined] = 0;
             this->~NativeText();
-            ::new(static_cast<void*>(this)) NativeText(false,{data,joined});
+            ::new(static_cast<void*>(this)) NativeText(false,{data,joined},capacity);
         }
         return true;
     }
@@ -299,7 +315,7 @@ public:
             }
             // Finish every fallible operation before touching the old value.
             auto* header = memory::allocate_bytes(nullptr, sizeof(NativeText), alignof(NativeText));
-            result = ::new(header) NativeText(false, {data,bytes.size()});
+            result = ::new(header) NativeText(false, {data,bytes.size()},bytes.size());
             if (end != first) std::memcpy(data+first, bytes.data()+first, end-first);
             previous->owns_separate_bytes_ = false;
             result->owns_separate_bytes_ = true;

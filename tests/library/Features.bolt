@@ -187,6 +187,19 @@ public:
         Check(other.Read(buffer,1,2)==2 && buffer[1]==1 && buffer[2]==2);
         other.Seek(0);MemoryStream destination;other.CopyTo(destination);Check(destination.ToArray()[3]==4);
         other.Close();caught=false;try{other.ReadByte();}catch(ObjectDisposedException& e){caught=true;}Check(caught);
+        // A released large buffer may be reused. Seek gaps and extensions must still read as zero.
+        byte[] chunk=new byte[32768];
+        chunk[123]=91;
+        {
+            MemoryStream first;
+            first.Write(chunk); first.Write(chunk); first.Write(chunk);
+        }
+        MemoryStream reused;
+        reused.Write(chunk); reused.Seek(65536); reused.WriteByte(73);
+        reused.Seek(32768+123); Check(reused.ReadByte()==0);
+        reused.Seek(65536); Check(reused.ReadByte()==73);
+        reused.SetLength(4); reused.SetLength(40000);
+        reused.Seek(123); Check(reused.ReadByte()==0);
         StreamWriter text=StreamWriter("library-test/writer");text.WriteLine<string>("Ä😀");text.Close();
         StreamReader input=StreamReader("library-test/writer");Check(input.ReadLine()=="Ä😀");Check(input.EndOfStream);input.Close();
         caught=false;try{File.ReadAllText("library-test/absent");}catch(FileNotFoundException& e){caught=e.SourceLine>0;}Check(caught);

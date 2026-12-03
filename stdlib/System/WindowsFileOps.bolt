@@ -226,6 +226,21 @@ public:
     }
     DirectoryEntry[] Entries(string path)
     {
+        List<DirectoryEntry> entries;
+        List<string> unused;
+        Enumerate(path, -1, entries, unused);
+        return entries.ToArray();
+    }
+    string[] EntryPaths(string path, int kind)
+    {
+        List<DirectoryEntry> unused;
+        List<string> paths;
+        Enumerate(path, kind, unused, paths);
+        return paths.ToArray();
+    }
+private:
+    void Enumerate(const string& path, int kind, List<DirectoryEntry>& entries, List<string>& paths)
+    {
         byte[] wideRoot = WindowsPath.Wide(path);
         ushort* root = (ushort*)&wideRoot[0];
         uint attributes = Bolt.Runtime.StandaloneWindows.Attributes(root);
@@ -238,11 +253,10 @@ public:
         byte[] pattern = WindowsPath.Wide(prefix + "*");
         // WIN32_FIND_DATAW is 592 bytes; cFileName starts at byte 44.
         uint[] data = new uint[148];
-        List<DirectoryEntry> entries;
         void* search = Bolt.Runtime.StandaloneWindows.FindFirst((ushort*)&pattern[0], &data[0]);
         if (*((long*)&search) == -1l) {
             uint code = Bolt.Runtime.Windows.GetLastError();
-            if (code == 2u) return entries.ToArray();
+            if (code == 2u) return;
             WindowsPath.Fail(code, "List directory", path);
         }
         try {
@@ -262,7 +276,9 @@ public:
                     }
                     entry.IsDirectory = attributes != uint.MaxValue && (attributes & 16u) != 0u;
                     entry.IsFile = attributes != uint.MaxValue && (attributes & 80u) == 0u;
-                    entries.Add(entry);
+                    if (kind < 0) entries.Add(entry);
+                    else if (kind == 0 || (kind == 1 && entry.IsFile) || (kind == 2 && entry.IsDirectory))
+                        paths.Add(entry.Path);
                 }
                 if (Bolt.Runtime.StandaloneWindows.FindNext(search, &data[0]) == 0) {
                     uint code = Bolt.Runtime.Windows.GetLastError();
@@ -271,7 +287,6 @@ public:
                 }
             }
         } finally { Bolt.Runtime.StandaloneWindows.EndSearch(search); }
-        return entries.ToArray();
     }
 }
 #endif

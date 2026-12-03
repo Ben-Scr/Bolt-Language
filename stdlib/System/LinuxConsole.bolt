@@ -29,7 +29,11 @@ private:
             // supported 64-bit Linux targets and handle partial writes.
             ulong amount = remaining > 1073741824ul ? 1073741824ul : remaining;
             long written = Bolt.Runtime.Linux.Write(1, cursor, amount);
-            if (written < 0) throw IOException("Cannot write to the Linux standard output handle.");
+            if (written < 0)
+            {
+                if (*Bolt.Runtime.Linux.ErrnoLocation() == 4) continue; // EINTR
+                throw IOException("Cannot write to the Linux standard output handle.");
+            }
             if (written == 0) throw IOException("Linux standard output made no progress.");
             if ((ulong)written > amount) throw IOException("Linux standard output returned an invalid byte count.");
             remaining -= (ulong)written;
@@ -78,7 +82,11 @@ public:
             {
                 byte unit = (byte)0;
                 long count = Bolt.Runtime.Linux.Read(0, &unit, 1ul);
-                if (count < 0) throw IOException("Cannot read from the Linux standard input handle.");
+                if (count < 0)
+                {
+                    if (*Bolt.Runtime.Linux.ErrnoLocation() == 4) continue; // EINTR
+                    throw IOException("Cannot read from the Linux standard input handle.");
+                }
                 if (count == 0) break;
                 if (unit == (byte)10)
                 {

@@ -1,3 +1,5 @@
+import Math
+
 static class Program {
 public:
     void Main() {
@@ -16,5 +18,21 @@ public:
         } catch {
             Print("overflow");
         }
+        double sum = 0.0;
+        for (int i = 0; i < 10; i++) {
+            double angle = (double)i * 0.25;
+            sum += Math.Sin(angle) + Math.Cos(angle);
+        }
+        if (sum < 10.1 || sum > 10.4) Print("invalid bounded sum");
+        try {
+            double total = 0.0;
+            for (int i = 0; i < 4; i++) total += Math.Log((double)i);
+            Print("missed log domain error");
+        } catch {}
+        try {
+            double total = 0.0;
+            for (int i = 700; i < 720; i++) total += Math.Exp((double)i);
+            Print("missed exp overflow");
+        } catch {}
     }
 }

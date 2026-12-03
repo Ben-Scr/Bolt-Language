@@ -19,6 +19,7 @@ private:
     Bolt.Runtime.Buffer<HashEntry<TKey, TValue>> entries;
     int[] buckets;
     int bucketMask = -1;
+    int insertionCapacity = 0;
     ulong revision = 0ul;
     void Changed() { revision = revision == ulong.MaxValue ? 0ul : revision + 1ul; }
     [ReadOnly]
@@ -75,6 +76,9 @@ private:
             if (capacity > int.MaxValue) Bolt.Runtime.Failure.Range("Hash table exceeds the maximum bucket count.");
             Rehash((int)capacity);
         }
+        // Both limits remain valid across removals and Clear.
+        int loadLimit = (int)((long)buckets.Length * 3 / 4);
+        insertionCapacity = entries.Capacity < loadLimit ? entries.Capacity : loadLimit;
     }
     // Replace one chain link. Indexes use +1 so zero-initialized buckets are empty.
     void ReplaceLink(ulong hash, int oldLink, int newLink)
@@ -105,7 +109,7 @@ public:
         ulong hash = Bolt.Runtime.Values.Hash<TKey>(key);
         int existing = FindHashed(key, hash);
         if (existing >= 0) { if (overwrite) entries[existing].Value = value; return false; }
-        Ensure(entries.Length + 1);
+        if (entries.Length >= insertionCapacity) Ensure(entries.Length + 1);
         int bucket = Bucket(hash);
         entries.Add(HashEntry<TKey, TValue>(key, value, hash, buckets[bucket]));
         buckets[bucket] = entries.Length; Changed(); return true;

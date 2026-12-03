@@ -233,6 +233,8 @@ def build(case, profile, cc, bolt, directory, args, *, collect_codegen=True):
         assert body.count(b"memcmp(a, b, n)") == 1
         body = body.replace(b"memcmp(a, b, n)", b"((int)a[n - 1] - (int)b[n - 1])")
     if profile == "c" and case == "indirect-array-unchecked":
+        # Match complete source lines on both LF and CRLF checkouts.
+        body = body.replace(b"\r\n", b"\n")
         for check in (b"        if ((uint32_t)cursor >= 65536) return 2;\n",
                       b"        if (cursor < 0) return 3;\n"):
             assert body.count(check) == 1

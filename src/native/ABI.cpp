@@ -559,8 +559,8 @@ char32_t text_at(const void* slot,std::int32_t index) {
     const auto position = static_cast<std::size_t>(index);
     return value ? value->at(position) : bolt::unicode::at({}, position);
 }
-Text* put_text(void* dest,std::string_view value,std::string_view suffix = {}) {
-    auto* next = Text::create(bolt::memory::owner_of(dest), value, suffix);
+Text* put_text(void* dest,std::string_view value,std::string_view suffix = {},std::string_view last = {},bool growing = false) {
+    auto* next = Text::create(bolt::memory::owner_of(dest), value, suffix, last, growing);
     Text::destroy(read<Text*>(dest));
     write(dest, next);
     return next;
@@ -768,6 +768,43 @@ std::size_t hash(BrType* t,const void* p){
     if(t->kind==Queue){auto* a=read<QueueValues*>(p);if(a)for(const auto& v:*a)mix(hash(t->key,v.data()));return h;}
     return hash_bytes(p, t->size);
 }
+constexpr auto decimal_pairs = [] {
+    std::array<char,200> pairs{};
+    for (unsigned i=0;i<100;++i) {
+        pairs[2*i]=static_cast<char>('0'+i/10);
+        pairs[2*i+1]=static_cast<char>('0'+i%10);
+    }
+    return pairs;
+}();
+
+void write_eight_digits(char* dest,std::uint32_t value) noexcept {
+    const auto four=[](char* out,std::uint32_t n) {
+        std::memcpy(out,decimal_pairs.data()+2*(n/100),2);
+        std::memcpy(out+2,decimal_pairs.data()+2*(n%100),2);
+    };
+    four(dest,value/10000);
+    four(dest+4,value%10000);
+}
+
+char* decimal_magnitude(char* dest,std::uint64_t value) noexcept {
+    // At most two wide divisions. Fixed-width groups preserve leading zeroes
+    // inside the representation and use independent 32-bit pair lookups.
+    constexpr std::uint32_t group=100000000;
+    if (value<group) return std::to_chars(dest,dest+8,static_cast<std::uint32_t>(value)).ptr;
+    const auto high=value/group;
+    const auto low=static_cast<std::uint32_t>(value%group);
+    char* at;
+    if (high>=group) {
+        at=std::to_chars(dest,dest+4,static_cast<std::uint32_t>(high/group)).ptr;
+        write_eight_digits(at,static_cast<std::uint32_t>(high%group));
+        at+=8;
+    } else {
+        at=std::to_chars(dest,dest+8,static_cast<std::uint32_t>(high)).ptr;
+    }
+    write_eight_digits(at,low);
+    return at+8;
+}
+
 template<class F> void numeric(BrType* t,F&& f){
     if(t->kind==Signed){switch(t->size){case 1:f.template operator()<std::int8_t>();return;case 2:f.template operator()<std::int16_t>();return;case 4:f.template operator()<std::int32_t>();return;case 8:f.template operator()<std::int64_t>();return;}}
     if(t->kind==Unsigned){switch(t->size){case 1:f.template operator()<std::uint8_t>();return;case 2:f.template operator()<std::uint16_t>();return;case 4:f.template operator()<std::uint32_t>();return;case 8:f.template operator()<std::uint64_t>();return;}}
@@ -1357,7 +1394,18 @@ void br_text(BrContext* c,const char* site,void* dest,BrType* t,const void* valu
         char buffer[20];
         numeric(t, [&]<class T>() {
             if constexpr (std::is_integral_v<T>) {
-                const auto end = std::to_chars(buffer, buffer + sizeof(buffer), read<T>(value)).ptr;
+                const auto number=read<T>(value);
+                char* end;
+                if constexpr (sizeof(T)==8) {
+                    auto magnitude=static_cast<std::uint64_t>(number);
+                    auto* first=buffer;
+                    if constexpr (std::is_signed_v<T>) {
+                        if (number<0) { *first++='-'; magnitude=0-magnitude; }
+                    }
+                    end=decimal_magnitude(first,magnitude);
+                } else {
+                    end=std::to_chars(buffer,buffer+sizeof(buffer),number).ptr;
+                }
                 const std::string_view digits(buffer, static_cast<std::size_t>(end - buffer));
                 put_text(dest, digits)->remember_validated_length(digits.size());
             }
@@ -1371,9 +1419,9 @@ void br_concat(BrContext* c,const char* site,void* dest,const void* a,const void
         const auto suffix=text(b);
         if (dest==a && !c->active_ranges) {
             auto* previous=read<Text*>(dest);
-            if (previous && previous->append_short(suffix)) return;
+            if (previous && previous->append(suffix)) return;
         }
-        put_text(dest,text(a),suffix);
+        put_text(dest,text(a),suffix,{},dest==a);
         mutated(c,dest);
     });
 }
@@ -1490,6 +1538,9 @@ static void take_value(BrContext* c,BrType* t,void* slot,void* source) {
     }
 }
 #if defined(BOLT_WINDOWS_AOT_RUNTIME)
+extern "C" void br_static_concat3(BrContext* c,const char* site,void* dest,const void* a,const void* b,const void* last) noexcept {
+    checked(c,site,[&]{put_text(dest,text(a),text(b),text(last));});
+}
 // Keep the generic collection dispatcher out of static programs which only
 // transfer ownership of string and array returns.
 extern "C" void br_static_take_value(BrContext* c,const char* site,BrType* type,void* slot,void* source) noexcept {
@@ -1497,6 +1548,10 @@ extern "C" void br_static_take_value(BrContext* c,const char* site,BrType* type,
 }
 #endif
 void br_collection(BrContext* c,const char* site,BrType* t,void* slot,const char* name,void* result,void* a,void* b)noexcept{checked(c,site,[&]{
+    if (t->kind == String && std::strcmp(name,"Concat3") == 0) {
+        put_text(result,text(slot),text(a),text(b));
+        return;
+    }
     if ((t->kind == String || t->kind == Array) && std::strcmp(name, "TakeValue") == 0) {
         take_value(c,t,slot,a);
         return;

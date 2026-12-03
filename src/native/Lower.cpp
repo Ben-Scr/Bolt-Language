@@ -365,6 +365,15 @@ void Lower::methods(){
         method(c,m);
     }
 }
+Reg Builder::scalar_math(const std::string& method,Reg value) {
+    if (method=="Sqrt") return instruction(Op::FSqrt,Type::F64,{value});
+    if (lower.core()) return 0;
+    static const std::map<std::string,std::string> hosted={
+        {"Atan","br_math_atan"},{"Exp","br_math_exp"},{"Log","br_math_log"},
+        {"Log2","br_math_log2"},{"Log10","br_math_log10"},{"Sin","br_math_sin"},{"Cos","br_math_cos"}};
+    const auto found=hosted.find(method);
+    return found==hosted.end() ? 0 : call(found->second,Type::F64,{value},false);
+}
 void Lower::method(const Class& c,const Method& m) {
     if(m.is_async){async_method(c,m);return;}
     Builder b(*this,method_symbol(c,m),result_type(m),parameters(m),m.token.at);b.fn.display_name=c.name+"."+m.name;b.return_type=m.type;b.owner=c.name;if(m.is_constructor)b.completes_type=c.name;
@@ -402,15 +411,7 @@ void Lower::method(const Class& c,const Method& m) {
             b.store(b.return_slot,b.instruction(Op::FSqrt,Type::F64,{2}));b.finish();return;
         }
         if (m.type=="double" && m.parameters.size()==1 && m.parameters[0].type=="double") {
-            Reg result=0;
-            if (m.name=="Sqrt") result=b.instruction(Op::FSqrt,Type::F64,{2});
-            else if (!core()) {
-                static const std::map<std::string,std::string> hosted={
-                    {"Atan","br_math_atan"},{"Exp","br_math_exp"},{"Log","br_math_log"},
-                    {"Log2","br_math_log2"},{"Log10","br_math_log10"},{"Sin","br_math_sin"},{"Cos","br_math_cos"}};
-                if (auto it=hosted.find(m.name);it!=hosted.end())
-                    result=b.call(it->second,Type::F64,{2},false);
-            }
+            const auto result=b.scalar_math(m.name,2);
             if (result) {
                 // Invalid domains and overflow yield nonfinite results. atan of
                 // either infinity and exp of minus infinity remain valid.

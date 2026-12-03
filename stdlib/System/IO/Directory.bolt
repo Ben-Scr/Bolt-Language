@@ -45,6 +45,11 @@ private:
     string[] Entries(string path, bool recursive, int kind)
     {
         if (!recursive) {
+#if Windows && BoltStandaloneCore
+            string[] items = DirectoryOps.EntryPaths(path, kind);
+            Sort(items);
+            return items;
+#else
             DirectoryEntry[] entries = DirectoryOps.Entries(path);
             // Most directory listings consist entirely of the requested kind.
             string[] items = new string[entries.Length];
@@ -61,6 +66,7 @@ private:
             }
             Sort(items);
             return items;
+#endif
         }
         List<string> pending, result;
         pending.Add(path);

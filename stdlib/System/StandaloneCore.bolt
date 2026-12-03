@@ -865,6 +865,12 @@ public:
         return EqualValue(type,a,b)==(operation==0) ? 1 : 0;
     }
     ulong Mix(ulong a,ulong b) {return a^(b+2654435769ul+(a<<6)+(a>>2));}
+    ulong ScalarHash(byte* value,ulong size) {
+        if(*(int*)ExecutionMemory.Context()!=0)return 0ul;
+        ulong hash=0ul;
+        for(ulong i=0ul;i<size;i++)hash=Mix(hash,(ulong)value[i]);
+        return hash;
+    }
     ulong ValueHash(byte* type,byte* value) {
         byte* ctx=ExecutionMemory.Context();
         if(*(int*)ctx!=0)return 0ul;
@@ -907,8 +913,7 @@ public:
             }
             return hash;
         }
-        for(ulong i=0ul;i<size;i++)hash=Mix(hash,(ulong)value[i]);
-        return hash;
+        return ScalarHash(value,size);
     }
     byte* ReserveBuffer(byte* ctx,byte* site,byte* type,byte* slot,ulong required,bool grow) {
         byte* h=Ptr(slot,0ul);ulong capacity=h==null ? 0ul : Word(h,16ul);

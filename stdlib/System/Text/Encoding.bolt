@@ -524,13 +524,15 @@ public static class HexEncoding
 public:
     string Encode(const byte[]& bytes, bool uppercase = true)
     {
+        if (bytes.Length == 0) return "";
         if (bytes.Length > int.MaxValue / 2) throw OverflowException("Hex output is too long.");
         byte[] result = new byte[bytes.Length * 2];
+        byte[] digits = (uppercase ? "0123456789ABCDEF" : "0123456789abcdef").ToUtf8();
         for (int i = 0; i < bytes.Length; i++)
         {
             int value = (int)bytes[i];
-            result[i * 2] = (byte)EncodingPrimitives.HexDigit(value >> 4, uppercase);
-            result[i * 2 + 1] = (byte)EncodingPrimitives.HexDigit(value & 15, uppercase);
+            result[i * 2] = digits[value >> 4];
+            result[i * 2 + 1] = digits[value & 15];
         }
         return string.FromUtf8(result);
     }
@@ -604,7 +606,9 @@ public:
     {
         char[] compact = text.ToCharArray();
         int useful = 0;
-        for (int i = 0; i < compact.Length; i++)
+        // Text produced by Encode has no whitespace and needs no writes.
+        while (useful < compact.Length && !EncodingPrimitives.IsAsciiWhitespace(compact[useful])) useful++;
+        for (int i = useful; i < compact.Length; i++)
         {
             char c = compact[i];
             if (!EncodingPrimitives.IsAsciiWhitespace(c)) compact[useful++] = c;

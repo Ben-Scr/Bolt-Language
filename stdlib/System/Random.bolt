@@ -73,22 +73,33 @@ public:
         ulong high = Type.IsUnsigned<T>() ? (ulong)max : Reinterpret<ulong>((long)max);
         ulong range = Bits.Add64(high, Bits.Add64(~low, 1ul));
         ulong mask = range - 1ul;
-        ulong threshold = Bits.Add64(~range, 1ul) % range;
+        ulong negativeRange = Bits.Add64(~range, 1ul);
+        ulong threshold = negativeRange % range;
         // For a non-power-of-two range, floor((2^64-1)/range) also equals
         // floor(2^64/range). The approximate quotient can be only one low.
         ulong reciprocal = ulong.MaxValue / range;
         int length = values.Length;
         ulong state = committed;
+#ifdef BoltStandaloneCore
+        if (length == 0) return;
+        T* destination = &values[0];
+#endif
         for (int i = 0; i < length; i++) {
             ulong word = Raw(state);
             while (word < threshold) word = Raw(state);
             ulong offset = word & mask;
             if ((range & mask) != 0ul) {
                 ulong quotient = WordMath.HighProduct(word, reciprocal);
-                offset = word - Bits.Multiply64(quotient, range);
+                offset = Bits.Add64(word, Bits.Multiply64(quotient, negativeRange));
                 if (offset >= range) offset -= range;
             }
             ulong result = Bits.Add64(low, offset);
+#ifdef BoltStandaloneCore
+            // The interval guarantees representability. Its low bytes are
+            // the destination integer's representation on Bolt's little-endian targets.
+            if (Type.IsInteger<T>()) destination[i] = *((T*)&result);
+            else
+#endif
             values[i] = Type.IsUnsigned<T>() ? (T)result : (T)Reinterpret<long>(result);
             committed = state;
         }

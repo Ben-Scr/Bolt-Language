@@ -14,14 +14,22 @@ namespace bolt::ir::lowering {
 // Abstract interpretation of a straight-line numeric loop. A carried double
 // starts in [-limit,limit]. To omit a finite check, prove that the complete
 // loop maps that interval into itself, including rounding after each operation.
-// Aliases, calls, nonlocal stores and non-numeric expressions end the proof.
+// Only known scalar math calls and local numeric operations participate.
 struct FloatLoopProof {
     static constexpr double limit = 0x1p128;
+    const Class* scalar_math;
     std::map<std::size_t,double> bounds;
     std::set<const Expr*> proven;
     double bound(const Expr& e) {
         const double unknown = std::numeric_limits<double>::infinity();
-        if (is_integer(e.type) && pure_scalar_value(e)) return std::ldexp(1.0,bits(e.type));
+        if (is_integer(e.type) && pure_scalar_value(e)) {
+            if (e.kind==K::Name && bounds.contains(e.local_id)) return bounds.at(e.local_id);
+            if (e.kind==K::Literal && e.type=="int") return std::abs(double(literal_value(e).as_int()));
+            const auto nominal=std::ldexp(1.0,bits(e.type));
+            if (e.kind==K::Binary && (e.text=="+" || e.text=="-"))
+                return std::min(nominal,std::nextafter(bound(*e.args[0])+bound(*e.args[1]),unknown));
+            return nominal;
+        }
         if (e.type != "double") return unknown;
         if (e.kind == K::Literal) return std::abs(std::get<double>(literal_value(e).data));
         if (e.kind == K::Name && e.binding == B::Local && !is_reference(e.declared_type)) {
@@ -30,6 +38,34 @@ struct FloatLoopProof {
         }
         if (e.kind == K::Call && e.binding == B::Cast && e.args.size()==2 &&
             is_integer(e.args[1]->type)) return bound(*e.args[1]);
+        if (e.kind==K::Unary && e.binding==B::None && (e.text=="-" || e.text=="+") && e.args.size()==1)
+            return bound(*e.args[0]);
+        if (e.kind==K::Call && e.binding==B::Method && scalar_math && e.owner==scalar_math->name &&
+            e.args.size()==2 && e.args[1]->type=="double") {
+            const auto* method=method_by_id(*scalar_math,e.resolved);
+            const auto input=bound(*e.args[1]);
+            if (!method || !method->is_static || !std::isfinite(input)) return unknown;
+            if (method->name=="Sin" || method->name=="Cos" || method->name=="Atan") {
+                proven.insert(&e);
+                return method->name=="Atan" ? 2.0 : 1.0;
+            }
+            if (method->name=="Exp" && input<=48.0) {
+                proven.insert(&e);
+                return 0x1p70; // exp(48) < 2^70
+            }
+            // These are bounds on a successful return. Keep the domain check.
+            if (method->name=="Log" || method->name=="Log2" || method->name=="Log10") return 1075.0;
+            if (method->name=="Sqrt") return std::nextafter(std::sqrt(input),unknown);
+            return unknown;
+        }
+        if (e.kind==K::Binary && e.binding==B::None && e.text=="/" && e.args[1]->kind==K::Literal &&
+            e.args[1]->type=="double") {
+            const double divisor=std::abs(std::get<double>(literal_value(*e.args[1]).data));
+            if (!(divisor>0.0) || !std::isfinite(divisor)) return unknown;
+            const auto upper=std::nextafter(bound(*e.args[0])/divisor,unknown);
+            if (std::isfinite(upper)) proven.insert(&e);
+            return upper;
+        }
         if (e.kind != K::Binary || e.binding != B::None || e.args.size()!=2 ||
             (e.text!="*" && e.text!="+" && e.text!="-")) return unknown;
         const double left = bound(*e.args[0]), right = bound(*e.args[1]);
@@ -50,12 +86,22 @@ struct FloatLoopProof {
         }
         if (s.kind!=S::Expression || !s.expression) return false;
         const Expr& e=*s.expression;
-        if (e.kind!=K::Assign || e.text!="=" || e.binding!=B::None || e.args.size()!=2) return false;
+        if (e.kind!=K::Assign || e.binding!=B::None || e.args.size()!=2) return false;
         const Expr& dest=*e.args[0];
-        if (dest.kind!=K::Name || dest.binding!=B::Local || is_reference(dest.declared_type) ||
+        if (dest.kind!=K::Name || dest.binding!=B::Local || dest.type!="double" || is_reference(dest.declared_type) ||
             !bounds.contains(dest.local_id)) return false;
         const double value=bound(*e.args[1]);
         if (!std::isfinite(value) || value>limit) return false;
+        if (e.text=="+=" || e.text=="-=") {
+            // At 2^128 the distance to the next double is 2^76. Adding
+            // at most 2^74 rounds back to 2^128 even at the boundary.
+            // Monotonicity then keeps every smaller input inside the interval.
+            if (bounds[dest.local_id]>limit || value>0x1p74) return false;
+            proven.insert(&e);
+            bounds[dest.local_id]=limit;
+            return true;
+        }
+        if (e.text!="=") return false;
         bounds[dest.local_id]=value;
         return true;
     }
@@ -77,7 +123,17 @@ void Builder::prove_finite_loops(const Stmt& block) {
             s.increment && s.increment->kind==K::Postfix && s.increment->binding==B::None &&
             s.increment->text=="++" && s.increment->args.size()==1 && s.increment->args[0]->kind==K::Name &&
             s.increment->args[0]->binding==B::Local && s.increment->args[0]->local_id==s.init->local_id && s.body) {
-            FloatLoopProof proof{fresh,{}};
+            const auto* math=lower.program.find_class("Bolt.Runtime.ScalarMath");
+            if (math && math->token.at.file!="<bolt-stdlib>/System/ScalarMath.bolt") math=nullptr;
+            FloatLoopProof proof{math,fresh,{}};
+            const auto& cond=*s.condition;
+            if (s.init->expression->kind==K::Literal && s.init->expression->type=="int" &&
+                cond.kind==K::Binary && (cond.text=="<" || cond.text=="<=") &&
+                cond.args[0]->kind==K::Name && cond.args[0]->local_id==s.init->local_id &&
+                cond.args[1]->kind==K::Literal && cond.args[1]->type=="int") {
+                proof.bounds[s.init->local_id]=std::max(std::abs(double(literal_value(*s.init->expression).as_int())),
+                                                       std::abs(double(literal_value(*cond.args[1]).as_int())));
+            }
             if (proof.statement(*s.body)) finite_operations.insert(proof.proven.begin(),proof.proven.end());
         }
         fresh.clear();
