@@ -1,4 +1,5 @@
 #include <bolt/native/IR.hpp>
+#include "CodecBlocks.hpp"
 #include <bolt/native/ABI.hpp>
 #include <unordered_map>
 #include <unordered_set>
@@ -91,6 +92,7 @@ std::string r(Reg v){return "%r"+std::to_string(v);}
 std::string sym(const std::string& s){return "@"+s;}
 std::string signature(Type result,const std::vector<Type>& args){std::string s=name(result);s+=" (";for(std::size_t j=0;j<args.size();++j){if(j)s+=", ";s+=name(args[j]);}return s+")";}
 #include "StorageShift.inc"
+#include "ChaCha20IR.inc"
 // In a short in-place shift the source and destination usually overlap. Two
 // loads from the ends cover the interval, as long as both precede either store.
 // The largest case uses four baseline x86-64 vector registers per half.
@@ -499,6 +501,7 @@ done:
     if(debug){auto file=md("!DIFile(filename: \"Bolt\", directory: \".\")");compile_unit=md("distinct !DICompileUnit(language: DW_LANG_C_plus_plus, file: !"+std::to_string(file)+", producer: \"Bolt 0.4 native\", isOptimized: false, runtimeVersion: 0, emissionKind: LineTablesOnly)");}
     std::string block_text;
     for(const auto& f:m.functions){
+        if (release && !m.instrument_budget && triple.starts_with("x86_64") && emit_chacha20_batches(o, f)) continue;
         o<<"\ndefine "<<(f.exported?"":"internal ")<<name(f.result)<<' '<<sym(f.name)<<'(';
         for(std::size_t j=0;j<f.parameters.size();++j){if(j)o<<", ";o<<name(f.parameters[j])<<' '<<r(static_cast<Reg>(j+1));}
         std::size_t scope=0;
@@ -511,6 +514,11 @@ done:
             if(windows_x64_probe)o<<" \"probe-stack\"=\"bolt_stack_probe\"";
         }
         if(debug)o<<" !dbg !"<<scope;o<<" {\n";
+        if (f.codec_blocks != Function::CodecBlocks::None && release && !debug && !m.instrument_budget &&
+            (triple.starts_with("x86_64-") || triple.starts_with("aarch64-") || triple.starts_with("arm64-"))) {
+            emit_codec_blocks(o, f.codec_blocks);
+            continue;
+        }
         auto typed=[&](Reg v){return std::string(name(f.registers.at(v)))+" "+r(v);};
         for(std::size_t b=0;b<f.blocks.size();++b){o<<"b"<<b<<":\n";
             block_text.clear();
@@ -531,7 +539,25 @@ done:
                     else emit(dest+"add "+std::string(name(ty))+" 0, "+std::to_string(i.immediate));break;}
                 case Op::Address:emit(dest+"getelementptr i8, ptr "+sym(i.text)+", i64 0");break;
                 case Op::Alloca:emit(dest+"alloca i8, i64 "+std::to_string(i.immediate)+", align 8");break;
-                case Op::Offset:emit(dest+"getelementptr i8, ptr "+a(0)+", "+(i.args.size()>1?typed(i.args[1]):"i64 "+std::to_string(i.immediate)));break;
+                case Op::Offset: {
+                    if (release && i.args.size() == 2 && j >= 2) {
+                        const auto& multiply = f.blocks[b].code[j - 1];
+                        const auto& stride = f.blocks[b].code[j - 2];
+                        if (multiply.op == Op::Mul && multiply.result == i.args[1] &&
+                            f.registers[multiply.result] == Type::I64 && stride.op == Op::Constant &&
+                            stride.immediate > 1 && stride.immediate <= INT32_MAX &&
+                            (multiply.args[0] == stride.result || multiply.args[1] == stride.result)) {
+                            // Preserve the element index for LLVM's loop optimizer. A byte
+                            // array has the exact stride, including for packed records.
+                            // An unqualified GEP wraps like the original i64 multiplication.
+                            const auto index = multiply.args[multiply.args[0] == stride.result ? 1 : 0];
+                            emit(dest+"getelementptr ["+std::to_string(stride.immediate)+" x i8], ptr "+a(0)+", "+typed(index));
+                            break;
+                        }
+                    }
+                    emit(dest+"getelementptr i8, ptr "+a(0)+", "+(i.args.size()>1?typed(i.args[1]):"i64 "+std::to_string(i.immediate)));
+                    break;
+                }
                 case Op::AtomicLoad:
                     emit(dest+"load atomic i64, ptr "+a(0)+" seq_cst, align 8");break;
                 case Op::AtomicExchange:
@@ -555,9 +581,11 @@ done:
                 case Op::Store:emit("store "+typed(i.args[1])+", ptr "+a(0)+", align 1"+alias_tag(i.text));break;
                 case Op::CopyElement:
                     if (windows_freestanding) {
-                        // Freestanding images cannot call libc. Load the whole value
-                        // before storing so self-assignment remains well-defined.
-                        const auto word = "i"+std::to_string(8*i.immediate);
+                        // Keep the transfer inline. A vector of machine words lets
+                        // LLVM retain full-width transfers across a nearby field update.
+                        const auto word = i.immediate % 16 == 0
+                            ? "<"+std::to_string(i.immediate/8)+" x i64>"
+                            : "i"+std::to_string(8*i.immediate);
                         const auto value = "%record"+std::to_string(b)+"_"+std::to_string(j);
                         emit(value+" = load "+word+", ptr "+a(1)+", align 1");
                         emit("store "+word+" "+value+", ptr "+a(0)+", align 1");

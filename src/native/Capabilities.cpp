@@ -103,9 +103,20 @@ std::string direct_extern_requirement(const Program&,const Method& m){
 std::string direct_requirement(const Program& p){
     for(const auto& feature:p.cpp_features)if(feature!="local separately linked project libraries"&&feature!="abstract classes"&&feature!="async/await tasks"&&feature!="opt-in reflection"&&feature!="native standard library / interop"&&feature!="native C/C++ interoperability"&&feature!="exception handling"&&feature!="destructors and RAII"&&feature!="struct value layout"&&
         feature!="command-line entry arguments"&&feature!="bitwise operators"&&feature!="enum bitwise operators"&&feature!="conditional operator"&&feature!="null coalescing"&&feature!="range-for"&&feature!="Unicode char"&&feature!="Unicode char conversions"&&feature!="Unicode string methods"&&feature!="Unicode string ByteLength"&&feature!="Unicode string indexing")return feature;
-    std::string failure;std::unordered_set<std::string> visited;
-    std::function<void(std::string)> type=[&](std::string t){
-        t=referred(t);if(t.empty()||!visited.insert(t).second)return;
+    std::unordered_map<std::string_view,const bolt::Class*> classes;
+    classes.reserve(p.classes.size());
+    for(const auto& cls:p.classes)classes.try_emplace(cls.name,&cls);
+    auto find_class=[&](std::string_view name)->const bolt::Class* {
+        const auto it=classes.find(name);
+        return it==classes.end()?nullptr:it->second;
+    };
+    std::string failure;
+    struct TypeHash : std::hash<std::string_view> { using is_transparent = void; };
+    std::unordered_set<std::string,TypeHash,std::equal_to<>> visited;
+    std::function<void(std::string_view)> type=[&](std::string_view t){
+        if(is_reference(t))t.remove_suffix(1);
+        if(t.empty()||visited.contains(t))return;
+        visited.emplace(t);
         // A raw pointer is ABI-opaque. The native backend does not need the
         // pointee layout merely to forward that address to an extern C call.
         // This is important for source-authored platform APIs that use pointers
@@ -113,12 +124,12 @@ std::string direct_requirement(const Program& p){
         if(is_pointer(t))return;
         if(is_array(t)||is_optional(t)){type(element_type(t));return;}
         if(is_collection(t)){for(const auto& a:generic_args(t))type(a);return;}
-        if(auto c=p.find_class(t);c&&c->is_native&&!library_type_supported(*c))failure="native type "+c->name;
+        if(auto c=find_class(t);c&&c->is_native&&!library_type_supported(*c))failure="native type "+c->name;
     };
     std::function<void(const Expr&)> expression=[&](const Expr& e){
         type(e.type);
         if((e.kind==Expr::Kind::Call||e.kind==Expr::Kind::New||!e.resolved.empty())&&!e.owner.empty()) {
-            if(auto c=p.find_class(e.owner)) {
+            if(auto c=find_class(e.owner)) {
                 auto m=method_by_id(*c,e.resolved);
                 if(c->is_native){
                     if(!library_type_supported(*c))failure="native type "+c->name;
@@ -128,7 +139,7 @@ std::string direct_requirement(const Program& p){
                 }
             }
         }
-        if(e.binding==Expr::Binding::Field)if(auto c=p.find_class(e.owner);c&&c->is_native&&!library_pair(*c)){
+        if(e.binding==Expr::Binding::Field)if(auto c=find_class(e.owner);c&&c->is_native&&!library_pair(*c)){
             auto f=find_field(*c,e.text);if(!library_type_supported(*c)||!f||library_operation(library_property_key(*c,*f))<0)failure="native property "+c->name+"."+e.text;
         }
         if(e.arena)expression(*e.arena);for(const auto& a:e.args)expression(*a);
@@ -137,7 +148,7 @@ std::string direct_requirement(const Program& p){
         if(s.kind==Stmt::Kind::ForEach&&s.expression){const auto& t=s.expression->type;if(!is_array(t)&&t!="string"&&collection_kind(t)!="List"&&collection_kind(t)!="HashSet"&&collection_kind(t)!="Dictionary"&&collection_kind(t)!="Queue")failure="range-for over "+t;}
 if(s.expression)expression(*s.expression);if(s.condition)expression(*s.condition);if(s.increment)expression(*s.increment);if(s.init)statement(*s.init);if(s.body)statement(*s.body);if(s.alternative)statement(*s.alternative);for(const auto& v:s.statements)statement(*v);};
     for(const auto& c:p.classes)if(emitted_class(c)&&!c.is_native&&(c.generic_parameters.empty()&&c.pack_parameter.empty())){
-        if(!c.base.empty())if(auto* base=p.find_class(c.base);base&&base->is_native&&base->token.at.file.find("Exceptions.bolt")==std::string::npos)
+        if(!c.base.empty())if(auto* base=find_class(c.base);base&&base->is_native&&base->token.at.file.find("Exceptions.bolt")==std::string::npos)
             failure="user inheritance from native library type "+base->name;
         for(const auto& f:c.fields){type(f.type);if(f.initializer)expression(*f.initializer);}
         for(const auto& m:c.methods)if(m.generic_parameters.empty()&&m.pack_parameter.empty()&&m.analyzed){

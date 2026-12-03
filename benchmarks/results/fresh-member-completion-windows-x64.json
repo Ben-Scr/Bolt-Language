@@ -1,0 +1,1191 @@
+{
+  "host": "Windows-11-10.0.26300-SP0",
+  "runs": 30,
+  "warmup": 6,
+  "locals": 512,
+  "binaries_sha256": {
+    "bolt_before": "f94f3fde98ed1830a289c53343c10b04c768e067690c41b6e71c1b370ad5fdeb",
+    "bolt": "ff4c6ee99f44401c6f71eea4572c0a2ccb897b7cbc1ffd4b08d0e1d4af64f82e",
+    "csharp": "e67f9559c27098575954eb482627f2531fb9632385fb52a05f3c4464127f2d81"
+  },
+  "roslyn_dll_sha256": "f3ea0b998ca144a8c48a72c5a44f33fb0d00400adb99960cf2ad711a70098886",
+  "expected_labels": {
+    "A": [
+      "Add",
+      "Value",
+      "Values"
+    ],
+    "B": [
+      "Add",
+      "OnlyGadget",
+      "Scale"
+    ]
+  },
+  "states": {
+    "valid": {
+      "bolt_before": {
+        "median_ms": 4.20715,
+        "p95_ms": 16.3469,
+        "samples_ms": [
+          3.9547,
+          4.2742,
+          16.3469,
+          3.5957,
+          3.1177,
+          4.1401,
+          3.0824,
+          3.2857,
+          4.0653,
+          3.3866,
+          3.6751,
+          6.975,
+          3.9999,
+          5.3286,
+          3.5526,
+          4.2915,
+          5.7283,
+          4.5151,
+          5.4043,
+          3.9627,
+          6.6796,
+          19.9821,
+          4.0928,
+          4.4326,
+          3.0908,
+          5.912,
+          3.7091,
+          6.357,
+          12.6138,
+          4.96
+        ],
+        "replies": [
+          {
+            "version": 18,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 20,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 22,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 24,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 26,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 28,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 30,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 32,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 34,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 36,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 38,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 40,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 42,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 44,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 46,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 48,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 50,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 52,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 54,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 56,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 58,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 60,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 62,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 64,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 66,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 68,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 70,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 72,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 74,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 76,
+            "receiver": "workA",
+            "count": 3
+          }
+        ]
+      },
+      "bolt": {
+        "median_ms": 3.57055,
+        "p95_ms": 7.0045,
+        "samples_ms": [
+          4.5596,
+          3.4371,
+          3.2287,
+          3.5325,
+          3.4144,
+          13.0506,
+          4.4484,
+          6.078,
+          1.9127,
+          4.2835,
+          2.7259,
+          3.5633,
+          4.7928,
+          5.2723,
+          5.688,
+          2.3633,
+          5.0433,
+          3.9379,
+          3.1098,
+          4.4982,
+          3.7217,
+          3.5214,
+          3.5778,
+          2.5357,
+          3.7158,
+          2.8464,
+          1.9751,
+          2.8953,
+          7.0045,
+          3.495
+        ],
+        "replies": [
+          {
+            "version": 18,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 20,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 22,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 24,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 26,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 28,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 30,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 32,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 34,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 36,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 38,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 40,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 42,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 44,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 46,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 48,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 50,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 52,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 54,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 56,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 58,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 60,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 62,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 64,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 66,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 68,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 70,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 72,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 74,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 76,
+            "receiver": "workA",
+            "count": 3
+          }
+        ]
+      },
+      "csharp": {
+        "median_ms": 12.5587,
+        "p95_ms": 23.5441,
+        "samples_ms": [
+          12.3432,
+          11.3174,
+          9.763,
+          10.9567,
+          13.2773,
+          11.354,
+          12.7742,
+          14.1403,
+          20.8456,
+          40.5967,
+          13.6517,
+          9.7392,
+          13.0128,
+          18.1091,
+          10.2694,
+          14.2364,
+          15.9569,
+          14.9211,
+          14.1094,
+          10.6948,
+          11.5771,
+          21.4429,
+          23.5441,
+          10.7816,
+          11.8735,
+          17.1267,
+          11.511,
+          10.353,
+          9.3735,
+          10.1693
+        ],
+        "replies": [
+          {
+            "version": 18,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 20,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 22,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 24,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 26,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 28,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 30,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 32,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 34,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 36,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 38,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 40,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 42,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 44,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 46,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 48,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 50,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 52,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 54,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 56,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 58,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 60,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 62,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 64,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 66,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 68,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 70,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 72,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 74,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 76,
+            "receiver": "workA",
+            "count": 7
+          }
+        ]
+      }
+    },
+    "unfinished": {
+      "bolt_before": {
+        "median_ms": 4.03275,
+        "p95_ms": 6.3746,
+        "samples_ms": [
+          3.3974,
+          3.2202,
+          3.5892,
+          4.117,
+          4.0311,
+          4.1675,
+          4.0344,
+          4.6788,
+          3.1355,
+          4.1407,
+          4.0106,
+          3.6164,
+          3.1258,
+          4.2168,
+          8.4278,
+          5.0897,
+          6.3746,
+          3.5832,
+          3.5481,
+          5.107,
+          4.1401,
+          3.3448,
+          3.4111,
+          4.5966,
+          4.0759,
+          3.9805,
+          4.0132,
+          3.6598,
+          5.7907,
+          4.5775
+        ],
+        "replies": [
+          {
+            "version": 91,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 93,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 95,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 97,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 99,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 101,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 103,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 105,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 107,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 109,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 111,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 113,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 115,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 117,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 119,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 121,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 123,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 125,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 127,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 129,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 131,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 133,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 135,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 137,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 139,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 141,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 143,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 145,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 147,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 149,
+            "receiver": "workA",
+            "count": 3
+          }
+        ]
+      },
+      "bolt": {
+        "median_ms": 3.48915,
+        "p95_ms": 6.5621,
+        "samples_ms": [
+          6.5621,
+          3.4355,
+          2.0396,
+          3.0626,
+          2.7211,
+          2.6327,
+          4.7143,
+          4.9674,
+          2.0795,
+          5.0186,
+          2.3495,
+          4.0709,
+          4.4674,
+          3.0844,
+          4.791,
+          4.8477,
+          4.4285,
+          3.5281,
+          3.831,
+          3.4502,
+          2.7091,
+          2.0384,
+          2.489,
+          2.9584,
+          2.5394,
+          4.5277,
+          3.5323,
+          2.3638,
+          13.4856,
+          3.7994
+        ],
+        "replies": [
+          {
+            "version": 91,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 93,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 95,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 97,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 99,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 101,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 103,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 105,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 107,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 109,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 111,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 113,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 115,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 117,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 119,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 121,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 123,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 125,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 127,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 129,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 131,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 133,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 135,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 137,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 139,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 141,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 143,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 145,
+            "receiver": "workA",
+            "count": 3
+          },
+          {
+            "version": 147,
+            "receiver": "workB",
+            "count": 3
+          },
+          {
+            "version": 149,
+            "receiver": "workA",
+            "count": 3
+          }
+        ]
+      },
+      "csharp": {
+        "median_ms": 12.0015,
+        "p95_ms": 30.0223,
+        "samples_ms": [
+          67.6637,
+          20.7491,
+          12.6842,
+          9.5861,
+          11.8169,
+          11.8523,
+          11.9369,
+          18.5682,
+          10.6941,
+          11.6969,
+          12.0213,
+          10.7063,
+          11.6383,
+          15.6185,
+          12.7062,
+          9.8682,
+          12.2359,
+          11.9817,
+          11.9604,
+          9.9934,
+          30.0223,
+          12.0943,
+          27.1163,
+          9.9546,
+          14.0742,
+          16.0729,
+          10.5861,
+          12.0753,
+          12.6461,
+          11.7942
+        ],
+        "replies": [
+          {
+            "version": 91,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 93,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 95,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 97,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 99,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 101,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 103,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 105,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 107,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 109,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 111,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 113,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 115,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 117,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 119,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 121,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 123,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 125,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 127,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 129,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 131,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 133,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 135,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 137,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 139,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 141,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 143,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 145,
+            "receiver": "workA",
+            "count": 7
+          },
+          {
+            "version": 147,
+            "receiver": "workB",
+            "count": 7
+          },
+          {
+            "version": 149,
+            "receiver": "workA",
+            "count": 7
+          }
+        ]
+      }
+    }
+  },
+  "positions": {
+    "replace": {
+      "start": {
+        "line": 513,
+        "character": 27
+      },
+      "end": {
+        "line": 513,
+        "character": 29
+      }
+    },
+    "insert_dot": {
+      "line": 513,
+      "character": 28
+    },
+    "completion": {
+      "line": 513,
+      "character": 29
+    }
+  },
+  "server_info": {
+    "bolt_before": {
+      "name": "Bolt Language Server",
+      "version": "0.1.0"
+    },
+    "bolt": {
+      "name": "Bolt Language Server",
+      "version": "0.1.0"
+    },
+    "csharp": {
+      "name": "CSharpVisualBasicLanguageServerFactory"
+    }
+  }
+}

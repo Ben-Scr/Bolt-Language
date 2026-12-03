@@ -1,0 +1,17 @@
+import System.Collections.Generic
+
+static class Program {
+public:
+    // Use stride 1 for ascending keys or an odd stride such as 193 to permute them.
+    void Main(string[] args) {
+        int stride = args.Length == 0 ? 1 : int.Parse(args[0]);
+        SortedDictionary<int, int> values;
+        long total = 0l;
+        for (int round = 0; round < 384; round++) {
+            for (int i = 0; i < 8192; i++) values.Add((i * stride) & 8191, i + round);
+            total += values[round] + values.EntryAt(8191).Value + values.Count;
+            values.Clear();
+        }
+        Print(total);
+    }
+}

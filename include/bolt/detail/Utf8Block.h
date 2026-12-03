@@ -155,6 +155,22 @@ BOLT_UTF8_AVX2 static int bolt_utf8_vector32(const char* p,size_t vectors,size_t
     const __m256i fe = _mm256_set1_epi8((char)0xfe), f5 = _mm256_set1_epi8((char)0xf5);
     __m256i totals = zero;
     *starts = vectors * 32;
+    // At a scalar boundary a full ASCII prefix needs no continuation counts.
+    // The first three lookbehind bytes can contain an unfinished leader.
+    if (vectors >= 4) {
+        const unsigned char* u = (const unsigned char*)p;
+        if (u[-1] < 0xc0 && u[-2] < 0xe0 && u[-3] < 0xf0) {
+            do {
+                const __m256i a = _mm256_or_si256(_mm256_loadu_si256((const __m256i*)p),
+                                                   _mm256_loadu_si256((const __m256i*)(p+32)));
+                const __m256i b = _mm256_or_si256(_mm256_loadu_si256((const __m256i*)(p+64)),
+                                                   _mm256_loadu_si256((const __m256i*)(p+96)));
+                if (_mm256_movemask_epi8(_mm256_or_si256(a,b))) break;
+                p += 128;
+                vectors -= 4;
+            } while (vectors >= 4);
+        }
+    }
     while (vectors) {
         const size_t group = vectors < 8 ? vectors : 8;
         __m256i errors = zero, counts = zero;

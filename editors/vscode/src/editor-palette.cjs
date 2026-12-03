@@ -105,67 +105,128 @@ function plainCompletionEdit(doc, changes, entry) {
 }
 
 function semanticViewport(data, legend, byKind, lineOffset) {
-    const lines = [];
+    let lines = [], revision = 0;
     let next = 0, nextLine = data[0];
-    return view => {
-        // Extend the row index only as far as the furthest viewport requested.
-        while (next < data.length && nextLine <= view.end.line) {
+    function indexThrough(line) {
+        while (next < data.length && nextLine <= line) {
             lines[nextLine] = next;
             do { next += 5; } while (next < data.length && !data[next]);
             if (next < data.length) nextLine += data[next];
         }
+    }
+    function rowAt(line) {
+        const first = lines[line];
+        if (typeof first !== 'number') return first;
+        const columns = [];
+        let start = 0;
+        for (let i = first; i < data.length && (i === first || !data[i]); i += 5) {
+            start += data[i + 1];
+            const kind = legend[data[i + 3]];
+            if (byKind.has(kind)) columns.push({ start, end: start + data[i + 2], kind });
+        }
+        return lines[line] = { columns };
+    }
+    function visible(view) {
+        indexThrough(view.end.line);
         const spans = [];
         for (let line = view.start.line; line <= view.end.line && line < lines.length; line++) {
-            let row = lines[line];
-            if (row === undefined) continue;
-            if (typeof row === 'number') {
-                const first = row;
-                lines[line] = row = [];
-                let start = lineOffset(line);
-                for (let i = first; i < data.length && (i === first || !data[i]); i += 5) {
-                    start += data[i + 1];
-                    const kind = legend[data[i + 3]];
-                    if (byKind.has(kind)) row.push({ start, end: start + data[i + 2], kind });
+            const row = rowAt(line);
+            if (!row) continue;
+            if (row.revision !== revision) {
+                const base = lineOffset(line);
+                // An edit on another row may shift its offsets while leaving
+                // every VS Code line/column range on this row unchanged.
+                if (row.line !== line) {
+                    row.spans = row.columns.map(({ start, end, kind }) => ({ start: base + start, end: base + end, kind }));
+                    row.line = line;
+                } else if (row.base !== base) {
+                    const delta = base - row.base;
+                    for (const span of row.spans) {
+                        span.start += delta;
+                        span.end += delta;
+                    }
                 }
+                row.base = base;
+                row.revision = revision;
             }
-            for (const span of row) spans.push(span);
+            for (const span of row.spans) spans.push(span);
         }
         return spans;
+    }
+    // Both full and range token streams start at document (0, 0). Replace the
+    // requested characters; an intersecting token can include its full extent.
+    // Keep unreported characters on the two boundary rows and all other rows.
+    visible.replaceRange = ({ start, end }, update, updateLegend) => {
+        const last = end.line - (end.character === 0 ? 1 : 0);
+        if (last < start.line || (start.line === end.line && start.character >= end.character)) return;
+        indexThrough(last);
+        let index = 0, tokenLine = update[0];
+        for (let line = start.line; line <= last; line++) {
+            let left = line === start.line ? start.character : 0;
+            let right = line === end.line ? end.character : Infinity;
+            const columns = [];
+            while (index < update.length && tokenLine <= line) {
+                let column = 0;
+                do {
+                    column += update[index + 1];
+                    const stop = column + update[index + 2], kind = updateLegend[update[index + 3]];
+                    if (tokenLine === line && stop > left && column < right) {
+                        left = Math.min(left, column);
+                        right = Math.max(right, stop);
+                        if (byKind.has(kind)) columns.push({ start: column, end: stop, kind });
+                    }
+                    index += 5;
+                } while (index < update.length && update[index] === 0);
+                if (index < update.length) tokenLine += update[index];
+            }
+            let replacement = columns;
+            if (left > 0 || right < Infinity) {
+                const old = rowAt(line)?.columns ?? [];
+                const prefix = [], suffix = [];
+                for (const token of old) {
+                    if (token.start < left) prefix.push({ ...token, end: Math.min(token.end, left) });
+                    if (token.end > right) suffix.push({ ...token, start: Math.max(token.start, right) });
+                }
+                replacement = prefix.concat(columns, suffix);
+            }
+            if (replacement.length || line < lines.length) lines[line] = replacement.length ? { columns: replacement } : undefined;
+        }
     };
-}
-
-// A line break in leading or trailing whitespace leaves existing tokens intact.
-// Only the first token following the insertion needs new relative coordinates.
-function afterEnter(entry, document, changes) {
-    const { data, autoIndent } = entry;
-    entry.autoIndent = undefined;
-    if (!data || changes.length > 2) return;
-    const { range, text } = changes[0];
-    const { line, character } = range.start;
-    if (line !== range.end.line || character !== range.end.character || !/^\r?\n[ \t]*$/.test(text)) return;
-    const indent = text.length - text.indexOf('\n') - 1;
-    if (changes.length === 2) {
-        // VS Code can trim the previous blank line in the same Enter event.
-        const trim = changes[1];
-        if (trim.text || trim.range.start.line !== line || trim.range.end.line !== line ||
-            trim.range.start.character !== 0 || trim.range.end.character !== character) return;
-        const knownIndent = autoIndent?.line === line && autoIndent.length === character;
-        if (!knownIndent && (!entry.text || !/^[ \t]*$/.test(entry.text.slice(trim.rangeOffset, trim.rangeOffset + character)))) return;
-    }
-    if (document.lineAt(line).text.trim() && document.lineAt(line + 1).text.slice(indent).trim()) return;
-    entry.autoIndent = { line: line + 1, length: indent };
-    let row = 0, col = 0;
-    for (let i = 0; i < data.length; i += 5) {
-        row += data[i];
-        col = data[i] ? data[i + 1] : col + data[i + 1];
-        if (row === line && col < character && col + data[i + 2] > character) return;
-        if (row < line || (row === line && col < character)) continue;
-        const shifted = data.slice();
-        shifted[i]++;
-        if (row === line) shifted[i + 1] = indent + col - character;
-        return shifted;
-    }
-    return data;
+    // Changes use the old document's coordinates. Work backwards so lower edits
+    // still refer to the correct rows. Only the two boundary rows need decoding.
+    visible.applyChanges = changes => {
+        revision++;
+        const ordered = [...changes].sort((a, b) => b.range.start.line - a.range.start.line ||
+            b.range.start.character - a.range.start.character);
+        for (const { range: { start, end }, text } of ordered) {
+            indexThrough(end.line);
+            const inserted = text.split(/\r\n|[\r\n]/);
+            const last = start.line + inserted.length - 1;
+            const delta = last - end.line;
+            const columnDelta = (inserted.length === 1 ? start.character : 0) + inserted.at(-1).length - end.character;
+            const prefix = rowAt(start.line)?.columns.filter(token => token.end <= start.character) ?? [];
+            const suffix = rowAt(end.line)?.columns.filter(token => token.start >= end.character)
+                .map(token => ({ start: token.start + columnDelta, end: token.end + columnDelta, kind: token.kind })) ?? [];
+            if (end.line !== start.line || delta) {
+                if (end.line + 1 < lines.length) {
+                    const tail = lines.slice(end.line + 1);
+                    lines.length = last + 1;
+                    // Clear any rows within the replacement, including newly inserted blank lines.
+                    lines.fill(undefined, start.line, last + 1);
+                    lines = lines.concat(tail);
+                } else if (start.line < lines.length) lines.length = start.line;
+                if (next < data.length) nextLine += delta;
+            }
+            if (start.line === last) {
+                const columns = prefix.concat(suffix);
+                if (columns.length || start.line < lines.length) lines[start.line] = columns.length ? { columns } : undefined;
+            } else {
+                if (prefix.length) lines[start.line] = { columns: prefix };
+                if (suffix.length) lines[last] = { columns: suffix };
+            }
+        }
+    };
+    return visible;
 }
 
 function editorPalette(vscode, owned) {
@@ -182,7 +243,7 @@ function editorPalette(vscode, owned) {
         }
         byKind.set(kind, styles.get(pair));
     }
-    let docs = new WeakMap(), timer, nextPaint = Infinity, lastPaint = -Infinity;
+    let docs = new WeakMap(), semanticDocuments = new WeakSet(), timer, nextPaint = Infinity, lastPaint = -Infinity;
     const applied = new WeakMap(), edits = new WeakMap();
     const changedDocs = new Set(), scrolledEditors = new Set();
     let repaintAll = true;
@@ -253,7 +314,8 @@ function editorPalette(vscode, owned) {
         }, due - now);
     }
     const schedule = () => { repaintAll = true; scheduleAfter(35); };
-    owned.push(window.onDidChangeVisibleTextEditors(schedule), window.onDidChangeActiveColorTheme(schedule),
+    function themeChanged() { semanticDocuments = new WeakSet(); schedule(); }
+    owned.push(window.onDidChangeVisibleTextEditors(schedule), window.onDidChangeActiveColorTheme(themeChanged),
         window.onDidChangeTextEditorVisibleRanges(({ textEditor }) => {
             if (textEditor.document.languageId !== 'bolt') return;
             scrolledEditors.add(textEditor);
@@ -277,7 +339,7 @@ function editorPalette(vscode, owned) {
                 // in the new revision, including after several unpainted edits.
                 const lineStart = document.offsetAt(new vscode.Position(first, 0));
                 rewindLexical(entry, lineStart);
-                updateSemantic(entry, document, afterEnter(entry, document, contentChanges), entry.legend);
+                entry.semantic?.applyChanges(contentChanges);
                 entry.text = undefined;
                 entry.version = document.version;
             }
@@ -285,19 +347,61 @@ function editorPalette(vscode, owned) {
             scheduleAfter(delay);
         }),
         workspace.onDidChangeConfiguration(event => {
-            if (event.affectsConfiguration('editor.semanticHighlighting.enabled') || event.affectsConfiguration('workbench.colorTheme')) schedule();
+            if (event.affectsConfiguration('editor.semanticHighlighting.enabled') ||
+                event.affectsConfiguration('editor.semanticTokenColorCustomizations') ||
+                event.affectsConfiguration('workbench.colorTheme')) themeChanged();
         }), { dispose() { clearTimeout(timer); } });
     schedule();
-    function updateSemantic(entry, doc, data, legend) {
-        entry.data = data;
-        entry.legend = legend;
-        entry.semantic = data?.length ? semanticViewport(data, legend, byKind,
-            line => doc.offsetAt(new vscode.Position(line, 0))) : undefined;
-    }
     return {
-        reset() { docs = new WeakMap(); schedule(); },
-        setSemantic(doc, data, legend) {
-            updateSemantic(state(doc), doc, data, legend);
+        refreshMode(doc) {
+            const enabled = workspace.getConfiguration('editor', doc).get('semanticHighlighting.enabled');
+            // In configuredByTheme mode, wait for VS Code to request semantic
+            // tokens for this document under the current theme and settings.
+            if (enabled === false || (enabled !== true && !semanticDocuments.has(doc))) return;
+            if (![ColorThemeKind.Dark, ColorThemeKind.Light].includes(window.activeColorTheme.kind)) return;
+            const theme = workspace.getConfiguration('workbench').get('colorTheme');
+            return theme === dark.name || theme === light.name ? 'native' : 'palette';
+        },
+        signatureColors(doc, page) {
+            const theme = window.activeColorTheme.kind;
+            if (![ColorThemeKind.Dark, ColorThemeKind.Light].includes(theme)) return null;
+            const palette = theme === ColorThemeKind.Dark ? darkColors : lightColors;
+            const name = workspace.getConfiguration('workbench').get('colorTheme');
+            const editor = workspace.getConfiguration('editor', doc);
+            const custom = editor.get('semanticTokenColorCustomizations') ?? {};
+            const themed = custom['[' + name + ']'];
+            const native = name === dark.name || name === light.name;
+            const semantic = editor.get('semanticHighlighting.enabled') !== false &&
+                (!native || (themed?.enabled ?? custom.enabled) !== false);
+            const lexical = [];
+            scanUntil(page.signature, 0, page.signature.length, lexical);
+            let start = 0;
+            return page.runs.map(([word, kind]) => {
+                const token = lexical[firstAfter(lexical, start)];
+                const lexicalKind = token?.start <= start ? token.kind : undefined;
+                start += word.length;
+                if (!kind || !semantic) return palette.get(lexicalKind);
+                if (native) {
+                    const rule = rules => rules?.[kind + ':bolt'] ?? rules?.[kind] ?? rules?.['*:bolt'] ?? rules?.['*'];
+                    const style = rule(themed?.rules) ?? rule(custom.rules);
+                    const color = typeof style === 'string' ? style : style?.foreground;
+                    if (typeof color === 'string' && /^#[0-9a-f]{3,8}$/i.test(color)) return color;
+                }
+                return palette.get(kind) ?? palette.get(lexicalKind);
+            });
+        },
+        reset() { docs = new WeakMap(); semanticDocuments = new WeakSet(); schedule(); },
+        setSemantic(doc, data, legend, range) {
+            if (data) semanticDocuments.add(doc);
+            const entry = state(doc);
+            const lineOffset = line => doc.offsetAt(new vscode.Position(line, 0));
+            if (range) {
+                if (!data || (!entry.semantic && !data.length)) return;
+                entry.semantic ??= semanticViewport([], [], byKind, lineOffset);
+                entry.semantic.replaceRange(range, data, legend);
+            } else {
+                entry.semantic = data?.length ? semanticViewport(data, legend, byKind, lineOffset) : undefined;
+            }
             changedDocs.add(doc);
             scheduleAfter(8);
         },

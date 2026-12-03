@@ -31,6 +31,12 @@
     "stdout": ""
   },
   {
+    "name": "borrowed-string-join",
+    "file": "tests/native/borrowed-string-join.bolt",
+    "interpreter_unavailable": "raw pointer indexing or reinterpretation",
+    "stdout": ""
+  },
+  {
     "name": "text-encoding",
     "file": "tests/native/text-encoding.bolt",
     "stdout": ""

@@ -72,6 +72,7 @@ const int CurrentCount
 ```text
 Thread()
 static Thread Start<T>(T job)
+static Thread Start<T...>(System.Action<T...> callback, T... arguments)
 bool Join(int milliseconds = -1)
 bool IsCompleted { get; }
 bool IsRunning { get; }
@@ -82,6 +83,12 @@ static ulong CurrentId { get; }
 static void Sleep(int milliseconds)
 static void Yield()
 ```
+
+`Thread.Start(Work)` starts a parameterless function. `Thread.Start(Work, count, text)` resolves the overload and copies its arguments before launching the worker. A direct instance method uses a copy of its receiver. A lambda such as `Thread.Start(() => { ready.Release(); })` retains its captured locals until the worker finishes. Use a synchronization primitive when the caller and worker both access mutable state.
+
+Callable parameters must accept owned values. Raw pointers, reference parameters, spans, and records containing borrows are rejected. Handles such as `Atomic<T>`, `Semaphore`, and `Shared<T>` retain their shared storage when copied. A stored `Action` must own its captures. Starting a stored delegate bound to a borrowed instance throws `InvalidOperationException` on the calling thread before launch. Pass the instance method directly to copy its receiver. Custom `Action` implementations can override `OwnsThreadCapture()` when their copies retain everything needed for invocation.
+
+Jobs with a public parameterless `void Run()` keep their existing copy and lifetime rules, including caller-managed raw pointers. All forms use the same OS worker and report worker failures through `Join()`, `IsFaulted`, and `Error`.
 
 ## System.Threading.Tasks
 

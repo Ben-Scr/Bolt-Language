@@ -24,6 +24,7 @@ public class Point {
 public:
  int X;
  Point(int x=0){X=x;}
+ /// Advance by the requested amount.
  void Move(int amount){X+=amount;}
 }
 '''
@@ -33,10 +34,13 @@ import System.Collections.Generic
 concept Numeric<T> = Number<T>;
 static class Program {
 public:
+ // Sum two integers.
  int Add(int a,int b){return a+b;}
+ /** Sum two doubles <exactly>. */
  double Add(double a,double b){return a+b;}
  T Identity<T>(T value){return value;}
  T First<T,U>(T a,U b){return a;}
+ Models.Point Inspect(System.Diagnostics.Stopwatch* timer, Models.Point value){return value;}
  void Main(){
    Point point = Point(1);
    point.Move(2);
@@ -69,6 +73,18 @@ public:
   r=req('textDocument/definition',source,'point.Move',inner=7)['result'];check(r[0]['uri']==helper.as_uri() and r[0]['range']['start']==position(helpers,'Move'),'Ctrl-click cross-file method location',r)
   h=req('textDocument/hover',source,'Add(1,2)',inner=1)['result'];check(len(h['bolt']['overloads'])==2 and 'int' in h['bolt']['label'],'hover exact overload plus all alternatives',h)
   labels=h['bolt']['overloads'];targets=h['bolt']['overloadDefinitions'];check(len(targets)==len(labels),'each hover overload carries its compiler definition',h)
+  pages=h['bolt']['methodPages']
+  check(pages[h['bolt']['activeOverload']]['signature']=='int Program.Add(int a, int b);','call selects the integer overload card',pages)
+  check({page['comment'] for page in pages}=={'Sum two integers.','Sum two doubles <exactly>.'},'comments come from each overload declaration',pages)
+  for page in pages:
+   check(''.join(text for text,kind in page['runs'])==page['signature'] and ['Add','method'] in page['runs'] and ['a','parameter'] in page['runs'],'theme token runs preserve signature',page)
+  moved=req('textDocument/hover',source,'point.Move',inner=7)['result']['bolt']['methodPages'][0]
+  qualified=req('textDocument/hover',source,'Inspect(',inner=2)['result']['bolt']['methodPages'][0]['runs']
+  check(['System','namespace'] in qualified and ['Diagnostics','namespace'] in qualified and
+        ['Stopwatch','type'] in qualified and qualified.count(['Models','namespace'])==2 and
+        qualified.count(['Point','type'])==2 and ['timer','parameter'] in qualified,
+        'qualified return and parameter types distinguish namespaces from types',qualified)
+  check(moved['signature']=='void Models.Point.Move(int amount);' and moved['comment']=='Advance by the requested amount.','qualified method with cross-file documentation',moved)
   for label,target in zip(labels,targets):
    check(target['uri']==uri and target['range']['start']==position(source,'Add(int' if label.startswith('int ') else 'Add(double'),'hover alternate source matches its displayed signature',target)
   check(targets[labels.index(h['bolt']['label'])]==h['bolt']['definition'],'default hover source remains the selected call overload')

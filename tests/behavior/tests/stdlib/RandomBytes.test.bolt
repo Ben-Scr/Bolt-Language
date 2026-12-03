@@ -1,0 +1,23 @@
+import System
+import System.Diagnostics
+namespace BoltTests;
+
+public static class RandomBytes {
+public:
+    void Run() {
+        byte[] expected = [175, 205, 29, 123, 57, 168, 32, 226,
+                           244, 101, 185, 161, 106, 158, 120, 110];
+        ulong[] states = [0ul, 11400714819323198485ul, 4354685564936845354ul];
+        for (int length = 0; length <= expected.Length; length++) {
+            Random random = Random(0ul);
+            byte[] output = new byte[length];
+            byte[] original = output;
+            random.NextBytes(output);
+            Assert.Equal(states[(length + 7) / 8], random.State);
+            for (int i = 0; i < length; i++) {
+                Assert.Equal(expected[i], output[i]);
+                Assert.Equal((byte)0, original[i]);
+            }
+        }
+    }
+}

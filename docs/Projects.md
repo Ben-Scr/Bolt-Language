@@ -32,12 +32,12 @@ roots = ["src"]
 | `project.entry` | Optional class that supplies an executable's public static `Main`. A qualified name such as `Game.Startup.Main` disambiguates the class. The default class is `Program`. |
 | `project.version` | Optional descriptive string for the application or library being built. |
 | `sources.roots` | Nonempty list of existing source directories, relative to the project by default. Defaults to `["src"]`. |
-| `dependencies` | Named local library projects. Each entry has a `path` to a directory containing `bolt.proj` or to the manifest itself. |
+| `dependencies` | Named libraries. Use `path` for a local project, or `git` and an optional `rev` for a Git repository containing a library's `bolt.proj` at its root. |
 | `native.include_dirs` | Directories containing headers for foreign declarations. |
 | `native.library_dirs`, `native.libraries` | Search directories and library names/files for linking. |
 | `native.runtime_dirs` | Directories containing native runtime dependencies. |
 
-Keep paths spelled with their actual on-disk case. Source discovery descends through the configured roots and skips generated directories and nested project boundaries. Point `bolt run` at the **project directory** when you want manifest settings and local dependencies. Giving the compiler a `.bolt` file explicitly selects the file workflow.
+Keep paths spelled with their actual on-disk case. Source discovery descends through the configured roots and skips generated directories and nested project boundaries. Point `bolt run` at the **project directory** when you want manifest settings and library dependencies. Giving the compiler a `.bolt` file explicitly selects the file workflow.
 
 ## Add a local library
 
@@ -57,6 +57,19 @@ To run the same example without BoltRuntime, use `bolt run examples/Projects12/A
 To build a shared library directly, run `bolt compile <library-project> --no-runtime`. Without an application entry point, the compiler checks the library's methods and its dependency initializers. Application builds select the methods they use. An independently built library can replace a deployed library when its exports and bindings to application code and state match. Rebuild the consuming project when those bindings change.
 
 Constructs such as foreign C++ bindings still require `--backend cpp`. Bolt rejects dependency cycles, executable dependencies, conflicting artifact names and source files owned by multiple projects.
+
+## Use a Git library
+
+```toml
+[dependencies]
+GameMath = { git = "https://github.com/your-org/GameMath.git", rev = "v1.2.0" }
+```
+
+With Git on your path, run `bolt test` from the consuming project. Bolt fetches the library, resolves the tag to its full commit ID, and records the result in the project's `bolt.lock`. Commit both `bolt.proj` and `bolt.lock`. On a fresh clone, `bolt test` restores the pinned commits before building the suite. `bolt check`, `bolt compile` and `bolt run` use the same resolver.
+
+`rev` accepts a branch, tag or full commit ID. Omitting it selects the remote's `HEAD` on first resolution. HTTPS, SSH, `file://` URLs and filesystem repositories are supported. Relative repository paths are resolved from the declaring manifest. The consuming project's lockfile pins transitive Git dependencies too, including those declared by local libraries.
+
+Checkouts live in `.bolt/git/` and can be reused offline. A branch or tag moving upstream leaves its existing pin intact. To upgrade one dependency, change its `rev`, or remove its entry from `bolt.lock` to resolve the same branch or tag again. Run `bolt test` and commit the resulting lockfile. If a pinned commit is unavailable during restore, Bolt reports the dependency and commit.
 
 ## Test a project
 
@@ -117,7 +130,7 @@ working_directory = "."
 arguments = ["Ada", "Sam Lee"]
 ```
 
-`prelude` enables automatic imports including the console helpers. Local dependencies must use the same prelude setting as the main project. `defines` adds boolean conditional-compilation symbols. Apply `[Reflect]` on the individual types whose metadata your application needs.
+`prelude` enables automatic imports including the console helpers. Dependencies must use the same prelude setting as the main project. `defines` adds boolean conditional-compilation symbols. Apply `[Reflect]` on the individual types whose metadata your application needs.
 
 Profiles are named `Debug` and `Release`. The profile selects source conditionals and supplies optimization and debug information settings. `incremental = false` forces a rebuild. `parallel` controls project build locking across profiles. `build.target` accepts `"host"`. Targeted exports and cross-compilation use explicit CLI options and matching toolchains.
 
@@ -143,6 +156,6 @@ bolt project info . --format json --profile Debug
 bolt project info . --format json --profile Release
 ```
 
-Use `sources` for the project's own sources, `all_sources` for the resolved graph, `dependencies` for the local libraries and `run` for the launch context. In a manifest project, the typical outputs are `bin/<host-target>/<profile>/` and `obj/<host-target>/<profile>/`. `output_directory` and `intermediate_directory` give the effective paths. `BOLT_BUILD_ROOT` relocates generated artifacts outside the source tree with a distinct root for each source project. Files built with an explicit `-o` may live elsewhere.
+Use `sources` for the project's own sources, `all_sources` for the resolved graph, `dependencies` for the resolved libraries and `run` for the launch context. In a manifest project, the typical outputs are `bin/<host-target>/<profile>/` and `obj/<host-target>/<profile>/`. `output_directory` and `intermediate_directory` give the effective paths. `BOLT_BUILD_ROOT` relocates generated artifacts outside the source tree with a distinct root for each source project. Files built with an explicit `-o` may live elsewhere.
 
 `bolt new Name` creates a flat project with `Program.bolt` and a `bolt.project` marker. Examples also use loose files and folders. Use `bolt init` for the TOML layout described here. [Project schema and resolver](../src/Project.cpp) · [Command-line reference](Command-Line.md) · [Documentation index](README.md)

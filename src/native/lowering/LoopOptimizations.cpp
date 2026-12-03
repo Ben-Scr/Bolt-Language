@@ -214,7 +214,7 @@ static bool unit_steps(const Stmt& s, std::vector<const Expr*>& updates) {
     return true;
 }
 
-static bool independent_of(const Expr& e,std::size_t id) {
+bool independent_of(const Expr& e,std::size_t id) {
     return e.kind!=K::Lambda && !(e.binding==B::Local && e.local_id==id) &&
         (!e.arena || independent_of(*e.arena,id)) &&
         std::all_of(e.args.begin(),e.args.end(),[&](const auto& a){return independent_of(*a,id);});
@@ -630,6 +630,8 @@ static bool named_local(const Expr& expression, std::size_t id) {
     return expression.kind == K::Name && expression.binding == B::Local && expression.local_id == id;
 }
 
+#include "../AffineRemainder.inc"
+
 // Strength-reduce (i * stride + start) % limit in a counted loop. Keep the
 // checked loop as a fallback whenever the numerator could overflow or change
 // sign. The cursor advances at its single unconditional use in the body.
@@ -922,6 +924,8 @@ bool Builder::record_field_sum(const Stmt& loop, const Expr& limit, const Expr& 
     return true;
 }
 
+#include "CircularArrayLoop.inc"
+
 bool Builder::optimize_counted_loop(const Stmt& s) {
     if(lower.options.optimize_loops && lower.module.instrument_budget) return budgeted_scalar_loop(s);
     using S = Stmt::Kind;
@@ -950,12 +954,15 @@ bool Builder::optimize_counted_loop(const Stmt& s) {
     }
     if ((step.kind != K::Postfix && step.kind != K::Unary) || step.text != "++" ||
         step.args.size() != 1) return false;
+    if (linearize_wrapped_index(*this,s,*cond.args[1])) return true;
     const Stmt* body = s.body.get();
     if (body->kind == S::Block && body->statements.size() == 1) body = body->statements[0].get();
     if (body->kind == S::If && optimize_search(s, *body)) return true;
     if (body->kind == S::Block && queue_work_loop(s,*cond.args[1])) return true;
-    if (rolling_remainder(s,*cond.args[1])) return true;
     if (modular_sequence_sum(s,*cond.args[1]) || widening_sequence_sum(s,*cond.args[1])) return true;
+    // The affine cursor needs only an add on the dependency chain between iterations.
+    if (affine_remainder_loop(s,*cond.args[1])) return true;
+    if (rolling_remainder(s,*cond.args[1])) return true;
     if ((body->kind == S::Block || body->kind == S::If) && version_array_loop(s,1)) return true;
     if (body->kind == S::Block && body->statements.size() >= 3) {
         const auto& last = *body->statements.back();

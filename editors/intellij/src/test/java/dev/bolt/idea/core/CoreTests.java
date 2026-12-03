@@ -302,6 +302,9 @@ public final class CoreTests {
             check(complete.apply("unknown.|").isEmpty(),"unknown receiver does not invent members");
             check(complete.apply("Math.|").stream().anyMatch(i->i.name().equals("Sin")&&i.typeParameters().equals(List.of("T"))),"Math generic method metadata");
             check(complete.apply("Random.|").stream().filter(i->i.name().equals("Next")).count()==2,"Random range overloads preserved");
+            complete.apply("Widget w; w|");
+            check(complete.apply("Widget w; w.|").stream().anyMatch(i->i.name().equals("Value")),
+                "typing a dot into the previously synchronized expression resolves its receiver");
             docs.put(other,helper.replace("int Value;","int Renamed;"));
             var changed=complete.apply("Widget w; w.|");
             check(changed.stream().anyMatch(i->i.name().equals("Renamed"))&&changed.stream().noneMatch(i->i.name().equals("Value")),"unsaved edits in other files update member completion");

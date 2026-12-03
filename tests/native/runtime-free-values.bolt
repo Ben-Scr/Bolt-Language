@@ -13,6 +13,77 @@ public:
 static class Program
 {
     static string MakeText(string prefix) { return prefix + "😀\0ä"; }
+    static ulong JoinedByte(string left,string right,ulong at) {
+        string text=left+right;
+        ulong size=0ul;
+        byte* bytes=Bolt.Runtime.NativeString.Bytes(text,size);
+        byte value=bytes[at];
+        return size*256ul+(ulong)value;
+    }
+    static bool CheckJoinedBytes() {
+        string block="12345678";
+        for(int i=0;i<3;i++)block+=block;
+        if(JoinedByte("","",0ul)!=0ul || JoinedByte("A\0","é",2ul)!=4ul*256ul+195ul)return false;
+        if(JoinedByte(block,"",64ul)!=64ul*256ul || JoinedByte(block,"Z",64ul)!=65ul*256ul+90ul)return false;
+        string[] prefixes=[block,"ü","","abcdefgh"];
+        string[] tails=["\0😀","\0","",""];
+        ulong[] indexes=[65ul,1ul,0ul,8ul], sizes=[69ul,3ul,0ul,8ul];
+        byte[] expected=[(byte)240,(byte)188,(byte)0,(byte)0];
+        for(int i=0;i<32;i++){
+            int k=i&3;
+            string item=prefixes[k]+tails[k];
+            ulong length=0ul;
+            byte* view=Bolt.Runtime.NativeString.Bytes(item,length);
+            byte sample=view[indexes[k]];
+            if(sample!=expected[k] || length!=sizes[k])return false;
+        }
+        string joined=block+"!";
+        ulong size=0ul;
+        byte* raw=Bolt.Runtime.NativeString.Bytes(joined,size);
+        byte* alias=raw;
+        string snapshot=joined;
+        alias[0]=(byte)88;
+        return size==65ul && snapshot[0]=='1' && joined[0]=='X';
+    }
+    static string Overwrite(string& value) { value="replaced"; return value; }
+    static int OverwriteIndex(string& value) { value="changed"; return 1; }
+    static string AppendBorrow(string value,const string& suffix) { value=value+suffix; return value; }
+    static bool CheckAppend(string prefix) {
+        string alias=prefix;
+        alias=alias+Overwrite(alias);
+        if(alias!="areplaced")return false;
+        if(AppendBorrow(alias,alias)!="areplacedareplaced" || alias!="areplaced")return false;
+        string[] pieces = ["zero", "one"];
+        alias += pieces[(int)((uint)OverwriteIndex(alias) & 1u)];
+        if(alias!="areplacedone")return false;
+        string value=prefix+"b";
+        ulong before=Bolt.Runtime.Values.Hash<string>(value);
+        value+=value;
+        if(value!="abab" || Bolt.Runtime.Values.Hash<string>(value)!=Bolt.Runtime.Values.Hash<string>("abab") ||
+           before!=Bolt.Runtime.Values.Hash<string>("ab"))return false;
+        string saved=value;
+        value+="\0😀";
+        if(saved!="abab" || value!="abab\0😀")return false;
+        for(int i=0;i<100;i++)value=value+((i&1)==0 ? "ö" : "é");
+        string expected=value+"x";
+        ulong oldHash=Bolt.Runtime.Values.Hash<string>(value);
+        value+="x";
+        if(oldHash==Bolt.Runtime.Values.Hash<string>(expected) ||
+           Bolt.Runtime.Values.Hash<string>(value)!=Bolt.Runtime.Values.Hash<string>(expected))return false;
+        saved=value;
+        value+=value;
+        ulong length=0ul;
+        byte* data=Bolt.Runtime.NativeString.Bytes(value,length);
+        if(saved!=expected || value.Length!=214 || length!=420ul || data[length]!=0 || value[213]!='x')return false;
+        string beforeWrite=value;
+        data[0]=(byte)122;
+        value+="!";
+        if(beforeWrite[0]!='a' || value[0]!='z' || value[214]!='!')return false;
+        value+=".";
+        try { for(char item : value)value+="?"; }
+        catch(InvalidOperationException& error) { return true; }
+        return false;
+    }
     static void Rethrow(bool& finalized) {
         try {
             try { throw ArgumentNullException(MakeText("missing ")); }
@@ -21,6 +92,8 @@ static class Program
     }
 public:
     static int Main() {
+        if(!CheckJoinedBytes())return 15;
+        if(!CheckAppend("a"))return 14;
         string cwd=Environment.CurrentDirectory;
         Environment.CurrentDirectory=cwd;
         if(cwd=="" || Path.GetTempPath()=="")return 13;

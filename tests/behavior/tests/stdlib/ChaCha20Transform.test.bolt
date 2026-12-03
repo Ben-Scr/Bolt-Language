@@ -1,0 +1,77 @@
+import System
+import System.Diagnostics
+import System.Security.Cryptography
+import System.Text
+namespace BoltTests;
+
+public static class ChaCha20Transform {
+private:
+    byte[] Data(int count, int seed) {
+        byte[] bytes = new byte[count];
+        for (int i = 0; i < count; i++) bytes[i] = (byte)((seed + i * 37) % 256);
+        return bytes;
+    }
+
+    void RfcVectors() {
+        byte[] key = HexEncoding.Decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+        byte[] nonce = HexEncoding.Decode("000000090000004a00000000");
+        // RFC 8439 sections 2.3.2 and 2.4.2.
+        Assert.Equal("10f1e7e4d13b5915500fdd1fa32071c4c7d1f4c733c068030422aa9ac3d46c4e"
+                   + "d2826446079faa0914c2d705d98b02a2b5129cd1de164eb9cbd083e8a2503c4e",
+            HexEncoding.Encode(ChaCha20.Block(key, nonce, 1u), false));
+        nonce[3] = 0;
+        byte[] message = ("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, "
+                        + "sunscreen would be it.").ToUtf8();
+        Assert.Equal("6e2e359a2568f98041ba0728dd0d6981e97e7aec1d4360c20a27afccfd9fae0b"
+                   + "f91b65c5524733ab8f593dabcd62b3571639d624e65152ab8f530c359f0861d8"
+                   + "07ca0dbf500d6a6156a38e088a22b65e52bc514d16ccf806818ce91ab7793736"
+                   + "5af90bbf74a35be6b40b8eedf2785e42874d",
+            HexEncoding.Encode(ChaCha20.Encrypt(message, key, nonce), false));
+    }
+
+    void CompareBlocks(int length, uint counter, const byte[]& key, const byte[]& nonce) {
+        byte[] input = Data(length, 143);
+        byte[] ciphertext = ChaCha20.Transform(input, key, nonce, counter);
+        Assert.Equal(length, ciphertext.Length);
+        for (int offset = 0; offset < length; offset += 64) {
+            byte[] stream = ChaCha20.Block(key, nonce, counter + (uint)(offset / 64));
+            for (int i = 0; i < 64 && offset + i < length; i++) {
+                byte original = (byte)((143 + (offset + i) * 37) % 256);
+                Assert.Equal(original, input[offset + i]);
+                Assert.Equal((byte)(original ^ stream[i]), ciphertext[offset + i]);
+            }
+        }
+        Assert.That(CryptoPrimitives.FixedTimeEquals(input, ChaCha20.Decrypt(ciphertext, key, nonce, counter)));
+    }
+
+    void CheckAliasing(byte[]& input, const byte[]& alias, const byte[]& key, const byte[]& nonce) {
+        byte[] ciphertext = ChaCha20.Transform(alias, key, nonce, uint.MaxValue - 16u);
+        byte first = ciphertext[0], tail = input[1024];
+        input[0] ^= (byte)255;
+        Assert.Equal(input[0], alias[0]);
+        Assert.Equal(first, ciphertext[0]);
+        ciphertext[1024] ^= (byte)255;
+        Assert.Equal(tail, alias[1024]);
+    }
+
+    void Exhausts(int length, uint counter, const byte[]& key, const byte[]& nonce) {
+        try { ChaCha20.Transform(Data(length, 0), key, nonce, counter); }
+        catch (InvalidOperationException& error) { return; }
+        Assert.That(false, "ChaCha20 accepted a wrapping counter");
+    }
+
+public:
+    void Run() {
+        RfcVectors();
+        byte[] key = Data(32, 217), nonce = Data(12, 31);
+        int[] lengths = [1, 63, 64, 65, 1023, 1024, 1025, 1087, 2048, 2175];
+        CompareBlocks(0, uint.MaxValue, key, nonce);
+        for (int length : lengths) CompareBlocks(length, uint.MaxValue - (uint)((length - 1) / 64), key, nonce);
+        CompareBlocks(2101, 0u, key, nonce);
+        byte[] shared = Data(1025, 37);
+        CheckAliasing(shared, shared, key, nonce);
+        Exhausts(65, uint.MaxValue, key, nonce);
+        Exhausts(1024, uint.MaxValue - 14u, key, nonce);
+        Exhausts(1025, uint.MaxValue - 15u, key, nonce);
+    }
+}

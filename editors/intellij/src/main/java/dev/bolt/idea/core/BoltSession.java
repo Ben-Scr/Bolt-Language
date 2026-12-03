@@ -40,6 +40,7 @@ public final class BoltSession implements AutoCloseable {
     private RpcClient rpc;
     private Path executable, root;
     private List<String> legend = List.of();
+    private boolean supportsPendingCompletion;
     private long epoch = Long.MIN_VALUE;
     private boolean disposed;
     private String analysisProfile = "";
@@ -111,65 +112,115 @@ public final class BoltSession implements AutoCloseable {
     /** Called under lock by analysis and completion; keeps exactly the caller's unsaved snapshots. */
     private String synchronize(Path executable, Path workspace, Map<Path,String> documents, Path file,
                                long diskEpoch, Runnable cancellation) throws IOException {
-            if (disposed) throw new IOException("Bolt project service has been disposed");
-            ensureServer(executable.toRealPath(), workspace.toAbsolutePath().normalize(), cancellation);
-            // A fresh server reads the current disk state on didOpen. Record that
-            // epoch now so a canceled sync still observes any later disk changes.
-            if (epoch == Long.MIN_VALUE) epoch = diskEpoch;
-            Map<String, OpenDocument> source = new LinkedHashMap<>();
-            long sourceBytes = 0;
-            for (var d : documents.entrySet()) {
-                String uri = uri(d.getKey());
-                OpenDocument previous = opened.get(uri);
-                OpenDocument next = previous != null && previous.text.equals(d.getValue()) ? previous
-                    : new OpenDocument(d.getValue(), previous == null ? 1 : previous.version + 1);
-                int bytes = next.utf8Bytes;
-                sourceBytes += bytes;
-                if (sourceBytes > 32L * 1024 * 1024) throw new IOException("Open Bolt documents exceed the 32 MiB analysis budget.");
-                if (bytes > 4 * 1024 * 1024)
-                    throw new IOException("Bolt language-server documents are limited to 4 MiB.");
-                source.put(uri, next);
-            }
-            if (source.size() > 256) throw new IOException("Bolt supports at most 256 simultaneously open documents.");
-            String target = uri(file);
-            if (!source.containsKey(target)) throw new IOException("Missing current document snapshot");
-            boolean changed = false;
-            for (String old : List.copyOf(opened.keySet())) if (!source.containsKey(old)) {
-                cache.clear();
-                rpc.notify("textDocument/didClose", Json.object("textDocument", Json.object("uri", old)));
-                opened.remove(old); diagnostics.remove(old); changed = true;
-            }
-            for (var d : source.entrySet()) {
-                cancellation.run(); OpenDocument previous = opened.get(d.getKey());
-                OpenDocument next = d.getValue();
-                if (previous == next) continue;
-                cache.clear();
-                if (previous == null) rpc.notify("textDocument/didOpen", Json.object("textDocument", Json.object(
-                    "uri", d.getKey(), "languageId", "bolt", "version", next.version, "text", next.text)));
-                else rpc.notify("textDocument/didChange", Json.object("textDocument", Json.object("uri", d.getKey(), "version", next.version),
-                    "contentChanges", List.of(Json.object("text", next.text))));
-                opened.put(d.getKey(), next); changed = true;
-            }
-            if (epoch != diskEpoch) {
-                rpc.notify("workspace/didChangeWatchedFiles", Json.object("changes", List.of()));
-                epoch = diskEpoch; changed = true;
-            }
-            if (changed) cache.clear();
-            return target;
+        var plan = prepare(executable, workspace, documents, file, diskEpoch, cancellation);
+        synchronize(plan, diskEpoch, cancellation);
+        return plan.target();
+    }
+    private record SyncPlan(String target, Map<String, OpenDocument> documents) {}
+    private SyncPlan prepare(Path executable, Path workspace, Map<Path,String> documents, Path file,
+                             long diskEpoch, Runnable cancellation) throws IOException {
+        if (disposed) throw new IOException("Bolt project service has been disposed");
+        ensureServer(executable.toRealPath(), workspace.toAbsolutePath().normalize(), cancellation);
+        // A fresh server reads the current disk state on didOpen. Record that
+        // epoch now so a canceled sync still observes any later disk changes.
+        if (epoch == Long.MIN_VALUE) epoch = diskEpoch;
+        Map<String, OpenDocument> source = new LinkedHashMap<>();
+        long sourceBytes = 0;
+        for (var d : documents.entrySet()) {
+            String uri = uri(d.getKey());
+            OpenDocument previous = opened.get(uri);
+            OpenDocument next = previous != null && previous.text.equals(d.getValue()) ? previous
+                : new OpenDocument(d.getValue(), previous == null ? 1 : previous.version + 1);
+            int bytes = next.utf8Bytes;
+            sourceBytes += bytes;
+            if (sourceBytes > 32L * 1024 * 1024) throw new IOException("Open Bolt documents exceed the 32 MiB analysis budget.");
+            if (bytes > 4 * 1024 * 1024)
+                throw new IOException("Bolt language-server documents are limited to 4 MiB.");
+            source.put(uri, next);
+        }
+        if (source.size() > 256) throw new IOException("Bolt supports at most 256 simultaneously open documents.");
+        String target = uri(file);
+        if (!source.containsKey(target)) throw new IOException("Missing current document snapshot");
+        return new SyncPlan(target, source);
+    }
+    private void synchronize(SyncPlan plan, long diskEpoch, Runnable cancellation) throws IOException {
+        var source = plan.documents();
+        boolean changed = false;
+        for (String old : List.copyOf(opened.keySet())) if (!source.containsKey(old)) {
+            cache.clear();
+            rpc.notify("textDocument/didClose", Json.object("textDocument", Json.object("uri", old)));
+            opened.remove(old); diagnostics.remove(old); changed = true;
+        }
+        for (var d : source.entrySet()) {
+            cancellation.run(); OpenDocument previous = opened.get(d.getKey());
+            OpenDocument next = d.getValue();
+            if (previous == next) continue;
+            cache.clear();
+            if (previous == null) rpc.notify("textDocument/didOpen", Json.object("textDocument", Json.object(
+                "uri", d.getKey(), "languageId", "bolt", "version", next.version, "text", next.text)));
+            else rpc.notify("textDocument/didChange", Json.object("textDocument", Json.object("uri", d.getKey(), "version", next.version),
+                "contentChanges", List.of(Json.object("text", next.text))));
+            opened.put(d.getKey(), next); changed = true;
+        }
+        if (epoch != diskEpoch) {
+            rpc.notify("workspace/didChangeWatchedFiles", Json.object("changes", List.of()));
+            epoch = diskEpoch; changed = true;
+        }
+        if (changed) cache.clear();
+    }
+    // A speculative request must see the same dependencies as a synchronized request.
+    // Leave the server at its previous version until the next real analysis or query.
+    private Map<String,Object> pendingCompletion(SyncPlan plan, int caret, long diskEpoch) {
+        if (!supportsPendingCompletion || epoch != diskEpoch || opened.size() != plan.documents().size()) return null;
+        var old = opened.get(plan.target());
+        var current = plan.documents().get(plan.target());
+        if (old == null || old == current) return null;
+        for (var entry : plan.documents().entrySet()) {
+            if (!entry.getKey().equals(plan.target()) && opened.get(entry.getKey()) != entry.getValue()) return null;
+        }
+        String before = old.text, after = current.text;
+        int suffix = after.length() - caret, oldEnd = before.length() - suffix;
+        if (oldEnd < 0 || !before.regionMatches(oldEnd, after, caret, suffix)) return null;
+        int start = Math.max(0, Math.max(oldEnd, caret) - 256);
+        if (start > Math.min(oldEnd, caret) || !before.regionMatches(0, after, 0, start)) return null;
+        while (start < oldEnd && start < caret && before.charAt(start) == after.charAt(start)) start++;
+        if (start == caret || !expressionCharacters(before, start, oldEnd) || !expressionCharacters(after, start, caret)) return null;
+        var from = old.positions().position(start);
+        var edit = Json.object("version", old.version, "start", from, "end", old.positions().position(oldEnd),
+            "text", after.substring(start, caret));
+        var position = Json.object("line", from.get("line"), "character", Json.integer(from.get("character"), 0) + caret - start);
+        return Json.object("textDocument", Json.object("uri", plan.target()), "position", position,
+            "context", Json.object("triggerKind", 1), "edit", edit);
+    }
+    private static boolean expressionCharacters(String text, int start, int end) {
+        for (int i = start; i < end; i++) {
+            char c = text.charAt(i);
+            if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.')) return false;
+        }
+        return true;
     }
     public List<BoltCompletion.Item> complete(Path executable, Path workspace, Map<Path,String> documents,
                                                Path file, long diskEpoch, int offset, Runnable cancellation) throws IOException {
         acquire(cancellation);
         try {
-            String target = synchronize(executable, workspace, documents, file, diskEpoch, cancellation);
-            OpenDocument document = opened.get(target);
+            var plan = prepare(executable, workspace, documents, file, diskEpoch, cancellation);
+            OpenDocument document = plan.documents().get(plan.target());
             String text = document.text;
             if (offset < 0 || offset > text.length()) throw new IOException("Completion offset is outside the document");
-            if (!BoltCompletion.isCode(text, offset)) return List.of();
-            Object response = rpc.request("textDocument/completion", Json.object(
-                "textDocument", Json.object("uri", target),
-                "position", document.positions().position(offset),
-                "context", Json.object("triggerKind", 1)), Duration.ofSeconds(10), cancellation);
+            if (!BoltCompletion.isCode(text, offset)) {
+                synchronize(plan, diskEpoch, cancellation);
+                return List.of();
+            }
+            Object response = null;
+            var params = pendingCompletion(plan, offset, diskEpoch);
+            if (params != null)
+                response = rpc.request("textDocument/boltPendingCompletion", params, Duration.ofSeconds(10), cancellation);
+            if (response == null) {
+                synchronize(plan, diskEpoch, cancellation);
+                params = Json.object("textDocument", Json.object("uri", plan.target()), "position", document.positions().position(offset),
+                    "context", Json.object("triggerKind", 1));
+                response = rpc.request("textDocument/completion", params, Duration.ofSeconds(10), cancellation);
+            }
             cancellation.run();
             return BoltCompletion.items(response);
         } finally { lock.unlock(); }
@@ -224,6 +275,7 @@ public final class BoltSession implements AutoCloseable {
                         "completion", Json.object("completionItem", Json.object("snippetSupport", false, "labelDetailsSupport", true)))),
                 "initializationOptions", Json.object("boltSemanticNotifications", false, "boltProfile", analysisProfile)), Duration.ofSeconds(10), cancellation);
             Object capabilities = Json.get(initialized, "capabilities");
+            supportsPendingCompletion = Boolean.TRUE.equals(Json.get(Json.get(capabilities, "experimental"), "boltPendingCompletion"));
             String encoding = Json.string(Json.get(capabilities, "positionEncoding"));
             if (!encoding.isEmpty() && !encoding.equals("utf-16")) throw new IOException("Bolt server must use UTF-16 positions");
             legend = Json.list(Json.get(Json.get(Json.get(capabilities, "semanticTokensProvider"), "legend"), "tokenTypes"))

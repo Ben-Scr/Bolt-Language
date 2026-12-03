@@ -13,6 +13,7 @@ src/semantic/Concepts.cpp
 src/semantic/Conversions.cpp
 src/semantic/Declarations.cpp
 src/semantic/Delegates.cpp
+src/semantic/ThreadCalls.cpp
 src/semantic/Expressions.cpp
 src/semantic/Flow.cpp
 src/semantic/MemberBinding.cpp

@@ -85,7 +85,27 @@ public:
         WideOwned ownedCopy = item; item.Label = "changed"; item.Prefix.E = 0ul;
         return ownedCopy.Label == "saved" && ownedCopy.Prefix.E == 91ul;
     }
+    int WrappedWrites(int length, int phase, int delta) {
+        int[] data = new int[length];
+        for (int i = 0; i < length; i++) data[i] = i + 1;
+        int result = 0;
+        try {
+            for (int i = 0; i < 8; i++) {
+                int k = (i + phase) & 15;
+                data[i] = data[k];
+                data[i] = data[i] + delta;
+            }
+        } catch (Exception error) { result = 10000; }
+        for (int i = 0; i < length; i++) result += (i + 1) * data[i];
+        return result;
+    }
     int Main() {
+        if (WrappedWrites(16, 0, 1) != 1532) return 6;
+        if (WrappedWrites(16, 3, 2) != 1676) return 7;
+        if (WrappedWrites(16, -3, 1) != 1910) return 8;
+        if (WrappedWrites(16, 2147483645, 1) != 11580) return 9;
+        if (WrappedWrites(5, 1, 1) != 10075) return 10;
+        if (WrappedWrites(16, 2, 2147483647) != 11498) return 11;
         if (!WideSnapshots()) return 4;
         if (!PaddedSnapshots()) return 5;
         for (int i = 0; i < 3; i++) {

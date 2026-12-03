@@ -1,0 +1,51 @@
+import System
+import System.Diagnostics
+import System.Text.Json
+
+[Reflect] public struct Record {
+public:
+    bool Active;
+    int Id;
+    string Name;
+    int[] Scores;
+}
+
+static class Program {
+private:
+    void Measure<T>(const T& value, int repeats) {
+        if (repeats == 0) {
+            Print(Json.Serialize<T>(value));
+            return;
+        }
+        long bytes = 0l;
+        Stopwatch timer = Stopwatch.StartNew();
+        for (int i = 0; i < repeats; i++) {
+            string encoded = Json.Serialize<T>(value);
+            bytes += (long)encoded.ByteLength;
+        }
+        timer.Stop();
+        Print(timer.ElapsedTicks);
+        Print(bytes);
+    }
+public:
+    void Main(string[] args) {
+        int repeats = int.Parse(args[1]);
+        if (args[0] == "text") {
+            string value = "abc-é😀0123456789";
+            for (int i = 0; i < 8; i++) value += value;
+            value = value + "\"\\\0" + value;
+            Measure<string>(value, repeats);
+        } else if (args[0] == "array") {
+            int[] values = new int[256];
+            for (int i = 0; i < values.Length; i++) values[i] = i * 31 - 4096;
+            Measure<int[]>(values, repeats);
+        } else {
+            Record item;
+            item.Active = true;
+            item.Id = 42;
+            item.Name = "Ada \"é😀\"";
+            item.Scores = [-7, 0, 25, 1000];
+            Measure<Record>(item, repeats);
+        }
+    }
+}

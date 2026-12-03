@@ -1,0 +1,2250 @@
+{
+  "utc": "2026-12-03T22:02:44.190306+00:00",
+  "host": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "cpu": "AMD Ryzen 9 7900X 12-Core Processor",
+    "advertised_features": null,
+    "python": "3.13.7",
+    "cpu_affinity": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23
+    ]
+  },
+  "cpu": 18,
+  "runs": 24,
+  "warmups": 2,
+  "seed": 4122026,
+  "quiet_window_s": 10.0,
+  "prior_max_mean_busy": 0.1,
+  "group_max_mean_busy": 0.15,
+  "max_instant_busy": 0.3,
+  "max_monitor_gap_s": 0.55,
+  "summary": {
+    "copy8": {
+      "wall_ms": {
+        "median": {
+          "baseline": 99.60595,
+          "final": 84.0521,
+          "integrated": 36.576899999999995,
+          "C": 95.9445
+        },
+        "ratios": {
+          "final/baseline": {
+            "ratio": 0.8438461758559603,
+            "paired_bootstrap_ci95": [
+              0.821633463623755,
+              0.8715863028205666
+            ]
+          },
+          "final/C": {
+            "ratio": 0.8760491742622036,
+            "paired_bootstrap_ci95": [
+              0.856881313455524,
+              0.9073154051513285
+            ]
+          },
+          "integrated/baseline": {
+            "ratio": 0.3672160147059487,
+            "paired_bootstrap_ci95": [
+              0.35645993034090623,
+              0.3772324853624066
+            ]
+          },
+          "integrated/final": {
+            "ratio": 0.4351693770887342,
+            "paired_bootstrap_ci95": [
+              0.42043612262112046,
+              0.44831657983560197
+            ]
+          },
+          "integrated/C": {
+            "ratio": 0.3812297734627831,
+            "paired_bootstrap_ci95": [
+              0.3711555066872908,
+              0.39313103088272544
+            ]
+          },
+          "baseline/C": {
+            "ratio": 1.0381621666692724,
+            "paired_bootstrap_ci95": [
+              1.0198334055543803,
+              1.0663289714366118
+            ]
+          }
+        }
+      },
+      "cpu_ms": {
+        "median": {
+          "baseline": 93.75,
+          "final": 78.125,
+          "integrated": 31.25,
+          "C": 93.75
+        },
+        "ratios": {}
+      },
+      "cycles_million": {
+        "median": {
+          "baseline": 455.143535,
+          "final": 383.06786,
+          "integrated": 160.73248,
+          "C": 434.312195
+        },
+        "ratios": {
+          "final/baseline": {
+            "ratio": 0.84164187897341,
+            "paired_bootstrap_ci95": [
+              0.8239953075861031,
+              0.8613901107043079
+            ]
+          },
+          "final/C": {
+            "ratio": 0.8820103704433168,
+            "paired_bootstrap_ci95": [
+              0.8608380403081006,
+              0.903355994260977
+            ]
+          },
+          "integrated/baseline": {
+            "ratio": 0.35314679357139506,
+            "paired_bootstrap_ci95": [
+              0.3450827731390299,
+              0.365386445985057
+            ]
+          },
+          "integrated/final": {
+            "ratio": 0.41959270610695454,
+            "paired_bootstrap_ci95": [
+              0.40940689318910517,
+              0.4401406211009937
+            ]
+          },
+          "integrated/C": {
+            "ratio": 0.3700851181487087,
+            "paired_bootstrap_ci95": [
+              0.3604903136408453,
+              0.383535812117263
+            ]
+          },
+          "baseline/C": {
+            "ratio": 1.0479639766965327,
+            "paired_bootstrap_ci95": [
+              1.0270831300304213,
+              1.0666362783533494
+            ]
+          }
+        }
+      }
+    },
+    "copy-only": {
+      "wall_ms": {
+        "median": {
+          "baseline": 65.66585,
+          "final": 57.7175,
+          "integrated": 33.83985,
+          "C": 58.8376
+        },
+        "ratios": {
+          "final/baseline": {
+            "ratio": 0.8789576317065871,
+            "paired_bootstrap_ci95": [
+              0.8505137499981528,
+              0.9085272380952382
+            ]
+          },
+          "final/C": {
+            "ratio": 0.9809628536853985,
+            "paired_bootstrap_ci95": [
+              0.9400603039370696,
+              1.0197021994038449
+            ]
+          },
+          "integrated/baseline": {
+            "ratio": 0.5153340739516811,
+            "paired_bootstrap_ci95": [
+              0.48951852405817026,
+              0.559092266025698
+            ]
+          },
+          "integrated/final": {
+            "ratio": 0.5863013817299779,
+            "paired_bootstrap_ci95": [
+              0.5580274710982043,
+              0.6342300008465989
+            ]
+          },
+          "integrated/C": {
+            "ratio": 0.5751398765415312,
+            "paired_bootstrap_ci95": [
+              0.547387681162416,
+              0.6212029270951717
+            ]
+          },
+          "baseline/C": {
+            "ratio": 1.1160524902443336,
+            "paired_bootstrap_ci95": [
+              1.0668214343969908,
+              1.1610773890692314
+            ]
+          }
+        }
+      },
+      "cpu_ms": {
+        "median": {
+          "baseline": 62.5,
+          "final": 62.5,
+          "integrated": 31.25,
+          "C": 62.5
+        },
+        "ratios": {}
+      },
+      "cycles_million": {
+        "median": {
+          "baseline": 297.810095,
+          "final": 259.736805,
+          "integrated": 145.566285,
+          "C": 264.873435
+        },
+        "ratios": {
+          "final/baseline": {
+            "ratio": 0.8721558112393739,
+            "paired_bootstrap_ci95": [
+              0.8441232595943177,
+              0.8961494912767519
+            ]
+          },
+          "final/C": {
+            "ratio": 0.9806072285051917,
+            "paired_bootstrap_ci95": [
+              0.9478837421153609,
+              1.0112301221825122
+            ]
+          },
+          "integrated/baseline": {
+            "ratio": 0.48878895458530375,
+            "paired_bootstrap_ci95": [
+              0.47334029077189255,
+              0.5192519078307268
+            ]
+          },
+          "integrated/final": {
+            "ratio": 0.560437651491093,
+            "paired_bootstrap_ci95": [
+              0.5463997664384188,
+              0.5955302812623892
+            ]
+          },
+          "integrated/C": {
+            "ratio": 0.5495692121786392,
+            "paired_bootstrap_ci95": [
+              0.5306645535733407,
+              0.5853074808483562
+            ]
+          },
+          "baseline/C": {
+            "ratio": 1.1243486724140532,
+            "paired_bootstrap_ci95": [
+              1.0846768087361773,
+              1.1646887477265384
+            ]
+          }
+        }
+      }
+    }
+  },
+  "variants": {
+    "baseline": "Previous release",
+    "final": "Previous release with both copy changes",
+    "integrated": "Working-tree build",
+    "C": "Clang -O3"
+  },
+  "binary_hashes": {
+    "baseline": {
+      "toolchain": {
+        "bolt.exe": "f1f538a10186088a8109fdd9a52240dfaebf53d352a76c5e89e6030189619de7",
+        "BoltRuntime.dll": "e6b7c48b1d158b8473aedc7aa1ae43c6ff00559d01ef4fdbc4e45ab2a337fdb7",
+        "BoltAotRuntime.lib": "d60fb67cca043b6cfdf3c1446a4482f82b8a5cce66899bb98936748637fa7f66",
+        "libLLVM-23.dll": "e275abbffdec097a8e2d390ee5092db9110122ed64f685cc043fd0de997e9bfb",
+        "LLVM-C.dll": "19ebfb8901720344d237068f3015b9d07fb3420c7767f9f2bd666b8654638b3e",
+        "lld-link.exe": "045cc96609596ae92674b5dbdea7daa04fcda6f8d84f6049364424c7c1b80210"
+      },
+      "programs": {
+        "copy8": {
+          "source_sha256": "1ff6057d52a85ecf63190b3aba64374ffb03fd66dc0cac0b18160524182833a1",
+          "exe_sha256": "45820976e84d887bf64c210c6aad5426e8a75780f71cc15ed3cc58d2318e8037",
+          "stdout": "442367"
+        },
+        "copy-only": {
+          "source_sha256": "fa726c01c9f3eb520ef7c6417e0a95e513c986dd1d1f7af40b6de55d2a5ea8fc",
+          "exe_sha256": "99b55da37fd73a5718c356e906ec8cfdc03d0cd6d2cd458db05197024a0b8085",
+          "stdout": "238592"
+        }
+      }
+    },
+    "final": {
+      "toolchain": {
+        "bolt.exe": "a894847ff418569dcb438564c75819e467697fe2629df825eb2979523a08747e",
+        "BoltRuntime.dll": "5119ee636a37a3ece39e9780744889717c06c8ffb5ee4b5117c9050f7d67731d",
+        "BoltRuntime.lib": "c2c9227b0ea6ecb0e12de922cbf82f7863fc45fc381c3a7218fb2e7e5d1cc01d",
+        "BoltAotRuntime.lib": "d60fb67cca043b6cfdf3c1446a4482f82b8a5cce66899bb98936748637fa7f66",
+        "libLLVM-23.dll": "e275abbffdec097a8e2d390ee5092db9110122ed64f685cc043fd0de997e9bfb",
+        "LLVM-C.dll": "19ebfb8901720344d237068f3015b9d07fb3420c7767f9f2bd666b8654638b3e",
+        "lld-link.exe": "045cc96609596ae92674b5dbdea7daa04fcda6f8d84f6049364424c7c1b80210"
+      },
+      "programs": {
+        "copy8": {
+          "source_sha256": "1ff6057d52a85ecf63190b3aba64374ffb03fd66dc0cac0b18160524182833a1",
+          "exe_sha256": "006b7e704c440e3843239bf8db4f281bb070822a86fd48d7687eead177f524b7",
+          "stdout": "442367"
+        },
+        "copy-only": {
+          "source_sha256": "fa726c01c9f3eb520ef7c6417e0a95e513c986dd1d1f7af40b6de55d2a5ea8fc",
+          "exe_sha256": "149e66e2c404a18221722cfb0b03b2289f64447f99237964183be67329dcb36a",
+          "stdout": "238592"
+        }
+      }
+    },
+    "integrated": {
+      "toolchain": {
+        "bolt.exe": "25cb7920c44e1a87b2564de71f2cf845045ba81e628697fdd5050227302d25aa",
+        "BoltRuntime.dll": "de2d0522d70ca65a7da3e4908bd1d6ba8cf0c264317a0a9eb508f66498331025",
+        "BoltRuntime.lib": "d5c5f7bd975a6a674ba496ebe7b43aab82415e38f5935d17e5eb2ea6a1feb78e",
+        "BoltAotRuntime.lib": "7e91562a59f5a604e8ef792b9236aae2b5208b4237e4ebe725ef3f74c4b026b5",
+        "libLLVM-23.dll": "e275abbffdec097a8e2d390ee5092db9110122ed64f685cc043fd0de997e9bfb",
+        "LLVM-C.dll": "19ebfb8901720344d237068f3015b9d07fb3420c7767f9f2bd666b8654638b3e",
+        "lld-link.exe": "045cc96609596ae92674b5dbdea7daa04fcda6f8d84f6049364424c7c1b80210"
+      },
+      "programs": {
+        "copy8": {
+          "source_sha256": "1ff6057d52a85ecf63190b3aba64374ffb03fd66dc0cac0b18160524182833a1",
+          "exe_sha256": "50483d71c414658eca296f1faef4d58678dc90ba02b6ee9dc79544eb4d379314",
+          "stdout": "442367"
+        },
+        "copy-only": {
+          "source_sha256": "fa726c01c9f3eb520ef7c6417e0a95e513c986dd1d1f7af40b6de55d2a5ea8fc",
+          "exe_sha256": "57a47b46778d0394746b6efe7d2b71387213f86c42187a15ec70a464e543590c",
+          "stdout": "238592"
+        }
+      }
+    },
+    "C": {
+      "toolchain": {
+        "clang.exe": "e7956e325bc32a1a96838a19a14c58a18916e710f202776c62f27c621ec79411"
+      },
+      "programs": {
+        "copy8": {
+          "source_sha256": "e5eef44cc3a0f9d9e18d85856e1aa3bbf899dbc88cd9ae6c021bdc4959f3859e",
+          "exe_sha256": "e201f27b04c366c372b7a1f11fdaabcd0cbf5fae91088734647c49c08c12925a",
+          "stdout": "442367"
+        },
+        "copy-only": {
+          "source_sha256": "e4e4c28d29e9f4d1795c16a9c2715a05c4c08bc45b14b2264288aa407659c6b7",
+          "exe_sha256": "fae9e6d50414ecec50fbdb2dda0a4e42adbf24964f5f5208ef80d36e9ac7d8d0",
+          "stdout": "238592"
+        }
+      }
+    }
+  },
+  "rejected_groups": 0,
+  "metrics_order": [
+    "elapsed_nanoseconds",
+    "process_cpu_nanoseconds",
+    "process_cycles"
+  ],
+  "groups": [
+    {
+      "index": -2,
+      "case": "copy8",
+      "order": [
+        "final",
+        "integrated",
+        "C",
+        "baseline"
+      ],
+      "metrics": {
+        "final": [
+          90113800,
+          93750000,
+          396368860
+        ],
+        "integrated": [
+          43435400,
+          31250000,
+          159346920
+        ],
+        "C": [
+          150461200,
+          93750000,
+          439833050
+        ],
+        "baseline": [
+          167513100,
+          109375000,
+          460833590
+        ]
+      },
+      "pre_busy": 0.04692722390043195,
+      "group_busy": 0.0613197664049248,
+      "peak_busy": 0.11158798283261806,
+      "monitor_gap_s": 0.1434045000005426
+    },
+    {
+      "index": -2,
+      "case": "copy-only",
+      "order": [
+        "final",
+        "baseline",
+        "C",
+        "integrated"
+      ],
+      "metrics": {
+        "final": [
+          63143200,
+          62500000,
+          272328810
+        ],
+        "baseline": [
+          68471900,
+          62500000,
+          293287050
+        ],
+        "C": [
+          121610500,
+          62500000,
+          278360320
+        ],
+        "integrated": [
+          38697500,
+          31250000,
+          161402700
+        ]
+      },
+      "pre_busy": 0.04894738549268995,
+      "group_busy": 0.0672043447241391,
+      "peak_busy": 0.11659192825112108,
+      "monitor_gap_s": 0.14059369999995397
+    },
+    {
+      "index": -1,
+      "case": "copy-only",
+      "order": [
+        "C",
+        "integrated",
+        "final",
+        "baseline"
+      ],
+      "metrics": {
+        "C": [
+          61514700,
+          62500000,
+          277895960
+        ],
+        "integrated": [
+          38251700,
+          31250000,
+          145837710
+        ],
+        "final": [
+          56639000,
+          46875000,
+          256652900
+        ],
+        "baseline": [
+          67540000,
+          62500000,
+          293039360
+        ]
+      },
+      "pre_busy": 0.05096720280997914,
+      "group_busy": 0.03990172095796392,
+      "peak_busy": 0.06341463414634141,
+      "monitor_gap_s": 0.13671009999961825
+    },
+    {
+      "index": -1,
+      "case": "copy8",
+      "order": [
+        "final",
+        "baseline",
+        "integrated",
+        "C"
+      ],
+      "metrics": {
+        "final": [
+          86752800,
+          78125000,
+          395124300
+        ],
+        "baseline": [
+          104727900,
+          93750000,
+          455784380
+        ],
+        "integrated": [
+          35583900,
+          31250000,
+          157247430
+        ],
+        "C": [
+          97341800,
+          93750000,
+          432703150
+        ]
+      },
+      "pre_busy": 0.050872784931281466,
+      "group_busy": 0.040287823527013,
+      "peak_busy": 0.08415841584158412,
+      "monitor_gap_s": 0.1367749000000913
+    },
+    {
+      "index": 0,
+      "case": "copy-only",
+      "order": [
+        "integrated",
+        "baseline",
+        "C",
+        "final"
+      ],
+      "metrics": {
+        "integrated": [
+          34568000,
+          31250000,
+          151814700
+        ],
+        "baseline": [
+          74844700,
+          62500000,
+          315214900
+        ],
+        "C": [
+          65792600,
+          62500000,
+          287234390
+        ],
+        "final": [
+          69460100,
+          62500000,
+          285808410
+        ]
+      },
+      "pre_busy": 0.05263298617737171,
+      "group_busy": 0.09780569428405146,
+      "peak_busy": 0.17129629629629628,
+      "monitor_gap_s": 0.14288540000052308
+    },
+    {
+      "index": 0,
+      "case": "copy8",
+      "order": [
+        "integrated",
+        "baseline",
+        "final",
+        "C"
+      ],
+      "metrics": {
+        "integrated": [
+          41227500,
+          31250000,
+          182078470
+        ],
+        "baseline": [
+          106206600,
+          109375000,
+          461945610
+        ],
+        "final": [
+          83267200,
+          78125000,
+          380032130
+        ],
+        "C": [
+          98835900,
+          78125000,
+          433733860
+        ]
+      },
+      "pre_busy": 0.0554595045464216,
+      "group_busy": 0.08290028902106901,
+      "peak_busy": 0.11111111111111116,
+      "monitor_gap_s": 0.13723899999968125
+    },
+    {
+      "index": 1,
+      "case": "copy-only",
+      "order": [
+        "C",
+        "final",
+        "baseline",
+        "integrated"
+      ],
+      "metrics": {
+        "C": [
+          59724900,
+          62500000,
+          270046020
+        ],
+        "final": [
+          63399800,
+          62500000,
+          264278650
+        ],
+        "baseline": [
+          65625000,
+          46875000,
+          297025900
+        ],
+        "integrated": [
+          39568400,
+          31250000,
+          153182400
+        ]
+      },
+      "pre_busy": 0.059427551500152206,
+      "group_busy": 0.10150542206753811,
+      "peak_busy": 0.14090909090909087,
+      "monitor_gap_s": 0.141224200000579
+    },
+    {
+      "index": 1,
+      "case": "copy8",
+      "order": [
+        "C",
+        "baseline",
+        "integrated",
+        "final"
+      ],
+      "metrics": {
+        "C": [
+          100901500,
+          109375000,
+          460337270
+        ],
+        "baseline": [
+          110390600,
+          109375000,
+          479705030
+        ],
+        "integrated": [
+          38409000,
+          31250000,
+          169582580
+        ],
+        "final": [
+          89156100,
+          93750000,
+          384232520
+        ]
+      },
+      "pre_busy": 0.06362573350789179,
+      "group_busy": 0.10807720888152414,
+      "peak_busy": 0.1919642857142857,
+      "monitor_gap_s": 0.14399039999989327
+    },
+    {
+      "index": 2,
+      "case": "copy8",
+      "order": [
+        "final",
+        "baseline",
+        "integrated",
+        "C"
+      ],
+      "metrics": {
+        "final": [
+          87335800,
+          93750000,
+          398657290
+        ],
+        "baseline": [
+          107038000,
+          109375000,
+          460720790
+        ],
+        "integrated": [
+          36743400,
+          31250000,
+          161619840
+        ],
+        "C": [
+          99730400,
+          78125000,
+          434350500
+        ]
+      },
+      "pre_busy": 0.06574968726543505,
+      "group_busy": 0.04466860352958068,
+      "peak_busy": 0.06829268292682922,
+      "monitor_gap_s": 0.13766650000070513
+    },
+    {
+      "index": 2,
+      "case": "copy-only",
+      "order": [
+        "final",
+        "C",
+        "integrated",
+        "baseline"
+      ],
+      "metrics": {
+        "final": [
+          58175500,
+          46875000,
+          263321260
+        ],
+        "C": [
+          68695000,
+          62500000,
+          287137100
+        ],
+        "integrated": [
+          38503400,
+          31250000,
+          169055710
+        ],
+        "baseline": [
+          76352200,
+          62500000,
+          321743670
+        ]
+      },
+      "pre_busy": 0.06485382972618774,
+      "group_busy": 0.0991155830895052,
+      "peak_busy": 0.1624365482233503,
+      "monitor_gap_s": 0.14301510000041162
+    },
+    {
+      "index": 3,
+      "case": "copy-only",
+      "order": [
+        "baseline",
+        "integrated",
+        "C",
+        "final"
+      ],
+      "metrics": {
+        "baseline": [
+          67350500,
+          78125000,
+          305901380
+        ],
+        "integrated": [
+          38043200,
+          31250000,
+          145675560
+        ],
+        "C": [
+          59006700,
+          46875000,
+          267896710
+        ],
+        "final": [
+          59644900,
+          62500000,
+          257809570
+        ]
+      },
+      "pre_busy": 0.06694734853479907,
+      "group_busy": 0.0448320907143453,
+      "peak_busy": 0.06018518518518523,
+      "monitor_gap_s": 0.13693469999998342
+    },
+    {
+      "index": 3,
+      "case": "copy8",
+      "order": [
+        "integrated",
+        "C",
+        "final",
+        "baseline"
+      ],
+      "metrics": {
+        "integrated": [
+          37280400,
+          31250000,
+          158761300
+        ],
+        "C": [
+          99701500,
+          78125000,
+          434273890
+        ],
+        "final": [
+          87393000,
+          78125000,
+          383008170
+        ],
+        "baseline": [
+          101503500,
+          109375000,
+          457461810
+        ]
+      },
+      "pre_busy": 0.06744016543750421,
+      "group_busy": 0.0621085714616491,
+      "peak_busy": 0.08796296296296291,
+      "monitor_gap_s": 0.14629930000046443
+    },
+    {
+      "index": 4,
+      "case": "copy8",
+      "order": [
+        "baseline",
+        "integrated",
+        "final",
+        "C"
+      ],
+      "metrics": {
+        "baseline": [
+          103100000,
+          93750000,
+          472002670
+        ],
+        "integrated": [
+          40005400,
+          46875000,
+          176798020
+        ],
+        "final": [
+          85682400,
+          78125000,
+          391884120
+        ],
+        "C": [
+          94376900,
+          93750000,
+          433336710
+        ]
+      },
+      "pre_busy": 0.06742643852270822,
+      "group_busy": 0.08668606968065001,
+      "peak_busy": 0.15625,
+      "monitor_gap_s": 0.14629930000046443
+    },
+    {
+      "index": 4,
+      "case": "copy-only",
+      "order": [
+        "C",
+        "baseline",
+        "integrated",
+        "final"
+      ],
+      "metrics": {
+        "C": [
+          61223200,
+          62500000,
+          276226990
+        ],
+        "baseline": [
+          64922200,
+          62500000,
+          292763000
+        ],
+        "integrated": [
+          33111700,
+          31250000,
+          144780680
+        ],
+        "final": [
+          57042200,
+          62500000,
+          258199200
+        ]
+      },
+      "pre_busy": 0.0685358985426532,
+      "group_busy": 0.04574664155728898,
+      "peak_busy": 0.08040201005025127,
+      "monitor_gap_s": 0.13630620000003546
+    },
+    {
+      "index": 5,
+      "case": "copy-only",
+      "order": [
+        "integrated",
+        "C",
+        "final",
+        "baseline"
+      ],
+      "metrics": {
+        "integrated": [
+          35430900,
+          31250000,
+          154638460
+        ],
+        "C": [
+          57978300,
+          62500000,
+          261733130
+        ],
+        "final": [
+          57025800,
+          46875000,
+          257194810
+        ],
+        "baseline": [
+          64575200,
+          62500000,
+          292799660
+        ]
+      },
+      "pre_busy": 0.06981836093630214,
+      "group_busy": 0.07380193928451159,
+      "peak_busy": 0.107981220657277,
+      "monitor_gap_s": 0.14373870000054012
+    },
+    {
+      "index": 5,
+      "case": "copy8",
+      "order": [
+        "integrated",
+        "baseline",
+        "C",
+        "final"
+      ],
+      "metrics": {
+        "integrated": [
+          39188700,
+          31250000,
+          173008880
+        ],
+        "baseline": [
+          99143900,
+          93750000,
+          455187480
+        ],
+        "C": [
+          97704300,
+          109375000,
+          447836680
+        ],
+        "final": [
+          88867500,
+          78125000,
+          403307470
+        ]
+      },
+      "pre_busy": 0.07057104586012569,
+      "group_busy": 0.07927738940675669,
+      "peak_busy": 0.107981220657277,
+      "monitor_gap_s": 0.13954240000020945
+    },
+    {
+      "index": 6,
+      "case": "copy-only",
+      "order": [
+        "baseline",
+        "integrated",
+        "final",
+        "C"
+      ],
+      "metrics": {
+        "baseline": [
+          65706700,
+          78125000,
+          298594290
+        ],
+        "integrated": [
+          32714500,
+          31250000,
+          144228900
+        ],
+        "final": [
+          56624900,
+          46875000,
+          256877560
+        ],
+        "C": [
+          57623500,
+          62500000,
+          261624560
+        ]
+      },
+      "pre_busy": 0.07114528115642274,
+      "group_busy": 0.04635060821303119,
+      "peak_busy": 0.07943925233644855,
+      "monitor_gap_s": 0.13696929999969143
+    },
+    {
+      "index": 6,
+      "case": "copy8",
+      "order": [
+        "C",
+        "final",
+        "integrated",
+        "baseline"
+      ],
+      "metrics": {
+        "C": [
+          97696200,
+          93750000,
+          447375140
+        ],
+        "final": [
+          83800300,
+          93750000,
+          383127550
+        ],
+        "integrated": [
+          40736000,
+          31250000,
+          179714370
+        ],
+        "baseline": [
+          103494100,
+          109375000,
+          474950040
+        ]
+      },
+      "pre_busy": 0.07050052172476699,
+      "group_busy": 0.06506216923579061,
+      "peak_busy": 0.1690821256038647,
+      "monitor_gap_s": 0.14183649999904446
+    },
+    {
+      "index": 7,
+      "case": "copy-only",
+      "order": [
+        "final",
+        "baseline",
+        "C",
+        "integrated"
+      ],
+      "metrics": {
+        "final": [
+          60187700,
+          46875000,
+          270840790
+        ],
+        "baseline": [
+          65061900,
+          62500000,
+          294340320
+        ],
+        "C": [
+          57739500,
+          46875000,
+          261096750
+        ],
+        "integrated": [
+          32558400,
+          31250000,
+          143399350
+        ]
+      },
+      "pre_busy": 0.07115720868156479,
+      "group_busy": 0.027340421494286518,
+      "peak_busy": 0.04347826086956519,
+      "monitor_gap_s": 0.1368320000001404
+    },
+    {
+      "index": 7,
+      "case": "copy8",
+      "order": [
+        "baseline",
+        "C",
+        "integrated",
+        "final"
+      ],
+      "metrics": {
+        "baseline": [
+          101516800,
+          93750000,
+          465275560
+        ],
+        "C": [
+          94182500,
+          93750000,
+          432488360
+        ],
+        "integrated": [
+          35494300,
+          31250000,
+          156961670
+        ],
+        "final": [
+          82964600,
+          78125000,
+          380453720
+        ]
+      },
+      "pre_busy": 0.07173628686038806,
+      "group_busy": 0.06733690559479395,
+      "peak_busy": 0.08849557522123896,
+      "monitor_gap_s": 0.14312319999953615
+    },
+    {
+      "index": 8,
+      "case": "copy-only",
+      "order": [
+        "baseline",
+        "C",
+        "final",
+        "integrated"
+      ],
+      "metrics": {
+        "baseline": [
+          67978200,
+          62500000,
+          307895590
+        ],
+        "C": [
+          60163000,
+          62500000,
+          272415760
+        ],
+        "final": [
+          56677900,
+          46875000,
+          256593680
+        ],
+        "integrated": [
+          32418900,
+          31250000,
+          143288900
+        ]
+      },
+      "pre_busy": 0.07311074218463715,
+      "group_busy": 0.04959042480850294,
+      "peak_busy": 0.08823529411764708,
+      "monitor_gap_s": 0.1364995000003546
+    },
+    {
+      "index": 8,
+      "case": "copy8",
+      "order": [
+        "baseline",
+        "final",
+        "integrated",
+        "C"
+      ],
+      "metrics": {
+        "baseline": [
+          98085400,
+          109375000,
+          451295880
+        ],
+        "final": [
+          83302500,
+          78125000,
+          379316320
+        ],
+        "integrated": [
+          35420900,
+          31250000,
+          157046270
+        ],
+        "C": [
+          93754500,
+          93750000,
+          431038410
+        ]
+      },
+      "pre_busy": 0.07164302738774,
+      "group_busy": 0.03410023534837993,
+      "peak_busy": 0.06018518518518523,
+      "monitor_gap_s": 0.13668959999995423
+    },
+    {
+      "index": 9,
+      "case": "copy8",
+      "order": [
+        "integrated",
+        "C",
+        "baseline",
+        "final"
+      ],
+      "metrics": {
+        "integrated": [
+          36373100,
+          31250000,
+          160078710
+        ],
+        "C": [
+          95629700,
+          93750000,
+          435896330
+        ],
+        "baseline": [
+          105042900,
+          109375000,
+          481020560
+        ],
+        "final": [
+          88807300,
+          93750000,
+          405203920
+        ]
+      },
+      "pre_busy": 0.07171613271815698,
+      "group_busy": 0.06219676738705479,
+      "peak_busy": 0.11946902654867253,
+      "monitor_gap_s": 0.14316929999949934
+    },
+    {
+      "index": 9,
+      "case": "copy-only",
+      "order": [
+        "C",
+        "baseline",
+        "final",
+        "integrated"
+      ],
+      "metrics": {
+        "C": [
+          58668500,
+          46875000,
+          266050550
+        ],
+        "baseline": [
+          64077200,
+          62500000,
+          291378380
+        ],
+        "final": [
+          56580800,
+          46875000,
+          256214860
+        ],
+        "integrated": [
+          32512900,
+          31250000,
+          143378670
+        ]
+      },
+      "pre_busy": 0.07153715237133337,
+      "group_busy": 0.029556888072798288,
+      "peak_busy": 0.0431034482758621,
+      "monitor_gap_s": 0.13669019999906595
+    },
+    {
+      "index": 10,
+      "case": "copy8",
+      "order": [
+        "final",
+        "baseline",
+        "C",
+        "integrated"
+      ],
+      "metrics": {
+        "final": [
+          82632000,
+          93750000,
+          378766890
+        ],
+        "baseline": [
+          98017100,
+          93750000,
+          450854550
+        ],
+        "C": [
+          93849100,
+          93750000,
+          431397490
+        ],
+        "integrated": [
+          36653800,
+          31250000,
+          161386250
+        ]
+      },
+      "pre_busy": 0.07142785743518451,
+      "group_busy": 0.0658063274430598,
+      "peak_busy": 0.1187214611872146,
+      "monitor_gap_s": 0.14308809999965888
+    },
+    {
+      "index": 10,
+      "case": "copy-only",
+      "order": [
+        "integrated",
+        "final",
+        "C",
+        "baseline"
+      ],
+      "metrics": {
+        "integrated": [
+          36364700,
+          31250000,
+          158665890
+        ],
+        "final": [
+          56711300,
+          62500000,
+          256266090
+        ],
+        "C": [
+          63350200,
+          62500000,
+          263696320
+        ],
+        "baseline": [
+          64277500,
+          62500000,
+          291634530
+        ]
+      },
+      "pre_busy": 0.07127942823812053,
+      "group_busy": 0.042896243909596975,
+      "peak_busy": 0.06341463414634141,
+      "monitor_gap_s": 0.13641959999949904
+    },
+    {
+      "index": 11,
+      "case": "copy-only",
+      "order": [
+        "final",
+        "integrated",
+        "C",
+        "baseline"
+      ],
+      "metrics": {
+        "final": [
+          56583100,
+          62500000,
+          256573940
+        ],
+        "integrated": [
+          32399400,
+          31250000,
+          143297360
+        ],
+        "C": [
+          57514300,
+          46875000,
+          261032830
+        ],
+        "baseline": [
+          64387400,
+          62500000,
+          293115970
+        ]
+      },
+      "pre_busy": 0.06883943442718586,
+      "group_busy": 0.0364091460078811,
+      "peak_busy": 0.06565656565656564,
+      "monitor_gap_s": 0.1365767000006599
+    },
+    {
+      "index": 11,
+      "case": "copy8",
+      "order": [
+        "baseline",
+        "final",
+        "C",
+        "integrated"
+      ],
+      "metrics": {
+        "baseline": [
+          102039800,
+          109375000,
+          466291230
+        ],
+        "final": [
+          84303900,
+          78125000,
+          383458900
+        ],
+        "C": [
+          100698300,
+          93750000,
+          459206920
+        ],
+        "integrated": [
+          42266900,
+          31250000,
+          185925420
+        ]
+      },
+      "pre_busy": 0.06743409160560845,
+      "group_busy": 0.06778718505868575,
+      "peak_busy": 0.1435185185185185,
+      "monitor_gap_s": 0.1397397999990062
+    },
+    {
+      "index": 12,
+      "case": "copy8",
+      "order": [
+        "C",
+        "baseline",
+        "final",
+        "integrated"
+      ],
+      "metrics": {
+        "C": [
+          97076200,
+          93750000,
+          445255910
+        ],
+        "baseline": [
+          99491500,
+          93750000,
+          450636940
+        ],
+        "final": [
+          82645500,
+          93750000,
+          378468910
+        ],
+        "integrated": [
+          35848500,
+          31250000,
+          158955410
+        ]
+      },
+      "pre_busy": 0.06432701752368487,
+      "group_busy": 0.04257680064366084,
+      "peak_busy": 0.06572769953051638,
+      "monitor_gap_s": 0.13685869999972056
+    },
+    {
+      "index": 12,
+      "case": "copy-only",
+      "order": [
+        "baseline",
+        "C",
+        "integrated",
+        "final"
+      ],
+      "metrics": {
+        "baseline": [
+          66412500,
+          62500000,
+          300639730
+        ],
+        "C": [
+          57770200,
+          46875000,
+          261343500
+        ],
+        "integrated": [
+          32644800,
+          15625000,
+          143646570
+        ],
+        "final": [
+          57174500,
+          46875000,
+          258442660
+        ]
+      },
+      "pre_busy": 0.063231866090456,
+      "group_busy": 0.06774455636212329,
+      "peak_busy": 0.1339285714285714,
+      "monitor_gap_s": 0.14246380000076897
+    },
+    {
+      "index": 13,
+      "case": "copy-only",
+      "order": [
+        "baseline",
+        "final",
+        "C",
+        "integrated"
+      ],
+      "metrics": {
+        "baseline": [
+          70598700,
+          78125000,
+          319043520
+        ],
+        "final": [
+          59075000,
+          46875000,
+          266732050
+        ],
+        "C": [
+          57625000,
+          46875000,
+          260546850
+        ],
+        "integrated": [
+          33093800,
+          31250000,
+          145559940
+        ]
+      },
+      "pre_busy": 0.06480084999608132,
+      "group_busy": 0.07545335684313037,
+      "peak_busy": 0.1339285714285714,
+      "monitor_gap_s": 0.14246380000076897
+    },
+    {
+      "index": 13,
+      "case": "copy8",
+      "order": [
+        "baseline",
+        "integrated",
+        "C",
+        "final"
+      ],
+      "metrics": {
+        "baseline": [
+          98431600,
+          93750000,
+          451637100
+        ],
+        "integrated": [
+          35724100,
+          31250000,
+          157062720
+        ],
+        "C": [
+          95227200,
+          93750000,
+          432179100
+        ],
+        "final": [
+          83552000,
+          78125000,
+          380828310
+        ]
+      },
+      "pre_busy": 0.06200217545536626,
+      "group_busy": 0.048367944388973204,
+      "peak_busy": 0.12037037037037035,
+      "monitor_gap_s": 0.1374854999994568
+    },
+    {
+      "index": 14,
+      "case": "copy-only",
+      "order": [
+        "final",
+        "C",
+        "baseline",
+        "integrated"
+      ],
+      "metrics": {
+        "final": [
+          57553500,
+          62500000,
+          260223020
+        ],
+        "C": [
+          61491300,
+          62500000,
+          277872460
+        ],
+        "baseline": [
+          70488600,
+          78125000,
+          319224470
+        ],
+        "integrated": [
+          39419900,
+          31250000,
+          171893570
+        ]
+      },
+      "pre_busy": 0.062120585142021144,
+      "group_busy": 0.07680153736618914,
+      "peak_busy": 0.11504424778761058,
+      "monitor_gap_s": 0.14401610000095388
+    },
+    {
+      "index": 14,
+      "case": "copy8",
+      "order": [
+        "final",
+        "C",
+        "integrated",
+        "baseline"
+      ],
+      "metrics": {
+        "final": [
+          86663700,
+          93750000,
+          394613410
+        ],
+        "C": [
+          95792800,
+          93750000,
+          437764580
+        ],
+        "integrated": [
+          36961600,
+          31250000,
+          161955420
+        ],
+        "baseline": [
+          99720400,
+          109375000,
+          451625820
+        ]
+      },
+      "pre_busy": 0.0632739933876645,
+      "group_busy": 0.04586603201347339,
+      "peak_busy": 0.06796116504854366,
+      "monitor_gap_s": 0.1367976000001363
+    },
+    {
+      "index": 15,
+      "case": "copy8",
+      "order": [
+        "final",
+        "integrated",
+        "C",
+        "baseline"
+      ],
+      "metrics": {
+        "final": [
+          82947900,
+          78125000,
+          379454500
+        ],
+        "integrated": [
+          35492300,
+          31250000,
+          157246960
+        ],
+        "C": [
+          93615900,
+          93750000,
+          430458900
+        ],
+        "baseline": [
+          98522000,
+          93750000,
+          453485140
+        ]
+      },
+      "pre_busy": 0.06073994522547146,
+      "group_busy": 0.05728606651870077,
+      "peak_busy": 0.09259259259259256,
+      "monitor_gap_s": 0.14045880000048783
+    },
+    {
+      "index": 15,
+      "case": "copy-only",
+      "order": [
+        "final",
+        "integrated",
+        "baseline",
+        "C"
+      ],
+      "metrics": {
+        "final": [
+          60219200,
+          62500000,
+          271358260
+        ],
+        "integrated": [
+          32636300,
+          31250000,
+          143359400
+        ],
+        "baseline": [
+          63946900,
+          62500000,
+          290771610
+        ],
+        "C": [
+          57353000,
+          46875000,
+          260275660
+        ]
+      },
+      "pre_busy": 0.06169041298302609,
+      "group_busy": 0.04853601134558184,
+      "peak_busy": 0.0714285714285714,
+      "monitor_gap_s": 0.1376564000001963
+    },
+    {
+      "index": 16,
+      "case": "copy8",
+      "order": [
+        "C",
+        "integrated",
+        "baseline",
+        "final"
+      ],
+      "metrics": {
+        "C": [
+          97902900,
+          93750000,
+          448805350
+        ],
+        "integrated": [
+          36038900,
+          31250000,
+          158647560
+        ],
+        "baseline": [
+          102081200,
+          109375000,
+          468834870
+        ],
+        "final": [
+          89145800,
+          78125000,
+          406322990
+        ]
+      },
+      "pre_busy": 0.05934198861061194,
+      "group_busy": 0.06657371691939072,
+      "peak_busy": 0.13145539906103287,
+      "monitor_gap_s": 0.14181850000022678
+    },
+    {
+      "index": 16,
+      "case": "copy-only",
+      "order": [
+        "C",
+        "integrated",
+        "baseline",
+        "final"
+      ],
+      "metrics": {
+        "C": [
+          62595000,
+          62500000,
+          281625410
+        ],
+        "integrated": [
+          38826000,
+          46875000,
+          170216610
+        ],
+        "baseline": [
+          70289100,
+          62500000,
+          318000120
+        ],
+        "final": [
+          62313600,
+          62500000,
+          281248470
+        ]
+      },
+      "pre_busy": 0.05974041750892013,
+      "group_busy": 0.0845215733805442,
+      "peak_busy": 0.12796208530805686,
+      "monitor_gap_s": 0.14181850000022678
+    },
+    {
+      "index": 17,
+      "case": "copy-only",
+      "order": [
+        "integrated",
+        "C",
+        "baseline",
+        "final"
+      ],
+      "metrics": {
+        "integrated": [
+          36145300,
+          31250000,
+          158776810
+        ],
+        "C": [
+          58006900,
+          62500000,
+          262956540
+        ],
+        "baseline": [
+          67972200,
+          62500000,
+          308832300
+        ],
+        "final": [
+          58741800,
+          62500000,
+          266150190
+        ]
+      },
+      "pre_busy": 0.06115920418104045,
+      "group_busy": 0.038287189837842774,
+      "peak_busy": 0.0574162679425837,
+      "monitor_gap_s": 0.13662159999876167
+    },
+    {
+      "index": 17,
+      "case": "copy8",
+      "order": [
+        "baseline",
+        "C",
+        "final",
+        "integrated"
+      ],
+      "metrics": {
+        "baseline": [
+          98647600,
+          93750000,
+          453773720
+        ],
+        "C": [
+          94259900,
+          93750000,
+          432938150
+        ],
+        "final": [
+          87124500,
+          78125000,
+          398798290
+        ],
+        "integrated": [
+          38083500,
+          46875000,
+          169116340
+        ]
+      },
+      "pre_busy": 0.05961563186103186,
+      "group_busy": 0.0581515672577962,
+      "peak_busy": 0.07731958762886593,
+      "monitor_gap_s": 0.1463966999999684
+    },
+    {
+      "index": 18,
+      "case": "copy-only",
+      "order": [
+        "C",
+        "final",
+        "integrated",
+        "baseline"
+      ],
+      "metrics": {
+        "C": [
+          61633500,
+          62500000,
+          277454160
+        ],
+        "final": [
+          57401600,
+          62500000,
+          259250590
+        ],
+        "integrated": [
+          38558600,
+          31250000,
+          145572630
+        ],
+        "baseline": [
+          64504000,
+          62500000,
+          291918880
+        ]
+      },
+      "pre_busy": 0.060845091330855666,
+      "group_busy": 0.04934671460248786,
+      "peak_busy": 0.07731958762886593,
+      "monitor_gap_s": 0.13698919999842474
+    },
+    {
+      "index": 18,
+      "case": "copy8",
+      "order": [
+        "integrated",
+        "final",
+        "baseline",
+        "C"
+      ],
+      "metrics": {
+        "integrated": [
+          35630700,
+          31250000,
+          157862190
+        ],
+        "final": [
+          82410700,
+          78125000,
+          377962720
+        ],
+        "baseline": [
+          97928500,
+          93750000,
+          450472910
+        ],
+        "C": [
+          93653200,
+          93750000,
+          430637030
+        ]
+      },
+      "pre_busy": 0.0592599191738006,
+      "group_busy": 0.044813848538137094,
+      "peak_busy": 0.07048458149779735,
+      "monitor_gap_s": 0.14194829999905778
+    },
+    {
+      "index": 19,
+      "case": "copy-only",
+      "order": [
+        "C",
+        "integrated",
+        "final",
+        "baseline"
+      ],
+      "metrics": {
+        "C": [
+          62701900,
+          62500000,
+          282762810
+        ],
+        "integrated": [
+          38337300,
+          31250000,
+          168471500
+        ],
+        "final": [
+          64126100,
+          46875000,
+          283301900
+        ],
+        "baseline": [
+          70736200,
+          62500000,
+          320427200
+        ]
+      },
+      "pre_busy": 0.0598979497263602,
+      "group_busy": 0.06410228581544931,
+      "peak_busy": 0.1166666666666667,
+      "monitor_gap_s": 0.15624340000067605
+    },
+    {
+      "index": 19,
+      "case": "copy8",
+      "order": [
+        "C",
+        "final",
+        "baseline",
+        "integrated"
+      ],
+      "metrics": {
+        "C": [
+          97361500,
+          93750000,
+          446547000
+        ],
+        "final": [
+          83026900,
+          78125000,
+          379966800
+        ],
+        "baseline": [
+          98976100,
+          93750000,
+          455099590
+        ],
+        "integrated": [
+          35760700,
+          31250000,
+          158209050
+        ]
+      },
+      "pre_busy": 0.061436693160982866,
+      "group_busy": 0.03170842965654755,
+      "peak_busy": 0.06060606060606055,
+      "monitor_gap_s": 0.13636509999923874
+    },
+    {
+      "index": 20,
+      "case": "copy-only",
+      "order": [
+        "final",
+        "baseline",
+        "integrated",
+        "C"
+      ],
+      "metrics": {
+        "final": [
+          60169200,
+          62500000,
+          271522760
+        ],
+        "baseline": [
+          63947600,
+          62500000,
+          290995330
+        ],
+        "integrated": [
+          32537400,
+          31250000,
+          143204770
+        ],
+        "C": [
+          57745300,
+          62500000,
+          261417290
+        ]
+      },
+      "pre_busy": 0.059493090275484425,
+      "group_busy": 0.061528385498336495,
+      "peak_busy": 0.10185185185185186,
+      "monitor_gap_s": 0.1420395000004646
+    },
+    {
+      "index": 20,
+      "case": "copy8",
+      "order": [
+        "final",
+        "C",
+        "baseline",
+        "integrated"
+      ],
+      "metrics": {
+        "final": [
+          86868900,
+          78125000,
+          395210310
+        ],
+        "C": [
+          94022900,
+          78125000,
+          430856050
+        ],
+        "baseline": [
+          98197500,
+          93750000,
+          450798150
+        ],
+        "integrated": [
+          35540700,
+          31250000,
+          156672150
+        ]
+      },
+      "pre_busy": 0.0613697791750764,
+      "group_busy": 0.05646394096036072,
+      "peak_busy": 0.10185185185185186,
+      "monitor_gap_s": 0.13689049999993586
+    },
+    {
+      "index": 21,
+      "case": "copy-only",
+      "order": [
+        "baseline",
+        "final",
+        "integrated",
+        "C"
+      ],
+      "metrics": {
+        "baseline": [
+          67669100,
+          62500000,
+          306693330
+        ],
+        "final": [
+          56504200,
+          62500000,
+          256206870
+        ],
+        "integrated": [
+          32498600,
+          31250000,
+          143156360
+        ],
+        "C": [
+          57213600,
+          46875000,
+          259685340
+        ]
+      },
+      "pre_busy": 0.05960513337351241,
+      "group_busy": 0.03321837788591237,
+      "peak_busy": 0.04694835680751175,
+      "monitor_gap_s": 0.13658289999875706
+    },
+    {
+      "index": 21,
+      "case": "copy8",
+      "order": [
+        "final",
+        "integrated",
+        "baseline",
+        "C"
+      ],
+      "metrics": {
+        "final": [
+          85692100,
+          93750000,
+          392228160
+        ],
+        "integrated": [
+          41828300,
+          46875000,
+          183933560
+        ],
+        "baseline": [
+          103885700,
+          93750000,
+          476574360
+        ],
+        "C": [
+          101509100,
+          109375000,
+          457495650
+        ]
+      },
+      "pre_busy": 0.059392567820903346,
+      "group_busy": 0.06615342937220951,
+      "peak_busy": 0.13300492610837433,
+      "monitor_gap_s": 0.14419679999991786
+    },
+    {
+      "index": 22,
+      "case": "copy8",
+      "order": [
+        "C",
+        "integrated",
+        "final",
+        "baseline"
+      ],
+      "metrics": {
+        "C": [
+          96096200,
+          93750000,
+          440942250
+        ],
+        "integrated": [
+          35351000,
+          31250000,
+          156606350
+        ],
+        "final": [
+          82461600,
+          78125000,
+          378061420
+        ],
+        "baseline": [
+          98027400,
+          93750000,
+          450976280
+        ]
+      },
+      "pre_busy": 0.06070565529563557,
+      "group_busy": 0.04211830943989564,
+      "peak_busy": 0.06030150753768848,
+      "monitor_gap_s": 0.13682540000081644
+    },
+    {
+      "index": 22,
+      "case": "copy-only",
+      "order": [
+        "integrated",
+        "baseline",
+        "final",
+        "C"
+      ],
+      "metrics": {
+        "integrated": [
+          32891900,
+          31250000,
+          144218090
+        ],
+        "baseline": [
+          65040800,
+          62500000,
+          295096080
+        ],
+        "final": [
+          57881500,
+          46875000,
+          261491080
+        ],
+        "C": [
+          62111500,
+          62500000,
+          280347950
+        ]
+      },
+      "pre_busy": 0.05914512223245608,
+      "group_busy": 0.06698236342049657,
+      "peak_busy": 0.12037037037037035,
+      "monitor_gap_s": 0.14479879999998957
+    },
+    {
+      "index": 23,
+      "case": "copy-only",
+      "order": [
+        "integrated",
+        "final",
+        "baseline",
+        "C"
+      ],
+      "metrics": {
+        "integrated": [
+          36333800,
+          46875000,
+          159051760
+        ],
+        "final": [
+          57104400,
+          46875000,
+          258237740
+        ],
+        "baseline": [
+          64292000,
+          62500000,
+          291083690
+        ],
+        "C": [
+          57745400,
+          46875000,
+          260547790
+        ]
+      },
+      "pre_busy": 0.06068470907498741,
+      "group_busy": 0.055597478207401914,
+      "peak_busy": 0.06944444444444442,
+      "monitor_gap_s": 0.1367473999998765
+    },
+    {
+      "index": 23,
+      "case": "copy8",
+      "order": [
+        "integrated",
+        "final",
+        "C",
+        "baseline"
+      ],
+      "metrics": {
+        "integrated": [
+          36500000,
+          31250000,
+          161745800
+        ],
+        "final": [
+          82752300,
+          93750000,
+          379186130
+        ],
+        "C": [
+          93912900,
+          93750000,
+          431922480
+        ],
+        "baseline": [
+          98131800,
+          93750000,
+          451419490
+        ]
+      },
+      "pre_busy": 0.058815943743176474,
+      "group_busy": 0.061524354045487804,
+      "peak_busy": 0.08333333333333337,
+      "monitor_gap_s": 0.13986839999961376
+    }
+  ]
+}

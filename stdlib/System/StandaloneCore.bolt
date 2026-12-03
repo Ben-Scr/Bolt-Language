@@ -2,7 +2,8 @@
 namespace Bolt.Runtime;
 
 // Private bootstrap ABI, compiled into the application. A string slot owns a
-// header [data, byte length, reference count, cached hash] followed by immutable UTF-8.
+// header [data, byte length, reference count, cached hash] followed by UTF-8.
+// Growable concatenation results have an extra capacity word before their bytes.
 // An array owns [data, count, capacity], dimensions, then its elements.
 // Type descriptors hold kind, size, element, base, name and rank or field count.
 static class StandaloneCore
@@ -13,6 +14,15 @@ public:
         return (byte*)Bolt.Runtime.Windows.HeapAlloc(Bolt.Runtime.Windows.GetProcessHeap(),8u,bytes);
 #else
         return Bolt.Runtime.StandalonePosix.AllocateZeroed(1ul,bytes);
+#endif
+    }
+    byte* AllocateUninitialized(ulong bytes) {
+#ifdef Windows
+        return (byte*)Bolt.Runtime.Windows.HeapAlloc(Bolt.Runtime.Windows.GetProcessHeap(),0u,bytes);
+#elif Linux
+        return (byte*)Bolt.Runtime.Linux.Allocate(bytes);
+#else
+        return (byte*)Bolt.Runtime.MacOS.Allocate(bytes);
 #endif
     }
     void Free(byte* p) {
@@ -171,10 +181,48 @@ public:
     // Only read whole words inside the range. The decoder still validates
     // every non-ASCII scalar and stops at the first malformed sequence.
     ulong AsciiEnd(byte* data, ulong at, ulong limit) {
-        while (limit - at >= 8ul && (Word(data, at) & 9259542123273814144ul) == 0ul)
+        while (limit - at >= 32ul) {
+            ulong words = Word(data, at) | Word(data, at + 8ul) |
+                          Word(data, at + 16ul) | Word(data, at + 24ul);
+            if ((words & 9259542123273814144ul) != 0ul) break;
+            at += 32ul;
+        }
+        const ulong lanes = 72340172838076673ul;
+        while (limit - at >= 8ul) {
+            ulong marked = Word(data, at) & (128ul * lanes);
+            if (marked != 0ul) {
+                // XOR with the predecessor sets every bit through the first
+                // marked byte. Sum one bit per preceding ASCII lane.
+                ulong prefix = ((marked ^ (marked - 1ul)) >> 8) & lanes;
+                return at + ((prefix * lanes) >> 56);
+            }
             at += 8ul;
+        }
         while (at < limit && data[at] < 128) at++;
         return at;
+    }
+    // Called at a non-ASCII byte with four readable bytes remaining.
+    // Bolt's native targets are little-endian. Copying permits unaligned input.
+    ulong NonAsciiWidth(byte* data) {
+        uint word = 0u;
+        Bytes((byte*)&word, data, 4ul);
+        uint first = word & 255u, second = (word >> 8) & 255u;
+        // A continuation byte has the tag 10xxxxxx. Mark mismatches in each
+        // of the three following byte lanes and inspect only the required lanes.
+        const uint lanes = 1u | (1u << 8) | (1u << 16);
+        uint badTags = ((word >> 8) ^ (128u * lanes)) & (192u * lanes);
+        if (first < 224u) {
+            if (first < 194u || (badTags & 255u) != 0u) return 0ul;
+            return 2ul;
+        }
+        if (first < 240u) {
+            if ((badTags & 65535u) != 0u || (first == 224u && second < 160u) ||
+                (first == 237u && second >= 160u)) return 0ul;
+            return 3ul;
+        }
+        if (badTags != 0u || first > 244u || (first == 240u && second < 144u) ||
+            (first == 244u && second >= 144u)) return 0ul;
+        return 4ul;
     }
     ulong ScalarCount(byte* data, ulong length) {
         ulong at = 0ul, count = 0ul;
@@ -183,6 +231,11 @@ public:
                 ulong next = AsciiEnd(data, at, length);
                 count += next - at;
                 at = next;
+            } else if (length - at >= 4ul) {
+                ulong width = NonAsciiWidth(&data[at]);
+                if (width == 0ul) return ulong.MaxValue;
+                at += width;
+                count++;
             } else {
                 if (ReadScalar(data, length, at) == uint.MaxValue) return ulong.MaxValue;
                 count++;
@@ -339,12 +392,78 @@ public:
         }
         WordSet(h,16ul,9223372036854775809ul);*length=Word(h,8ul);return Ptr(h,0ul);
     }
+    // Concatenate borrowed UTF-8 ranges in one allocation. Literal headers
+    // carry only the data and size, so never retain or mutate a source header.
+    void ConcatParts(byte* ctx,byte* site,byte* dest,byte** parts,ulong count) {
+        JoinTextParts(ctx,site,dest,parts,count,null,0ul);
+    }
+    byte* JoinTextParts(byte* ctx,byte* site,byte* dest,byte** parts,ulong count,byte* scratch,ulong capacity) {
+        ulong size=0ul;
+        for(ulong i=0ul;i<count;i++){
+            byte* part=parts[i];
+            if(part==null)continue;
+            ulong length=Word(part,8ul);
+            if(length>ulong.MaxValue-size){OutOfMemory(ctx,site);return null;}
+            size+=length;
+        }
+        byte* result=null;
+        if(scratch!=null && size!=0ul && size<=capacity){
+            result=scratch;
+            // Only the public data/length header is observed. No caller can
+            // retain, mutate or release this frame-backed byte view.
+            Put(result,0ul,&scratch[16ul]);WordSet(result,8ul,size);
+            scratch[16ul+size]=0;
+        }else{
+            result=NewText(size,RegionOf(ctx,dest));
+            if(result==null && size!=0ul){OutOfMemory(ctx,site);return null;}
+        }
+        if(result!=null){
+            byte* output=Ptr(result,0ul);
+            ulong at=0ul;
+            for(ulong i=0ul;i<count;i++){
+                byte* part=parts[i];
+                if(part==null)continue;
+                ulong length=Word(part,8ul);
+                Bytes(&output[at],Ptr(part,0ul),length);
+                at+=length;
+            }
+        }
+        if(result!=scratch || scratch==null){Mutated(ctx,dest);ReleaseText(Ptr(dest,0ul));Put(dest,0ul,result);}
+        return result;
+    }
     void br_concat(byte* ctx,byte* site,byte* dest,byte* a,byte* b) {
         ulong n=0ul,m=0ul;byte* x=br_string_data(a,&n),y=br_string_data(b,&m);
         if(n==0ul){Mutated(ctx,dest);AssignText(ctx,site,dest,Ptr(b,0ul));return;}
         if(m==0ul){Mutated(ctx,dest);AssignText(ctx,site,dest,Ptr(a,0ul));return;}
         if(m>18446744073709551615ul-n){OutOfMemory(ctx,site);return;}
-        byte* h=NewText(n+m,RegionOf(ctx,dest));
+        ulong size=n+m;
+        Region* region=RegionOf(ctx,dest);
+        byte* h=null;
+        // Keep short concatenations exact-sized. Reserve only as a long prefix grows.
+        if(dest==a && n>=128ul && region==null){
+            byte* previous=Ptr(a,0ul);
+            // An owning destination has a full runtime header. A count of one
+            // excludes shared snapshots, arena strings and writable borrows.
+            if(AtomicOps.Load(*((ulong*)&previous[16ul]))==1ul){
+                // Only a growable allocation has a capacity word at offset 32.
+                if(x==&previous[40ul] && size<=Word(previous,32ul)){
+                    Bytes(&x[n],y,m);x[size]=0;
+                    WordSet(previous,8ul,size);WordSet(previous,24ul,0ul);
+                    Mutated(ctx,dest);return;
+                }
+                if(n<=(ulong.MaxValue-41ul)/2ul && n*2ul>size){
+                    ulong capacity=n*2ul;
+                    h=Allocate(41ul+capacity);
+                    if(h!=null){
+                        Put(h,0ul,&h[40ul]);WordSet(h,8ul,size);
+                        WordSet(h,16ul,1ul);WordSet(h,32ul,capacity);
+                    }
+                }
+            }
+        }
+        // Keep arena allocation accounting and retry without spare capacity
+        // when only the exact byte count fits.
+        if(h==null)h=NewText(size,region);
         if(h==null){OutOfMemory(ctx,site);return;}
         byte* payload=Ptr(h,0ul);Bytes(payload,x,n);Bytes(&payload[n],y,m);
         Mutated(ctx,dest);ReleaseText(Ptr(dest,0ul));Put(dest,0ul,h);
@@ -361,9 +480,17 @@ public:
     }
     bool TextEqual(byte* a,byte* b) {
         ulong n=0ul,m=0ul;byte* x=br_string_data(a,&n),y=br_string_data(b,&m);
-        if(n!=m)return false;
+        return n==m && EqualBytes(x,y,n);
+    }
+    bool EqualBytes(byte* x,byte* y,ulong n) {
         if(x==y)return true;
         ulong i=0ul;
+        // Combine adjacent words so native targets can compare a full vector at once.
+        for(;n-i>=32ul;i+=32ul){
+            ulong different=(Word(x,i)^Word(y,i)) | (Word(x,i+8ul)^Word(y,i+8ul))
+                | (Word(x,i+16ul)^Word(y,i+16ul)) | (Word(x,i+24ul)^Word(y,i+24ul));
+            if(different!=0ul)return false;
+        }
         for(;n-i>=8ul;i+=8ul)if(Word(x,i)!=Word(y,i))return false;
         for(;i<n;i++)if(x[i]!=y[i])return false;
         return true;
@@ -664,7 +791,7 @@ public:
     void br_array_shape(byte* ctx,byte* site,byte* type,byte* dest,ulong* dims,ulong rank,int initialize) {
         ArrayInto(ctx,site,type,dest,dims,rank,RegionOf(ctx,dest));
     }
-    void ArrayInto(byte* ctx,byte* site,byte* type,byte* dest,ulong* dims,ulong rank,Region* region,bool snapshot=false) {
+    void ArrayInto(byte* ctx,byte* site,byte* type,byte* dest,ulong* dims,ulong rank,Region* region,bool snapshot=false,bool reservePlain=false) {
         byte* element=Ptr(type,16ul);ulong stride=Word(element,8ul),count=1ul;
         for(ulong i=0ul;i<rank;i++)if(dims[i]==0ul)count=0ul;
         if(count!=0ul)for(ulong i=0ul;i<rank;i++){
@@ -679,8 +806,12 @@ public:
             h=ExchangeSnapshot(ctx,null);
             if(h!=null && Word(h,32ul)!=bytes){Free(h);h=null;}
             prefix+=8ul;
-            if(h==null)h=Allocate(prefix+bytes);
+            if(h==null)h=AllocateUninitialized(prefix+bytes);
             if(h!=null)WordSet(h,32ul,bytes);
+        }else if(region==null && (snapshot || reservePlain)){
+            // Snapshots overwrite all elements before publication. A reservation
+            // exposes only the copied prefix until Add initializes another slot.
+            h=AllocateUninitialized(prefix+bytes);
         }else h=Storage(region,prefix+bytes);
         if(h==null){OutOfMemory(ctx,site);return;}
         Put(h,0ul,&h[prefix]);WordSet(h,8ul,count);WordSet(h,16ul,count);
@@ -859,6 +990,9 @@ public:
             }
             if(Count(x)==0ul)return true;
             ulong stride=Word(element,8ul);byte* left=Ptr(x,0ul),right=Ptr(y,0ul);
+            ulong elementKind=Word(element,0ul);
+            if(elementKind==1ul || elementKind==2ul || elementKind==4ul || elementKind==6ul)
+                return EqualBytes(left,right,Count(x)*stride);
             for(ulong i=0ul;i<Count(x);i++)if(!EqualValue(element,&left[i*stride],&right[i*stride]))return false;
             return true;
         }
@@ -936,7 +1070,8 @@ public:
             ulong next=capacity*2ul;if(next<4ul)next=4ul;
             if(next>2147483647ul)next=2147483647ul;if(required<next)required=next;
         }
-        byte* replacement=null;ArrayInto(ctx,site,type,(byte*)&replacement,&required,1ul,RegionOf(ctx,slot));
+        byte* replacement=null;
+        ArrayInto(ctx,site,type,(byte*)&replacement,&required,1ul,RegionOf(ctx,slot),false,BitwiseElement(Ptr(type,16ul)));
         if(replacement==null)return null;
         ulong count=Count(h);WordSet(replacement,8ul,count);
         if(count!=0ul)Bytes(Ptr(replacement,0ul),Ptr(h,0ul),count*Word(Ptr(type,16ul),8ul));

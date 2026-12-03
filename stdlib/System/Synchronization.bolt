@@ -9,15 +9,17 @@ public:
     Mutex() { handle=ThreadHandles.Make(ThreadResourceKind.Mutex); }
     [ReadOnly] bool IsOwnedByCurrentThread => AtomicOps.Load(handle.Pointer->Word)==ThreadKernel.Identity();
     void Lock() {
-        if(IsOwnedByCurrentThread)throw InvalidOperationException("Mutex is non-recursive.");
+        ulong id=ThreadKernel.Identity();
+        if(AtomicOps.Load(handle.Pointer->Word)==id)throw InvalidOperationException("Mutex is non-recursive.");
         ThreadKernel.Lock(handle.Pointer);
-        AtomicOps.Cas(handle.Pointer->Word,0ul,ThreadKernel.Identity());
+        AtomicOps.Cas(handle.Pointer->Word,0ul,id);
     }
     bool TryLock(int milliseconds=0) {
         ThreadHandles.Timeout(milliseconds);
-        if(IsOwnedByCurrentThread)throw InvalidOperationException("Mutex is non-recursive.");
         if(milliseconds==-1){Lock();return true;}
-        long deadline=Clock.MonotonicTicks()+(long)milliseconds*10000l;
+        ulong id=ThreadKernel.Identity();
+        if(AtomicOps.Load(handle.Pointer->Word)==id)throw InvalidOperationException("Mutex is non-recursive.");
+        long deadline=milliseconds==0 ? 0l : Clock.MonotonicTicks()+(long)milliseconds*10000l;
         while(true){
 #ifdef Windows
             bool acquired=Bolt.Runtime.Threading.MutexTry((void*)&handle.Pointer->Gate)!=0;
@@ -31,7 +33,7 @@ public:
 #endif
             if(!acquired && status!=busy)throw InvalidOperationException("Mutex try-lock failed.");
 #endif
-            if(acquired){AtomicOps.Cas(handle.Pointer->Word,0ul,ThreadKernel.Identity());return true;}
+            if(acquired){AtomicOps.Cas(handle.Pointer->Word,0ul,id);return true;}
             if(milliseconds==0 || Clock.MonotonicTicks()>=deadline)return false;
             Thread.Sleep(1);
         }

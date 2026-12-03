@@ -1,0 +1,170 @@
+{
+  "host": "Windows-11-10.0.26300-SP0",
+  "runs": 20,
+  "warmup": 5,
+  "states": [
+    "unfinished_statement"
+  ],
+  "edits": [
+    "type_character"
+  ],
+  "binaries_sha256": {
+    "bolt": "b1a30e938f9a467dd575c88de847c7efa8f733be4fdf6de796f2d2bab6b5be46",
+    "csharp": "e67f9559c27098575954eb482627f2531fb9632385fb52a05f3c4464127f2d81"
+  },
+  "roslyn_version": "5.13.0-1.26514.10+d82b7f7dc6c203f66c41a23207e10bf462af896f",
+  "fixtures": {
+    "locals_2048": {
+      "bolt": {
+        "server_info": {
+          "name": "Bolt Language Server",
+          "version": "0.1.0"
+        },
+        "supports_range": true,
+        "source_bytes": 100335,
+        "document_lines": 2056,
+        "edit_position": {
+          "line": 2049,
+          "character": 31
+        },
+        "metrics": {
+          "unfinished_statement_document_type_character": {
+            "median_ms": 49.4055,
+            "p95_ms": 56.1674,
+            "samples_ms": [
+              51.896,
+              52.0528,
+              43.8113,
+              50.0746,
+              56.1674,
+              51.417,
+              49.1649,
+              42.0055,
+              56.5746,
+              49.8191,
+              46.7124,
+              50.4297,
+              48.2597,
+              48.1332,
+              45.83,
+              49.6461,
+              49.711,
+              43.8972,
+              42.2548,
+              42.9599
+            ],
+            "tokens_by_expression": {
+              "Values": 24608,
+              "Value": 24608
+            }
+          },
+          "unfinished_statement_viewport_type_character": {
+            "median_ms": 38.94985,
+            "p95_ms": 56.9639,
+            "samples_ms": [
+              27.8155,
+              56.9639,
+              54.3756,
+              96.3529,
+              38.9792,
+              33.6894,
+              44.7894,
+              30.8941,
+              37.3574,
+              29.0966,
+              38.9205,
+              41.3563,
+              41.2653,
+              41.0839,
+              40.4456,
+              31.6719,
+              27.5745,
+              30.2195,
+              40.8703,
+              29.9052
+            ],
+            "tokens_by_expression": {
+              "Values": 688,
+              "Value": 688
+            }
+          }
+        }
+      },
+      "csharp": {
+        "server_info": {
+          "name": "CSharpVisualBasicLanguageServerFactory"
+        },
+        "supports_range": true,
+        "source_bytes": 100334,
+        "document_lines": 2056,
+        "edit_position": {
+          "line": 2049,
+          "character": 31
+        },
+        "metrics": {
+          "unfinished_statement_document_type_character": {
+            "median_ms": 181.52365,
+            "p95_ms": 380.606,
+            "samples_ms": [
+              395.6723,
+              373.8735,
+              380.606,
+              353.279,
+              304.8207,
+              204.019,
+              224.7277,
+              197.0695,
+              191.2645,
+              184.2963,
+              174.9238,
+              178.751,
+              128.9776,
+              111.9079,
+              107.9074,
+              110.088,
+              118.2043,
+              109.6331,
+              111.7972,
+              99.2449
+            ],
+            "tokens_by_expression": {
+              "Values": 24606,
+              "Value": 24606
+            }
+          },
+          "unfinished_statement_viewport_type_character": {
+            "median_ms": 9.36225,
+            "p95_ms": 26.8529,
+            "samples_ms": [
+              6.7636,
+              20.8682,
+              41.5678,
+              20.3764,
+              26.8529,
+              11.6621,
+              7.2745,
+              7.3653,
+              6.5486,
+              9.395,
+              7.7621,
+              11.2997,
+              8.9248,
+              11.2008,
+              9.3295,
+              7.4305,
+              7.3215,
+              11.3015,
+              10.0138,
+              7.757
+            ],
+            "tokens_by_expression": {
+              "Values": 688,
+              "Value": 688
+            }
+          }
+        }
+      }
+    }
+  },
+  "roslyn_assembly_sha256": "f3ea0b998ca144a8c48a72c5a44f33fb0d00400adb99960cf2ad711a70098886"
+}

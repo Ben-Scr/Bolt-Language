@@ -38,6 +38,40 @@ private:
         ExpectFormatError(() => { HexEncoding.Decode("abc"); }, "Accepted an incomplete hex byte");
     }
 
+    void BlockBoundaries() {
+        byte[] source = { 251, 255, 255, 29, 166, 47, 184, 66, 203, 84, 221, 103, 240, 121, 2, 140, 21, 158, 39, 177, 58, 195, 76, 214, 95 };
+        int[] sizes = { 11, 12, 13, 15, 16, 17, 23, 24, 25 };
+        string[] standard = {
+            "+///HaYvuELLVN0=", "+///HaYvuELLVN1n", "+///HaYvuELLVN1n8A==",
+            "+///HaYvuELLVN1n8HkC", "+///HaYvuELLVN1n8HkCjA==", "+///HaYvuELLVN1n8HkCjBU=",
+            "+///HaYvuELLVN1n8HkCjBWeJ7E6w0w=", "+///HaYvuELLVN1n8HkCjBWeJ7E6w0zW", "+///HaYvuELLVN1n8HkCjBWeJ7E6w0zWXw=="
+        };
+        string digits = "FBFFFF1DA62FB842CB54DD67F079028C159E27B13AC34CD65F";
+        for (int k = 0; k < sizes.Length; k++) {
+            int n = sizes[k];
+            byte[] bytes = new byte[n];
+            for (int i = 0; i < n; i++) bytes[i] = source[i];
+            Assert.Equal(standard[k], Base64Encoding.Encode(bytes));
+            string url = standard[k].Replace("+", "-").Replace("/", "_");
+            Assert.Equal(url, Base64UrlEncoding.Encode(bytes, true));
+            Assert.Equal(url.Substring(0, (n * 4 + 2) / 3), Base64UrlEncoding.Encode(bytes));
+            string hex = digits.Substring(0, n * 2);
+            Assert.Equal(hex, HexEncoding.Encode(bytes));
+            Assert.Equal(hex.ToLower(), HexEncoding.Encode(bytes, false));
+        }
+    }
+
+    void LongBase64() {
+        string prefix = "QUJDQUJDQUJDQUJDQUJDQUJDQUJD";
+        string decoded = "ABCABCABCABCABCABCABC";
+        Assert.Equal(decoded + "ABC", string.FromUtf8(Base64Encoding.Decode(prefix + "QUJD")));
+        Assert.Equal(decoded + "A", string.FromUtf8(Base64Encoding.Decode(prefix + "QQ==")));
+        Assert.Equal(decoded + "AB", string.FromUtf8(Base64Encoding.Decode(prefix + "QUI=")));
+        Assert.Equal(decoded + "ABC", string.FromUtf8(Base64Encoding.Decode(prefix + "    QUJD")));
+        ExpectFormatError(() => { Base64Encoding.Decode("AA=A" + prefix); }, "Accepted internal padding");
+        ExpectFormatError(() => { Base64Encoding.Decode(prefix + "A!AA"); }, "Accepted an invalid quartet");
+    }
+
     void CharacterText() {
         string mixed = "ASCII\0éλ😀";
         Assert.Equal(mixed, UTF8Encoding.GetString(UTF8Encoding.GetBytes(mixed)));
@@ -69,6 +103,8 @@ private:
 public:
     void Run() {
         BinaryText();
+        LongBase64();
+        BlockBoundaries();
         CharacterText();
     }
 }

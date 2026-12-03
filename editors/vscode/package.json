@@ -2,7 +2,7 @@
   "name": "bolt-language",
   "displayName": "Bolt Language",
   "description": "Bolt compiler diagnostics and navigation, syntax highlighting, project tools and native build/run tasks.",
-  "version": "0.2.16",
+  "version": "0.2.22",
   "publisher": "ben-schneider",
   "license": "MIT",
   "icon": "media/bolt.png",

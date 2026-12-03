@@ -1,0 +1,20 @@
+static class Program {
+public:
+    void Main() {
+        bool ok = true;
+        for (int n = 0; n <= 65; n++) {
+            byte[] left = new byte[n], right = new byte[n], longer = new byte[n + 1];
+            ok = ok && left == right && !(left != right) && left != longer;
+            for (int i = 0; i < n; i++) {
+                right[i] = (byte)1;
+                ok = ok && left != right && !(left == right);
+                right[i] = (byte)0;
+            }
+        }
+        double[] a = new double[1], b = new double[1];
+        b[0] = -0.0;
+        ok = ok && a == b;
+        int[,] wide = new int[1, 2], tall = new int[2, 1];
+        Print(ok && wide != tall);
+    }
+}

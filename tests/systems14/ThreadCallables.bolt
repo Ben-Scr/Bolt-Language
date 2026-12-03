@@ -1,0 +1,97 @@
+import System
+import System.Threading
+import System.Diagnostics
+
+void Forward<T>(Atomic<int> total, T value) { total.Add((int)value); }
+
+class AddAction : Action<int> {
+    Atomic<int> total;
+public:
+    AddAction(Atomic<int> value) : total(value) {}
+    void Invoke(int value) { total.Add(value); }
+    [ReadOnly] ulong InvocationId() { return 1ul; }
+    [ReadOnly] string InvocationKey() { return "AddAction"; }
+    [ReadOnly] void* InvocationTarget() { return null; }
+    [ReadOnly] override bool OwnsThreadCapture() { return true; }
+}
+
+class Receiver {
+public:
+    Atomic<int> Total;
+    int Value;
+    Receiver(Atomic<int> total, int value) : Total(total), Value(value) {}
+    void Add(int amount) { Value += amount; Total.Add(Value); }
+    Thread StartFromThis() { return Thread.Start(() => { Add(1); }); }
+}
+
+static class Program {
+    static int sequence = 0;
+    static int Next() { return ++sequence; }
+    static void CheckOrder(int first, int second) { Assert.Equal(1, first); Assert.Equal(2, second); }
+    static void Fail() { throw ArgumentException("callable failure"); }
+    static void Add(Atomic<int> total, int amount) { total.Add(amount); }
+    static void Add(Atomic<int> total, string text) { total.Add(text.Length); }
+    static void CopyAfterSignal(Semaphore gate, Atomic<int> total, int value) {
+        gate.Wait();
+        total.Add(value);
+    }
+    static Thread AfterReturn(Atomic<int> total, Semaphore gate) {
+        int value = 40;
+        return Thread.Start(() => { gate.Wait(); total.Add(value + 2); });
+    }
+public:
+    static void Main() {
+        Atomic<int> total;
+        Semaphore gate(0, 1);
+        Thread late = AfterReturn(total, gate);
+        Assert.That(!late.Join(0));
+        gate.Release();
+        Assert.That(late.Join(5000));
+        Assert.Equal(42, total.Load());
+
+        Thread.Start(CheckOrder, Next(), Next()).Join();
+        Thread.Start(Add, total, "abc").Join();
+        Thread.Start((n) => { total.Add(n); }, 5).Join();
+        Receiver r(total, 10);
+        Thread.Start(r.Add, 1).Join();
+        Assert.Equal(10, r.Value);
+        Assert.Equal(61, total.Load());
+        Atomic<int> instanceTotal;
+        Receiver copied(instanceTotal, 8);
+        copied.StartFromThis().Join();
+        Assert.Equal(9, instanceTotal.Load());
+        Assert.Equal(8, copied.Value);
+
+        Action<Atomic<int>, int> saved = Add;
+        Thread.Start(saved, total, 4).Join();
+        Action closure = () => { total.Add(1); };
+        Thread.Start(closure).Join();
+        Assert.Equal(66, total.Load());
+
+        int snapshot = 4;
+        Thread copy = Thread.Start(CopyAfterSignal, gate, total, snapshot);
+        snapshot = 99;
+        gate.Release();
+        Assert.That(copy.Join(5000));
+        Assert.Equal(70, total.Load());
+        { Thread implicitJoin = Thread.Start(Forward<int>, total, 2); }
+        Assert.Equal(72, total.Load());
+        int sharedLocal = 0;
+        Thread.Start(() => { sharedLocal = 7; }).Join();
+        Assert.Equal(7, sharedLocal);
+        Thread.Start(AddAction(total), 3).Join();
+        Assert.Equal(75, total.Load());
+        Action<int> borrowed = r.Add;
+        bool rejected = false;
+        try { Thread.Start(borrowed, 5); }
+        catch (InvalidOperationException& error) { rejected = error.Message.Contains("borrowed"); }
+        Assert.That(rejected);
+
+        Thread failure = Thread.Start(Fail);
+        bool observed = false;
+        try { failure.Join(); }
+        catch (InvalidOperationException& error) { observed = error.Message.Contains("callable failure"); }
+        Assert.That(observed && failure.IsFaulted);
+        Print("THREADCALLABLES14:ok");
+    }
+}

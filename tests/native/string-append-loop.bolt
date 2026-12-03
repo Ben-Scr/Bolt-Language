@@ -1,0 +1,35 @@
+static class Program {
+public:
+    bool Test() {
+        string[] parts = ["", "pä", "\0!", "😀", "a longer fragment"];
+        for (int length = 0; length < 48; length++) {
+            string value = "!";
+            string saved = value;
+            int prefix = value.Length;
+            for (int i = 0; i < length; i++) value += parts[i % 5];
+            string reference = "!";
+            int j = 0;
+            while (j < length) { reference += parts[j % 5]; j++; }
+            if (saved != "!" || prefix != 1 || value != reference || value.Length != reference.Length) return false;
+        }
+        string self = "a\0😀";
+        for (int i = 0; i < 10; i++) self += self;
+        if (self.Length != 3072 || self[3071] != '😀') return false;
+
+        string partial = "base";
+        try {
+            for (int i = 0; i < 12; i++) partial += parts[i];
+            return false;
+        } catch { if (partial != "basepä\0!😀a longer fragment") return false; }
+
+        string iter = "abc";
+        bool invalidated = false;
+        try {
+            for (char ch : iter) {
+                for (int i = 0; i < 7; i++) iter += "";
+            }
+        } catch { invalidated = true; }
+        return invalidated && iter == "abc";
+    }
+    void Main() { Print(Test()); }
+}

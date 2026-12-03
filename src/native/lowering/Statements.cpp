@@ -124,11 +124,40 @@ static bool bitwise_recurrence(const Stmt& body) {
     return shift && mix;
 }
 
+// Only the append itself may observe or change the string. Index evaluation
+// can fail, so each successful inline append publishes its length immediately.
+static const Expr* repeated_string_append(const Stmt& loop) {
+    if (!loop.init || loop.init->kind != Stmt::Kind::Variable || loop.init->type != "int" ||
+        !loop.condition || !pure_scalar_value(*loop.condition) || !loop.increment) return nullptr;
+    const auto& step = *loop.increment;
+    if ((step.kind != K::Postfix && step.kind != K::Unary) || step.text != "++" || step.binding != B::None ||
+        step.args.size() != 1 || step.args[0]->binding != B::Local || step.args[0]->local_id != loop.init->local_id)
+        return nullptr;
+    const auto* body = loop.body.get();
+    if (body->kind == Stmt::Kind::Block && body->statements.size() == 1) body = body->statements[0].get();
+    if (body->kind != Stmt::Kind::Expression || !body->expression) return nullptr;
+    const auto* suffix = local_append_suffix(*body->expression);
+    if (!suffix) return nullptr;
+    if (suffix->kind == K::Literal || (suffix->kind == K::Name && suffix->binding == B::Local)) return body->expression.get();
+    if (suffix->kind == K::Index && suffix->binding == B::None && suffix->owner == "string[]" &&
+        suffix->args.size() == 2 && suffix->args[0]->kind == K::Name && suffix->args[0]->binding == B::Local &&
+        pure_scalar_value(*suffix->args[1])) return body->expression.get();
+    return nullptr;
+}
+
 void Builder::ordinary_for(const Stmt& s, std::int32_t proven_stride, bool keep_rolled, bool budget_reserved) {
     const auto first = cleanup.size();
     if (s.init) statement(*s.init);
     const auto body_first = cleanup.size();
     const auto* indexed=lower.options.optimize_loops && !keep_rolled ? indexed_loop_call(s) : nullptr;
+    const auto enclosing_append = append_loop;
+    if (lower.options.optimize_loops && lower.options.standalone_executable && !lower.core() &&
+        !lower.module.instrument_budget) {
+        if (const auto* assignment = repeated_string_append(s)) {
+            append_loop = {assignment,alloc(8)};
+            store(append_loop.room,integer(Type::I64,0));
+        }
+    }
     const auto enclosing_ranges=loop_edit_ranges;
     if (indexed && !lower.module.instrument_budget && stable_edit_ranges(lower,s,*indexed))
         loop_edit_ranges={indexed,load(Type::I64,offset(context,offsetof(BrContext,active_ranges)),"execution context")};
@@ -141,8 +170,13 @@ void Builder::ordinary_for(const Stmt& s, std::int32_t proven_stride, bool keep_
     loops.push_back({done,inc,body_first,exit_actions.size()});
     statement(*s.body); loops.pop_back();
     loop_edit_ranges=enclosing_ranges;
+    append_loop = enclosing_append;
     if (!ended()) jump(inc);
     current = inc;
+    if (remainder_cursor) {
+        const auto& cursor = *remainder_cursor;
+        store(cursor.slot,instruction(Op::Add,Type::I64,{load(Type::I64,cursor.slot),cursor.stride}));
+    }
     if (proven_stride) {
         const auto slot = locals.at(s.init->local_id);
         const auto next = instruction(Op::Add,Type::I32,
@@ -180,9 +214,11 @@ void Builder::statement(const Stmt& s){
         prove_counted_additions(s);
         const auto first = cleanup.size();
         for (std::size_t i = 0; i < s.statements.size() && !ended();) {
+            if (i && update_copied_field(*s.statements[i-1],*s.statements[i])) { ++i; continue; }
             if (i && peel_scalar_scan(*s.statements[i-1],*s.statements[i])) { ++i; continue; }
             if (!private_record_clears.empty() && elide_record_refill(s,i)) { i += 3; continue; }
             if (indexed_snapshot(s, i)) { i += 3; continue; }
+            if (const auto n = join_local_appends(s,i)) { i += n; continue; }
             if (const auto n = lower_utf8_edits(s, i)) { i += n; continue; }
             if (const auto edits = paired_list_edit(s,i)) { i += edits; continue; }
             const auto consumed = lower_memory_transfers(s, i);
@@ -239,7 +275,7 @@ void Builder::statement(const Stmt& s){
             if (lower.options.optimize_loops && e.kind == K::Assign && e.binding == B::None &&
                 e.text == "=" && e.args.size() == 2 && e.args[0]->kind == K::Name &&
                 e.args[0]->binding == B::Local && !is_reference(e.args[0]->declared_type) &&
-                e.args[0]->type == e.args[1]->type && fresh_handle(*e.args[1])) {
+                e.args[0]->type == e.args[1]->type && fresh_handle(*e.args[1]) && !local_append_suffix(e)) {
                 const auto dest = reference(*e.args[0]);
                 const auto& value = *e.args[1];
                 if (value.kind == K::Call && value.binding == B::Builtin && value.owner == "String" &&

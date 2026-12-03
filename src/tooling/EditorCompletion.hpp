@@ -3,11 +3,16 @@
 struct EditorTokens {
     std::vector<LexToken> tokens;
     std::vector<std::size_t> pair,parent;
+    std::vector<std::pair<std::size_t,std::size_t>> noncode;
     std::vector<std::size_t> lines{0};
     std::size_t size;
-    explicit EditorTokens(std::string_view source):size(source.size()) {
+    explicit EditorTokens(std::string_view source):tokens(lex(source)),size(source.size()) {
         for(std::size_t i=0;i<source.size();++i)if(source[i]=='\n')lines.push_back(i+1);
-        for(auto& t:lex(source))if(t.kind!="comment")tokens.push_back(std::move(t));
+        std::erase_if(tokens,[&](const LexToken& token){
+            if(token.kind=="comment"||token.kind=="string"||token.kind=="character")
+                noncode.emplace_back(token.start,token.start+token.length-(token.open_at_end?0:1));
+            return token.kind=="comment";
+        });
         pair.assign(tokens.size(),tokens.size());parent=pair;
         std::vector<std::size_t> stack;
         for(std::size_t i=0;i<tokens.size();++i){
@@ -22,6 +27,11 @@ struct EditorTokens {
                 if(!stack.empty()&&tokens[stack.back()].text==wanted){pair[i]=stack.back();pair[stack.back()]=i;stack.pop_back();}
             }
         }
+    }
+    bool inside_comment_or_literal(std::size_t caret)const{
+        const auto it=std::lower_bound(noncode.begin(),noncode.end(),caret,
+            [](const auto& range,std::size_t byte){return range.second<byte;});
+        return it!=noncode.end()&&it->first<caret;
     }
     Location location(const std::string& file,std::size_t index)const {
         const auto& t=tokens[index];
@@ -45,15 +55,19 @@ struct EditorTokens {
 // A '[' only starts attribute completion in a declaration context, never
 // in an array type, an index expression, a literal or an attribute argument.
 std::optional<std::size_t> attribute_prefix(const std::string& source,const EditorTokens& scan,std::size_t caret) {
-    std::vector<std::size_t> open;
-    for(std::size_t i=0;i<scan.tokens.size()&&scan.tokens[i].start<caret;++i) {
-        const auto& t=scan.tokens[i];
-        if((t.kind=="string"||t.kind=="character"||t.kind=="comment")&&t.start+t.length>=caret)return {};
-        if(t.text=="[")open.push_back(i);
-        if(t.text=="]"&&!open.empty())open.pop_back();
+    const auto end=scan.at(caret);
+    if(!end)return {};
+    const auto& last=scan.tokens[end-1];
+    if((last.kind=="string"||last.kind=="character")&&last.start+last.length>=caret)return {};
+    // A declaration attribute cannot extend over a statement or block boundary.
+    // Walk only its immediate prefix even when the caret is near the end of a large file.
+    auto index=end;
+    while(index){
+        const auto& token=scan.tokens[--index];
+        if(token.text=="[")break;
+        if(token.text=="]"||token.text==";"||token.text=="{"||token.text=="}")return {};
     }
-    if(open.empty())return {};
-    const auto index=open.back();
+    if(scan.tokens[index].text!="[")return {};
     // Walk back through preceding attribute lists. Parentheses close calls,
     // identifiers finish array element types/receivers, and cannot start an attr.
     auto before=index;
@@ -77,10 +91,12 @@ std::optional<std::size_t> attribute_prefix(const std::string& source,const Edit
     for(auto n=start;n<caret;++n)if(!alpha(source[n])&&!digit(source[n])&&source[n]!='.')return {};
     return start;
 }
-std::string declaration_source(const std::string& text) {
-    EditorTokens scan(text);auto result=text;
-    for(const auto& token:scan.tokens)if(token.text=="[") {
+std::string declaration_source(const std::string& text,const EditorTokens& scan) {
+    auto result=text;
+    std::size_t checked_until=0;
+    for(const auto& token:scan.tokens)if(token.text=="["&&token.start>=checked_until) {
         auto end=text.find('\n',token.start);if(end==std::string::npos)end=text.size();
+        checked_until=end;
         if(attribute_prefix(text,scan,end))for(auto n=token.start;n<end;++n)if(result[n]!='\r')result[n]=' ';
     }
     int braces=0;
@@ -114,7 +130,7 @@ struct EditorItem {
     std::size_t required_arguments=0;
     bool value_pack=false;
     std::string type_pack;
-    std::string event_owner;
+    std::string event_owner,method_owner;
     // Receiver inference remains part of overload selection after hiding `this`.
     std::map<std::string,std::string> receiver_types;
     bool is_extension=false;
@@ -125,6 +141,53 @@ struct EditorItem {
          kind(kind_),parameters(std::move(parameters_)),type_parameters(std::move(type_parameters_)),is_static(stat){required_arguments=parameters.size();}
 };
 std::string bare_type(std::string type){while(is_reference(type)||is_pointer(type))type=element_type(type);return type;}
+// Recovery may ask for a different lexical context on every statement. Resolve
+// physical method boundaries once for this scan. Overlapping generated or
+// malformed declarations retain the ordinary declaration-order search.
+struct EditorMethodScopes {
+    struct Range {
+        std::size_t begin,end,body;
+        const Class* owner;
+        const Method* method;
+    };
+    std::vector<Range> ranges;
+    bool disjoint=true;
+    EditorMethodScopes(const Program& program,const EditorTokens& scan,const std::string& file){
+        for(const auto& c:program.classes)for(const auto& m:c.methods){
+            if(m.token.at.file!=file||!m.body||m.is_specialization||m.is_constant_template)continue;
+            auto body=scan.body(m.token.at.offset);
+            if(body<scan.tokens.size())ranges.push_back({scan.tokens[body].start,scan.end(body),body,&c,&m});
+        }
+        std::sort(ranges.begin(),ranges.end(),[](const Range& a,const Range& b){return a.begin<b.begin;});
+        for(std::size_t i=1;i<ranges.size();++i)if(ranges[i].begin<ranges[i-1].end){disjoint=false;break;}
+    }
+    const Range* at(std::size_t point)const{
+        auto it=std::lower_bound(ranges.begin(),ranges.end(),point,
+            [](const Range& range,std::size_t byte){return range.begin<byte;});
+        if(it==ranges.begin())return nullptr;
+        --it;
+        return point<=it->end?&*it:nullptr;
+    }
+};
+struct RecoveryLookups {
+    const Class* owner=nullptr;
+    bool static_method=false;
+    std::map<std::tuple<std::string,bool,std::string>,std::vector<EditorItem>> entries;
+    std::unordered_map<std::string,std::string> unqualified;
+    void select(const Class* current,bool stat){
+        if(owner==current&&static_method==stat)return;
+        owner=current;static_method=stat;entries.clear();unqualified.clear();
+    }
+};
+bool editor_namespace_exists(const Program& program,std::string_view name){
+    auto matches=[&](const auto& decl){
+        const std::string_view ns=decl.namespace_name;
+        return ns==name||(ns.size()>name.size()&&ns.starts_with(name)&&ns[name.size()]=='.');
+    };
+    return std::any_of(program.classes.begin(),program.classes.end(),matches)||
+           std::any_of(program.enums.begin(),program.enums.end(),matches)||
+           std::any_of(program.concepts.begin(),program.concepts.end(),matches);
+}
 struct EditorContext {
     const Program* program;
     const Class* owner=nullptr;
@@ -133,92 +196,154 @@ struct EditorContext {
     std::string file;
     std::size_t caret;
     std::vector<EditorItem> locals;
+    struct RecoveryLocals {
+        struct Entry {std::size_t end,earliest_end,shadowed;};
+        std::vector<Entry> entries;
+        std::unordered_map<std::string,std::size_t> names;
+        std::size_t resume=0,stable_count=0;
+    };
+    std::optional<RecoveryLocals> recovery;
+    RecoveryLookups* recovery_lookups;
     explicit EditorContext(const Program* p,const EditorTokens& s,const std::string& file,std::size_t point,
-                           std::size_t insertion=std::string::npos):program(p),scan(s),file(file),caret(point) {
+                           std::size_t insertion=std::string::npos,const EditorMethodScopes* scopes=nullptr,
+                           RecoveryLookups* lookups=nullptr):program(p),scan(s),file(file),caret(point),recovery_lookups(lookups) {
         if(!p)return;
         // Declarations after an uncommitted insertion still carry old offsets.
         // Only a body that was already open before it can own this expression.
         const auto scope_point=std::min(point,insertion);
-        for(const auto& c:p->classes){
-            if(c.token.at.file!=file||c.is_global||c.token.at.offset>=scope_point)continue;
-            auto body=scan.body(c.token.at.offset);
-            if(body<scan.tokens.size()&&scan.tokens[body].start<scope_point&&caret<=scan.end(body)&&
-                (!owner||c.token.at.offset>owner->token.at.offset))owner=&c;
-        }
-        for(const auto& c:p->classes)for(const auto& m:c.methods){
-            if(m.token.at.file!=file||!m.body||m.is_specialization||m.is_constant_template||m.token.at.offset>=scope_point)continue;
-            auto body=scan.body(m.token.at.offset);
-            if(body<scan.tokens.size()&&scan.tokens[body].start<scope_point&&caret<=scan.end(body)){
-                owner=&c;method=&m;
-                for(const auto& a:m.parameters){
-                    locals.push_back({a.name,a.type,a.type+" "+a.name,"parameter",6,{}});
-                    locals.back().declaration=a.name_token.at;
-                }
-                auto add_local=[&](std::size_t at,const std::string& type){
-                    const auto& name=scan.tokens[at].text;
-                    locals.push_back({name,type,type+" "+name,"variable",6,{}});
-                    locals.back().declaration=scan.location(file,at);
-                };
-                // Only tokens before the caret and whose complete lexical scope
-                // contains it participate. This excludes sibling methods/blocks
-                // and declarations below the cursor, even in an invalid body.
-                for(auto i=body+1;i<scan.tokens.size()&&scan.tokens[i].start<caret;++i){
-                    auto begin=i;const auto prev=scan.tokens[i-1].text;
-                    if(prev!="{"&&prev!=";"&&prev!="("&&prev!="}")continue;
-                    if(prev=="("&&begin>=2&&(scan.tokens[begin-2].text=="for"||scan.tokens[begin-2].text=="catch")){
-                        const auto open=begin-1,close=scan.pair[open];auto end=scan.size;
-                        if(close+1<scan.tokens.size()){if(scan.tokens[close+1].text=="{")end=scan.end(close+1);else for(auto n=close+1;n<scan.tokens.size();++n)if(scan.tokens[n].text==";"){end=scan.tokens[n].start+1;break;}}
-                        if(close<scan.tokens.size()&&caret<=end){
-                            auto declaration=begin;if(scan.tokens[declaration].text=="const")++declaration;
-                            auto t=read_type(declaration);auto local_name=declaration;
-                            if(declaration<scan.tokens.size()&&scan.tokens[declaration].text==":"&&declaration==begin+1){local_name=begin;t="var";}
-                            auto after=local_name+1;
-                            if(local_name<close&&is_name(scan.tokens[local_name])&&after<=close){
-                                if(scan.tokens[after].text==":"&&scan.tokens[begin-2].text=="for"){
-                                    if(t=="var")t=range_element(receiver(close).type);
-                                    if(!t.empty())add_local(local_name,t);
-                                }else if(after==close&&scan.tokens[begin-2].text=="catch")add_local(local_name,t);
-                            }
-                        }
-                    }
-                    if(scan.tokens[i].text=="const")++i;
-                    auto type=read_type(i);
-                    if(type.empty()||i>=scan.tokens.size()||!is_name(scan.tokens[i])||scan.tokens[i].start>=caret){i=begin;continue;}
-                    auto name=i++;if(i>=scan.tokens.size()||(scan.tokens[i].text!="="&&scan.tokens[i].text!=";")){i=begin;continue;}
-                    auto scope=scan.parent[begin];bool inside=true;
-                    if(scope<scan.tokens.size()&&scan.tokens[scope].text=="("&&scope&&scan.tokens[scope-1].text=="for"){
-                        auto close=scan.pair[scope];auto end=scan.size;
-                        if(close+1<scan.tokens.size()){
-                            if(scan.tokens[close+1].text=="{")end=scan.end(close+1);
-                            else for(auto n=close+1;n<scan.tokens.size();++n)if(scan.tokens[n].text==";"){end=scan.tokens[n].start+1;break;}
-                        }
-                        inside=caret<=end;
-                    }else if(scope<scan.tokens.size())inside=caret<=scan.end(scope);
-                    if(inside){
-                        if(type=="var"&&i+1<scan.tokens.size()&&scan.tokens[i].text=="="){
-                            auto finish=i+1;while(finish<scan.tokens.size()&&scan.tokens[finish].text!=";"&&scan.tokens[finish].start<caret)++finish;
-                            auto inferred=receiver(finish).type;
-                            if(scan.tokens[i+1].text=="new"){
-                                auto value=i+2;
-                                inferred=read_type(value);
-                                if(!inferred.empty()&&value<scan.tokens.size()&&scan.tokens[value].text=="["){
-                                    const auto close=scan.pair[value];std::size_t rank=1;
-                                    for(auto d=value+1;d<close&&d<scan.tokens.size();++d){
-                                        if(scan.tokens[d].text==",")++rank;
-                                        else if(scan.pair[d]>d&&scan.pair[d]<close)d=scan.pair[d];
-                                    }
-                                    inferred+=array_suffix(rank);
-                                }else if(!inferred.empty())inferred+='*';
-                            }else if(inferred.empty()){auto value=i+1;inferred=read_type(value);}
-                            if(!inferred.empty())type=inferred;
-                            if(type=="var"&&scan.tokens[i+1].kind=="number")type=scan.tokens[i+1].text.find('.')==std::string::npos?"int":"double";
-                        }
-                        add_local(name,type);
-                    }
-                    i=begin;
-                }
-                return;
+        std::size_t body=scan.tokens.size();
+        if(scopes&&scopes->disjoint&&insertion==std::string::npos){
+            if(auto range=scopes->at(point)){owner=range->owner;method=range->method;body=range->body;}
+        }else for(const auto& c:p->classes){
+            for(const auto& m:c.methods){
+                if(m.token.at.file!=file||!m.body||m.is_specialization||m.is_constant_template||m.token.at.offset>=scope_point)continue;
+                body=scan.body(m.token.at.offset);
+                if(body<scan.tokens.size()&&scan.tokens[body].start<scope_point&&caret<=scan.end(body)){owner=&c;method=&m;break;}
             }
+            if(method)break;
+        }
+        if(!method){
+            for(const auto& c:p->classes){
+                if(c.token.at.file!=file||c.is_global||c.token.at.offset>=scope_point)continue;
+                body=scan.body(c.token.at.offset);
+                if(body<scan.tokens.size()&&scan.tokens[body].start<scope_point&&caret<=scan.end(body)&&
+                    (!owner||c.token.at.offset>owner->token.at.offset))owner=&c;
+            }
+            return;
+        }
+        if(scopes&&scopes->disjoint)recovery.emplace();
+        for(const auto& a:method->parameters){
+            locals.push_back({a.name,a.type,a.type+" "+a.name,"parameter",6,{}});
+            locals.back().declaration=a.name_token.at;
+            record_local(scan.end(body));
+        }
+        if(recovery){recovery->resume=body+1;recovery->stable_count=locals.size();}
+        collect_locals(body+1);
+    }
+    void record_local(std::size_t end){
+        if(!recovery)return;
+        auto [it,inserted]=recovery->names.try_emplace(locals.back().name,locals.size()-1);
+        const auto earliest=recovery->entries.empty()?end:std::min(end,recovery->entries.back().earliest_end);
+        recovery->entries.push_back({end,earliest,inserted?std::string::npos:it->second});
+        it->second=locals.size()-1;
+    }
+    const EditorItem* local_named(const std::string& name)const{
+        if(recovery){
+            auto it=recovery->names.find(name);
+            return it==recovery->names.end()?nullptr:&locals[it->second];
+        }
+        for(auto it=locals.rbegin();it!=locals.rend();++it)if(it->name==name)return &*it;
+        return nullptr;
+    }
+    bool advance_recovery(std::size_t point,const EditorMethodScopes& scopes){
+        if(!recovery||point<caret)return false;
+        const auto* range=scopes.at(point);
+        if(!range||range->method!=method||range->owner!=owner)return false;
+        auto pop_local=[&]{
+            const auto prior=recovery->entries.back().shadowed;
+            if(prior==std::string::npos)recovery->names.erase(locals.back().name);
+            else recovery->names.at(locals.back().name)=prior;
+            locals.pop_back();recovery->entries.pop_back();
+        };
+        // The current statement may still be inferring a 'var' initializer.
+        // Revisit it; only declarations before a consumed semicolon are stable.
+        while(locals.size()>recovery->stable_count)pop_local();
+        while(!recovery->entries.empty()&&recovery->entries.back().earliest_end<point){
+            // Non-nested lifetimes (e.g. a recovered single-statement loop)
+            // can leave a retained declaration depending on an expired local.
+            if(recovery->entries.back().end>=point)return false;
+            pop_local();
+        }
+        recovery->stable_count=locals.size();
+        caret=point;
+        collect_locals(recovery->resume);
+        return true;
+    }
+    void collect_locals(std::size_t first){
+        auto add_local=[&](std::size_t at,const std::string& type,std::size_t end){
+            const auto& name=scan.tokens[at].text;
+            locals.push_back({name,type,type+" "+name,"variable",6,{}});
+            locals.back().declaration=scan.location(file,at);
+            record_local(end);
+        };
+        // Only tokens before the caret and whose complete lexical scope
+        // contains it participate. This excludes sibling methods/blocks
+        // and declarations below the cursor, even in an invalid body.
+        for(auto i=first;i<scan.tokens.size()&&scan.tokens[i].start<caret;++i){
+            if(recovery&&scan.tokens[i].text==";"){recovery->resume=i+1;recovery->stable_count=locals.size();}
+            auto begin=i;const auto prev=scan.tokens[i-1].text;
+            if(prev!="{"&&prev!=";"&&prev!="("&&prev!="}")continue;
+            if(prev=="("&&begin>=2&&(scan.tokens[begin-2].text=="for"||scan.tokens[begin-2].text=="catch")){
+                const auto open=begin-1,close=scan.pair[open];auto end=scan.size;
+                if(close+1<scan.tokens.size()){if(scan.tokens[close+1].text=="{")end=scan.end(close+1);else for(auto n=close+1;n<scan.tokens.size();++n)if(scan.tokens[n].text==";"){end=scan.tokens[n].start+1;break;}}
+                if(close<scan.tokens.size()&&caret<=end){
+                    auto declaration=begin;if(scan.tokens[declaration].text=="const")++declaration;
+                    auto t=read_type(declaration);auto local_name=declaration;
+                    if(declaration<scan.tokens.size()&&scan.tokens[declaration].text==":"&&declaration==begin+1){local_name=begin;t="var";}
+                    auto after=local_name+1;
+                    if(local_name<close&&is_name(scan.tokens[local_name])&&after<=close){
+                        if(scan.tokens[after].text==":"&&scan.tokens[begin-2].text=="for"){
+                            if(t=="var")t=range_element(receiver(close).type);
+                            if(!t.empty())add_local(local_name,t,end);
+                        }else if(after==close&&scan.tokens[begin-2].text=="catch")add_local(local_name,t,end);
+                    }
+                }
+            }
+            if(scan.tokens[i].text=="const")++i;
+            auto type=read_type(i);
+            if(type.empty()||i>=scan.tokens.size()||!is_name(scan.tokens[i])||scan.tokens[i].start>=caret){i=begin;continue;}
+            auto name=i++;if(i>=scan.tokens.size()||(scan.tokens[i].text!="="&&scan.tokens[i].text!=";")){i=begin;continue;}
+            auto scope=scan.parent[begin];auto scope_end=scan.size;
+            if(scope<scan.tokens.size()&&scan.tokens[scope].text=="("&&scope&&scan.tokens[scope-1].text=="for"){
+                auto close=scan.pair[scope];auto end=scan.size;
+                if(close+1<scan.tokens.size()){
+                    if(scan.tokens[close+1].text=="{")end=scan.end(close+1);
+                    else for(auto n=close+1;n<scan.tokens.size();++n)if(scan.tokens[n].text==";"){end=scan.tokens[n].start+1;break;}
+                }
+                scope_end=end;
+            }else if(scope<scan.tokens.size())scope_end=scan.end(scope);
+            if(caret<=scope_end){
+                if(type=="var"&&i+1<scan.tokens.size()&&scan.tokens[i].text=="="){
+                    auto finish=i+1;while(finish<scan.tokens.size()&&scan.tokens[finish].text!=";"&&scan.tokens[finish].start<caret)++finish;
+                    auto inferred=receiver(finish).type;
+                    if(scan.tokens[i+1].text=="new"){
+                        auto value=i+2;
+                        inferred=read_type(value);
+                        if(!inferred.empty()&&value<scan.tokens.size()&&scan.tokens[value].text=="["){
+                            const auto close=scan.pair[value];std::size_t rank=1;
+                            for(auto d=value+1;d<close&&d<scan.tokens.size();++d){
+                                if(scan.tokens[d].text==",")++rank;
+                                else if(scan.pair[d]>d&&scan.pair[d]<close)d=scan.pair[d];
+                            }
+                            inferred+=array_suffix(rank);
+                        }else if(!inferred.empty())inferred+='*';
+                    }else if(inferred.empty()){auto value=i+1;inferred=read_type(value);}
+                    if(!inferred.empty())type=inferred;
+                    if(type=="var"&&scan.tokens[i+1].kind=="number")type=scan.tokens[i+1].text.find('.')==std::string::npos?"int":"double";
+                }
+                add_local(name,type,scope_end);
+            }
+            i=begin;
         }
     }
     std::string range_element(std::string type,bool extensions=true)const {
@@ -306,6 +431,10 @@ struct EditorContext {
         return item.category=="class"||item.category=="struct"||item.category=="interface"||item.category=="enum";
     }
     static EditorItem class_item(const Class& c) {
+        if(!c.payload_cases.empty()) {
+            EditorItem item{c.short_name,c.name,"enum "+c.name,"enum",13,{}};
+            item.declaration=c.token.at;item.type_parameters=c.generic_parameters;return item;
+        }
         EditorItem item{c.short_name,c.name,c.is_interface?"interface "+c.name:c.is_struct?"struct "+c.name:"class "+c.name,
             c.is_interface?"interface":c.is_struct?"struct":"class",c.is_interface?8:c.is_struct?22:7,{}};
         item.declaration=c.token.at;item.type_parameters=c.generic_parameters;item.type_pack=c.pack_parameter;item.is_static=c.is_static;
@@ -315,14 +444,14 @@ struct EditorContext {
         EditorItem item{e.short_name,e.name,"enum "+e.name,"enum",13,{}};
         item.declaration=e.token.at;return item;
     }
-    void nested_types(const std::string& declaring,std::vector<EditorItem>& out)const {
+    void nested_types(const std::string& declaring,std::vector<EditorItem>& out,std::string_view wanted={})const {
         if(!program)return;
         const auto declaration=generic_declaration_name(declaring);
-        for(const auto& c:program->classes)if((c.declaring_type==declaring||c.declaring_type==declaration)&&
+        for(const auto& c:program->classes)if((wanted.empty()||c.short_name==wanted)&&(c.declaring_type==declaring||c.declaring_type==declaration)&&
             generic_suffix(c.name)==std::string::npos&&c.delegate_owner.empty()&&accessible(c.name)){
                 auto item=class_item(c);item.type=declaring+"."+c.short_name;out.push_back(std::move(item));
             }
-        for(const auto& e:program->enums)if((e.declaring_type==declaring||e.declaring_type==declaration)&&accessible(e.name)){
+        for(const auto& e:program->enums)if((wanted.empty()||e.short_name==wanted)&&(e.declaring_type==declaring||e.declaring_type==declaration)&&accessible(e.name)){
             auto item=enum_item(e);item.type=declaring+"."+e.short_name;out.push_back(std::move(item));
         }
     }
@@ -333,9 +462,12 @@ struct EditorContext {
         if(e.kind==Expr::Kind::Unary&&!e.args.empty())return e.text+default_text(*e.args[0]);
         return e.text.empty()?e.token.text:e.text;
     }
-    static EditorItem method_item(const Method& m,bool extension_call=false){
+    static bool source_method(const Method& m){
+        return m.property_name.empty()&&!m.name.starts_with("@")&&!m.is_constructor&&!m.is_destructor&&!m.is_conversion&&!m.is_specialization;
+    }
+    static EditorItem method_item(const Method& m,bool extension_call=false,std::string owner={}){
         EditorItem item{m.name,m.type,"",m.is_constant_template?"property":"method",m.is_constant_template?21:2,{}};
-        item.declaration=m.token.at;
+        item.declaration=m.token.at;item.method_owner=std::move(owner);
         item.type_parameters=m.generic_parameters;
         item.type_pack=m.pack_parameter;
         item.is_static=m.is_static&&!extension_call;
@@ -381,6 +513,7 @@ struct EditorContext {
     }
     static std::string substitute(std::string value,const std::map<std::string,std::string>& mapping,
                                   const std::vector<std::string>& shadowed={}) {
+        if(mapping.empty())return value;
         auto tokens=lex(value);
         for(auto it=tokens.rbegin();it!=tokens.rend();++it){
             if(std::find(shadowed.begin(),shadowed.end(),it->text)!=shadowed.end())continue;
@@ -434,13 +567,15 @@ struct EditorContext {
         auto matches=[&](const std::string& name){return wanted.empty()||wanted==name;};
         auto mode=[&](bool is_static){return unqualified?(!method||!method->is_static||is_static):is_static==stat;};
         auto add=[&](EditorItem item){
-            auto shadowed=item.type_parameters;if(!item.type_pack.empty())shadowed.push_back(item.type_pack);
-            item.type=substitute(item.type,mapping,shadowed);
-            item.detail=substitute(item.detail,mapping,shadowed);
-            for(auto& argument:item.parameters)argument=substitute(argument,mapping,shadowed);
+            if(!mapping.empty()){
+                auto shadowed=item.type_parameters;if(!item.type_pack.empty())shadowed.push_back(item.type_pack);
+                item.type=substitute(std::move(item.type),mapping,shadowed);
+                item.detail=substitute(std::move(item.detail),mapping,shadowed);
+                for(auto& argument:item.parameters)argument=substitute(std::move(argument),mapping,shadowed);
+            }
             out.push_back(std::move(item));
         };
-        if(stat||unqualified)nested_types(concrete,out);
+        if(stat||unqualified)nested_types(concrete,out,wanted);
         for(const auto& f:c.fields)if(matches(f.name)&&!f.name.starts_with("@")&&access(f.is_public,f.is_protected)&&mode(f.is_static)){
             const auto type=pack_type(f.is_event&&!f.event_type.empty()?f.event_type:f.type);
             add({f.name,type,(f.is_event?"event ":"")+type+" "+f.name,f.is_event?"event":f.native_getter.empty()?"field":"property",f.is_event?23:f.native_getter.empty()?5:10,{},{},f.is_static});
@@ -457,7 +592,7 @@ struct EditorContext {
             }
             detail+="}";add({p.name,type,detail,"property",10,{},{},p.is_static});out.back().declaration=p.token.at;
         }
-        for(const auto& m:c.methods)if(matches(m.name)&&m.property_name.empty()&&!m.is_conversion&&!m.is_constructor&&!m.is_destructor&&!m.is_specialization&&access(m.is_public,m.is_protected)&&mode(m.is_static)) {
+        for(const auto& m:c.methods)if(matches(m.name)&&source_method(m)&&access(m.is_public,m.is_protected)&&mode(m.is_static)) {
             const bool shadowed=m.pack_parameter==c.pack_parameter||std::find(m.generic_parameters.begin(),m.generic_parameters.end(),c.pack_parameter)!=m.generic_parameters.end();
             if(expand_pack&&!shadowed) {
                 auto expanded=clone(m);expanded.type=pack_type(m.type);expanded.parameters.clear();
@@ -470,8 +605,8 @@ struct EditorContext {
                         expanded.parameters.push_back(std::move(element));
                     }
                 }
-                add(method_item(expanded));
-            }else add(method_item(m));
+                add(method_item(expanded,false,c.name));
+            }else add(method_item(m,false,c.name));
         }
         auto inherit=[&](const std::string& name){
             if(name.empty())return;
@@ -482,13 +617,37 @@ struct EditorContext {
         // Before semantic analysis the parser stores all bases in interfaces.
         for(const auto& name:c.interfaces)inherit(name);
     }
-    std::vector<EditorItem> declared_members(std::string type,bool stat)const {
+    void namespace_children(std::string_view parent,std::vector<EditorItem>& out)const {
+        if(!program)return;
+        std::set<std::string_view> children;
+        auto consider=[&](std::string_view name,const std::string* access_type=nullptr) {
+            if(!parent.empty()){
+                if(!name.starts_with(parent)||name.size()<=parent.size()||name[parent.size()]!='.')return;
+                name.remove_prefix(parent.size()+1);
+            }
+            auto child=name.substr(0,name.find('.'));
+            if(child.empty()||children.contains(child))return;
+            if(access_type&&!accessible(*access_type))return;
+            children.insert(child);
+        };
+        for(const auto& c:program->classes)
+            if(c.declaring_type.empty()&&c.delegate_owner.empty()&&!c.token.at.file.starts_with("<bolt-generated>"))
+                consider(c.namespace_name,c.is_global?nullptr:&c.name);
+        for(const auto& e:program->enums)if(e.declaring_type.empty())consider(e.namespace_name,&e.name);
+        for(const auto& c:program->concepts)consider(c.namespace_name);
+        for(auto child:children){
+            std::string label(child);
+            auto qualified=parent.empty()?label:std::string(parent)+"."+label;
+            out.push_back({label,qualified,"namespace "+qualified,"namespace",9,{}});
+        }
+    }
+    std::vector<EditorItem> declared_members(std::string type,bool stat,std::string_view wanted={})const {
         std::vector<EditorItem> out;type=bare_type(std::move(type));
         if(auto keyword=primitive_keyword(type);!keyword.empty())type=keyword;
         if(program&&is_primitive(type)) {
             if(const auto* contract=program->find_class(std::string(primitive_declaration(type)))) {
                 std::set<std::string> visited;
-                class_members(*contract,stat,out,visited);
+                class_members(*contract,stat,out,visited,false,{},wanted);
                 if(stat&&is_numeric(type))for(auto& member:out) {
                     if(member.name=="MinValue"||member.name=="MaxValue") {
                         member.kind=21;
@@ -501,6 +660,7 @@ struct EditorContext {
         auto add=[&](std::string name,std::string result,std::vector<std::string> args={}){
             auto detail=result+" "+name+"(";for(const auto& a:args){if(detail.back()!='(')detail+=", ";detail+=a;}detail+=")";
             out.push_back({std::move(name),std::move(result),std::move(detail),"method",2,std::move(args),{},stat});
+            out.back().method_owner=type;
             if(stat&&(type=="Math"||type=="Random")&&out.back().name!="Seed") {
                 out.back().type_parameters={"T"};
                 auto at=out.back().detail.find('(');out.back().detail.insert(at,"<T>");
@@ -528,7 +688,7 @@ struct EditorContext {
             add("Clamp","T",{"T value","T min","T max"});return out;
         }
         if(stat&&type=="Console"){
-            if(const auto* c=find_class(type)){std::set<std::string> visited;class_members(*c,true,out,visited);return out;}
+            if(const auto* c=find_class(type)){std::set<std::string> visited;class_members(*c,true,out,visited,false,{},wanted);return out;}
             return out;
         }
         if(stat&&(is_numeric(type)||type=="int"||type=="uint")){
@@ -540,35 +700,26 @@ struct EditorContext {
         }
         if(stat&&type=="Random"){
             if(program)if(const auto* shared=program->find_class("System.SharedRandom")){
-                std::set<std::string> visited;class_members(*shared,true,out,visited);return out;
+                std::set<std::string> visited;class_members(*shared,true,out,visited,false,{},wanted);return out;
             }
             add("Next","T",{"T max"});add("Next","T",{"T min","T max"});add("Seed","void",{"ulong value"});return out;}
         if(stat&&type=="Runtime"){for(auto n:{"Execute","ExecuteProgram","ExecuteFile","ExecuteJit","ExecuteProgramJit","ExecuteFileJit"})add(n,"int",{"string source"});return out;}
         if(stat&&type=="Type"){add("Name","string");out.back().detail="string Name<T>()";out.back().type_parameters={"T"};return out;}
         if(const auto* c=find_class(type)){
             if(!accessible(c->name))return out;
-            std::set<std::string> visited;class_members(*c,stat,out,visited,false,type);
+            std::set<std::string> visited;class_members(*c,stat,out,visited,false,type,wanted);
             return out;
         }
         if(const auto* e=find_enum(type)){if(!accessible(e->name))return out;if(stat){for(const auto& m:e->members){property(m.name,e->name,"enumMember");out.back().declaration=m.token.at;}return out;}add("ToString","string");return out;}
         if(stat&&program){
-            // Offer only the next namespace component for qualified insertions.
-            std::set<std::string> namespaces;
-            const auto prefix=type+".";
-            auto child_namespace=[&](const std::string& name){
-                const auto start=prefix.size();
-                const auto child=name.substr(start,name.find('.',start)-start);
-                if(namespaces.insert(child).second)out.push_back({child,prefix+child,"namespace "+prefix+child,"namespace",9,{}});
-            };
+            namespace_children(type,out);
             for(const auto& c:program->classes){
                 if(c.is_global||!c.declaring_type.empty()||!c.delegate_owner.empty()||c.name.find('<')!=std::string::npos)continue;
                 if(c.namespace_name==type&&accessible(c.name))out.push_back(class_item(c));
-                else if(c.namespace_name.starts_with(prefix)&&accessible(c.name))child_namespace(c.namespace_name);
             }
             for(const auto& e:program->enums){
                 if(!e.declaring_type.empty())continue;
                 if(e.namespace_name==type&&accessible(e.name))out.push_back(enum_item(e));
-                else if(e.namespace_name.starts_with(prefix)&&accessible(e.name))child_namespace(e.namespace_name);
             }
         }
         if(!stat){
@@ -631,21 +782,35 @@ struct EditorContext {
         }
         return p==a||(conversions&&((is_numeric(p)&&is_numeric(a))||derives_from(*program,a,p)));
     }
-    std::vector<EditorItem> members(std::string type,bool stat)const {
-        auto out=declared_members(type,stat);
+    std::vector<EditorItem> members(std::string type,bool stat,std::string_view wanted={})const {
+        if(!recovery_lookups||wanted.empty())return find_members(std::move(type),stat,wanted);
+        recovery_lookups->select(owner,method&&method->is_static);
+        auto [it,inserted]=recovery_lookups->entries.try_emplace({type,stat,std::string(wanted)});
+        if(inserted){
+            it->second=find_members(std::move(type),stat,wanted);
+            std::erase_if(it->second,[&](const EditorItem& member){return member.name!=wanted;});
+        }
+        return it->second;
+    }
+    std::vector<EditorItem> find_members(std::string type,bool stat,std::string_view wanted)const {
+        auto out=declared_members(type,stat,wanted);
         if(stat||!program||type.empty())return out;
         for(const auto& c:program->classes) {
-            if(!c.is_static||c.is_template_member||!c.generic_parameters.empty()||!c.pack_parameter.empty()||!accessible(c.name))continue;
+            if(!c.is_static||c.is_template_member||!c.generic_parameters.empty()||!c.pack_parameter.empty())continue;
             bool visible=c.namespace_name==(owner?owner->namespace_name:std::string{});
             if(owner)for(const auto& imported:owner->imports)visible|=imported==c.name||imported==c.namespace_name;
             visible|=std::find(program->implicit_static_imports.begin(),program->implicit_static_imports.end(),c.name)!=program->implicit_static_imports.end();
             if(!visible)continue;
+            std::optional<std::string> actual;
             for(const auto& m:c.methods) {
-                if(!m.is_extension||m.is_specialization||m.parameters.empty()||(!m.is_public&&(&c!=owner)))continue;
+                if(!m.is_extension||!source_method(m)||(!wanted.empty()&&m.name!=wanted)||m.parameters.empty()||(!m.is_public&&(&c!=owner)))continue;
+                if(!actual){
+                    if(!accessible(c.name))break;
+                    actual=extension_type(type,owner?*owner:c);
+                }
                 std::map<std::string,std::string> mapping;
-                const auto actual=extension_type(type,owner?*owner:c);
-                if(!extension_receiver(extension_type(m.parameters.front().type,c),actual,m,mapping))continue;
-                auto item=method_item(m,true);item.receiver_types=mapping;
+                if(!extension_receiver(extension_type(m.parameters.front().type,c),*actual,m,mapping))continue;
+                auto item=method_item(m,true,c.name);item.receiver_types=mapping;
                 item.type=substitute(item.type,mapping);item.detail=substitute(item.detail,mapping);
                 for(auto& parameter:item.parameters)parameter=substitute(parameter,mapping);
                 out.push_back(std::move(item));
@@ -661,18 +826,21 @@ struct EditorContext {
         if(owner){std::set<std::string> visited;class_members(*owner,false,out,visited,true,{},wanted);}
         // Enclosing types contribute type names, never an implicit outer instance.
         for(auto scope=owner;scope&&!scope->declaring_type.empty();){
-            scope=program->find_class(scope->declaring_type);if(scope)nested_types(scope->name,out);
+            scope=program->find_class(scope->declaring_type);if(scope)nested_types(scope->name,out,wanted);
         }
         if(program){
             for(const auto& c:program->classes){
                 if(!c.delegate_owner.empty())continue;
-                if(c.is_global){if(!owner||c.namespace_name==owner->namespace_name)for(const auto& m:c.methods)if(matches(m.name))out.push_back(method_item(m));}
-                else if(matches(c.short_name)&&c.declaring_type.empty()&&accessible(c.name)&&c.name.find('<')==std::string::npos&&
-                    (c.namespace_name.empty()||!owner||c.namespace_name==owner->namespace_name||std::find(owner->imports.begin(),owner->imports.end(),c.namespace_name)!=owner->imports.end()))
+                if(c.is_global){if(!owner||c.namespace_name==owner->namespace_name)for(const auto& m:c.methods)if(matches(m.name)&&source_method(m))out.push_back(method_item(m,false,c.name));}
+                else if(matches(c.short_name)&&c.declaring_type.empty()&&c.name.find('<')==std::string::npos&&
+                    (c.namespace_name.empty()||!owner||c.namespace_name==owner->namespace_name||std::find(owner->imports.begin(),owner->imports.end(),c.namespace_name)!=owner->imports.end())&&accessible(c.name))
                     out.push_back(class_item(c));
             }
             for(const auto& e:program->enums)if(matches(e.short_name)&&e.declaring_type.empty()&&accessible(e.name)&&(e.namespace_name.empty()||!owner||e.namespace_name==owner->namespace_name||std::find(owner->imports.begin(),owner->imports.end(),e.namespace_name)!=owner->imports.end()))out.push_back(enum_item(e));
-            for(const auto& n:program->implicit_static_imports)if(const auto* c=program->find_class(n))for(const auto& m:c->methods)if(matches(m.name)&&m.is_public)out.push_back(method_item(m));
+            for(const auto& n:program->implicit_static_imports)if(const auto* c=program->find_class(n)){
+                for(const auto& m:c->methods)if(matches(m.name)&&m.is_public&&m.is_static&&source_method(m))
+                    out.push_back(method_item(m,false,c->name));
+            }
         }
         for(auto k:{"Console","Math","Random","Runtime","Type","List","HashSet","Dictionary","Queue"}){
             if(!wanted.empty()&&wanted!=k)continue;
@@ -753,9 +921,9 @@ struct EditorContext {
         }
         std::vector<EditorItem> candidates;
         if(name&&scan.tokens[name-1].text=="."){
-            auto base=receiver(name-1,depth+1);candidates=members(base.type,base.stat);
+            auto base=receiver(name-1,depth+1);candidates=members(base.type,base.stat,scan.tokens[name].text);
         }else if(name>=2&&scan.tokens[name-1].text==">"&&scan.tokens[name-2].text=="-"){
-            auto base=receiver(name-2,depth+1);candidates=members(base.type,false);
+            auto base=receiver(name-2,depth+1);candidates=members(base.type,false,scan.tokens[name].text);
         }else candidates=visible(scan.tokens[name].text);
         std::vector<std::string> argument_types;
         if(open+1<close){
@@ -892,15 +1060,16 @@ struct EditorContext {
                 const auto args=generic_args(name+generic);
                 if(args.size()==1&&is_floating(args[0]))return {args[0],false};
             }
-            for(const auto& m:members(base.type,base.stat))if(m.name==name)return {type_item(m)?m.type+generic:constant_type(m,generic),type_item(m)||m.category=="namespace",m.event_owner};
+            for(const auto& m:members(base.type,base.stat,name))if(m.name==name)return {type_item(m)?m.type+generic:constant_type(m,generic),type_item(m)||m.category=="namespace",m.event_owner};
             auto qualified=base.type.empty()?std::string{}:base.type+"."+name;
             if(const auto* c=find_class(qualified))return {c->name+generic,true};
             if(const auto* e=find_enum(qualified))return {e->name,true};
             return {qualified,true};
         }
         if(i>=2&&scan.tokens[i-1].text==">"&&scan.tokens[i-2].text=="-"){
-            auto base=receiver(i-2,depth+1);for(const auto& m:members(base.type,base.stat))if(m.name==name)return {m.type,false,m.event_owner};return {};
+            auto base=receiver(i-2,depth+1);for(const auto& m:members(base.type,base.stat,name))if(m.name==name)return {m.type,false,m.event_owner};return {};
         }
+        if(const auto* local=local_named(name))return {local->type,false};
         for(const auto& item:visible(name))if(item.name==name){
             const bool type=type_item(item);
             if(type&&name=="Random"&&program&&program->find_class("System.SharedRandom")&&
@@ -911,27 +1080,46 @@ struct EditorContext {
         if(const auto* c=find_class(name))return {c->name+generic,true};
         if(const auto* e=find_enum(name))return {e->name,true};
         // A namespace chain is resolved by its final qualified type name.
-        if(program){
-            for(const auto& c:program->classes)if(c.namespace_name==name||c.namespace_name.starts_with(name+"."))return {name,true};
-            for(const auto& e:program->enums)if(e.namespace_name==name||e.namespace_name.starts_with(name+"."))return {name,true};
-        }
+        if(program&&editor_namespace_exists(*program,name))return {name,true};
         return {};
     }
-    std::vector<EditorItem> receiver_members(const Receiver& r)const {
+    std::vector<EditorItem> receiver_members(const Receiver& r,std::string_view wanted={})const {
         if(!r.event_owner.empty()) {
             // Subscription syntax is allowed outside the declaring type, but
             // events never expose the delegate or its implementation identity.
             if(!owner||generic_base(owner->name)!=generic_base(r.event_owner))return {};
             auto type=r.type;const auto arguments=generic_args(type);
             if(generic_base(type)=="Action")type="System."+type;
-            auto result=members(type,false);
+            if(!wanted.empty()&&wanted!="Invoke")return {};
+            auto result=members(type,false,"Invoke");
             std::erase_if(result,[](const EditorItem& item){return item.name!="Invoke";});return result;
         }
-        return members(r.type,r.stat);
+        return members(r.type,r.stat,wanted);
     }
     std::vector<EditorItem> candidates(std::size_t end,std::string_view wanted={})const {
-        if(end&&scan.tokens[end-1].text==".")return receiver_members(receiver(end-1));
-        if(end>=2&&scan.tokens[end-1].text==">"&&scan.tokens[end-2].text=="-")return receiver_members(receiver(end-2));
-        return visible(wanted);
+        if(end&&scan.tokens[end-1].text==".")return receiver_members(receiver(end-1),wanted);
+        if(end>=2&&scan.tokens[end-1].text==">"&&scan.tokens[end-2].text=="-")return receiver_members(receiver(end-2),wanted);
+        auto items=visible(wanted);
+        if(wanted.empty())namespace_children({},items);
+        return items;
+    }
+    // Locals can shadow an outer declaration at any statement. Check the
+    // current lexical scope before reusing a declaration from this color pass.
+    std::string recovered_category(std::size_t index)const{
+        const auto& tokens=scan.tokens;
+        const auto& name=tokens[index].text;
+        recovery_lookups->select(owner,method&&method->is_static);
+        std::size_t end=index;
+        if(index&&tokens[index-1].text==".")end=index-1;
+        else if(index>=2&&tokens[index-1].text==">"&&tokens[index-2].text=="-")end=index-2;
+        if(end==index){
+            if(auto local=local_named(name))return local->category;
+            auto [it,added]=recovery_lookups->unqualified.try_emplace(name);
+            if(added)for(const auto& item:visible(name))if(item.name==name){it->second=item.category;break;}
+            return it->second;
+        }
+        const auto target=receiver(end);
+        for(const auto& item:receiver_members(target,name))if(item.name==name)return item.category;
+        return {};
     }
 };

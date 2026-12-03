@@ -1,0 +1,15 @@
+import System.Net
+
+static class Program {
+public:
+    void Main() {
+        string[] addresses = ["192.0.2.55", "2001:db8:0:1::f", "fe80::1%0123",
+                              "::ffff:192.0.2.128%17", "::1%4294967295"];
+        int checksum = 0;
+        for (int i = 0; i < 900000; i++) {
+            IPAddress address = IPAddress.Parse(addresses[i % addresses.Length]);
+            checksum += address.ToString().Length;
+        }
+        Print(checksum);
+    }
+}

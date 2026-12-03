@@ -107,6 +107,39 @@ static class Program {
         Thread worker=Thread.Start(OwnershipJob(alias));
         Check(worker.Join(5000) && value.Get()==17 && alias.Borrow()==value.Borrow(),"shared worker storage");
     }
+    static void StableFilters() {
+        Registry world;
+        Query active=world.Query<Position>().Without<Disabled>();
+        Entity first=world.Create<Position>();
+        Entity disabled=world.Create<Position>();
+        Entity removed=world.Create<Position>();
+        Entity recycled=world.Create<Position>();
+        Entity survivor=world.Create<Position>();
+        world.Create<Position>();
+        Entity outside=world.Create();
+        int visited=0;
+        for(row : active.Stable()) {
+            visited++;
+            if(visited==1) {
+                Check(row.Entity==first,"stable query order");
+                world.Add<Disabled>(disabled);
+                world.Remove<Position>(removed);
+                world.Destroy(recycled);
+                world.Create<Position>();
+                world.Add<Position>(outside);
+            } else {
+                Check(visited==2 && row.Entity==survivor,"stable filters and saved generations");
+                world.Reset();
+                world.Create<Disabled>();
+                world.Create<Position>();
+            }
+        }
+        Check(visited==2 && !active.IsEmpty() && active.Count==1l,"reuse query after reset");
+        Query missing=world.Query<Velocity>();
+        Check(missing.IsEmpty() && missing.Count==0l,"missing required pool");
+        world.Create<Velocity>();
+        Check(!missing.IsEmpty() && missing.Count==1l,"new required pool");
+    }
     static void Entities() {
         Registry world;world.Reserve(32);Registry alias=world;
         Observer observer;
@@ -142,5 +175,5 @@ static class Program {
         world.Reset();Check(alias.EntityCount==0l,"registry reset");
     }
 public:
-    static void Main() { Ownership();Entities(); }
+    static void Main() { Ownership();Entities();StableFilters(); }
 }

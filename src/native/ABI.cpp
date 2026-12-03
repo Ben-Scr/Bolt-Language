@@ -103,19 +103,24 @@ struct ExceptionRecord {
     std::string type_name="System.Exception";
     std::shared_ptr<Box> payload;
 };
-// Repeated large ToArray snapshots can otherwise fault the same number of
-// pages back in on every iteration. Keep at most one block per execution.
-struct SnapshotStorage {
+// Reuse at most one released heap block per execution. Large arrays and
+// snapshots can otherwise fault fresh pages on every loop iteration.
+struct SequenceStorage {
     std::mutex mutex;
     std::byte* data = nullptr;
     std::size_t bytes = 0;
 
-    ~SnapshotStorage() { std::free(data); }
-    static bool cacheable(std::size_t size, std::size_t minimum) { return size >= minimum && size <= 1024*1024; }
-    std::byte* take(std::size_t size) {
-        std::lock_guard lock(mutex);
+    ~SequenceStorage() { std::free(data); }
+    static bool cacheable(std::size_t size, std::size_t minimum) { return size >= minimum && size <= 4*1024*1024; }
+    std::byte* take(std::size_t size, bool resize) {
+        std::unique_lock lock(mutex);
         auto* block = std::exchange(data,nullptr);
-        if (bytes == size) return block;
+        const auto previous = bytes;
+        lock.unlock();
+        if (!block || previous == size) return block;
+        if (resize && previous / 2 <= size && size / 2 <= previous) {
+            if (auto* grown = static_cast<std::byte*>(std::realloc(block,size))) return grown;
+        }
         std::free(block);
         return nullptr;
     }
@@ -128,7 +133,7 @@ struct SnapshotStorage {
 struct Context {
     void (*drain)(BrContext*)=nullptr;
     alignas(8) std::uint64_t thread_registry[2]{};
-    SnapshotStorage snapshot_storage;
+    SequenceStorage sequence_storage;
     Context* type_owner=nullptr;
     bolt::ExecutionOptions options;
     bolt::detail::SharedExecutionBudget budget;
@@ -345,7 +350,7 @@ bool needs_element_drop(const BrType* t, unsigned depth = 0) noexcept {
 struct Sequence : BrSequenceHeader {
     BrType* element;
     const bool bitwise;
-    bool recyclable_snapshot = false;
+    bool recyclable = false;
     bolt::memory::Arena* owner=nullptr;
     std::pmr::vector<std::size_t> dimensions;
     explicit Sequence(BrType* t,bolt::memory::Arena* a=nullptr):element(t),bitwise(bitwise_sequence_element(t)),owner(a),dimensions(bolt::memory::resource(a)){}
@@ -414,19 +419,22 @@ struct Sequence : BrSequenceHeader {
         data = replacement;
         capacity = n;
     }
-    // Callers initialize every element before making it visible through count.
-    // The cache owns only dead storage and a hit transfers it to this sequence.
-    void reserve_snapshot(Context& context, std::size_t n, std::size_t minimum) {
+    // A snapshot overwrites its payload. An ordinary array must expose the same
+    // zero bytes on a cache hit as a fresh allocation, including struct padding.
+    void reserve_fresh(Context& context, std::size_t n, std::size_t minimum, Spare spare) {
         if (!data && uses_heap_realloc() && element->size &&
             n <= std::numeric_limits<std::size_t>::max() / element->size) {
             const auto bytes = n * element->size;
-            if (SnapshotStorage::cacheable(bytes, minimum)) {
-                data = allocation_owner(context).snapshot_storage.take(bytes);
-                if (data) capacity = n;
-                recyclable_snapshot = true;
+            if (SequenceStorage::cacheable(bytes, minimum)) {
+                data = allocation_owner(context).sequence_storage.take(bytes, spare == Spare::Zero);
+                if (data) {
+                    if (spare == Spare::Zero) std::memset(data,0,bytes);
+                    capacity = n;
+                }
+                recyclable = true;
             }
         }
-        reserve(n, Spare::Overwritten);
+        reserve(n, spare);
     }
     void grow_for(std::size_t required) {
         if (required > capacity)
@@ -554,13 +562,17 @@ std::string_view text(const void* slot) {
     const auto* view = read<const BrTextHeader*>(slot);
     return view ? std::string_view(view->data,view->size) : std::string_view{};
 }
+BrTextView scalar_view(const void* slot) {
+    const auto* value = read<Text*>(slot);
+    return value ? value->scalar_view() : BrTextView{};
+}
 char32_t text_at(const void* slot,std::int32_t index) {
     const auto* value = read<Text*>(slot);
     const auto position = static_cast<std::size_t>(index);
     return value ? value->at(position) : bolt::unicode::at({}, position);
 }
-Text* put_text(void* dest,std::string_view value,std::string_view suffix = {},std::string_view last = {},bool growing = false) {
-    auto* next = Text::create(bolt::memory::owner_of(dest), value, suffix, last, growing);
+Text* put_text(void* dest,std::string_view value,std::string_view suffix = {},std::string_view last = {}) {
+    auto* next = Text::create(bolt::memory::owner_of(dest), value, suffix, last);
     Text::destroy(read<Text*>(dest));
     write(dest, next);
     return next;
@@ -629,10 +641,10 @@ void drop(BrType* t,void* p)noexcept{
     case Class:{auto* ready=t->marker==static_cast<std::size_t>(-1)?nullptr:read<BrType*>(static_cast<std::byte*>(p)+t->marker);drop_class(t,p,ready);break;}
     case Array:case List:
         if (auto* seq=read_sequence(p)) {
-            if (seq->recyclable_snapshot && seq->uses_heap_realloc()) {
+            if (seq->recyclable && seq->uses_heap_realloc()) {
                 const auto bytes=seq->capacity*seq->element->size;
-                if (SnapshotStorage::cacheable(bytes, 4096))
-                    allocation_owner(impl(t->context)).snapshot_storage.put(std::exchange(seq->data,nullptr),bytes);
+                if (SequenceStorage::cacheable(bytes, 4096))
+                    allocation_owner(impl(t->context)).sequence_storage.put(std::exchange(seq->data,nullptr),bytes);
             }
             bolt::memory::destroy(seq);
         }
@@ -734,7 +746,18 @@ bool equal(BrType* t,const void* a,const void* b){
     if(t->kind==String)return text(a)==text(b);
     if(t->kind==Float)return t->size==4?read<float>(a)==read<float>(b):read<double>(a)==read<double>(b);
     if(t->kind==Class||t->kind==Struct){for(auto [off,f]:t->fields)if(!equal(f,static_cast<const std::byte*>(a)+off,static_cast<const std::byte*>(b)+off))return false;return true;}
-    if(t->kind==Array||t->kind==List){if(size(t,a)!=size(t,b))return false;auto* x=read_sequence(a);auto* y=read_sequence(b);if(t->kind==Array)for(std::size_t d=0;d<t->rank;++d)if(array_length(t,x,d)!=array_length(t,y,d))return false;if(!x||!x->count)return true;for(std::size_t i=0;i<x->count;++i)if(!equal(t->key,x->at(i),y->at(i)))return false;return true;}
+    if(t->kind==Array||t->kind==List){
+        if(size(t,a)!=size(t,b))return false;
+        auto* x=read_sequence(a);auto* y=read_sequence(b);
+        if(t->kind==Array)for(std::size_t d=0;d<t->rank;++d)
+            if(array_length(t,x,d)!=array_length(t,y,d))return false;
+        if(!x||!x->count)return true;
+        auto* element=t->key;
+        if(scalar_storage(element)&&element->kind!=Float&&!element->equal_value)
+            return std::memcmp(x->data,y->data,x->count*element->size)==0;
+        for(std::size_t i=0;i<x->count;++i)if(!equal(element,x->at(i),y->at(i)))return false;
+        return true;
+    }
     if(t->kind==HashSet){if(size(t,a)!=size(t,b))return false;auto* x=read<Set*>(a);auto* y=read<Set*>(b);if(!x||x->empty())return true;for(const auto& v:*x)if(!y->contains(v))return false;return true;}
     if(t->kind==Dictionary){if(size(t,a)!=size(t,b))return false;auto* x=read<Dict*>(a);auto* y=read<Dict*>(b);if(!x||x->empty())return true;for(const auto& [k,v]:*x){auto i=y->find(k);if(i==y->end()||!equal(t->value,v.data(),i->second.data()))return false;}return true;}
     if(t->kind==Queue){if(size(t,a)!=size(t,b))return false;auto* x=read<QueueValues*>(a);auto* y=read<QueueValues*>(b);if(!x||x->empty())return true;for(std::size_t i=0;i<x->size();++i)if(!equal(t->key,(*x)[i].data(),(*y)[i].data()))return false;return true;}
@@ -881,7 +904,7 @@ void bytes_from_string(BridgeCall& call) {
     const auto bytes = BridgeCodec<std::string_view>::get(call.types[0], call.args[0]);
     const auto count = bolt::native::cast<std::int32_t>(bytes.size());
     auto& result = sequence(call.result, call.output);
-    result.reserve_snapshot(*call.context, static_cast<std::size_t>(count), 4096);
+    result.reserve_fresh(*call.context, static_cast<std::size_t>(count), 4096, Sequence::Spare::Overwritten);
     if (count) std::memcpy(result.data, bytes.data(), bytes.size());
     result.count = bytes.size();
 }
@@ -929,7 +952,7 @@ void stream_read_all_bytes(BridgeCall& call) {
             throw bolt::library::IOException("File exceeds the Bolt byte-array length limit.");
         if (remaining > 0) {
             const auto size = static_cast<std::size_t>(remaining);
-            result->reserve_snapshot(*call.context, size, 4096);
+            result->reserve_fresh(*call.context, size, 4096, Sequence::Spare::Overwritten);
             while (result->count < size) {
                 const auto n = stream.ReadRaw(static_cast<std::uint8_t*>(result->at(result->count)), size - result->count);
                 if (!n) { eof = true; break; }
@@ -1416,14 +1439,42 @@ void br_text(BrContext* c,const char* site,void* dest,BrType* t,const void* valu
     }
     auto rendered=formatted_text(c,t,value);if(!c->failed)put_text(dest,std::move(rendered));
 });}
-void br_concat(BrContext* c,const char* site,void* dest,const void* a,const void* b)noexcept{
+void br_string_view(BrContext* c,const char* site,const void* slot,BrTextView* out) noexcept {
+    checked(c,site,[&]{*out = scalar_view(slot);});
+}
+std::uint64_t br_append_room(BrContext* c,const char* site,void* dest,const BrTextHeader* suffix) noexcept {
+    if (!c || c->failed) return 0;
+    // A nonempty append clears all scalar, search and hash caches. The
+    // suffix may be the previous destination and cease to exist on growth.
+    const bool nonempty = suffix && suffix->size;
+    br_concat(c,site,dest,dest,&suffix);
+    if (!nonempty || c->failed || c->active_ranges) return 0;
+    const auto* value = read<Text*>(dest);
+    const auto capacity = value->append_capacity();
+    return capacity ? capacity - value->view().size() : 0;
+}
+void br_concat_parts(BrContext* c,const char* site,void* dest,const BrTextHeader* const* parts,std::size_t count) noexcept {
     checked(c,site,[&]{
-        const auto suffix=text(b);
-        if (dest==a && !c->active_ranges) {
-            auto* previous=read<Text*>(dest);
-            if (previous && previous->append(suffix)) return;
+        auto* next = Text::join(bolt::memory::owner_of(dest),parts,count);
+        Text::destroy(read<Text*>(dest));
+        write(dest,next);
+        mutated(c,dest);
+    });
+}
+void br_concat(BrContext* c,const char* site,void* dest,const void* a,const void* b)noexcept{
+    if (!c || c->failed) return;
+    const auto suffix=text(b);
+    auto* previous = dest == a && !c->active_ranges ? read<Text*>(dest) : nullptr;
+    if (previous && previous->append_in_place(suffix)) return;
+    checked(c,site,[&]{
+        if (previous) {
+            if (auto* joined = previous->grow_for_append(suffix)) {
+                Text::destroy(previous);
+                write(dest,joined);
+                return;
+            }
         }
-        put_text(dest,text(a),suffix,{},dest==a);
+        put_text(dest,text(a),suffix);
         mutated(c,dest);
     });
 }
@@ -1461,7 +1512,20 @@ std::int32_t br_try_parse(BrContext* c,const char* site,BrType* target,void* des
     checked(c,site,[&]{numeric(target,[&]<class T>(){T value{};if(bolt::native::try_parse_number<T>(text(input),value)){write(dest,value);result=1;}});});
     return result;
 }
-void br_array(BrContext* c,const char* site,BrType* t,void* dest,std::uint64_t n,std::int32_t init)noexcept{checked(c,site,[&]{auto* owner=bolt::memory::owner_of(dest);bolt::memory::Unique<Sequence> a(bolt::memory::make<Sequence>(owner,t->key,owner));a->reserve(bolt::native::cast<std::size_t>(n));a->count=static_cast<std::size_t>(n);if(init && t->key->initialize)for(std::size_t i=0;i<a->count&&!c->failed;++i)initialize(c,t->key,a->at(i));if(c->failed)return;drop(t,dest);write_sequence(dest,a.release());});}
+void br_array(BrContext* c,const char* site,BrType* t,void* dest,std::uint64_t n,std::int32_t init) noexcept {
+    checked(c,site,[&]{
+        auto* owner=bolt::memory::owner_of(dest);
+        bolt::memory::Unique<Sequence> a(bolt::memory::make<Sequence>(owner,t->key,owner));
+        const auto count=bolt::native::cast<std::size_t>(n);
+        a->reserve_fresh(impl(c),count,64*1024,Sequence::Spare::Zero);
+        a->count=count;
+        if(init && t->key->initialize)
+            for(std::size_t i=0;i<count&&!c->failed;++i)initialize(c,t->key,a->at(i));
+        if(c->failed)return;
+        drop(t,dest);
+        write_sequence(dest,a.release());
+    });
+}
 void br_array_shape(BrContext* c,const char* site,BrType* t,void* dest,const std::uint64_t* dimensions,std::uint64_t rank,std::int32_t init)noexcept{checked(c,site,[&]{
     if(t->kind!=Array||rank!=t->rank||!dimensions)throw std::runtime_error("incorrect array rank");
     auto* owner=bolt::memory::owner_of(dest);
@@ -1477,7 +1541,7 @@ void br_array_shape(BrContext* c,const char* site,BrType* t,void* dest,const std
         count *= length;
     }
     if(t->key->size&&count>static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max())/t->key->size)throw std::runtime_error("array size is too large");
-    a->reserve(count);a->count=count;
+    a->reserve_fresh(impl(c),count,64*1024,Sequence::Spare::Zero);a->count=count;
     if(init && t->key->initialize)for(std::size_t i=0;i<count&&!c->failed;++i)initialize(c,t->key,a->at(i));
     if(c->failed)return;
     drop(t,dest);write_sequence(dest,a.release());
@@ -1559,8 +1623,7 @@ void br_collection(BrContext* c,const char* site,BrType* t,void* slot,const char
         return;
     }
     if (t->kind == String && std::strcmp(name, "TryScalarView") == 0) {
-        const auto* value = read<Text*>(slot);
-        write(result, value ? value->scalar_view() : BrTextView{});
+        write(result,scalar_view(slot));
         return;
     }
     if (t->kind == String && std::strcmp(name, "IndexOfString") == 0) {
@@ -1643,7 +1706,7 @@ void br_collection(BrContext* c,const char* site,BrType* t,void* slot,const char
         if (op == "ToArray") {
             auto& out = sequence(t, result);
             out.clear();
-            out.reserve_snapshot(impl(c), d.count, 64*1024);
+            out.reserve_fresh(impl(c), d.count, 64*1024, Sequence::Spare::Overwritten);
             if (!out.copy_trivial_from(d))
                 for (std::size_t i = 0; i < d.count; ++i) out.add(d.at(i));
             return;
@@ -1697,7 +1760,7 @@ void streams(BrContext* c,std::istream* in,std::ostream* out){if(in)impl(c).inpu
 std::vector<native_backend::Symbol> symbols(){std::vector<native_backend::Symbol> s;
 #define S(n) s.push_back({#n,reinterpret_cast<void*>(&n)})
 S(br_math_atan);S(br_math_exp);S(br_math_log);S(br_math_log2);S(br_math_log10);S(br_math_sin);S(br_math_cos);
-S(br_string_data);S(br_string_at);S(br_replace_utf8_edits);S(br_edit_utf8_byte);
+S(br_string_data);S(br_string_at);S(br_replace_utf8_edits);S(br_edit_utf8_byte);S(br_concat_parts);S(br_append_room);S(br_string_view);
 S(br_context_child);S(br_context_activate);S(br_context_registry);S(br_type_size);S(br_context_cleanup);S(br_shared_hooks);S(br_destructor);S(br_new_failed);S(br_base);S(br_raise);S(br_exception_match);S(br_catch_begin);S(br_catch_end);S(br_rethrow);S(br_error_suspend);S(br_error_restore);S(br_reflected_type);S(br_reflected_field);S(br_reflected_method);S(br_serialization_method);S(br_reflection);S(br_tree_object);S(br_library_schema);S(br_process_arguments);S(br_arguments);S(br_range);S(br_range_next);S(br_abi_version);S(br_library);S(br_create);S(br_destroy);S(br_finish);S(br_process_exit);S(br_fail);S(br_frame);S(br_tick);S(br_enter);S(br_leave);S(br_project_bind);S(br_project_lookup);S(br_type);S(br_field);S(br_elements);S(br_initializer);S(br_virtual);S(br_dispatch);S(br_box);S(br_unbox);S(br_formatter);S(br_value_contract);S(br_memory_copy);S(br_memory_move);S(br_memory_set);S(br_memory_compare);S(br_zero);S(br_drop);S(br_reset);S(br_copy);S(br_new);S(br_arena_create);S(br_arena_action);S(br_arena_stat);S(br_arena_new);S(br_delete);S(br_string);S(br_text);S(br_concat);S(br_compare);S(br_write);S(br_read);S(br_count);S(br_capacity);S(br_value_hash);S(br_cast);S(br_parse);S(br_try_parse);S(br_array);S(br_array_shape);S(br_array_length);S(br_array_index);S(br_index);S(br_key);S(br_buffer_append);S(br_collection);S(br_runtime);
 #undef S
 return s;}

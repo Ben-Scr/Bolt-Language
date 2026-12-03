@@ -1,5 +1,6 @@
 #include "Lowering.hpp"
 #include <algorithm>
+#include <iterator>
 
 namespace bolt::ir::lowering {
 
@@ -15,16 +16,17 @@ Reg Builder::alloc(std::size_t bytes, bool zero) {
     Instruction reserve;
     reserve.op = Op::Alloca;
     reserve.result = slot;
-    reserve.immediate = std::max<std::size_t>(1,bytes);
+    const auto size = std::max<std::size_t>(1,bytes);
+    reserve.immediate = size;
     reserve.at = at;
-    prologue.push_back(reserve);
+    prologue.push_back(std::move(reserve));
     if (zero) {
         Instruction clear;
         clear.op = Op::Zero;
         clear.args = {slot};
-        clear.immediate = reserve.immediate;
+        clear.immediate = size;
         clear.at = at;
-        prologue.push_back(clear);
+        prologue.push_back(std::move(clear));
     }
     return slot;
 }
@@ -255,9 +257,15 @@ void Builder::finish(){
     }
     drop_since(0);
     if(entered_slot)call("br_leave",Type::Void,{context,load(Type::I32,entered_slot)},false);
-    Instruction ret;ret.op=Op::Return;if(fn.result!=Type::Void){if(!return_slot)throw std::runtime_error("missing native return slot for "+fn.name);ret.args={load(fn.result,return_slot)};}emit(ret);
+    Instruction ret;ret.op=Op::Return;if(fn.result!=Type::Void){if(!return_slot)throw std::runtime_error("missing native return slot for "+fn.name);ret.args={load(fn.result,return_slot)};}emit(std::move(ret));
     promote_private_updates();
-    auto& start=fn.blocks[0].code;start.insert(start.begin(),prologue.begin(),prologue.end());lower.module.functions.push_back(std::move(fn));
+    publish();
+}
+
+void Builder::publish() {
+    auto& start=fn.blocks.front().code;
+    start.insert(start.begin(),std::make_move_iterator(prologue.begin()),std::make_move_iterator(prologue.end()));
+    lower.module.functions.push_back(std::move(fn));
 }
 
 } // namespace bolt::ir::lowering

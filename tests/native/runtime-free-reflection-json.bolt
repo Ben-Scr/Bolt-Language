@@ -34,6 +34,23 @@ public:
     public: [JsonName("same")] int A;
     [JsonName("same")] int B;
 }
+[Reflect] public struct OrderedFields {
+public:
+    [JsonName("😀")] int A = 1;
+    [JsonName("Ｚ")] int B = 2;
+    [JsonName("a\0\"")] int C = 3;
+    [JsonName("a")] int D = 4;
+    [JsonName("long key with \"quotes\", \\ and \n")] string Text;
+    ulong[] Values;
+    bool Enabled;
+}
+[Reflect] public struct TextField { public: string A; }
+[Reflect] public class OrderedGetters {
+public:
+    static int Reads;
+    int Z { get { Reads++; return Reads; } }
+    int A { get { Reads++; return Reads; } }
+}
 [Reflect] public class Ambiguous {
 public:
     int Call(int n) { return 1; }
@@ -43,6 +60,18 @@ public enum Code : ushort { High = 60000 }
 public static class Program {
 private:
     void Check(bool ok, string name) { if (!ok) throw Exception(name); }
+    void CheckInvalidUtf8(byte a, byte b, byte c, byte d) {
+        byte[] bytes = [(byte)65, a, b, c, d, (byte)65];
+        string value = Bolt.Runtime.NativeString.FromUtf8(&bytes[0], 6ul);
+        bool rejected = false;
+        try { Json.Serialize<string>(value); } catch (JsonException& ex) { rejected = true; }
+        Check(rejected, "reject malformed non-ASCII sequence with four readable bytes");
+    }
+    void CheckIntegers<T>(T low, T high, const string& expected) : Integer<T> {
+        T[] ends = [low, high];
+        Check(Json.Serialize<T[]>(ends) == expected &&
+              string.FromUtf8(Json.SerializeBytes<T[]>(ends)) == expected, "integer array limits");
+    }
 public:
     void Main() {
         Holder holder;
@@ -115,6 +144,81 @@ public:
         Check(Json.Serialize<int?>(absent) == "null" && Json.Serialize<int?>(some) == "37" &&
               Json.Deserialize<int?>("null") == null && Json.Deserialize<int?>("37").Value == 37, "nullable");
         Check(Json.Deserialize<Code>(Json.Serialize<Code>(Code.High)) == Code.High, "enum");
+        OrderedGetters ordered;
+        Check(Json.Serialize<OrderedGetters>(ordered) == "{\"A\":2,\"Z\":1}" &&
+              OrderedGetters.Reads == 2, "evaluate once in declaration order, emit in wire order");
+        OrderedFields fields;
+        fields.Text = "é😀\"\n";
+        for (int pass = 0; pass < 2; pass++) {
+            Bolt.Runtime.ValueTree fieldTree = Bolt.Runtime.ValueTree.FromObject<OrderedFields>(fields);
+            string expectedRecord = string.FromUtf8(System.Text.Json.Internal.JsonText.Encode(fieldTree));
+            Check(Json.Serialize<OrderedFields>(fields) == expectedRecord &&
+                  string.FromUtf8(Json.SerializeBytes<OrderedFields>(fields)) == expectedRecord,
+                  "reordered field ranges, long escaped keys and growing output");
+            if (pass == 0) {
+                for (int j = 0; j < 8; j++) fields.Text += fields.Text;
+                fields.Values = new ulong[129];
+                for (int j = 0; j < fields.Values.Length; j++) fields.Values[j] = ulong.MaxValue - (ulong)j;
+                fields.Enabled = true;
+            }
+        }
+        TextField fieldValue;
+        for (int length : [0, 119, 120, 121, 512]) {
+            string content = "";
+            for (int i = 0; i < length; i++) content += "x";
+            fieldValue.A = content;
+            string expectedRecord = "{\"A\":\"" + content + "\"}";
+            Check(Json.Serialize<TextField>(fieldValue) == expectedRecord &&
+                  string.FromUtf8(Json.SerializeBytes<TextField>(fieldValue)) == expectedRecord,
+                  "record ending below, at or above inline capacity");
+        }
+        fieldValue.A = "é😀\"\\\0\n";
+        Check(Json.Serialize<TextField>(fieldValue) == "{\"A\":\"é😀\\\"\\\\\\u0000\\u000a\"}",
+              "escape borrowed UTF-8 in record");
+        CheckIntegers<byte>(0, byte.MaxValue, "[0,255]");
+        CheckIntegers<short>(short.MinValue, short.MaxValue, "[-32768,32767]");
+        CheckIntegers<ushort>(0, ushort.MaxValue, "[0,65535]");
+        CheckIntegers<int>(int.MinValue, int.MaxValue, "[-2147483648,2147483647]");
+        CheckIntegers<uint>(0u, uint.MaxValue, "[0,4294967295]");
+        CheckIntegers<long>(long.MinValue, long.MaxValue, "[-9223372036854775808,9223372036854775807]");
+        CheckIntegers<ulong>(0ul, ulong.MaxValue, "[0,18446744073709551615]");
+        for (int length : [0, 1, 127, 128, 129, 256, 257, 389, 390, 391]) {
+            long[] integers = new long[length];
+            string expected = "[";
+            for (int i = 0; i < length; i++) {
+                integers[i] = i % 2 == 0 ? long.MinValue : (long)i;
+                if (i != 0) expected += ",";
+                expected += (string)integers[i];
+            }
+            Check(Json.Serialize<long[]>(integers) == expected + "]" &&
+                  string.FromUtf8(Json.SerializeBytes<long[]>(integers)) == expected + "]",
+                  "integer array chunk order");
+        }
+        string prefix = "", suffix = "é😀abcdefgh";
+        for (int i = 0; i < 3; i++) suffix += suffix;
+        for (int i = 0; i <= 64; i++) {
+            string escaped = prefix + "\"\\\0\n" + suffix;
+            string expected = "\"" + prefix + "\\\"\\\\\\u0000\\u000a" + suffix + "\"";
+            Check(Json.Serialize<string>(escaped) == expected &&
+                  string.FromUtf8(Json.SerializeBytes<string>(escaped)) == expected,
+                  "escape in every lane and across the end of a block");
+            prefix += "x";
+        }
+        CheckInvalidUtf8(192, 175, 65, 65);
+        CheckInvalidUtf8(224, 159, 191, 65);
+        CheckInvalidUtf8(237, 160, 128, 65);
+        CheckInvalidUtf8(240, 143, 191, 191);
+        CheckInvalidUtf8(244, 144, 128, 128);
+        CheckInvalidUtf8(245, 128, 128, 128);
+        CheckInvalidUtf8(225, 160, 65, 65);
+        CheckInvalidUtf8(241, 144, 128, 65);
+        string controls = "", quotedControls = "";
+        for (int i = 0; i < 300; i++) {
+            controls += "\0";
+            quotedControls += "\\u0000";
+        }
+        Check(Json.Serialize<string>(controls) == "\"" + quotedControls + "\"",
+              "root string grows beyond its initial UTF-8 capacity");
         Check(Json.Deserialize<char>(Json.Serialize<char>('😀')) == '😀', "Unicode scalar");
         Check(Json.Deserialize<int>("12.0") == 12 && Json.Deserialize<double>("5e-324") > 0.0, "exact decimal conversions");
         Check(!Json.IsValid("2e-324") && !Json.IsValid("1.8e308"), "range errors");
@@ -135,6 +239,13 @@ public:
         bool badText = false;
         try { Json.SerializeBytes<string>(malformed); } catch (JsonException& ex) { badText = true; }
         Check(badText, "malformed UTF-8 on serialization");
+        badText = false;
+        try { Json.Serialize<string>(malformed); } catch (JsonException& ex) { badText = true; }
+        Check(badText, "reject malformed UTF-8 in the root string writer");
+        fieldValue.A = malformed;
+        badText = false;
+        try { Json.Serialize<TextField>(fieldValue); } catch (JsonException& ex) { badText = true; }
+        Check(badText, "reject malformed UTF-8 in direct record string");
         List<int> numbers; numbers.Add(9); numbers.Add(4);
         List<int> restored = Json.DeserializeBinary<List<int>>(Json.SerializeBinary<List<int>>(numbers));
         Check(restored[1] == 4, "sequence");

@@ -61,16 +61,42 @@ public:
         if ((prefix + prefix).LastIndexOf(prefix) != 128 ||
             (prefix + prefix).IndexOf(prefix + "b") != -1 ||
             prefix.IndexOf(prefix + "a") != -1) return 16;
+        // A chain owns its completed bytes, including NUL and non-ASCII text.
+        string[] labels = ["", "é\0", "😀"];
+        string joined = labels[0] + labels[1] + labels[2] + labels[1];
+        labels[1] = "changed";
+        if (joined != "é\0😀é\0" || (empty + empty + empty).Length != 0) return 17;
+        text = "before";
+        if (text + ":" + Change(text) != "before:first" || text != "replacement") return 18;
+
+        // A newly built local may be extended immediately. Later appends can
+        // read its prior contents or run user code that replaces the local.
+        string built = labels[0] + "é";
+        built += labels[2];
+        built = built + "\0";
+        built += built;
+        if (built != "é😀\0é😀\0") return 19;
+        built = "unchanged";
+        string nested = built + ":";
+        nested += labels[0];
+        nested += Change(nested);
+        if (nested != "unchanged:first") return 20;
+        bool bounds = false;
+        try {
+            string partial = labels[0] + "prefix";
+            partial += labels[labels.Length];
+        } catch { bounds = true; }
+        if (!bounds) return 21;
         string repeated = prefix + prefix;
         string expected = "\0x";
         for (int i = 0; i < 8; i++) expected += expected;
         if (repeated.Replace("a", "\0x") != expected ||
             (repeated + "a").Replace("a", "\0x") != expected + "\0x" ||
-            repeated.Remove(255,1).Replace("a", "\0x") != expected.Remove(510,2)) return 17;
+            repeated.Remove(255,1).Replace("a", "\0x") != expected.Remove(510,2)) return 19;
         string snapshot = repeated;
         repeated += repeated;
         repeated += "β";
-        if (snapshot != prefix + prefix || repeated != snapshot + snapshot + "β") return 18;
+        if (snapshot != prefix + prefix || repeated != snapshot + snapshot + "β") return 20;
         return 0;
     }
 }

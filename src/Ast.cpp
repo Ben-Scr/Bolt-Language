@@ -71,6 +71,7 @@ std::string attribute_text(const std::vector<Attribute>& attributes) {
         r->type=s.type;
         r->name=s.name;
         r->name_token=s.name_token;
+        r->pattern_arity=s.pattern_arity;
         r->constant=s.constant;
         if(s.expression) r->expression=clone(*s.expression);
         if(s.condition) r->condition=clone(*s.condition);
@@ -138,6 +139,7 @@ std::string attribute_text(const std::vector<Attribute>& attributes) {
         r.pack_parameter=c.pack_parameter;
         r.constraints=c.constraints;
         r.properties=c.properties;
+        r.payload_cases=c.payload_cases;
         for(const auto& f:c.fields) {
             Field v;
             v.type=f.type;

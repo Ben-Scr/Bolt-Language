@@ -1,0 +1,148 @@
+{
+  "cpu": 10,
+  "iterations": 80000,
+  "warmups": 2,
+  "rounds": 12,
+  "units": "100 ns stopwatch ticks converted to ns; process cycles include startup",
+  "sha256": {
+    "before": "af8061299eaa717a4704f2b05fd80a6239381fce2eaef0d491995deb36011c67",
+    "inline_and_direct_finish": "b19b3c63aabb121ac886a10f7144f9e1e7afd8ed86d8fc3493ccdc50619c228b",
+    "borrowed_utf8": "25158ee260394df0b41d22f2fe900ee1d3ce2537831e800ac1ae76e9cefdc1d4"
+  },
+  "output_bytes": {
+    "flag": 15,
+    "pair": 23,
+    "name": 47,
+    "bytes": 71,
+    "full": 71,
+    "shortName": 57,
+    "noScores": 59
+  },
+  "heap_calls_per_document": {
+    "before": {
+      "flag": 5,
+      "pair": 5,
+      "name": 7,
+      "bytes": 7,
+      "full": 8,
+      "shortName": 8,
+      "noScores": 8
+    },
+    "inline_and_direct_finish": {
+      "flag": 4,
+      "pair": 4,
+      "name": 6,
+      "bytes": 6,
+      "full": 4,
+      "shortName": 4,
+      "noScores": 4
+    },
+    "borrowed_utf8": {
+      "flag": 4,
+      "pair": 4,
+      "name": 4,
+      "bytes": 4,
+      "full": 2,
+      "shortName": 2,
+      "noScores": 2
+    }
+  },
+  "ns_per_record": {
+    "before": [
+      2018.8775,
+      1822.9725,
+      2192.99375,
+      1289.9925,
+      1385.07875,
+      1330.105,
+      1271.2525,
+      1476.49125,
+      1181.92625,
+      1380.19,
+      1764.94875,
+      1293.345
+    ],
+    "inline_and_direct_finish": [
+      3037.34375,
+      1151.2725,
+      1959.8475,
+      1156.5425,
+      1347.53625,
+      1176.95,
+      1340.06625,
+      1012.4025,
+      1114.10125,
+      1208.12875,
+      1902.0375,
+      1048.25125
+    ],
+    "borrowed_utf8": [
+      1008.5225,
+      1086.16125,
+      951.0575,
+      920.69375,
+      904.1075,
+      1324.55375,
+      1084.75125,
+      910.75625,
+      872.32625,
+      894.20875,
+      945.89125,
+      907.59625
+    ]
+  },
+  "process_cycles_per_record": {
+    "before": [
+      6525.6445,
+      6610.315,
+      6621.74775,
+      6569.830375,
+      6835.0455,
+      6797.380875,
+      6468.439625,
+      6719.008375,
+      6069.33325,
+      6356.990875,
+      5767.699,
+      6470.213875
+    ],
+    "inline_and_direct_finish": [
+      5829.263125,
+      5597.976125,
+      5854.443375,
+      6077.058875,
+      5896.2675,
+      6055.603375,
+      5703.79075,
+      5105.686375,
+      5609.244375,
+      5615.40725,
+      5635.3,
+      5202.494625
+    ],
+    "borrowed_utf8": [
+      4576.137375,
+      4786.180375,
+      4825.12575,
+      4960.41525,
+      4916.957875,
+      4788.3835,
+      4753.7445,
+      4842.28075,
+      4658.64,
+      4459.835875,
+      4799.781,
+      4777.215125
+    ]
+  },
+  "ns_per_record_medians": {
+    "before": 1382.634375,
+    "inline_and_direct_finish": 1192.539375,
+    "borrowed_utf8": 933.2925
+  },
+  "process_cycles_per_record_medians": {
+    "before": 6547.7374375,
+    "inline_and_direct_finish": 5669.545375,
+    "borrowed_utf8": 4787.2819375
+  }
+}

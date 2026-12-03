@@ -1,0 +1,45 @@
+// Compile with the temporary allocator counter described in json-serialization/README.md.
+import System
+import System.Diagnostics
+import System.Text.Json
+import Bolt.Runtime
+
+[Reflect] public struct Flag { public: bool Active; }
+[Reflect] public struct Pair { public: bool Active; int Id; }
+[Reflect] public struct Named { public: bool Active; int Id; string Name; }
+[Reflect] public struct Record { public: bool Active; int Id; string Name; int[] Scores; }
+
+static class Program {
+private:
+    void Measure<T>(const T& obj, int repeats, bool bytes) {
+        long sum = 0l;
+        Stopwatch t = Stopwatch.StartNew();
+        long calls = JsonHeapProbe.Calls;
+        if (bytes) {
+            for (int i=0;i<repeats;i++) {
+                byte[] result=Json.SerializeBytes<T>(obj); sum+=(long)result.Length;
+            }
+        } else {
+            for (int i=0;i<repeats;i++) {
+                string result=Json.Serialize<T>(obj); sum+=(long)result.ByteLength;
+            }
+        }
+        calls = JsonHeapProbe.Calls - calls;
+        t.Stop(); Print(t.ElapsedTicks); Print(sum); Print(calls);
+    }
+public:
+    void Main(string[] args) {
+        int n=int.Parse(args[1]);
+        Flag flag; flag.Active=true;
+        Pair pair; pair.Active=true; pair.Id=42;
+        Named named; named.Active=true; named.Id=42; named.Name="Ada \"é😀\"";
+        Record item; item.Active=true;item.Id=42;item.Name=named.Name;item.Scores=[-7,0,25,1000];
+        if(args[0]=="flag") Measure<Flag>(flag,n,true);
+        else if(args[0]=="pair") Measure<Pair>(pair,n,true);
+        else if(args[0]=="name") Measure<Named>(named,n,true);
+        else if(args[0]=="bytes") Measure<Record>(item,n,true);
+        else if(args[0]=="shortName") {item.Name="";Measure<Record>(item,n,false);}
+        else if(args[0]=="noScores") {item.Scores=new int[0];Measure<Record>(item,n,false);}
+        else Measure<Record>(item,n,false);
+    }
+}

@@ -138,7 +138,7 @@ private:
     [ReadOnly] void Check()
     {
         if (!epoch.HasValue || epoch.Get().Owner != ThreadKernel.Identity()) throw InvalidOperationException("Arena handles are confined to their creating thread.");
-        if (!IsAlive) throw ObjectDisposedException("Arena handle was invalidated by reset or disposal.");
+        if (!epoch.Get().Live || generation != epoch.Get().Generation) throw ObjectDisposedException("Arena handle was invalidated by reset or disposal.");
     }
 public:
     ArenaSlice() {}
@@ -166,6 +166,8 @@ public:
     ulong Limit = 0ul;
     ulong Capacity = 0ul;
     ulong Used = 0ul;
+    int SearchFrom = 0;
+    ulong EarlierSpace = 0ul;
     [ReadOnly] void Check()
     {
         if (Epoch.Get().Owner != ThreadKernel.Identity()) throw InvalidOperationException("Arena used by another thread.");
@@ -179,12 +181,13 @@ private:
     Shared<ArenaState> state;
     byte* Attempt(ArenaBlock& block, ulong bytes, ulong alignment)
     {
-        ulong address = MemoryOps.Address(&block.Memory.Data[block.Used]);
+        byte* data = block.Memory.Data;
+        ulong address = MemoryOps.Address(&data[block.Used]);
         ulong padding = (alignment - (address & (alignment - 1ul))) & (alignment - 1ul);
         ulong space = block.Memory.Length - block.Used;
         ulong needed = bytes == 0ul ? 1ul : bytes;
         if (padding > space || needed > space - padding) return null;
-        byte* result = &block.Memory.Data[block.Used + padding];
+        byte* result = &data[block.Used + padding];
         block.Used += padding + bytes; state.Get().Used += padding + bytes;
         return result;
     }
@@ -199,10 +202,19 @@ public:
         state.Get().Check(); MemoryOps.ValidateAlignment(alignment);
         if (bytes > state.Get().Limit || alignment - 1ul > ulong.MaxValue - bytes) throw OutOfMemoryException("Arena capacity exhausted.");
         byte* pointer = null;
-        for (int i = 0; i < state.Get().Blocks.Length; i++)
+        // An earlier block can only fit the request if it has enough raw space,
+        // regardless of the requested alignment. Keep first-fit order for holes.
+        ulong needed = bytes == 0ul ? 1ul : bytes;
+        int first = needed > state.Get().EarlierSpace ? state.Get().SearchFrom : 0;
+        for (int i = first; i < state.Get().Blocks.Length; i++)
         {
             pointer = Attempt(state.Get().Blocks[i], bytes, alignment);
             if (pointer != null) return ArenaSlice(state.Get().Epoch, pointer, bytes);
+            if (i == state.Get().SearchFrom) {
+                ulong space = state.Get().Blocks[i].Memory.Length - state.Get().Blocks[i].Used;
+                if (space > state.Get().EarlierSpace) state.Get().EarlierSpace = space;
+                state.Get().SearchFrom++;
+            }
         }
         ulong available = state.Get().Limit - state.Get().Capacity;
         ulong size = (bytes == 0ul ? 1ul : bytes) + alignment - 1ul;
@@ -222,6 +234,7 @@ public:
         state.Get().Epoch.Get().Generation++;
         for (int i = 0; i < state.Get().Blocks.Length; i++) state.Get().Blocks[i].Used = 0ul;
         state.Get().Used = 0ul;
+        state.Get().SearchFrom = 0; state.Get().EarlierSpace = 0ul;
     }
     void Close()
     {

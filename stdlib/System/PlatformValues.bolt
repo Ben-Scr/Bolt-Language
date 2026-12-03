@@ -29,9 +29,10 @@ private:
     // Capture cells share one stable allocation across value copies.
     ICaptureCell<JsonArena> owner;
     JsonArena* arena;
+    static void InvalidText(Exception& error) { throw JsonException(error.Message); }
     static void Validate(const string& text) {
         try { int scalars = text.Length; }
-        catch (Exception& error) { throw JsonException(error.Message); }
+        catch (Exception& error) { InvalidText(error); }
     }
     int Append(int kind, ulong bits, const string& text) {
         JsonNode value; value.kind = kind; value.bits = bits; value.text = text;
@@ -52,6 +53,16 @@ private:
         return lo;
     }
     int Encode<T>(const T& value, int depth) { throw JsonException(); }
+    // The generated encoder knows the direct child count for arrays and
+    // reflected objects. Only reserve the arena at the root, so many small
+    // nested containers still benefit from geometric arena growth.
+    int Container(int kind, int count) {
+        if (arena->nodes.Length == 0 && count < int.MaxValue) arena->nodes.Reserve(count + 1);
+        int node = Append(kind,0ul,"");
+        if (kind == 6) arena->nodes[node].children.Reserve(count);
+        else arena->nodes[node].members.Reserve(count);
+        return node;
+    }
     [ReadOnly] T Decode<T>(int node, int depth) { throw JsonException(); }
     [ReadOnly] double NumberValue(int node) {
         int k = Kind(node);
@@ -108,6 +119,15 @@ public:
         for (int i=0; i<keys.Length; i++) keys[i] = arena->nodes[node].members[i].key;
         return keys;
     }
+    // Members are already in wire order. Fetch the key and child together
+    // without materializing a key array or searching for each key again.
+    [ReadOnly] int MemberAt(int node, int index, string& key) {
+        Expect(node,7);
+        if (index < 0 || index >= arena->nodes[node].members.Length)
+            throw JsonException("Invalid JSON member index.");
+        key = arena->nodes[node].members[index].key;
+        return arena->nodes[node].members[index].child;
+    }
     [ReadOnly] int Find(int node, const string& key) {
         Expect(node,7); int i = LowerBound(node,key);
         if (i < arena->nodes[node].members.Length && arena->nodes[node].members[i].key == key) return arena->nodes[node].members[i].child;
@@ -137,6 +157,15 @@ public:
         if (kind == 3) return (string)Natural(node);
         return FloatFormatting.Format(Floating(node),17);
     }
+    // The metadata specializer bypasses the arena for text shapes whose
+    // wire layout is known. Every other shape uses the ordinary tree codec.
+    static byte[] EncodeText<T>(const T& value) { return JsonText.Encode(FromObject<T>(value)); }
+#ifdef BoltStandaloneCore
+    static string EncodeString<T>(const T& value) {
+        byte[] bytes = EncodeText<T>(value);
+        return NativeString.FromUtf8(&bytes[0], (ulong)bytes.Length);
+    }
+#endif
     static ValueTree FromObject<T>(const T& value) {
         ValueTree tree; int node = tree.Encode<T>(value,0); tree.SetRoot(node); return tree;
     }

@@ -1,0 +1,16 @@
+import System.IO
+
+static class Program {
+public:
+    static int Main() {
+        string[] input = ["C:/data/team/cache/mesh/scene.bin", "D:\\Données\\a..b\\.cache\\模型.npy", "C:/first/./α/../last/", "//server/share/folder/file.txt"];
+        string[] want = ["C:/data/team/cache/mesh/scene.bin", "D:/Données/a..b/.cache/模型.npy", "C:/first/last/", "//server/share/folder/file.txt"];
+        for (int i = 0; i < 32768; i++) {
+            int k = i & 3;
+            if (Path.GetFullPath(input[k]) != want[k]) return 1+k;
+        }
+        Print(32768);
+        return 0;
+    }
+}
+

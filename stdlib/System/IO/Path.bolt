@@ -184,6 +184,25 @@ private:
     {
         int length = Units(path);
         int root = RootNameEnd(path, length);
+#ifdef BoltStandaloneCore
+        // A canonical path needs no component strings or reconstruction.
+        // Leave the root (including a Windows UNC server name) intact.
+        ulong size = 0ul;
+        const byte* data = Bolt.Runtime.TypedMemory.TextData(path, size);
+        int at = root;
+        if (at < length && data[at] == 47) at++;
+        while (at < length) {
+            if (data[at] == 47) break;
+            if (data[at] == 46) {
+                int next = at + 1;
+                if (next < length && data[next] == 46) next++;
+                if (next == length || data[next] == 47) break;
+            }
+            while (at < length && data[at] != 47) at++;
+            if (at < length) at++;
+        }
+        if (at == length) return path;
+#endif
         string prefix = Slice(path, length, 0, root);
         if (root < length && At(path, root) == (int)'/') prefix += "/";
         string[] parts = Slice(path, length, root, length).Split('/');
@@ -310,12 +329,13 @@ public:
             count = Bolt.Runtime.Windows.FullPathName((ushort*)&name[0], capacity, &wide[0], null);
             if (count == 0u) throw IOException("Cannot resolve absolute path.");
         }
+        for (uint i = 0u; i < count; i++) if (wide[i] == 92) wide[i] = 47;
         int bytes = Bolt.Runtime.Windows.WideCharToMultiByte(65001u, 0u, &wide[0], (int)count, null, 0, null, null);
         if (bytes <= 0) throw IOException("Cannot convert absolute path to UTF-8.");
         byte[] utf8 = new byte[bytes];
         if (Bolt.Runtime.Windows.WideCharToMultiByte(65001u, 0u, &wide[0], (int)count, &utf8[0], bytes, null, null) != bytes)
             throw IOException("Cannot convert absolute path to UTF-8.");
-        return NormalizeAbsolute(Separators(string.FromUtf8(utf8)));
+        return NormalizeAbsolute(string.FromUtf8(utf8));
 #else
         return NormalizeAbsolute(path.StartsWith("/") ? path : Combine(Environment.CurrentDirectory, path));
 #endif

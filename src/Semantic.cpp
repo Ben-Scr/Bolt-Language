@@ -5,6 +5,7 @@
 #include <bolt/Path.hpp>
 #include <bolt/Types.hpp>
 #include <algorithm>
+#include <limits>
 #include <optional>
 
 namespace bolt::semantic {
@@ -31,9 +32,19 @@ void Analyzer::recheck_all(const std::vector<Class*>& classes) {
 
 void Analyzer::recheck(Class& c,Method& m) { analyze_method(c,m); }
 
-void Analyzer::navigation_only() { navigation_bindings(); }
+void Analyzer::recheck_editor(Class& c,Method& method,std::size_t begin,std::size_t end,
+                              std::size_t checked_prefix,std::size_t& next_id) {
+    navigation_bindings(true,method.token.at.file,begin,end);
+    next_local=next_id;
+    record_references=true;
+    analyze_method(c,method,checked_prefix);
+    next_id=next_local;
+}
+
+void Analyzer::navigation_only(std::string_view file) { navigation_bindings(true,file); }
 
 void Analyzer::run(bool require_entry,bool collect_references) {
+    record_references=collect_references;
     if(collect_references)navigation_bindings();
     validate_source_type_access(collect_references);
     validate_template_type_access();
@@ -143,7 +154,9 @@ void Analyzer::analyze_reachable_classes() {
                 auto& m=c.methods[j];
                 if(deferred_iteration_methods.contains(&m)&&!m.referenced)continue;
                 if(!m.analyzed&&m.generic_parameters.empty()&&m.pack_parameter.empty()&&
-                   (!library_class(c)||m.referenced||m.is_constructor||m.is_virtual||m.is_destructor||c.is_reflected||&m==equality_contract(c)||&m==hash_contract(c))) {
+                   (!library_class(c)||m.referenced||m.is_constructor||m.is_virtual||m.is_destructor||c.is_reflected||
+                    (m.operator_symbol=="==" && &m==equality_contract(c))||
+                    (m.name=="GetHashCode" && &m==hash_contract(c)))) {
                     analyze_method(c,m);
                     progress=true;
                 }
@@ -182,6 +195,7 @@ namespace bolt {
 void recheck_host_classes(Program& p,const std::vector<Class*>& classes) { semantic::Analyzer(p).recheck_all(classes); }
 void recheck_host_method(Program& p,Class& c,Method& m) { semantic::Analyzer(p).recheck(c,m); }
 void bind_navigation(Program& program) { semantic::Analyzer(program).navigation_only(); }
+void bind_navigation_file(Program& program,std::string_view file) { semantic::Analyzer(program).navigation_only(file); }
 void analyze_program(Program& program,bool require_entry,bool collect_references,
                      std::vector<Diagnostic>* missing_override_warnings) {
     try {

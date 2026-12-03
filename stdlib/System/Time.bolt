@@ -2,6 +2,26 @@ import Math
 import Bolt.Runtime
 namespace System;
 
+static class TimeText
+{
+public:
+    void Digits(byte[]& output, int start, int width, ulong value)
+    {
+        for (int i = width; i > 0; i--) {
+            output[start + i - 1] = (byte)(48ul + value % 10ul);
+            value /= 10ul;
+        }
+    }
+    // hh:mm:ss.fffffff
+    void Clock(byte[]& output, int start, ulong ticks)
+    {
+        Digits(output, start, 2, ticks / 36000000000ul % 24ul); output[start + 2] = (byte)':';
+        Digits(output, start + 3, 2, ticks / 600000000ul % 60ul); output[start + 5] = (byte)':';
+        Digits(output, start + 6, 2, ticks / 10000000ul % 60ul); output[start + 8] = (byte)'.';
+        Digits(output, start + 9, 7, ticks % 10000000ul);
+    }
+}
+
 [SerializeValue("ToJsonValue", "FromJsonValue")]
 public sealed class TimeSpan : IStringable
 {
@@ -61,12 +81,17 @@ public:
     {
         ulong magnitude = ticks < 0l ? Bolt.Runtime.Bits.Add64(~Reinterpret<ulong>(ticks), 1ul) : (ulong)ticks;
         ulong days = magnitude / 864000000000ul;
-        string prefix = ticks < 0l ? "-" : "";
-        if (days != 0ul) prefix += (string)days + ".";
-        return prefix + ((string)((magnitude / 36000000000ul) % 24ul)).PadLeft(2, '0') + ":" +
-            ((string)((magnitude / 600000000ul) % 60ul)).PadLeft(2, '0') + ":" +
-            ((string)((magnitude / 10000000ul) % 60ul)).PadLeft(2, '0') + "." +
-            ((string)(magnitude % 10000000ul)).PadLeft(7, '0');
+        int sign = ticks < 0l ? 1 : 0;
+        int dayDigits = days == 0ul ? 0 : DecimalDigits.Count(days);
+        int clock = sign + (dayDigits == 0 ? 0 : dayDigits + 1);
+        byte[] text = new byte[clock + 16];
+        if (sign != 0) text[0] = (byte)'-';
+        if (dayDigits != 0) {
+            TimeText.Digits(text, sign, dayDigits, days);
+            text[clock - 1] = (byte)'.';
+        }
+        TimeText.Clock(text, clock, magnitude);
+        return string.FromUtf8(text);
     }
     [ReadOnly] long ToJsonValue() { return ticks; }
     static TimeSpan FromJsonValue(long value) { return TimeSpan(value); }
@@ -101,13 +126,15 @@ public:
     {
         long total = FloorDiv(ticks, 864000000000l) + 719162l;
         if (total < 0l || total > 3652058l) Bolt.Runtime.Failure.Range("Date is outside years 1 through 9999.");
-        int y400 = (int)(total / 146097l); total %= 146097l;
-        int y100 = (int)(total / 36524l); if (y100 == 4) y100 = 3; total -= (long)y100 * 36524l;
-        int y4 = (int)(total / 1461l); total %= 1461l;
-        int y1 = (int)(total / 365l); if (y1 == 4) y1 = 3; total -= (long)y1 * 365l;
-        int year = y400 * 400 + y100 * 100 + y4 * 4 + y1 + 1, month = 1;
-        while (total >= (long)DaysInMonth(year, month)) { total -= (long)DaysInMonth(year, month); month++; }
-        return CalendarParts(year, month, (int)total + 1);
+        // Start each year in March, so leap days fall at the end of the year.
+        int marchDays = (int)total + 306;
+        int cycle = marchDays / 146097, dayInCycle = marchDays % 146097;
+        int yearInCycle = (dayInCycle - dayInCycle / 1460 + dayInCycle / 36524 - dayInCycle / 146096) / 365;
+        int dayInYear = dayInCycle - (365 * yearInCycle + yearInCycle / 4 - yearInCycle / 100);
+        int marchMonth = (5 * dayInYear + 2) / 153;
+        int day = dayInYear - (153 * marchMonth + 2) / 5 + 1;
+        int month = marchMonth < 10 ? marchMonth + 3 : marchMonth - 9;
+        return CalendarParts(cycle * 400 + yearInCycle + (month <= 2 ? 1 : 0), month, day);
     }
     long Ticks(int year, int month, int day, int hour, int minute, int second, int ms)
     {
@@ -207,13 +234,23 @@ public:
         long offset = local ? PlatformOffsetSeconds(ticks) : 0l;
         long display = ticks + offset * 10000000l; CalendarParts date = CalendarMath.Parts(display);
         long within = display % 864000000000l; if (within < 0l) within += 864000000000l;
-        string result = CalendarMath.Pad(date.Year, 4) + "-" + CalendarMath.Pad(date.Month, 2) + "-" + CalendarMath.Pad(date.Day, 2) + "T" +
-            CalendarMath.Pad(within / 36000000000l, 2) + ":" + CalendarMath.Pad((within / 600000000l) % 60l, 2) + ":" + CalendarMath.Pad((within / 10000000l) % 60l, 2) + "." + CalendarMath.Pad(within % 10000000l, 7);
-        if (!local) return result + "Z";
         long magnitude = offset < 0l ? -offset : offset;
-        result += (offset < 0l ? "-" : "+") + CalendarMath.Pad(magnitude / 3600l, 2) + ":" + CalendarMath.Pad((magnitude / 60l) % 60l, 2);
-        if (magnitude % 60l != 0l) result += ":" + CalendarMath.Pad(magnitude % 60l, 2);
-        return result;
+        bool offsetSeconds = magnitude % 60l != 0l;
+        byte[] text = new byte[local ? (offsetSeconds ? 36 : 33) : 28];
+        TimeText.Digits(text, 0, 4, (ulong)date.Year); text[4] = (byte)'-';
+        TimeText.Digits(text, 5, 2, (ulong)date.Month); text[7] = (byte)'-';
+        TimeText.Digits(text, 8, 2, (ulong)date.Day); text[10] = (byte)'T';
+        TimeText.Clock(text, 11, (ulong)within);
+        if (local) {
+            text[27] = (byte)(offset < 0l ? '-' : '+');
+            TimeText.Digits(text, 28, 2, (ulong)(magnitude / 3600l)); text[30] = (byte)':';
+            TimeText.Digits(text, 31, 2, (ulong)((magnitude / 60l) % 60l));
+            if (offsetSeconds) {
+                text[33] = (byte)':';
+                TimeText.Digits(text, 34, 2, (ulong)(magnitude % 60l));
+            }
+        } else text[27] = (byte)'Z';
+        return string.FromUtf8(text);
     }
     static DateTime Parse(string text)
     {

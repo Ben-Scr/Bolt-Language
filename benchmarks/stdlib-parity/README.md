@@ -2,6 +2,8 @@
 
 Run from the repository root with Python 3.9+, a Release Bolt SDK with LLVM and its matching runtime, and a C++20 compiler.
 
+The Windows C11 suite and Ubuntu OpenSSL controls also cover text decoding, repeated string append, large-integer division, seeded byte fills and cryptography. [Standard library performance results and reproduction commands](../results/stdlib-performance-comparison.md)
+
 ```powershell
 python benchmarks/stdlib-parity/run.py --bolt build/perf-dev/bin/Release/bolt.exe --cxx "C:/Program Files/LLVM/bin/clang++.exe" --runs 15 --warmup 2 --json stdlib-results.json
 ```

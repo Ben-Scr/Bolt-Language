@@ -34,6 +34,26 @@ def main():
             ('Json.|',{'Serialize','Deserialize','SerializeBytes','SerializeBinary','DeserializeBinary'}),
         ]
         try:
+            scope = {item['label'] for item in items('|')}
+            assert {'Start', 'Terminate', 'Print'} <= scope, scope
+            assert not any(name.startswith(('@get.', '@set.')) for name in scope), scope
+            assert not {'ExitCode', 'Capture'} & scope, scope
+            count+=1;print('PASS unqualified completion exposes static process methods',flush=True)
+
+            for body, declarations, properties in [
+                ('Process child;child.|', '', ('ExitCode', 'Id', 'IsRunning', 'StandardError',
+                                              'StandardInput', 'StandardOutput', 'TerminationSignal')),
+                ('Settings settings;settings.|', 'class Settings{public:int Value {get;set;} int Input {set{}}}', ('Value', 'Input')),
+            ]:
+                result = items(body, declarations)
+                labels = [item['label'] for item in result]
+                assert not any(name.startswith(('@get.', '@set.')) for name in labels), labels
+                for name in properties:
+                    assert labels.count(name) == 1, (name, labels)
+                    item = result[labels.index(name)]
+                    assert item['kind'] == 10 and item['insertText'] == item['filterText'] == name, item
+                count+=1;print('PASS property names and insertion text: '+body,flush=True)
+
             for body,expected in cases:
                 result=items(body);names={v['label'] for v in result};assert expected<=names,(body,expected-names,result)
                 count+=1;print('PASS completion: '+body,flush=True)

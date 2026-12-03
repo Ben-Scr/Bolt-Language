@@ -3,6 +3,24 @@ import System.Collections.Generic
 import System.Text
 namespace Bolt.Runtime;
 
+struct EnvironmentName {
+#ifdef Windows
+    byte[] wide;
+public:
+    EnvironmentName(const string& name) { wide=UTF16LEEncoding.GetBytes(name+"\0"); }
+    int Compare(EnvironmentName& other) {
+        int order=Bolt.Runtime.ProcessApi.CompareKeys((ushort*)&wide[0],-1,(ushort*)&other.wide[0],-1,1);
+        if(order==0)throw IOException("Cannot compare environment names.");
+        return order-2;
+    }
+#else
+    string text;
+public:
+    EnvironmentName(const string& name) { text=name; }
+    [ReadOnly] int Compare(const EnvironmentName& other) { return text==other.text ? 0 : 1; }
+#endif
+}
+
 static class ProcessEnvironment {
 public:
     string Key(const string& entry) {
@@ -11,14 +29,8 @@ public:
         return split<0?"":entry.Substring(0,split);
     }
     int Compare(string left,string right) {
-#ifdef Windows
-        byte[] a=UTF16LEEncoding.GetBytes(left+"\0"), b=UTF16LEEncoding.GetBytes(right+"\0");
-        int order=Bolt.Runtime.ProcessApi.CompareKeys((ushort*)&a[0],-1,(ushort*)&b[0],-1,1);
-        if(order==0)throw IOException("Cannot compare environment names.");
-        return order-2;
-#else
-        return left==right ? 0 : 1;
-#endif
+        EnvironmentName a(left), b(right);
+        return a.Compare(b);
     }
     string[] Build(const string[]& overrides,bool inherit) {
         List<string> entries;
@@ -50,24 +62,34 @@ public:
             } finally { EnvironmentOps.UnlockVariables(); }
 #endif
         }
+#ifndef Windows
+        if(overrides.Length==0)return entries.ToArray();
+#endif
+        List<EnvironmentName> names;
+        names.Reserve(entries.Length);
+        for(int i=0;i<entries.Length;i++)names.Add(EnvironmentName(Key(entries[i])));
         for(int i=0;i<overrides.Length;i++){
             string entry=overrides[i];SystemCalls.CheckText(entry);
             int split=entry.IndexOf('=');
             if(split<=0)throw ArgumentException("Environment overrides must be NAME=VALUE.");
-            string name=entry.Substring(0,split);
+            EnvironmentName name(entry.Substring(0,split));
             int j=0;
-            for(;j<entries.Length;j++)if(Compare(name,Key(entries[j]))==0){entries[j]=entry;break;}
-            if(j==entries.Length)entries.Add(entry);
+            for(;j<entries.Length;j++)if(name.Compare(names[j])==0){entries[j]=entry;break;}
+            if(j==entries.Length){entries.Add(entry);names.Add(name);}
         }
-        string[] result=entries.ToArray();
 #ifdef Windows
-        // CreateProcess expects a Unicode block sorted by case-insensitive name.
-        for(int i=1;i<result.Length;i++){
-            string entry=result[i], name=Key(entry);int j=i;
-            while(j>0 && Compare(Key(result[j-1]),name)>0){result[j]=result[j-1];j--;}
-            result[j]=entry;
+        // Sort indices so moving an entry does not copy its UTF-16 key.
+        int[] order=new int[entries.Length];
+        for(int i=1;i<order.Length;i++){
+            int j=i;
+            while(j>0 && names[order[j-1]].Compare(names[i])>0){order[j]=order[j-1];j--;}
+            order[j]=i;
         }
-#endif
+        string[] result=new string[entries.Length];
+        for(int i=0;i<result.Length;i++)result[i]=entries[order[i]];
         return result;
+#else
+        return entries.ToArray();
+#endif
     }
 }

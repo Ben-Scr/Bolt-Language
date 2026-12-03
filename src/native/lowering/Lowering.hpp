@@ -23,6 +23,8 @@ bool concrete(const Method& m);
 bool pure_scalar_value(const Expr& e);
 bool reads_integer_value(const Expr& e);
 bool cannot_change_string(const Expr& e);
+bool independent_of(const Expr& e,std::size_t id);
+const Expr* local_append_suffix(const Expr& assignment);
 
 using FieldLayout=native_abi::ValueFieldLayout;
 struct Layout {
@@ -121,6 +123,7 @@ public:
     void guard(Reg invalid,const std::string& message);
     void tick();
     void finish();
+    void publish();
     Value expression(const Expr&);
     Reg reference(const Expr&);
     Reg borrow(const std::string& source,const std::string& target,Reg address);
@@ -131,6 +134,11 @@ public:
     Reg checked_float_to_integer(Reg value, const Layout& src, const Layout& dst);
     Reg check_finite(Reg value);
     Reg scalar_math(const std::string& method,Reg value);
+    std::unordered_set<const Expr*> joined_byte_borrows;
+    void copy_frame_part(Reg to,Reg from,Reg size);
+    Reg hosted_byte_join(Reg headers,std::size_t count,Reg result,Reg scratch,std::size_t capacity);
+    Value join_strings(const std::vector<const Expr*>& parts,const Location& location,bool local_bytes = false);
+    std::size_t join_local_appends(const Stmt& scope,std::size_t start);
     Value snapshot(Value);
     Value concat_operand(const Expr&);
     bool fresh_handle(const Expr&);
@@ -138,6 +146,7 @@ public:
     void initialize_array_elements(const std::string& array,Reg slot);
     Reg text_header(Reg object);
     Reg string_equal(Reg lhs,Reg rhs);
+    Reg bytes_equal(Reg lhs,Reg rhs,Reg size);
     Reg literal_affix(Reg slot,const std::string& pattern,bool suffix);
     Value byte_length(Reg slot);
     Reg memory(Value);
@@ -189,6 +198,12 @@ public:
     std::set<const Expr*> in_range_text_reads;
     bool rolling_remainder(const Stmt&, const Expr& limit);
     bool modular_sequence_sum(const Stmt& loop, const Expr& limit);
+    bool affine_remainder_loop(const Stmt& loop, const Expr& limit);
+    struct RemainderCursor { const Expr* expression; Reg slot, stride, modulus; };
+    std::optional<RemainderCursor> remainder_cursor;
+    struct AppendLoop { const Expr* assignment = nullptr; Reg room = 0; };
+    AppendLoop append_loop;
+    void append_with_room(Reg dest,Reg suffix,Reg room_slot);
     bool widening_sequence_sum(const Stmt& loop, const Expr& limit);
     const Expr* stable_loop_limit = nullptr;
     Reg stable_loop_value = 0;
@@ -234,6 +249,7 @@ public:
     };
     std::map<std::size_t, IndexedArray> indexed_arrays;
     bool indexed_snapshot(const Stmt&, std::size_t);
+    bool update_copied_field(const Stmt& copy,const Stmt& update);
     Value indexed_element(const IndexedArray&, Reg index);
     struct ListProjection {
         const Stmt* fill = nullptr;
@@ -284,7 +300,7 @@ class Lower {
 public:
     const Program& program;
     Module module;
-    std::map<std::string,Layout> layouts;
+    std::map<std::string,Layout,std::less<>> layouts;
     std::unordered_map<std::string,std::string> strings;
     std::unordered_map<std::string,std::size_t> external_indices;
     std::unordered_map<std::string,std::vector<std::size_t>> line_starts;
@@ -310,7 +326,7 @@ public:
     std::size_t layout_depth=0;
 
     void finish_layouts();
-    Layout& layout(std::string t);
+    Layout& layout(std::string_view t);
     Layout& layout_raw(std::string t);
     std::set<std::string> text_literals;
     const Class* source_core_class=nullptr;

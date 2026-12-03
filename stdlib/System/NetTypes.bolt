@@ -3,6 +3,8 @@ import Bolt.Runtime
 namespace System.Net;
 
 struct AddressBytes { public: ulong Low, High; }
+// inet_ntop needs up to 46 bytes including its terminator.
+struct AddressTextBuffer { ulong A,B,C,D,E,F; }
 public sealed class IPAddress : IStringable {
     AddressBytes bytes;
     uint scope;
@@ -26,22 +28,32 @@ public:
     static IPAddress Parse(string text) {
         SystemCalls.CheckText(text);
         IPAddress result;
-        int percent=text.IndexOf('%');
-        if(percent>=0){
-            string suffix=text.Substring(percent+1);
-            if(suffix.Length==0)throw FormatException("Empty IPv6 scope.");
-            for(int i=0;i<suffix.Length;i++){
-                char c=suffix[i];
-                if(c<'0' || c>'9')throw FormatException("Invalid IPv6 scope.");
+        ulong length=0ul;
+        const byte* input=NativeString.Bytes(text,length);
+        ulong percent=0ul;
+        while(percent<length && input[percent]!=(byte)'%')percent++;
+        if(percent<length){
+            if(percent+1ul==length)throw FormatException("Empty IPv6 scope.");
+            for(ulong i=percent+1ul;i<length;i++){
+                byte c=input[i];
+                if(c<(byte)'0' || c>(byte)'9')throw FormatException("Invalid IPv6 scope.");
                 uint digit=(uint)c-48u;
                 if(result.scope>(uint.MaxValue-digit)/10u)throw FormatException("IPv6 scope is too large.");
                 result.scope=result.scope*10u+digit;
             }
-            text=text.Substring(0,percent);
         }
-        byte[] name=(text+"\0").ToUtf8();
-        if(percent<0 && Bolt.Runtime.NetApi.ParseAddress(2,&name[0],(byte*)&result.bytes)==1)return result;
-        if(Bolt.Runtime.NetApi.ParseAddress(IPv6Family,&name[0],(byte*)&result.bytes)!=1)
+        AddressTextBuffer buffer;
+        byte* name=(byte*)&buffer;
+        byte[] longName;
+        if(percent>=(ulong)sizeof(AddressTextBuffer)){
+            if(percent>=(ulong)int.MaxValue)throw FormatException("Invalid IPv4 or IPv6 address.");
+            longName=new byte[(int)percent+1];
+            name=&longName[0];
+        }
+        for(ulong i=0ul;i<percent;i++)name[i]=input[i];
+        name[percent]=0;
+        if(percent==length && Bolt.Runtime.NetApi.ParseAddress(2,name,(byte*)&result.bytes)==1)return result;
+        if(Bolt.Runtime.NetApi.ParseAddress(IPv6Family,name,(byte*)&result.bytes)!=1)
             throw FormatException("Invalid IPv4 or IPv6 address.");
         result.ipv6=true;
         return result;
@@ -52,17 +64,34 @@ public:
         catch(ArgumentException& e){return false;}
     }
     string ToString() {
-        byte[] buffer=new byte[46];
-        if(Bolt.Runtime.NetApi.FormatAddress(ipv6?IPv6Family:2,(byte*)&bytes,&buffer[0],46)==0ul)
+        AddressTextBuffer buffer;
+        byte* text=(byte*)&buffer;
+        if(Bolt.Runtime.NetApi.FormatAddress(ipv6?IPv6Family:2,(byte*)&bytes,text,46)==0ul)
             throw SocketException("Cannot format IP address.");
-        string value=NativeString.FromUtf8(&buffer[0],SystemCalls.CLength(&buffer[0]));
+        string value=NativeString.FromUtf8(text,SystemCalls.CLength(text));
         return ipv6 && scope!=0u ? value+"%"+(string)scope : value;
     }
     bool IsIPv6 => ipv6;
     static IPAddress Any => IPAddress();
-    static IPAddress Loopback => Parse("127.0.0.1");
-    static IPAddress IPv6Any => Parse("::");
-    static IPAddress IPv6Loopback => Parse("::1");
+    static IPAddress Loopback {
+        get {
+            IPAddress result;
+            byte* octets=(byte*)&result.bytes;
+            octets[0]=127; octets[3]=1;
+            return result;
+        }
+    }
+    static IPAddress IPv6Any {
+        get { IPAddress result; result.ipv6=true; return result; }
+    }
+    static IPAddress IPv6Loopback {
+        get {
+            IPAddress result=IPv6Any;
+            byte* octets=(byte*)&result.bytes;
+            octets[15]=1;
+            return result;
+        }
+    }
     void Encode(byte* data) {
         SystemCalls.Bytes(&data[ipv6?8:4],(byte*)&bytes,ipv6?16ul:4ul);
         if(ipv6)*((uint*)&data[24])=scope;

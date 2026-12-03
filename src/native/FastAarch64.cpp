@@ -1,5 +1,6 @@
 #include "Dwarf.hpp"
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <limits>
 #include <map>
@@ -60,6 +61,7 @@ class ArmEncoder {
     const Function* function=nullptr;
     std::size_t outgoing=0;
     std::map<Reg,std::size_t> allocations;
+    std::vector<unsigned char> power_of_two_shifts;
     std::vector<std::size_t> labels;
     std::vector<std::pair<std::size_t,Label>> branches;
     std::vector<std::size_t> windows_returns;
@@ -141,8 +143,35 @@ class ArmEncoder {
         emit(0x1a9f07e0u | ((condition^1u)<<12) | dest);                       // cset Wd, cond
     }
     void cmp(unsigned a,unsigned b) { emit(registers(0xeb000000u,zero,a,b)); }
+    bool divide_by_power_of_two(const Instruction& i) {
+        const unsigned shift=power_of_two_shifts[i.args[1]];
+        const bool sign=i.op==Op::SDiv || i.op==Op::SRem;
+        const bool remainder=i.op==Op::SRem || i.op==Op::URem;
+        // A single set sign bit represents the negative minimum, not a positive divisor.
+        if (shift==64 || (sign && shift+1==width(type(i.result))*8)) return false;
+        if (shift==0) {
+            if (remainder) save(i.result,zero);
+            else { load(result,i.args[0]);save(i.result); }
+            return true;
+        }
+        load(left,i.args[0],sign);
+        if (sign) {
+            emit(0x937ffc00u | (left<<5) | scratch);                          // asr scratch,left,#63
+            emit(registers(0x8b400000u | ((64-shift)<<10),result,left,scratch)); // add result,left,scratch,lsr #bias
+            emit(0x9340fc00u | (shift<<16) | (result<<5) | result);           // asr result,result,#shift
+            if (remainder)
+                emit(registers(0xcb000000u | (shift<<10),result,left,result)); // sub result,left,result,lsl #shift
+        } else if (remainder) {
+            emit(0xd3400000u | ((shift-1)<<10) | (left<<5) | result);         // ubfx result,left,#0,#shift
+        } else {
+            emit(0xd340fc00u | (shift<<16) | (left<<5) | result);             // lsr result,left,#shift
+        }
+        save(i.result);
+        return true;
+    }
     void binary(const Instruction& i) {
         const auto op=i.op;
+        if ((op==Op::SDiv || op==Op::SRem || op==Op::UDiv || op==Op::URem) && divide_by_power_of_two(i)) return;
         bool checked=op==Op::CheckedAdd || op==Op::CheckedSub || op==Op::CheckedMul;
         bool sign=(checked && i.text=="s") || op==Op::SDiv || op==Op::SRem || op==Op::AShr;
         const auto size=width(type(i.result));
@@ -435,7 +464,13 @@ class ArmEncoder {
     void compile(const Function& fn) {
         function=&fn; allocations.clear(); branches.clear(); windows_returns.clear();labels.resize(fn.blocks.size());
         outgoing=0;
+        power_of_two_shifts.assign(fn.registers.size(),64);
         for (const auto& block:fn.blocks) for (const auto& i:block.code) {
+            if (i.op==Op::Constant && !floating(type(i.result))) {
+                const auto bits=width(type(i.result))*8;
+                const auto value=bits==64 ? i.immediate : i.immediate&((std::uint64_t{1}<<bits)-1);
+                if (std::has_single_bit(value)) power_of_two_shifts[i.result]=static_cast<unsigned char>(std::countr_zero(value));
+            }
             if (i.op!=Op::Call && i.op!=Op::CallIndirect) continue;
             std::vector<Type> types;
             for (auto it=i.args.begin()+(i.op==Op::CallIndirect);it!=i.args.end();++it) types.push_back(type(*it));

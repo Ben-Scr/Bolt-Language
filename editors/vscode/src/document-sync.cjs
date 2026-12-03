@@ -2,6 +2,7 @@
 // several incremental edits, each relative to the text after the preceding edit.
 const editIdleMs = 120;
 const maxBatchAgeMs = 600;
+const colorCoalesceMs = 8;
 
 function batchDocumentChanges(supportsPendingCompletion = () => false, readAhead) {
     let pending, preview, receivingNames, reading = false;
@@ -160,6 +161,23 @@ function batchDocumentChanges(supportsPendingCompletion = () => false, readAhead
         flush();
         return send(type, params, token);
     }
-    return { flush, sendNotification, sendRequest, takeCompletion, invalidateCompletion, pendingWrite: () => pending?.sent };
+    function pendingColorWrite(isCurrent) {
+        const batch = pending;
+        if (!batch) return;
+        // An interactive completion can flush this frame's edits sooner. A
+        // superseded color request leaves the ordinary typing batch alone.
+        let timer;
+        const frame = new Promise(resolve => {
+            timer = setTimeout(() => {
+                if (!isCurrent()) return resolve();
+                if (pending === batch) flush();
+                resolve(batch.sent);
+            }, colorCoalesceMs);
+        });
+        return Promise.race([batch.sent, frame]).finally(() => clearTimeout(timer));
+    }
+
+    return { flush, sendNotification, sendRequest, takeCompletion, invalidateCompletion,
+        pendingColorWrite, pendingWrite: () => pending?.sent };
 }
 module.exports = { batchDocumentChanges };

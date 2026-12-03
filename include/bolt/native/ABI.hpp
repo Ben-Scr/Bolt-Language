@@ -160,6 +160,10 @@ BOLT_NATIVE_EXPORT void br_replace_utf8_edits(BrContext*,const char* site,void* 
 BOLT_NATIVE_EXPORT const char* br_string_data(const void* slot,std::uint64_t* size) noexcept;
 BOLT_NATIVE_EXPORT void br_text(BrContext*,const char* site,void* dest,BrType*,const void* value) noexcept;
 BOLT_NATIVE_EXPORT void br_concat(BrContext*,const char* site,void* dest,const void* left,const void* right) noexcept;
+// Append to an owning slot and report space for further unobserved, disjoint writes.
+BOLT_NATIVE_EXPORT std::uint64_t br_append_room(BrContext*,const char* site,void* dest,const BrTextHeader* suffix) noexcept;
+BOLT_NATIVE_EXPORT void br_concat_parts(BrContext*,const char* site,void* dest,const BrTextHeader* const* parts,std::size_t count) noexcept;
+BOLT_NATIVE_EXPORT void br_string_view(BrContext*,const char* site,const void* slot,BrTextView* out) noexcept;
 BOLT_NATIVE_EXPORT std::int32_t br_compare(BrContext*,const char* site,BrType*,const void*,const void*,std::int32_t op) noexcept;
 BOLT_NATIVE_EXPORT void br_write(BrContext*,const char* site,const void* text,std::int32_t newline) noexcept;
 BOLT_NATIVE_EXPORT void br_read(BrContext*,const char* site,void* dest) noexcept;

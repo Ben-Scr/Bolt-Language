@@ -1,5 +1,6 @@
 #include <bolt/Frontend.hpp>
 #include "ParseCache.hpp"
+#include "PayloadEnums.hpp"
 #include "PrimitiveTypes.hpp"
 #include "PreprocessedText.hpp"
 #include "ReadSource.hpp"
@@ -17,7 +18,52 @@
 #include <unordered_set>
 namespace bolt {
     namespace {
+        struct RawPrefix {
+            const Program* original=nullptr;
+            const Stmt* block=nullptr;
+            std::size_t count=0,open=0,resume=0;
+            bool used=false;
+        };
+        // A single local starts at its first physical token and consumes its ';'.
+        // Between consecutive such locals the parser and lexer are at a
+        // statement boundary. Every byte before that boundary must match.
+        RawPrefix raw_prefix(const Program& prior,std::string_view raw,std::string_view active,
+                             const std::string& file,const std::string& configuration) {
+            RawPrefix prefix;
+            const auto& original=prior.sources.at(file);
+            const auto& old_active=prior.active_sources.at(file);
+            if(raw.size()<2048 || raw!=active || old_active!=original ||
+               raw.find_first_of("#$")!=raw.npos || original.find_first_of("#$")!=original.npos ||
+               preprocessor_identity(prior.preprocessor)!=configuration)return prefix;
+            const auto first_changed=static_cast<std::size_t>(
+                std::mismatch(raw.begin(),raw.end(),original.begin(),original.end()).first-raw.begin());
+            for(const auto& c:prior.classes)for(const auto& m:c.methods) {
+                if(!m.body || m.is_specialization || m.body->token.at.file!=file || m.body->token.text!="{" ||
+                   m.body->kind!=Stmt::Kind::Block || m.body->token.at.offset>=first_changed || m.body->statements.size()<17)continue;
+                const auto& statements=m.body->statements;
+                const auto open=m.body->token.at.offset;
+                std::size_t n=0;
+                for(;n+1<statements.size();++n) {
+                    const auto& local=*statements[n];
+                    const auto& next=*statements[n+1];
+                    if(local.kind!=Stmt::Kind::Variable || next.kind!=Stmt::Kind::Variable ||
+                       local.token.at.file!=file || next.token.at.file!=file ||
+                       local.token.at.offset<=open || local.token.at.offset>=next.token.at.offset ||
+                       next.token.at.offset>first_changed)break;
+                }
+                if(n>=16) {
+                    const auto resume=statements[n]->token.at.offset;
+                    // Reuse the largest qualifying range in the unchanged
+                    // physical prefix, including one in a previous method.
+                    if(!prefix.block || resume-open>prefix.resume-prefix.open)
+                        prefix={&prior,m.body.get(),n,open,resume,false};
+                }
+            }
+            return prefix;
+        }
         class Parser {
+            const std::string& filename;
+            RawPrefix* saved_prefix;
             std::vector<Token> tokens;
             std::size_t pos=0, depth=0;
             std::vector<SourceType> source_types;
@@ -25,8 +71,7 @@ namespace bolt {
             std::vector<std::string> source_imports;
             struct TokenEdit {
                 std::size_t index;
-                Token original, following;
-                bool inserted;
+                Token original;
             };
             std::vector<TokenEdit> token_edits;
             struct Checkpoint { std::size_t position, edits, types; };
@@ -36,12 +81,10 @@ namespace bolt {
                     auto edit=std::move(token_edits.back());
                     token_edits.pop_back();
                     tokens[edit.index]=std::move(edit.original);
-                    if(edit.inserted)tokens.erase(tokens.begin()+static_cast<std::ptrdiff_t>(edit.index+1));
-                    else tokens[edit.index+1]=std::move(edit.following);
                 }
                 pos=saved.position;source_types.resize(saved.types);
             }
-            bool concept_expression=false, requirement_expression=false;
+            bool concept_expression=false, requirement_expression=false, case_label=false;
             std::string class_pack;
             struct Guard {
                 Parser& p;
@@ -52,11 +95,19 @@ namespace bolt {
                     --p.depth;
                 }
             };
-            const Token& peek(std::size_t n=0) const {
+            // Lexer tokens share one physical filename. Only tokens leaving the
+            // parser (syntax and diagnostics) need to own a copy of it.
+            const Token& look(std::size_t n=0) const {
                 return tokens[std::min(pos+n,tokens.size()-1)];
             }
+            Token located(const Token& token) const {
+                auto result=token;
+                result.at.file=filename;
+                return result;
+            }
+            Token peek() const { return located(look()); }
             bool is(std::string_view s) const {
-                return peek().kind!=Token::Kind::String && peek().kind!=Token::Kind::Character && peek().text==s;
+                return look().kind!=Token::Kind::String && look().kind!=Token::Kind::Character && look().text==s;
             }
             bool match(std::string_view s) {
                 if(!is(s))return false;
@@ -64,44 +115,41 @@ namespace bolt {
                 return true;
             }
             Token take() {
-                return tokens[pos++];
+                return located(tokens[pos++]);
             }
             void expect(std::string_view s) {
-                if(s==">"&&(is(">>")||is(">>="))) {
-                    auto original=peek();auto remainder=original;
-                    remainder.text=original.text.substr(1);++remainder.at.offset;++remainder.at.column;--remainder.at.length;
-                    token_edits.push_back({pos,original,peek(1),true});
-                    tokens[pos].text=">";tokens[pos].at.length=1;
-                    tokens.insert(tokens.begin()+static_cast<std::ptrdiff_t>(pos+1),std::move(remainder));
-                }
-                if(s==">"&&is(">=")) {
-                    // Close a generic list without requiring whitespace before '='
-                    // or '=='. Speculative parsing restores these edits on fallback.
-                    auto original=peek();
-                    auto remainder=original;
-                    remainder.text="=";
-                    ++remainder.at.offset;
-                    ++remainder.at.column;
-                    remainder.at.length=1;
-                    const bool equality=peek(1).kind==Token::Kind::Symbol&&peek(1).text=="="&&
-                        peek(1).at.offset==original.at.offset+2;
-                    token_edits.push_back({pos,original,peek(1),!equality});
-                    tokens[pos].text=">";
-                    tokens[pos].at.length=1;
+                if(s==">" && (is(">>") || is(">>=") || is(">="))) {
+                    // Consume just the leading '>'. Keep the remaining operator
+                    // under the cursor so nested generics never shift later tokens.
+                    const bool equality=is(">=") && look(1).kind==Token::Kind::Symbol &&
+                        look(1).text=="=" && look(1).at.offset==look().at.offset+2;
                     if(equality) {
+                        // The remaining '=' and the adjacent '=' form one operator.
+                        ++pos;
+                        token_edits.push_back({pos,look()});
+                        auto& remainder=tokens[pos];
                         remainder.text="==";
+                        --remainder.at.offset;
+                        --remainder.at.column;
                         remainder.at.length=2;
-                        tokens[pos+1]=std::move(remainder);
-                    }else tokens.insert(tokens.begin()+static_cast<std::ptrdiff_t>(pos+1),std::move(remainder));
+                    } else {
+                        token_edits.push_back({pos,look()});
+                        auto& remainder=tokens[pos];
+                        remainder.text.erase(0,1);
+                        ++remainder.at.offset;
+                        ++remainder.at.column;
+                        --remainder.at.length;
+                    }
+                    return;
                 }
-                if(!is(s))throw Error(peek().at,"expected '"+std::string(s)+"', got '"+peek().text+"'", "BLT1101");
+                if(!is(s))throw Error(peek().at,"expected '"+std::string(s)+"', got '"+look().text+"'", "BLT1101");
                 ++pos;
             }
             Token identifier() {
                 static const std::unordered_set<std::string> reserved= {
                     "event","implicit","explicit","class","struct","abstract","async","await","try","catch","finally","throw","require","extern","char","interface","operator","enum","concept","namespace","import","public","private","protected","static","const","var","sealed","virtual","override","if","else","elif","while","for","return","break","continue","true","false","this","null","default","sizeof","new","delete","void","byte","short","ushort","int","uint","long","ulong","float","double","bool","string"
                 };
-                if(peek().kind!=Token::Kind::Identifier||reserved.contains(peek().text)||is("switch")||is("case"))throw Error(peek().at,"expected an identifier", "BLT1100");
+                if(look().kind!=Token::Kind::Identifier||reserved.contains(look().text)||is("switch")||is("case"))throw Error(peek().at,"expected an identifier", "BLT1100");
                 return take();
             }
             std::string qualified() {
@@ -139,7 +187,7 @@ namespace bolt {
             std::string type() {
                 Guard guard(*this);
                 if(is("var"))throw Error(peek().at,"'var' is only valid for local variable declarations with an initializer", "BLT1100");
-                if(peek().kind!=Token::Kind::Identifier || is("delete") || is("new") || is("null") || is("this") || is("default") || is("true") || is("false"))throw Error(peek().at,"expected a type", "BLT1100");
+                if(look().kind!=Token::Kind::Identifier || is("delete") || is("new") || is("null") || is("this") || is("default") || is("true") || is("false"))throw Error(peek().at,"expected a type", "BLT1100");
                 auto name_token=take();auto t=name_token.text;
                 source_types.push_back({name_token,t,source_owner,source_namespace,source_imports});
                 if(is("<"))t=generic_name(t,type_arguments());
@@ -149,7 +197,7 @@ namespace bolt {
                     if(is("<"))t=generic_name(t,type_arguments());
                 }
                 for(;;) {
-                    if(is("[")&&(peek(1).text=="]"||peek(1).text==",")) {
+                    if(is("[")&&(look(1).text=="]"||look(1).text==",")) {
                         take();
                         std::size_t rank=1;
                         while(match(","))++rank;
@@ -189,7 +237,7 @@ namespace bolt {
                 Constraint current;
                 current.token=peek();
                 do {
-                    if(peek().kind==Token::Kind::Identifier&&peek(1).text==":") {
+                    if(look().kind==Token::Kind::Identifier&&look(1).text==":") {
                         if(!current.concepts.empty())r.push_back(std::move(current));
                         current= {
                         };
@@ -198,7 +246,7 @@ namespace bolt {
                         take();
                     }
                     auto constraint=qualified();
-                    source_types.push_back({tokens[pos-1],constraint,source_owner,source_namespace,source_imports,true});
+                    source_types.push_back({located(tokens[pos-1]),constraint,source_owner,source_namespace,source_imports,true});
                     if(is("<"))constraint=generic_name(constraint,type_arguments());
                     current.concepts.push_back(std::move(constraint));
                 }
@@ -233,18 +281,18 @@ namespace bolt {
             ExprPtr expression(int minimum=1) {
                 Guard guard(*this);
                 auto e=unary();
-                while(peek().kind==Token::Kind::Symbol) {
-                    const int level=precedence(peek().text);
+                while(look().kind==Token::Kind::Symbol) {
+                    const int level=precedence(look().text);
                     if(level<minimum)break;
                     const auto& op=tokens[pos++];
                     if(op.text=="?") {
-                        auto n=std::make_unique<Expr>(Expr::Kind::Conditional,op,"?:");
+                        auto n=std::make_unique<Expr>(Expr::Kind::Conditional,located(op),"?:");
                         n->args.reserve(3);
                         n->args.push_back(std::move(e));
                         n->args.push_back(expression(2));expect(":");
                         n->args.push_back(expression(3));e=std::move(n);continue;
                     }
-                    auto n=std::make_unique<Expr>(level==2?Expr::Kind::Assign:Expr::Kind::Binary,op,op.text);
+                    auto n=std::make_unique<Expr>(level==2?Expr::Kind::Assign:Expr::Kind::Binary,located(op),op.text);
                     n->args.reserve(2);
                     n->args.push_back(std::move(e));
                     const bool right_associative=level==2||op.text=="??";
@@ -265,9 +313,9 @@ namespace bolt {
                 // A primary expression after '>' belongs to a comparison such as
                 // a < b > c. Delimiters, member access and operators can follow
                 // a generic constant (including Constants<T>.Value<U>).
-                if(peek().kind==Token::Kind::End)return true;
-                if(peek().kind!=Token::Kind::Symbol)return false;
-                const auto& next=peek().text;
+                if(look().kind==Token::Kind::End)return true;
+                if(look().kind!=Token::Kind::Symbol)return false;
+                const auto& next=look().text;
                 return next=="("||next==")"||next=="]"||next=="}"||next==";"||next==","||
                     next=="."||next=="->"||next=="["||next=="++"||next=="--"||precedence(next)>0;
             }
@@ -282,7 +330,7 @@ namespace bolt {
                 // Parentheses are a cast only if a type and a following operand can
                 // be recognized. Ambiguous (name)-x remains subtraction; write
                 // (Name)(-x) when casting a negative operand to a named/generic type.
-                if(is("(")&&peek(1).kind==Token::Kind::Identifier) {
+                if(is("(")&&look(1).kind==Token::Kind::Identifier) {
                     const auto saved=checkpoint();
                     auto open=take();
                     std::string cast_type;
@@ -291,7 +339,7 @@ namespace bolt {
                         cast_type=type();
                         const bool closing=match(")");
                         const bool definite=is_primitive(cast_type)||!primitive_keyword(cast_type).empty()||is_pointer(cast_type)||is_reference(cast_type)||is_array(cast_type);
-                        const auto& next=peek();
+                        const auto& next=look();
                         const bool value_start=next.kind==Token::Kind::Identifier||next.kind==Token::Kind::Number||next.kind==Token::Kind::String||next.kind==Token::Kind::Character||is("(")||is("!");
                         const bool prefix=is("+")||is("-")||is("*")||is("&")||is("++")||is("--");
                         cast=closing&&(value_start||(definite&&prefix));
@@ -307,7 +355,7 @@ namespace bolt {
                 }
                 if(is("!")||is("~")||is("await")||is("+")||is("-")||is("++")||is("--")||is("&")||is("*")) {
                     auto t=take();
-                    if(t.text=="-"&&peek().kind==Token::Kind::Number&&peek(1).text!="."&&peek(1).text!="++"&&peek(1).text!="--") {
+                    if(t.text=="-"&&look().kind==Token::Kind::Number&&look(1).text!="."&&look(1).text!="++"&&look(1).text!="--") {
                         auto n=take();
                         n.text="-"+n.text;
                         n.at=t.at;
@@ -360,6 +408,7 @@ namespace bolt {
                         restore(save);
                         return e;
                     } else if(is("(")) {
+                        if(case_label && look(1).text=="let" && look(2).kind==Token::Kind::Identifier)return e;
                         auto n=std::make_unique<Expr>(Expr::Kind::Call,e->token);
                         n->args.push_back(std::move(e));
                         call_arguments(*n);
@@ -399,18 +448,18 @@ namespace bolt {
                     expect(end);
                     return e;
                 }
-                if(peek().kind==Token::Kind::Number||peek().kind==Token::Kind::String||peek().kind==Token::Kind::Character||is("true")||is("false")||is("null")) {
+                if(look().kind==Token::Kind::Number||look().kind==Token::Kind::String||look().kind==Token::Kind::Character||is("true")||is("false")||is("null")) {
                     const auto& t=tokens[pos++];
-                    return std::make_unique<Expr>(Expr::Kind::Literal,t,t.text);
+                    return std::make_unique<Expr>(Expr::Kind::Literal,located(t),t.text);
                 }
-                if(peek().kind==Token::Kind::Identifier) {
+                if(look().kind==Token::Kind::Identifier) {
                     const auto& t=tokens[pos++];
-                    return std::make_unique<Expr>(Expr::Kind::Name,t,t.text);
+                    return std::make_unique<Expr>(Expr::Kind::Name,located(t),t.text);
                 }
-                throw Error(peek().at,"expected an expression, got '"+peek().text+"'", "BLT1100");
+                throw Error(peek().at,"expected an expression, got '"+look().text+"'", "BLT1100");
             }
             bool lambda_ahead() const {
-                if(peek().kind==Token::Kind::Identifier)return peek(1).kind==Token::Kind::Symbol&&peek(1).text=="=>";
+                if(look().kind==Token::Kind::Identifier)return look(1).kind==Token::Kind::Symbol&&look(1).text=="=>";
                 if(!is("("))return false;
                 // Parameter types have no nested parentheses. Stop on expression
                 // syntax so ordinary grouped expressions stay cheap to parse.
@@ -429,7 +478,7 @@ namespace bolt {
                 if(match("(")) {
                     if(!is(")"))do {
                         std::string annotation;
-                        if(peek(1).text!=","&&peek(1).text!=")")annotation=type();
+                        if(look(1).text!=","&&look(1).text!=")")annotation=type();
                         lambda.parameters.push_back({identifier(),annotation});
                     }while(match(","));
                     expect(")");
@@ -444,16 +493,16 @@ namespace bolt {
                 return e;
             }
             bool variable_ahead() {
-                if(peek().kind!=Token::Kind::Identifier||is("await")||is("delete")||is("new"))return false;
+                if(look().kind!=Token::Kind::Identifier||is("await")||is("delete")||is("new"))return false;
                 if(is("const")||is("var"))return true;
-                const auto& next=peek(1);
+                const auto& next=look(1);
                 if(next.kind!=Token::Kind::Identifier && next.text!="." && next.text!="<" &&
                    next.text!="*" && next.text!="&" && next.text!="?" && next.text!="[")return false;
                 auto save=checkpoint();
                 bool result=false;
                 try {
                     type();
-                    if(peek().kind==Token::Kind::Identifier) {
+                    if(look().kind==Token::Kind::Identifier) {
                         identifier();
                         result=is(";")||is("=")||is("(")||is(",");
                     }
@@ -504,8 +553,17 @@ namespace bolt {
                 if(match(";"))return std::make_unique<Stmt>(Stmt::Kind::Empty,t);
                 if(match("{")) {
                     auto s=std::make_unique<Stmt>(Stmt::Kind::Block,t);
+                    if(saved_prefix && !saved_prefix->used && t.at.offset==saved_prefix->open) {
+                        auto& prefix=*saved_prefix;
+                        s->statements.reserve(prefix.block->statements.size());
+                        for(std::size_t i=0;i<prefix.count;++i)s->statements.push_back(clone(*prefix.block->statements[i]));
+                        for(const auto& type:prefix.original->source_types)
+                            if(type.token.at.file==filename && type.token.at.offset>prefix.open && type.token.at.offset<prefix.resume)
+                                source_types.push_back(type);
+                        prefix.used=true;
+                    }
                     while(!is("}")) {
-                        if(peek().kind==Token::Kind::End)throw Error(peek().at,"expected '}'", "BLT1101");
+                        if(look().kind==Token::Kind::End)throw Error(peek().at,"expected '}'", "BLT1101");
                         s->statements.push_back(statement());
                     }
                     expect("}");
@@ -522,14 +580,32 @@ namespace bolt {
                         do {
                             if(match("case")) {
                                 auto label=std::make_unique<Stmt>(Stmt::Kind::Expression,peek());
-                                label->expression=expression(2);arm->statements.push_back(std::move(label));
+                                case_label=true;
+                                label->expression=expression(2);
+                                case_label=false;
+                                if(match("(")) {
+                                    do {
+                                        expect("let");
+                                        auto name=identifier();
+                                        auto binding=std::make_unique<Stmt>(Stmt::Kind::Variable,name);
+                                        binding->name=name.text;binding->name_token=name;
+                                        binding->type="var";binding->constant=true;
+                                        arm->body->statements.push_back(std::move(binding));
+                                    }while(match(","));
+                                    expect(")");
+                                    label->name="pattern";
+                                }
+                                arm->statements.push_back(std::move(label));
                             }else if(match("default")) {
                                 if(has_default)throw Error(arm->token.at,"duplicate default label","BLT1100");
                                 has_default=true;arm->name="default";
                             }else throw Error(peek().at,"expected case or default label","BLT1100");
                             expect(":");
-                        }while(is("case")||(is("default")&&peek(1).text==":"));
-                        while(!is("}")&&!is("case")&&!(is("default")&&peek(1).text==":"))
+                        }while(is("case")||(is("default")&&look(1).text==":"));
+                        if(!arm->body->statements.empty()&&(arm->statements.size()!=1||arm->name=="default"))
+                            throw Error(arm->token.at,"a case with payload bindings requires its own branch","BLT1100");
+                        arm->pattern_arity=arm->body->statements.size();
+                        while(!is("}")&&!is("case")&&!(is("default")&&look(1).text==":"))
                             arm->body->statements.push_back(statement());
                         s->statements.push_back(std::move(arm));
                     }
@@ -549,7 +625,7 @@ namespace bolt {
                     bool is_range=false;
                     try {
                         range->constant=match("const");
-                        if(peek().kind==Token::Kind::Identifier&&peek(1).text==":") {
+                        if(look().kind==Token::Kind::Identifier&&look(1).text==":") {
                             range->type="var";range->name_token=identifier();
                         } else {
                             range->type=match("var")?"var":type();range->name_token=identifier();
@@ -623,12 +699,12 @@ namespace bolt {
                 while(match("[")) {
                     do {Attribute a;a.token=peek();a.name=qualified();
                         if(match("(")){if(!is(")"))do {
-                            if(peek().kind!=Token::Kind::String&&peek().kind!=Token::Kind::Number&&peek().kind!=Token::Kind::Identifier)throw Error(peek().at,"attribute arguments must be literal values","BLT1100");
-                            if(is("typeof") && peek(1).text=="(") {
+                            if(look().kind!=Token::Kind::String&&look().kind!=Token::Kind::Number&&look().kind!=Token::Kind::Identifier)throw Error(peek().at,"attribute arguments must be literal values","BLT1100");
+                            if(is("typeof") && look(1).text=="(") {
                                 take(); expect("(");
                                 auto argument=type(); expect(")");
                                 a.arguments.push_back(std::move(argument));
-                            } else if(peek().kind==Token::Kind::Identifier && peek(1).text==".") a.arguments.push_back(qualified());
+                            } else if(look().kind==Token::Kind::Identifier && look(1).text==".") a.arguments.push_back(qualified());
                             else a.arguments.push_back(take().text);
                         }while(match(","));expect(")");}
                         m.attributes.push_back(std::move(a));
@@ -857,19 +933,58 @@ namespace bolt {
                 e.name=(owner.empty()?(ns.empty()?"":ns+"."):owner+".")+e.short_name;
                 e.declaring_type=owner;e.is_public=mod.access;e.is_template_member=dependent;
                 e.namespace_name=ns;e.imports=imports;
-                if(match(":"))e.underlying=type();
+                std::vector<std::string> parameters,defaults;
+                std::string pack;
+                generic_parameters(parameters,pack,&defaults);
+                if(!pack.empty())throw Error(e.token.at,"payload enum cases require fixed type parameters","BLT1100");
+                const bool explicit_underlying=match(":");
+                if(explicit_underlying)e.underlying=type();
                 expect("{");
+                std::vector<payload_enum::Declaration> cases;
+                bool has_payload=false;
                 if(!is("}"))do {
                     EnumMember m;
                     m.token=peek();
                     m.name=identifier().text;
+                    if(match("(")) {
+                        if(!has_payload)for(const auto& previous:e.members)cases.push_back({previous.token,{}});
+                        has_payload=true;
+                        auto& variant=cases.emplace_back(payload_enum::Declaration{m.token,{}});
+                        const auto previous_owner=source_owner;
+                        source_owner=e.name;
+                        do {
+                            Parameter parameter;
+                            parameter.token=peek();
+                            parameter.type=type();
+                            parameter.name_token=identifier();
+                            parameter.name=parameter.name_token.text;
+                            variant.parameters.push_back(std::move(parameter));
+                        }while(match(","));
+                        expect(")");
+                        source_owner=previous_owner;
+                    }else if(has_payload)cases.push_back({m.token,{}});
                     if(match("="))m.expression=expression(2);
                     e.members.push_back(std::move(m));
                 }
                 while(match(",")&&!is("}"));
                 expect("}");
                 match(";");
-                p.enums.push_back(std::move(e));
+                if(!has_payload){
+                    if(!parameters.empty())throw Error(e.token.at,"a generic enum requires a case with a payload","BLT1100");
+                    p.enums.push_back(std::move(e));return;
+                }
+                if(explicit_underlying||!e.native_cpp.empty())
+                    throw Error(e.token.at,"payload enums cannot declare an integer or foreign representation","BLT1100");
+                for(const auto& item:e.members)if(item.expression)
+                    throw Error(item.token.at,"payload enum cases cannot specify integer values","BLT1100");
+                Class value;
+                value.is_struct=true;value.is_public=e.is_public;value.is_template_member=dependent;
+                value.name=e.name;value.short_name=e.short_name;value.token=e.token;
+                value.namespace_name=ns;value.imports=imports;value.declaring_type=owner;
+                value.attributes=mod.attributes;
+                value.generic_parameters=std::move(parameters);value.generic_defaults=std::move(defaults);
+                payload_enum::define(value,cases);
+                p.classes.push_back(std::move(value));
             }
             void type_declaration(Program& p,const Modifiers& mod,const std::string& ns,const std::vector<std::string>& imports,const std::string& owner,bool dependent=false) {
                 Guard guard(*this);const auto start=peek();
@@ -909,8 +1024,8 @@ namespace bolt {
                 expect("{");
                 bool access=interface,protected_access=false;
                 while(!is("}")) {
-                    if(peek().kind==Token::Kind::End)throw Error(peek().at,"expected '}'", "BLT1101");
-                    if((is("public")||is("private")||is("protected"))&&peek(1).text==":") {
+                    if(look().kind==Token::Kind::End)throw Error(peek().at,"expected '}'", "BLT1101");
+                    if((is("public")||is("private")||is("protected"))&&look(1).text==":") {
                         const auto modifier=take().text;access=modifier=="public";protected_access=modifier=="protected";
                         take();
                         continue;
@@ -931,7 +1046,7 @@ namespace bolt {
                         c.methods.push_back(std::move(m));continue;
                     }
                     if(interface&&(!member.access||member.protected_access||member.stat||member.constant||member.sealed||member.over))throw Error(peek().at,"interface members must be public instance method signatures", "BLT2200");
-                    if(peek().text==c.short_name&&peek(1).text=="(") {
+                    if(look().text==c.short_name&&look(1).text=="(") {
                         auto name=take();
                         if(interface)throw Error(name.at,"an interface cannot declare a constructor", "BLT2200");
                         if(member.stat||member.sealed||member.virt||member.over)throw Error(name.at,"constructor cannot be static, sealed, virtual, or override", "BLT1100");
@@ -963,7 +1078,7 @@ namespace bolt {
                         c.methods.push_back(std::move(m));
                         continue;
                     }
-                    if(member.event&&(is("this")||peek(1).text=="{"||peek(1).text=="=>"))throw Error(peek().at,"event declares subscriber storage, not a property or indexer", "BLT2700");
+                    if(member.event&&(is("this")||look(1).text=="{"||look(1).text=="=>"))throw Error(peek().at,"event declares subscriber storage, not a property or indexer", "BLT2700");
                     if(is("this")){auto name=take();if(!is("["))throw Error(name.at,"expected an identifier; this is reserved for the current instance and cannot name a field", "BLT1100");property(c,t,name,member,true,intrinsic);continue;}
                     auto name=identifier();
                     if(is("{")||is("=>")){property(c,t,name,member,false,intrinsic);continue;}
@@ -999,7 +1114,7 @@ namespace bolt {
                 p.classes.push_back(std::move(c));
                 source_owner=previous_owner;class_pack=previous_pack;
             }
-            public: explicit Parser(std::vector<Token> t):tokens(std::move(t)) {
+            public: Parser(std::vector<Token> t,const std::string& file,RawPrefix* prefix=nullptr):filename(file),saved_prefix(prefix),tokens(std::move(t)) {
             }
             Program program() {
                 Program p;
@@ -1023,7 +1138,7 @@ namespace bolt {
                 auto full=[&](const std::string& n) {
                     return ns.empty()?n:ns+"."+n;
                 };
-                while(peek().kind!=Token::Kind::End) {
+                while(look().kind!=Token::Kind::End) {
                     source_owner.clear();
                     auto start=peek();
                     auto mod=modifiers(true);
@@ -1060,7 +1175,7 @@ namespace bolt {
                     if(is("namespace")||is("import"))throw Error(peek().at,"imports must precede the single file-scoped namespace and declarations", "BLT1100");
                     std::string abi;
                     if(match("extern")) {
-                        if(peek().kind!=Token::Kind::String)throw Error(peek().at,"extern requires \"C\" or \"C++\"","BLT1100");
+                        if(look().kind!=Token::Kind::String)throw Error(peek().at,"extern requires \"C\" or \"C++\"","BLT1100");
                         abi=take().text;if(abi!="C"&&abi!="C++")throw Error(start.at,"unsupported native linkage","BLT1100");
                         mod.attributes.push_back(Attribute{"Native",{},start});
                     }
@@ -1110,8 +1225,11 @@ namespace bolt {
         }
     }
     // namespace
+    void ProjectSyntax::materialize(Program& program) const {
+        for(const auto* file:files)merge(program,copy_syntax_tree(*file));
+    }
     static Program parse_source(std::string_view source,const std::string& filename,
-                                const PreprocessorOptions& preprocessing,bool validation_only) {
+                                const PreprocessorOptions& preprocessing,bool validation_only,bool resume_editor=false) {
         try {
             auto* cache=current_parse_cache();
             std::string configuration;
@@ -1120,8 +1238,34 @@ namespace bolt {
                 if(const auto* tree=cache->lookup(filename,source,configuration))
                     return validation_only?Program{}:copy_syntax_tree(*tree);
             }
-            auto active = preprocess_text(source,filename,preprocessing);
-            auto result = Parser(tokenize(active,filename)).program();
+            auto active=preprocess_text(source,filename,preprocessing);
+            auto lex=[&](std::string_view text) {
+                try {return tokenize(text,{});}
+                catch(Error& error) {
+                    // Interpolation already remapped offsets to the physical file.
+                    auto diagnostic=std::move(error.diagnostic);
+                    diagnostic.location.file=filename;
+                    for(auto& note:diagnostic.notes)note.location.file=filename;
+                    for(auto& frame:diagnostic.frames)frame.location.file=filename;
+                    throw Error(std::move(diagnostic));
+                }
+            };
+            RawPrefix prefix;
+            if(resume_editor && cache) {
+                if(const auto* prior=cache->syntax(filename))
+                    prefix=raw_prefix(*prior,source,active,filename,configuration);
+            }
+            Program result;
+            if(prefix.block) {
+                // Preserve byte columns and line endings, including around UTF-8 comments.
+                auto masked=active;
+                for(auto offset=prefix.open+1;offset<prefix.resume;++offset)
+                    if(masked[offset]!='\r' && masked[offset]!='\n')masked[offset]=' ';
+                auto tokens=lex(masked);
+                try {result=Parser(std::move(tokens),filename,&prefix).program();}
+                catch(const Error&) {if(prefix.used)throw;}
+            }
+            if(!prefix.used)result=Parser(lex(active),filename).program();
             result.preprocessor = normalized_preprocessor_options(preprocessing);
             result.source_preprocessors.emplace(filename,result.preprocessor);
             result.active_sources.emplace(filename,std::move(active));
@@ -1168,10 +1312,10 @@ namespace bolt {
         if(auto model=project::resolve(root))return std::move(model->sources);
         return loose_sources(root);
     }
-    ProjectInputs project_inputs(const std::filesystem::path& root,const SourceOverrides& overrides) {
+    ProjectInputs project_inputs(const std::filesystem::path& root,const SourceOverrides& overrides,const std::filesystem::path& lock_root) {
         namespace fs=std::filesystem;
         ProjectInputs inputs;
-        inputs.graph=project::resolve(root,overrides);
+        inputs.graph=project::resolve(root,overrides,lock_root);
         if(inputs.graph){
             // The resolver has already included unsaved sources in every project.
             inputs.files=inputs.graph->sources;
@@ -1198,9 +1342,11 @@ namespace bolt {
         return load_project(project_inputs(root,overrides),root,overrides,require_entry,check_semantics,preprocessing);
     }
     Program load_project(const ProjectInputs& inputs,const std::filesystem::path& root,const SourceOverrides& overrides,
-                         bool require_entry,bool check_semantics,const PreprocessorOptions& preprocessing) {
+                         bool require_entry,bool check_semantics,const PreprocessorOptions& preprocessing,
+                         FailedSourceParse* failed_source,ProjectSyntax* syntax) {
         namespace fs=std::filesystem;
         Program result;
+        auto* deferred_cache=syntax && !check_semantics?current_parse_cache():nullptr;
         const auto& project_model=inputs.graph;
         result.preprocessor=source_preprocessor_options(root,project_model?&*project_model:nullptr,preprocessing);
         if(project_model) {
@@ -1215,6 +1361,8 @@ namespace bolt {
         // Check path spelling even on case-insensitive hosts. Sibling sources
         // share one directory listing for the duration of this load.
         std::unordered_map<fs::path,std::unordered_set<fs::path::string_type>> directory_entries;
+        std::unordered_set<fs::path> checked_parents;
+        std::unordered_map<fs::path,std::optional<PreprocessorOptions>> directory_options;
         auto lower=[](std::string text){for(char& c:text)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));return text;};
         std::function<void(const fs::path&,const Location&,std::size_t)> visit;
         visit=[&](const fs::path& path,const Location& from,std::size_t depth) {
@@ -1223,37 +1371,67 @@ namespace bolt {
             auto absolute=fs::weakly_canonical(fs::absolute(path),ec);
             if(ec)throw Error(from,"cannot resolve import '"+path_to_utf8(path)+"'", "BLT1100");
             auto key=path_to_utf8(absolute);
+            const auto overlay=overrides.find(key);
+            const PreprocessorOptions* source_options=&result.preprocessor;
+            std::optional<PreprocessorOptions> overlay_options;
             if(project_model){
-                const bool belongs=project::contains_source(project_model->main,absolute) ||
-                    std::any_of(project_model->dependencies.begin(),project_model->dependencies.end(),
-                        [&](const auto& dep){return project::contains_source(dep,absolute);});
-                if(!belongs)throw Error(from,"imported file is outside project sources/dependencies: '"+key+"'","BLT4102");
-                auto spelled=fs::absolute(path).lexically_normal(),prefix=spelled.root_path();
-                for(const auto& part:spelled.relative_path()){
-                    auto [it,inserted]=directory_entries.try_emplace(prefix);
+                // Membership of physical .bolt siblings depends on their canonical
+                // directory. Check editor overlays individually, including unsaved paths.
+                if(absolute.extension()!=".bolt")throw Error(from,"imported file is outside project sources/dependencies: '"+key+"'","BLT4102");
+                auto& options=overlay==overrides.end()?directory_options[absolute.parent_path()]:overlay_options;
+                if(!options){
+                    const bool belongs=project::contains_source(project_model->main,absolute) ||
+                        std::any_of(project_model->dependencies.begin(),project_model->dependencies.end(),
+                            [&](const auto& dep){return project::contains_source(dep,absolute);});
+                    if(!belongs)throw Error(from,"imported file is outside project sources/dependencies: '"+key+"'","BLT4102");
+                    options=source_preprocessor_options(absolute,&*project_model,preprocessing);
+                }
+                source_options=&*options;
+                auto check_part=[&](const fs::path& directory,const fs::path& part){
+                    auto [it,inserted]=directory_entries.try_emplace(directory);
                     auto& entries=it->second;
-                    if(inserted&&fs::is_directory(prefix))
-                        for(const auto& child:fs::directory_iterator(prefix))
+                    if(inserted&&fs::is_directory(directory))
+                        for(const auto& child:fs::directory_iterator(directory))
                             entries.insert(child.path().filename().native());
-                    prefix/=part;
-                    if(entries.contains(part.native()))continue;
+                    if(entries.contains(part.native()))return;
                     const auto folded_part=lower(path_to_utf8(part));
                     if(std::any_of(entries.begin(),entries.end(),[&](const auto& name){return lower(path_to_utf8(name))==folded_part;}))
                         throw Error(from,"source/import path has incorrect letter case: '"+path_to_utf8(path)+"'","BLT4102");
+                };
+                const auto spelled=fs::absolute(path).lexically_normal();
+                const auto parent=spelled.parent_path();
+                if(checked_parents.insert(parent).second){
+                    auto prefix=parent.root_path();
+                    for(const auto& part:parent.relative_path()){
+                        check_part(prefix,part);
+                        prefix/=part;
+                    }
                 }
+                check_part(parent,spelled.filename());
             }
             if(state[key]==1)throw Error(from,"cyclic import of '"+key+"'", "BLT4002");
             if(state[key]==2)return;
             std::string source;
-            if(auto it=overrides.find(key);it!=overrides.end())source=it->second;
+            if(overlay!=overrides.end())source=overlay->second;
             else {
                 std::ifstream in(absolute,std::ios::binary);
                 if(!in)throw Error(from,"cannot open '"+key+"'", "BLT4001");
                 source=read_source_bytes(in);
             }
             state[key]=1;
-            auto p=parse(source,key,source_preprocessor_options(absolute,project_model?&*project_model:nullptr,preprocessing));
-            for(const auto& imp:p.imports) {
+            Program p;
+            const Program* tree=&p;
+            try {
+                if(deferred_cache) {
+                    (void)parse_source(source,key,*source_options,true,true);
+                    tree=deferred_cache->syntax(key);
+                } else p=parse(source,key,*source_options);
+            }
+            catch(const Error&) {
+                if(failed_source)*failed_source={key,std::move(source),preprocessor_identity(*source_options)};
+                throw;
+            }
+            for(const auto& imp:tree->imports) {
                 if(is_builtin_import(imp.name))continue;
                 auto target=path_from_utf8(imp.name);
                 if(target.extension().empty())target+=".bolt";
@@ -1262,7 +1440,12 @@ namespace bolt {
                 else if(imp.is_path)throw Error(imp.token.at,"cannot open imported source '"+imp.name+"'", "BLT4001");
                 // Non-path imports can name a namespace supplied by another project file.
             }
-            merge(result,std::move(p));
+            if(deferred_cache) {
+                syntax->files.push_back(tree);
+                result.sources.emplace(key,std::move(source));
+                result.active_sources.emplace(key,tree->active_sources.at(key));
+                result.source_preprocessors.emplace(key,tree->source_preprocessors.at(key));
+            } else merge(result,std::move(p));
             state[key]=2;
             result.dependencies.push_back(key);
         };

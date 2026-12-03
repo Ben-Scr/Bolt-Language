@@ -32,16 +32,25 @@ void append_library(Program& program, Program&& library) {
 
 void parse_libraries(Program& program) {
     const std::span<const LibrarySource> files(sources);
-    auto parse_file = [&options = program.preprocessor](const LibrarySource& file) {
+    const ParseCache* cached = nullptr;
+#ifndef __EMSCRIPTEN__
+    const auto workers = std::min(4u, std::thread::hardware_concurrency());
+    if (workers > 1) cached = current_parse_cache();
+#endif
+    // Keep lookup, configuration checks and transactional cache writes on the
+    // owning thread. The workers only copy immutable trees after this pass.
+    if (cached) {
+        for (const auto& file : files)
+            validate_syntax(file.text, file.filename, program.preprocessor);
+    }
+    auto parse_file = [&options = program.preprocessor, cached](const LibrarySource& file) {
+        if (cached) return copy_syntax_tree(*cached->syntax(file.filename));
         return parse(file.text, file.filename, options);
     };
     auto append_files = [&](std::span<const LibrarySource> batch) {
         for (const auto& file : batch) append_library(program, parse_file(file));
     };
 #ifndef __EMSCRIPTEN__
-    // Persistent hosts maintain a transactional, thread-local parse cache.
-    // Uncached files share only immutable inputs until the ordered merge.
-    const auto workers = current_parse_cache() ? 1u : std::min(4u, std::thread::hardware_concurrency());
     if (workers > 1) {
         // Parsing cost follows source size more closely than file count.
         // Keep contiguous batches so merge order and diagnostics stay stable.

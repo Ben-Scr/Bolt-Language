@@ -10,17 +10,11 @@ private:
     bool negative;
     uint[] limbs;
 
-    static uint[] CopyMagnitude(const uint[]& value)
-    {
-        uint[] result = new uint[value.Length];
-        for (int i = 0; i < value.Length; i++) result[i] = value[i];
-        return result;
-    }
-
     static uint[] TrimMagnitude(const uint[]& value)
     {
         int length = value.Length;
         while (length > 0 && value[length - 1] == 0u) length--;
+        if (length == value.Length) return value;
         uint[] result = new uint[length];
         for (int i = 0; i < length; i++) result[i] = value[i];
         return result;
@@ -29,8 +23,9 @@ private:
     static BigInteger FromMagnitude(bool isNegative, const uint[]& magnitude)
     {
         BigInteger result;
-        result.limbs = TrimMagnitude(magnitude);
-        result.negative = isNegative && result.limbs.Length != 0;
+        // Arithmetic helpers and existing BigIntegers already have trimmed limbs.
+        result.limbs = magnitude;
+        result.negative = isNegative && magnitude.Length != 0;
         return result;
     }
 
@@ -38,8 +33,6 @@ private:
     {
         int aLength = a.Length;
         int bLength = b.Length;
-        while (aLength > 0 && a[aLength - 1] == 0u) aLength--;
-        while (bLength > 0 && b[bLength - 1] == 0u) bLength--;
         if (aLength < bLength) return -1;
         if (aLength > bLength) return 1;
         for (int i = aLength - 1; i >= 0; i--)
@@ -88,19 +81,24 @@ private:
         return TrimMagnitude(result);
     }
 
-    static uint[] MultiplyMagnitudeByUInt(const uint[]& value, uint factor)
+    // Reserve an extra limb for the carry in the normalized dividend.
+    static uint[] NormalizeForDivision(const uint[]& value, ulong factor)
     {
-        if (factor == 0u || value.Length == 0) return new uint[0];
         uint[] result = new uint[value.Length + 1];
+        if (factor == 1ul)
+        {
+            for (int i = 0; i < value.Length; i++) result[i] = value[i];
+            return result;
+        }
         ulong carry = 0ul;
         for (int i = 0; i < value.Length; i++)
         {
-            ulong product = (ulong)value[i] * (ulong)factor + carry;
+            ulong product = (ulong)value[i] * factor + carry;
             result[i] = (uint)(product % 1000000000ul);
             carry = product / 1000000000ul;
         }
-        if (carry != 0ul) result[value.Length] = (uint)carry;
-        return TrimMagnitude(result);
+        result[value.Length] = (uint)carry;
+        return result;
     }
 
     static uint[] MultiplyMagnitudeArrays(const uint[]& a, const uint[]& b)
@@ -122,25 +120,6 @@ private:
         return TrimMagnitude(result);
     }
 
-    // value * BASE + lowLimb, with BASE = 1,000,000,000.
-    static uint[] ShiftBaseAndAdd(const uint[]& value, uint lowLimb)
-    {
-        if (value.Length == 0)
-        {
-            if (lowLimb == 0u) return new uint[0];
-            uint[] single = new uint[1];
-            single[0] = lowLimb;
-            return single;
-        }
-        uint[] result = new uint[value.Length + 1];
-        result[0] = lowLimb;
-        for (int i = 0; i < value.Length; i++) result[i + 1] = value[i];
-        return TrimMagnitude(result);
-    }
-
-    // Magnitude long division. Quotient digits are found with a binary search;
-    // this is deliberately simple and fully Bolt-authored rather than relying
-    // on a platform bigint routine.
     static void DivideMagnitude(const uint[]& dividend, const uint[]& divisor,
                                 uint[]& quotient, uint[]& remainder)
     {
@@ -148,7 +127,7 @@ private:
         if (relation < 0)
         {
             quotient = new uint[0];
-            remainder = CopyMagnitude(dividend);
+            remainder = dividend;
             return;
         }
         if (relation == 0)
@@ -159,9 +138,9 @@ private:
             return;
         }
 
-        uint[] q = new uint[dividend.Length];
         if (divisor.Length == 1)
         {
+            uint[] q = new uint[dividend.Length];
             ulong factor = (ulong)divisor[0];
             ulong carry = 0ul;
             for (int i = dividend.Length - 1; i >= 0; i--)
@@ -175,32 +154,61 @@ private:
             remainder = carry == 0ul ? new uint[0] : [(uint)carry];
             return;
         }
-        uint[] r = new uint[0];
-        for (int i = dividend.Length - 1; i >= 0; i--)
+        // Normalizing makes the divisor's leading limb at least half the base.
+        // The leading two dividend limbs then overestimate a quotient digit
+        // by at most two. Each correction adds the divisor back in place.
+        const ulong radix = 1000000000ul;
+        int n = divisor.Length;
+        ulong scale = radix / ((ulong)divisor[n - 1] + 1ul);
+        uint[] u = NormalizeForDivision(dividend, scale);
+        uint[] v = scale == 1ul ? divisor : NormalizeForDivision(divisor, scale);
+        uint[] q = new uint[dividend.Length - n + 1];
+        for (int j = q.Length - 1; j >= 0; j--)
         {
-            r = ShiftBaseAndAdd(r, dividend[i]);
-
-            long low = 0l;
-            long high = 999999999l;
-            uint best = 0u;
-            while (low <= high)
+            ulong leading = (ulong)u[j + n] * radix + (ulong)u[j + n - 1];
+            ulong digit = leading / (ulong)v[n - 1];
+            if (digit >= radix) digit = radix - 1ul;
+            ulong borrow = 0ul;
+            for (int i = 0; i < n; i++)
             {
-                long middle = low + (high - low) / 2l;
-                uint[] product = MultiplyMagnitudeByUInt(divisor, (uint)middle);
-                int compare = CompareMagnitudeArrays(product, r);
-                if (compare <= 0)
-                {
-                    best = (uint)middle;
-                    low = middle + 1l;
-                }
-                else high = middle - 1l;
+                ulong product = digit * (ulong)v[i] + borrow;
+                ulong low = product % radix;
+                borrow = product / radix;
+                ulong limb = u[j + i];
+                if (limb < low) { limb += radix; borrow++; }
+                u[j + i] = (uint)(limb - low);
             }
-
-            if (best != 0u)
-                r = SubtractMagnitudeArrays(r, MultiplyMagnitudeByUInt(divisor, best));
-            q[i] = best;
+            long high = (long)u[j + n] - (long)borrow;
+            while (high < 0l)
+            {
+                digit--;
+                uint carry = 0u;
+                for (int i = 0; i < n; i++)
+                {
+                    uint sum = u[j + i] + v[i] + carry;
+                    carry = sum >= 1000000000u ? 1u : 0u;
+                    u[j + i] = sum - carry * 1000000000u;
+                }
+                high += (long)carry;
+            }
+            q[j] = (uint)digit;
         }
 
+        uint[] r = new uint[n];
+        if (scale == 1ul)
+        {
+            for (int i = 0; i < n; i++) r[i] = u[i];
+        }
+        else
+        {
+            ulong carry = 0ul;
+            for (int i = n - 1; i >= 0; i--)
+            {
+                ulong current = carry * radix + (ulong)u[i];
+                r[i] = (uint)(current / scale);
+                carry = current % scale;
+            }
+        }
         quotient = TrimMagnitude(q);
         remainder = TrimMagnitude(r);
     }
@@ -258,7 +266,7 @@ public:
     {
         BigInteger parsed = Parse(value);
         negative = parsed.negative;
-        limbs = CopyMagnitude(parsed.limbs);
+        limbs = parsed.limbs;
     }
 
     static BigInteger Zero => BigInteger();

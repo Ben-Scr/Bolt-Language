@@ -1,0 +1,51 @@
+import Bolt.Runtime
+
+static class Program {
+public:
+    bool CheckBytes(string left, string right, byte[] expected) {
+        string joined = left + right;
+        ulong length = 0ul;
+        byte* bytes = NativeString.Bytes(joined, length);
+        if (length != (ulong)expected.Length) return false;
+        for (int i = 0; i < expected.Length; i++)
+            if (bytes[i] != expected[i]) return false;
+        byte terminator = bytes[length];
+        return terminator == 0;
+    }
+
+    bool CheckSnapshot(string left, string right) {
+        ulong n = 0ul;
+        byte* source = NativeString.Bytes(left, n);
+        string joined = left + right;
+        source[0] = (byte)90;
+        byte* bytes = NativeString.Bytes(joined, n);
+        byte first = bytes[0];
+        return first == 65 && n == 4ul;
+    }
+
+    bool CheckWritable(string left, string right) {
+        string joined = left + right;
+        ulong length = 0ul;
+        byte* view = NativeString.Bytes(joined, length);
+        string snapshot = joined;
+        byte* alias = view;
+        alias[0] = (byte)90;
+        return length == 4ul && snapshot[0] == 'A' && joined[0] == 'Z';
+    }
+
+    int Main() {
+        for (int n = 0; n <= 70; n++) {
+            byte[] data = new byte[n];
+            for (int i = 0; i < n; i++) data[i] = (byte)((i * 11 + n) & 127);
+            string part = string.FromUtf8(data);
+            if (!CheckBytes(part, "", data) || !CheckBytes("", part, data)) return 1;
+            byte[] doubled = new byte[n * 2];
+            for (int i = 0; i < n; i++) { doubled[i] = data[i]; doubled[n + i] = data[i]; }
+            if (!CheckBytes(part, part, doubled)) return 2;
+        }
+        byte[] utf8 = [(byte)65, (byte)0, (byte)195, (byte)169];
+        if (!CheckBytes("A\0", "é", utf8)) return 3;
+        if (!CheckSnapshot("A\0", "é") || !CheckWritable("A\0", "é")) return 4;
+        return 0;
+    }
+}

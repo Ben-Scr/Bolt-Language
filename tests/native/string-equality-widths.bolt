@@ -17,6 +17,21 @@ public:
                 bytes[i] ^= (byte)1;
             }
         }
+        int[] lengths = [95, 96, 97, 127, 128, 129, 255, 256, 257];
+        for (int k = 0; k < lengths.Length; k++) {
+            int n = lengths[k];
+            byte[] data = new byte[n];
+            string a = string.FromUtf8(data);
+            string b = string.FromUtf8(data);
+            ok = ok && a == b;
+            int[] offsets = [0, 31, 32, 63, 64, n - 1];
+            for (int j = 0; j < offsets.Length; j++) {
+                int i = offsets[j];
+                data[i] = (byte)1;
+                ok = ok && a != string.FromUtf8(data);
+                data[i] = (byte)0;
+            }
+        }
         string uni = "π😀";
         ok = ok && uni.ByteLength == 6 && uni.Length == 2 && uni == "π😀" && uni != "π😁";
         Print(ok);

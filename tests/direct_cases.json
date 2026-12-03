@@ -1,5 +1,10 @@
 [
   {
+    "name": "payload-enums",
+    "file": "tests/native/payload-enums.bolt",
+    "stdout": "payload enums OK\n"
+  },
+  {
     "name": "abstract-dispatch",
     "file": "tests/native/abstract-dispatch.bolt",
     "interpreter_unavailable": "abstract classes",
@@ -112,6 +117,11 @@
     "stdout": "true\n"
   },
   {
+    "name": "private-array-equality",
+    "file": "tests/native/private-array-equality.bolt",
+    "stdout": "true\n"
+  },
+  {
     "name": "string-equality-widths",
     "file": "tests/native/string-equality-widths.bolt",
     "stdout": "true\n"
@@ -126,6 +136,17 @@
     "name": "string-value-calls",
     "file": "tests/native/string-value-calls.bolt",
     "interpreter_unavailable": "raw pointer indexing or reinterpretation",
+    "stdout": "true\n"
+  },
+  {
+    "name": "affine-remainder",
+    "interpreter_steps": 6000000,
+    "file": "tests/native/affine-remainder.bolt",
+    "stdout": ""
+  },
+  {
+    "name": "string-append-loop",
+    "file": "tests/native/string-append-loop.bolt",
     "stdout": "true\n"
   },
   {
@@ -254,6 +275,11 @@
     "name": "v4-cast-grouping",
     "file": "tests/native/v4-cast-grouping.bolt",
     "stdout": "6\n2\n8\n"
+  },
+  {
+    "name": "constant-integer-operands",
+    "file": "tests/native/constant-integer-operands.bolt",
+    "stdout": ""
   },
   {
     "name": "v4-runtime-site",

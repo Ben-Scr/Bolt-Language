@@ -9,6 +9,10 @@ private:
     Worker worker;
 public:
     Thread() {}
+    // The compiler specializes the callable and its owned argument fields into
+    // a concrete Run() job and passes that job to the overload below.
+    [Native("bolt_thread_callable_start")]
+    static Thread Start<T...>(System.Action<T...> callback, T... arguments);
     static Thread Start<T>(T job)
     {
         Thread result;

@@ -1,0 +1,312 @@
+{
+  "started_utc": "2026-12-03T20:51:20.553911+00:00",
+  "host": "Windows-11-10.0.26300-SP0",
+  "processor": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+  "logical_processors": 24,
+  "fixture_context": "plain",
+  "runs": 30,
+  "warmup": 5,
+  "states": [
+    "valid"
+  ],
+  "edits": [
+    "type_character"
+  ],
+  "bolt_oracle": "fresh process, first-open full tokens",
+  "binaries_sha256": {
+    "bolt": "ff4c6ee99f44401c6f71eea4572c0a2ccb897b7cbc1ffd4b08d0e1d4af64f82e",
+    "csharp": "e67f9559c27098575954eb482627f2531fb9632385fb52a05f3c4464127f2d81",
+    "bolt_before": "f94f3fde98ed1830a289c53343c10b04c768e067690c41b6e71c1b370ad5fdeb"
+  },
+  "roslyn_version": "5.13.0-1.26514.10+d82b7f7dc6c203f66c41a23207e10bf462af896f",
+  "fixtures": {
+    "locals_512": {
+      "bolt": {
+        "server_info": {
+          "name": "Bolt Language Server",
+          "version": "0.1.0"
+        },
+        "supports_range": true,
+        "source_bytes": 24510,
+        "document_lines": 520,
+        "edit_position": {
+          "line": 513,
+          "character": 30
+        },
+        "metrics": {
+          "valid_document_type_character": {
+            "median_ms": 15.8978,
+            "p95_ms": 22.3968,
+            "samples_ms": [
+              16.2767,
+              15.2716,
+              15.0821,
+              15.3567,
+              14.3438,
+              15.4444,
+              16.1768,
+              16.2137,
+              22.3968,
+              14.4937,
+              14.081,
+              16.0847,
+              15.7416,
+              15.9303,
+              21.2306,
+              18.08,
+              16.9062,
+              14.8957,
+              15.8653,
+              14.4043,
+              13.732,
+              14.5296,
+              16.0993,
+              14.3909,
+              17.8502,
+              15.1061,
+              17.2323,
+              16.6028,
+              16.8977,
+              26.3606
+            ],
+            "tokens_by_expression": {
+              "Values": 6175,
+              "Value": 6175
+            }
+          },
+          "valid_viewport_type_character": {
+            "median_ms": 11.4469,
+            "p95_ms": 18.3419,
+            "samples_ms": [
+              13.1491,
+              26.6149,
+              9.4518,
+              10.0238,
+              11.8221,
+              12.1982,
+              10.5107,
+              10.1257,
+              10.1871,
+              16.2263,
+              11.0871,
+              10.4924,
+              15.0035,
+              12.058,
+              11.277,
+              10.3162,
+              13.3379,
+              11.3662,
+              9.3813,
+              10.9324,
+              9.8443,
+              8.9044,
+              11.5276,
+              12.5321,
+              12.297,
+              11.9243,
+              12.8234,
+              9.8366,
+              15.6446,
+              18.3419
+            ],
+            "tokens_by_expression": {
+              "Values": 687,
+              "Value": 687
+            }
+          }
+        }
+      },
+      "csharp": {
+        "server_info": {
+          "name": "CSharpVisualBasicLanguageServerFactory"
+        },
+        "supports_range": true,
+        "source_bytes": 24509,
+        "document_lines": 520,
+        "edit_position": {
+          "line": 513,
+          "character": 30
+        },
+        "metrics": {
+          "valid_document_type_character": {
+            "median_ms": 106.1224,
+            "p95_ms": 138.7342,
+            "samples_ms": [
+              110.2555,
+              103.8166,
+              100.9725,
+              138.7342,
+              139.6449,
+              131.011,
+              118.6876,
+              112.6017,
+              106.8525,
+              126.3262,
+              127.7722,
+              118.5471,
+              118.2643,
+              117.3589,
+              105.1659,
+              126.9455,
+              105.6373,
+              108.4509,
+              106.6075,
+              105.3017,
+              100.7332,
+              93.8061,
+              96.9631,
+              87.8814,
+              58.7448,
+              58.2749,
+              47.4656,
+              59.3787,
+              54.1426,
+              57.0761
+            ],
+            "tokens_by_expression": {
+              "Values": 6173,
+              "Value": 6173
+            }
+          },
+          "valid_viewport_type_character": {
+            "median_ms": 7.83555,
+            "p95_ms": 13.3794,
+            "samples_ms": [
+              15.5727,
+              10.1364,
+              9.616,
+              7.9794,
+              7.996,
+              7.563,
+              7.1427,
+              8.2053,
+              7.9507,
+              7.9495,
+              7.6354,
+              6.9918,
+              6.5094,
+              9.1242,
+              6.9405,
+              7.0786,
+              7.7216,
+              7.1693,
+              13.3794,
+              7.0683,
+              6.8786,
+              7.3876,
+              8.0476,
+              7.3412,
+              8.6227,
+              8.997,
+              8.6418,
+              7.3686,
+              8.897,
+              7.4748
+            ],
+            "tokens_by_expression": {
+              "Values": 687,
+              "Value": 687
+            }
+          }
+        }
+      },
+      "bolt_before": {
+        "server_info": {
+          "name": "Bolt Language Server",
+          "version": "0.1.0"
+        },
+        "supports_range": true,
+        "source_bytes": 24510,
+        "document_lines": 520,
+        "edit_position": {
+          "line": 513,
+          "character": 30
+        },
+        "metrics": {
+          "valid_document_type_character": {
+            "median_ms": 76.60155,
+            "p95_ms": 89.7089,
+            "samples_ms": [
+              77.0859,
+              76.2099,
+              80.0023,
+              71.2704,
+              78.8427,
+              73.911,
+              78.4856,
+              79.8834,
+              78.1259,
+              76.1839,
+              91.2485,
+              71.8473,
+              76.4438,
+              76.7593,
+              73.3474,
+              86.2452,
+              70.6063,
+              69.0587,
+              81.6125,
+              75.7372,
+              71.1128,
+              73.849,
+              75.7122,
+              75.8942,
+              79.945,
+              73.0493,
+              89.7089,
+              79.0728,
+              86.7718,
+              77.4818
+            ],
+            "tokens_by_expression": {
+              "Values": 6175,
+              "Value": 6175
+            }
+          },
+          "valid_viewport_type_character": {
+            "median_ms": 73.76724999999999,
+            "p95_ms": 83.5573,
+            "samples_ms": [
+              79.377,
+              77.0626,
+              75.0944,
+              79.799,
+              73.5829,
+              76.1343,
+              73.6599,
+              73.1496,
+              71.7759,
+              76.1091,
+              83.5573,
+              73.8746,
+              72.1199,
+              77.1793,
+              71.2145,
+              68.0176,
+              72.0307,
+              71.6047,
+              69.0803,
+              88.6618,
+              75.9554,
+              68.9284,
+              74.5013,
+              67.975,
+              72.0301,
+              77.5162,
+              69.2795,
+              69.927,
+              81.5305,
+              75.8571
+            ],
+            "tokens_by_expression": {
+              "Values": 687,
+              "Value": 687
+            }
+          }
+        }
+      }
+    }
+  },
+  "roslyn_assembly_sha256": "f3ea0b998ca144a8c48a72c5a44f33fb0d00400adb99960cf2ad711a70098886",
+  "finished_utc": "2026-12-03T20:51:37.611166+00:00"
+}

@@ -1,0 +1,52 @@
+{
+  "workload": "Standalone LLVM Release Json.Serialize<string>, 350000 documents per profile, 10252 UTF-8 output bytes per document",
+  "method": "Randomly spaced x64 main-thread instruction-pointer samples on logical CPU 10, resolved against each executable's COFF object. Timing runs were separate and uninstrumented.",
+  "correctness": {
+    "short_inputs_checked_against_python": 85504,
+    "valid_unicode_scalars_checked": 1112064,
+    "json_bytes_compared_per_output_api": 4382756
+  },
+  "before": {
+    "executable_sha256": "0390a652f8101a8c71dded6c2f13f5a0cb2fd5d3212c723f3c19048e5ab5d0a8",
+    "total": 2394,
+    "leaf_samples": {
+      "b_Bolt.Runtime.ValueTree::Validate(const string&,)": 1406,
+      "b_System.Text.Json.Internal.JsonText::QuotedBytes(B&,int,W&,)<byte*,System.Text.Json.Internal.JsonRecordWriter>": 591,
+      "ntdll.dll": 195,
+      "b_Bolt.Runtime.StandaloneCore::CopyInto(byte*,byte*,byte*,byte*,byte*,Bolt.Runtime.Region*,bool,)": 73,
+      "b_System.Text.Json.Internal.JsonRecordWriter::AddRange(byte*,int,int,)": 55,
+      "b_Bolt.Runtime.StandaloneCore::MakeString(byte*,byte*,byte*,byte*,ulong,Bolt.Runtime.Region*,)": 40,
+      "b_Bolt.Runtime.StandaloneCore::br_drop(byte*,byte*,)": 16,
+      "b_System.Text.Json.Json::Serialize(const T&,)<string>": 5,
+      "b_Bolt.Runtime.StandaloneCore::Take(byte*,byte*,byte*,byte*,)": 3,
+      "b_Bolt.Runtime.StandaloneCore::ArrayInto(byte*,byte*,byte*,byte*,ulong*,ulong,Bolt.Runtime.Region*,bool,)": 2,
+      "b_System.Text.Json.Internal.JsonRecordWriter::Ensure(int,)": 2,
+      "b_Program::Main(string[],)": 2,
+      "KERNEL32.DLL": 2,
+      "b_System.Text.Json.Internal.JsonRecordWriter::WrittenString()": 1,
+      "bolt_pure_start": 1
+    }
+  },
+  "after": {
+    "executable_sha256": "c3c4cbd89f6559abb85b06148cb7ce84353a7fabdc7c933edbd7f647bd9cbb51",
+    "total": 2942,
+    "leaf_samples": {
+      "b_Bolt.Runtime.ValueTree::Validate(const string&,)": 1409,
+      "b_System.Text.Json.Internal.JsonText::QuotedBytes(B&,int,W&,)<byte*,System.Text.Json.Internal.JsonRecordWriter>": 660,
+      "ntdll.dll": 493,
+      "b_Bolt.Runtime.StandaloneCore::MakeString(byte*,byte*,byte*,byte*,ulong,Bolt.Runtime.Region*,)": 111,
+      "b_System.Text.Json.Internal.JsonRecordWriter::AddRange(byte*,int,int,)": 93,
+      "b_Bolt.Runtime.StandaloneCore::CopyInto(byte*,byte*,byte*,byte*,byte*,Bolt.Runtime.Region*,bool,)": 86,
+      "b_Bolt.Runtime.StandaloneCore::br_drop(byte*,byte*,)": 40,
+      "b_System.Text.Json.Internal.JsonRecordWriter::Ensure(int,)": 12,
+      "b_Bolt.Runtime.StandaloneCore::Take(byte*,byte*,byte*,byte*,)": 11,
+      "KERNEL32.DLL": 8,
+      "b_System.Text.Json.Json::Serialize(const T&,)<string>": 7,
+      "b_Bolt.Runtime.StandaloneCore::ArrayInto(byte*,byte*,byte*,byte*,ulong*,ulong,Bolt.Runtime.Region*,bool,)": 5,
+      "b_System.Text.Json.Internal.JsonRecordWriter::WrittenString()": 3,
+      "bolt_pure_start": 2,
+      "b_Program::Main(string[],)": 1,
+      "KERNELBASE.dll": 1
+    }
+  }
+}

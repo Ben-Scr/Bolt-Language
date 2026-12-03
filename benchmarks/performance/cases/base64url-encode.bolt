@@ -1,0 +1,15 @@
+import System.Text
+static class Program {
+public:
+    void Main() {
+        byte[] source = new byte[4097];
+        for (int i = 0; i < source.Length; i++) source[i] = (byte)(i & 255);
+        long total = 0l;
+        for (int i = 0; i < 2048; i++) {
+            source[i] = (byte)((i * 3) & 255);
+            string encoded = Base64UrlEncoding.Encode(source, (i & 1) != 0);
+            total += encoded.ByteLength + (int)encoded[29] + (int)encoded[5462];
+        }
+        Print(total);
+    }
+}

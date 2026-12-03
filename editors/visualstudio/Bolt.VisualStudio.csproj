@@ -27,6 +27,7 @@
     <PackageReference Include="Microsoft.VisualStudio.LanguageServer.Client" Version="17.14.60" ExcludeAssets="runtime" />
     <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="17.14.2120" PrivateAssets="all" />
     <Compile Include="*.cs" />
+    <Page Include="HoverNavigation.xaml" />
     <EmbeddedResource Include="VSPackage.resx"><ManifestResourceName>VSPackage</ManifestResourceName></EmbeddedResource>
     <Reference Include="System;System.Core;System.Design;System.ComponentModel.Composition;System.Windows.Forms;System.Drawing;Microsoft.VisualBasic;PresentationCore;PresentationFramework;WindowsBase;System.Xaml" />
     <None Include="source.extension.vsixmanifest"><SubType>Designer</SubType></None>

@@ -40,6 +40,8 @@ bool Builder::lower_pointer_swap(const Stmt& s) {
     conditional_swaps.push_back({header,done,cond,a,b});
     return true;
 }
+#include "PrivatePointerSwap.inc"
+
 void Builder::promote_private_updates() {
     if (conditional_swaps.empty() && conditional_increments.empty()) return;
     std::set<Reg> private_slots;
@@ -62,6 +64,7 @@ void Builder::promote_private_updates() {
     const auto saved=current;
     for (const auto& s:conditional_swaps) {
         if (!private_slots.contains(s.first) || !private_slots.contains(s.second)) continue;
+        if (conditional_swaps.size() == 1 && !lower.module.instrument_budget && promote_scalar_swap(*this,s)) continue;
         current=s.header;
         fn.blocks[current].code.pop_back(); // replaces the provisional conditional terminator
         const Reg x=load(Type::Ptr,s.first),y=load(Type::Ptr,s.second);
@@ -107,14 +110,14 @@ void Builder::find_private_arrays(const Stmt& scope) {
         const bool allocation = e->kind == K::New && e->arrow && e->args.size() == 1;
         const auto element = element_type(st.type);
         const bool literal_array = e->kind == K::Array && e->type == st.type &&
-                                   is_numeric(element) && !e->args.empty();
+                                   (is_numeric(element) || element == "string") && !e->args.empty();
         // A fresh fixed-length array keeps its data address even when a method
         // changes one of its elements. The scan below disqualifies any use of
         // the owning handle that could replace it. Element construction, copy
         // and destruction still follow the ordinary value-type paths.
         if (!allocation && !literal_array &&
-            ((!is_numeric(element) && !lower.layout(element).plain_struct) ||
-             e->kind!=K::Call || e->type!=st.type || !fresh_handle(*e))) return;
+            (e->kind != K::Call || e->type != st.type ||
+             (!is_numeric(element) && !lower.layout(element).plain_struct) || !fresh_handle(*e))) return;
         auto& candidate = candidates[st.local_id];
         candidate.nullable = !allocation && !literal_array;
         candidate.confined_elements = !candidate.nullable;
@@ -136,6 +139,17 @@ void Builder::find_private_arrays(const Stmt& scope) {
     };
     enum class Use { Unknown, Value, Store };
     auto inspect = [&](auto&& visit, const Expr& e, Use use, const Expr* rhs, bool by_value) -> void {
+        // AppendRange reads its source array and copies the elements. A plain
+        // element has no copy callback that could expose the private storage.
+        if (e.kind == K::Call && e.binding == B::Collection && e.text == "AppendRange" &&
+            e.args.size() == 4 && collection_kind(e.owner) == "List") {
+            const auto& source = *e.args[1];
+            if (source.kind == K::Name && source.binding == B::Local && candidates.contains(source.local_id) &&
+                is_array(source.type) && lower.layout(element_type(source.type)).plain_struct) {
+                for (auto n : {0, 2, 3}) visit(visit, *e.args[n], Use::Unknown, nullptr, false);
+                return;
+            }
+        }
         if (const auto* array = borrowed_span_array(e); array && candidates.contains(array->local_id)) {
             auto& view = candidates.at(array->local_id);
             view.confined_elements = false;
@@ -145,6 +159,12 @@ void Builder::find_private_arrays(const Stmt& scope) {
         if (e.kind == K::Member && e.binding == B::Property && e.text == "Length" &&
             e.args.size() == 1 && e.args[0]->kind == K::Name && e.args[0]->binding == B::Local &&
             candidates.contains(e.args[0]->local_id)) return;
+        // Built-in equality only reads primitive array storage and cannot replace a handle.
+        if (e.kind == K::Binary && e.binding == B::None && (e.text == "==" || e.text == "!=") &&
+            e.args.size() == 2 && e.args[0]->kind == K::Name && e.args[0]->binding == B::Local &&
+            e.args[1]->kind == K::Name && e.args[1]->binding == B::Local &&
+            e.args[0]->type == e.args[1]->type && is_array(e.args[0]->type) &&
+            is_integer(element_type(e.args[0]->type))) return;
         if (e.kind == K::Name && e.binding == B::Local) {
             candidates.erase(e.local_id);
             return;
@@ -167,9 +187,26 @@ void Builder::find_private_arrays(const Stmt& scope) {
                 }
             }
         }
+        // Reading/writing an integer field by value does not expose its
+        // enclosing record. Address-taking, reference arguments, borrows
+        // and unknown receivers still clear the element confinement proof.
+        if (e.kind==K::Member && e.binding==B::Field && !e.is_static && is_integer(e.type) &&
+            e.args.size()==1 && e.args[0]->kind==K::Index && lower.layout(e.owner).plain_struct) {
+            visit(visit,*e.args[0],Use::Unknown,nullptr,by_value);
+            return;
+        }
+        if (e.kind==K::Assign && e.binding==B::None && e.args.size()==2 &&
+            (e.text=="^=" || e.text=="|=" || e.text=="&=") && e.args[0]->binding==B::Field &&
+            is_integer(e.type) && e.args[1]->type==e.type) {
+            visit(visit,*e.args[0],Use::Unknown,nullptr,by_value);
+            visit(visit,*e.args[1],Use::Value,nullptr,true);
+            return;
+        }
         if (e.kind == K::Assign && e.binding == B::None && e.text == "=" && e.args.size() == 2) {
             visit(visit, *e.args[0], Use::Store, e.args[1].get(), by_value);
-            visit(visit, *e.args[1], Use::Value, nullptr, is_numeric(e.type));
+            const bool record_copy=e.args[0]->kind==K::Index && e.args[1]->kind==K::Index &&
+                e.args[0]->type==e.args[1]->type && lower.layout(e.type).plain_struct;
+            visit(visit, *e.args[1], Use::Value, nullptr, is_numeric(e.type) || record_copy);
             return;
         }
         if (e.arena) visit(visit, *e.arena, Use::Unknown, nullptr, false);
@@ -347,6 +384,71 @@ Value Builder::take_snapshot(const Expr& e, Reg object) {
 
 static bool integer_local(const Expr& e) {
     return e.kind == K::Name && e.binding == B::Local && is_integer(e.type) && !is_reference(e.declared_type);
+}
+
+// A narrow store immediately after a whole-word copy can prevent subsequent
+// loads of the record from forwarding. Update the field in a private word and
+// publish it at the original width. LLVM can eliminate both the temporary
+// and the preceding full store when the intervening checks cannot fail.
+bool Builder::update_copied_field(const Stmt& copy_stmt,const Stmt& update_stmt) {
+    using S=Stmt::Kind;
+    if (private_arrays.empty() || copy_stmt.kind!=S::Expression || update_stmt.kind!=S::Expression ||
+        !copy_stmt.expression || !update_stmt.expression) return false;
+    const auto& copy=*copy_stmt.expression;
+    const auto& update=*update_stmt.expression;
+    if (copy.kind!=K::Assign || copy.binding!=B::None || copy.text!="=" || copy.args.size()!=2 ||
+        update.kind!=K::Assign || update.binding!=B::None || update.args.size()!=2) return false;
+    const auto& dest=*copy.args[0];
+    const auto& source=*copy.args[1];
+    const auto& field=*update.args[0];
+    const auto stable_element=[&](const Expr& e) {
+        const auto* array=private_array(e);
+        return array && array->data && !array->nullable && array->confined_elements &&
+            (integer_local(*e.args[1]) || (e.args[1]->kind==K::Literal && is_integer(e.args[1]->type)));
+    };
+    if (field.kind!=K::Member || field.binding!=B::Field || field.is_static || field.args.size()!=1 ||
+        !is_integer(field.type) || dest.type!=source.type || field.owner!=dest.type ||
+        !stable_element(dest) || !stable_element(source)) return false;
+    const auto same_element=[&](const Expr& e) {
+        if (!stable_element(e) || e.args[0]->local_id!=dest.args[0]->local_id) return false;
+        const auto& left=*e.args[1];
+        const auto& right=*dest.args[1];
+        return left.kind==right.kind && left.type==right.type &&
+            (left.kind==K::Literal ? left.token.text==right.token.text : left.local_id==right.local_id);
+    };
+    if (!same_element(*field.args[0])) return false;
+    auto op=update.text;
+    const Expr* operand=update.args[1].get();
+    if (op=="=") {
+        if (operand->kind!=K::Binary || operand->binding!=B::None || operand->args.size()!=2 ||
+            operand->type!=field.type) return false;
+        op=operand->text;
+        const auto same_field=[&](const Expr& e) {
+            return e.kind==K::Member && e.binding==B::Field && !e.is_static && e.owner==field.owner &&
+                e.text==field.text && e.args.size()==1 && same_element(*e.args[0]);
+        };
+        if (same_field(*operand->args[0])) operand=operand->args[1].get();
+        else if (same_field(*operand->args[1])) operand=operand->args[0].get();
+        else return false;
+    } else if (op=="^=" || op=="|=" || op=="&=") op.resize(1);
+    else return false;
+    if ((op!="^" && op!="|" && op!="&") || operand->type!=field.type ||
+        (operand->kind!=K::Literal && !integer_local(*operand))) return false;
+    const auto& record=lower.layout(dest.type);
+    // A user constructor can publish an element address during allocation.
+    if (!record.zero_default || !record.plain_struct || (record.size!=2 && record.size!=4 && record.size!=8) ||
+        lower.layout(field.type).size>=record.size) return false;
+    const auto word=record.size==8 ? Type::I64 : record.size==4 ? Type::I32 : Type::I16;
+    const auto address=reference(*field.args[0]);
+    // Set all other bytes to the operation's identity. Constructing the
+    // mask through the native field layout also handles either byte order.
+    const auto mask=alloc(record.size,false);
+    store(mask,integer(word,op=="&" ? ~std::uint64_t{0} : 0));
+    store(lower.field(*this,field.owner,field.text,mask),expression(*operand).value);
+    const auto original=load(word,address);
+    const auto operation=op=="^" ? Op::Xor : op=="|" ? Op::Or : Op::And;
+    store(address,instruction(operation,word,{original,load(word,mask)}));
+    return true;
 }
 
 static bool utf8_store_index(const Expr& e) {
@@ -716,6 +818,8 @@ std::vector<std::size_t> Builder::prepare_text_views(const Stmt& loop) {
             const auto storage = temp("char[]");
             call(method_symbol(*strings,*prepare_view),Type::Void,
                  {context,source,slots.at(id),storage},true,false);
+        } else if (lower.options.standalone_executable) {
+            call("br_string_view",Type::Void,{context,site(),source,slots.at(id)});
         } else {
             call("br_collection", Type::Void, {context, site(), type("string"), source,
                 string("TryScalarView"), slots.at(id), null(), null()});

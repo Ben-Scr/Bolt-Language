@@ -119,6 +119,8 @@ def main():
         root = Path(directory)
         (root / 'bolt.project').write_text('{}', encoding='utf-8')
         (root / 'Widget.bolt').write_text(HELPER, encoding='utf-8')
+        (root / 'Network.bolt').write_text(
+            'namespace Acme.Net; public enum Protocol { Tcp, Udp }', encoding='utf-8')
         path = root / 'Program.bolt'
         original = program('Widget widget; Print(widget.Read());')
         path.write_text(original, encoding='utf-8')
@@ -217,7 +219,8 @@ def main():
             check('compact VS Code completions preserve names, insertion text, overloads and order', compact_completion_items)
 
             def pending_expressions():
-                for typed, expected in [('M', {'Math', 'Main'}), ('val', {'value'}),
+                for typed, expected in [('Sy', {'System'}), ('Ac', {'Acme'}),
+                                        ('M', {'Math', 'Main'}), ('val', {'value'}),
                                         ('w.', {'Read', 'Value'}), ('Math.', {'Pow', 'Pi'}),
                                         ('items.', {'Add', 'Count'})]:
                     source = 'import System.Collections.Generic\n' + program(
@@ -230,6 +233,7 @@ def main():
                                          {**params, 'position': end, 'edit': edit})['result']
                     assert preview(dict(edit, version=version-1)) is None
                     items = {item['label']: item for item in preview(edit)['items']}
+                    assert not any(label.startswith('@') for label in items), typed
                     synced = complete(source.replace('|', typed+'|'))
                     assert expected <= items.keys(), (typed, items)
                     assert all(items[name] == synced[name] for name in expected), typed
@@ -242,6 +246,17 @@ def main():
                                     'end': dict(start, character=start['character'] + 5), 'text': 'w.'})
                 assert {'Read', 'Value'} <= {item['label'] for item in replaced['items']}
             check('pending prefix and member suggestions use the current method and document version', pending_expressions)
+
+            def process_properties():
+                for expr in ('|', 'Process.|', 'p.|'):
+                    items = complete('import System\n' + program('Process p; ' + expr))
+                    assert not any(label.startswith('@') for label in items), expr
+                    if expr == 'p.|':
+                        for label in ('ExitCode', 'Id', 'IsRunning', 'StandardOutput'):
+                            assert items[label]['kind'] == 10, items[label]
+                    else:
+                        assert 'Start' in items and 'ExitCode' not in items, expr
+            check('implicit imports and Process members offer only source-level names', process_properties)
 
             def builtin_members():
                 for prefix in ('', 'P', 'Po'):
@@ -426,6 +441,14 @@ static class Program { public: void Main() {
                 assert kind('Read') == 'method', tokens()
             check('type, field, parameter and local colors survive inside interpolation', semantic_colors)
 
+            def payload_case_colors():
+                change('enum Choice { Empty, Value(int n) }\n'
+                       'static class Program{public:void Main(){Choice a=Choice.Value(2); Choice b=Choice.Empty;}}')
+                no_errors()
+                assert kind('Choice', 2) == kind('Choice', 4) == 'enum', tokens()
+                assert kind('Value', 1) == kind('Empty', 1) == 'enumMember', tokens()
+            check('fresh colors preserve payload enum, factory and unit case categories', payload_case_colors)
+
             def screenshot_roundtrip():
                 sample = ('class Person { public string Name; public int Age; }\n'
                           'struct Point { public int X; public int Y; }\n'
@@ -486,7 +509,14 @@ static class Program { public: void Main() {
             check('the screenshot supports import quick fix, standard definitions and current-buffer navigation during errors', screenshot_roundtrip)
 
             def expression_namespaces():
+                for typed, label in [('Sy', 'System'), ('Ac', 'Acme'), ('Acme.N', 'Net')]:
+                    item = complete(program(typed + '|')).get(label)
+                    assert item and item['kind'] == 9 and item['insertText'] == label, (typed, item)
+                    assert item['data']['bolt']['category'] == 'namespace', item
+                assert 'Net' not in complete(program('Ne|'))
+                assert complete(program('int System = 1; Sy|'))['System']['kind'] != 9
                 for source, expected in [
+                    (program('Acme.Net.|'), {'Protocol'}),
                     (program('Widget w; ((w)).|'), {'Value', 'Read'}),
                     (program('"literal".|'), {'Trim', 'Length', 'ToUtf8'}),
                     (program('System.IO.|'), {'File', 'FileStream'}),

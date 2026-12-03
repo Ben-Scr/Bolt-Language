@@ -1,0 +1,27 @@
+import System
+import System.IO
+
+static class Program {
+public:
+    static int Main(string[] args) {
+        if (args.Length != 1) return 1;
+        if (args[0] == "emit") {
+            string pattern = "0123456789ABCDEF";
+            for (int i = 0; i < 10; i++) pattern += pattern;
+            for (int i = 0; i < 128; i++) Console.Write(pattern);
+            Console.Write("END");
+            return 0;
+        }
+        Process child = Process.Start(args[0], ["emit"], "", true);
+        byte[] all = child.StandardOutput.ReadAllBytes(2097155);
+        if (!child.Wait(30000) || child.ExitCode != 0) return 2;
+        child.Close();
+        if (all.Length != 2097155 || all[2097152] != 69 || all[2097153] != 78 || all[2097154] != 68) return 3;
+        for (int i = 0; i < 2097152; i++) {
+            int digit = i & 15;
+            if ((int)all[i] != (digit < 10 ? 48 + digit : 55 + digit)) return 4;
+        }
+        Print(all.Length);
+        return 0;
+    }
+}

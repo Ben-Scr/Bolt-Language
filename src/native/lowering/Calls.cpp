@@ -486,7 +486,8 @@ Reg Builder::buffer_data(Reg header) {
 }
 
 // The input has already been evaluated, including any mutation of the receiver.
-// Snapshotting the scalar register before a growth call also handles Add(buffer[i]).
+// The in-capacity path can read a borrowed record directly. Only the slow
+// call can invalidate an element address by growing the receiver.
 void Builder::add_plain(const Expr& e, Reg slot, Value item) {
     const auto slow = block(), check_capacity = block(), append = block(), done = block();
     const auto header = load(Type::Ptr, slot);
@@ -513,6 +514,11 @@ void Builder::add_plain(const Expr& e, Reg slot, Value item) {
     jump(done);
 
     current = slow;
+    if (lower.layout(item.type).aggregate) {
+        const auto saved = alloc(lower.layout(item.type).size,false);
+        copy_value(item.type,saved,item.value);
+        item.value = saved;
+    }
     call("br_collection", Type::Void, {context, site(), type(e.owner), slot,
         string("Add"), null(), memory(item), null()});
     jump(done);
@@ -747,11 +753,9 @@ Value Builder::call_expr(const Expr& e){
         if(e.text=="Add" && collection_kind(e.owner)=="List") {
             const auto& element=lower.layout(types[0]);
             if (native_abi::scalar_storage_kind(element.kind) ||
-                (lower.options.optimize_loops && !lower.module.instrument_budget && element.size<=64 &&
+                (lower.options.optimize_loops && !lower.module.instrument_budget && element.size<=128 &&
                  (element.plain_struct || element.padded_field_bytes))) {
                 auto value = converted(expression(*e.args[1]), types[0]);
-                // Growth may invalidate an argument taken from this buffer.
-                if (element.aggregate) value = snapshot(value);
                 at = e.token.at;
                 add_plain(e, object, value);
                 return {"void", 0};
@@ -824,6 +828,26 @@ Value Builder::call_expr(const Expr& e){
             types,values,integer(Type::I64,1)},true)};
     }
     const auto& c=*lower.program.find_class(e.owner);const auto& m=*method_by_id(c,e.resolved);Reg object=0;if(!m.is_static)object=target.kind==K::Member?receiver(target):self;
+    // Construct a case directly in the result temporary. Evaluate and store
+    // arguments from left to right, before a later argument can mutate them.
+    if (m.is_static && !c.payload_cases.empty() && !lower.module.instrument_budget) {
+        const auto& name = m.is_getter ? m.property_name : m.name;
+        const auto item = std::find_if(c.payload_cases.begin(), c.payload_cases.end(),
+            [&](const auto& candidate) { return candidate.name == name; });
+        if (item != c.payload_cases.end()) {
+            const auto result = temp(c.name);
+            clear_value(c.name, result, "br_reset");
+            const auto& tag = c.fields.front();
+            store(lower.field(*this, c.name, tag.name, result),
+                  integer(lower.layout(tag.type).ir, item - c.payload_cases.begin()));
+            for (std::size_t i = 0; i < item->slots.size(); ++i) {
+                const auto& field = *find_field(c, item->slots[i].field);
+                auto argument = converted(expression(*e.args[i + 1]), m.parameters[i].type);
+                assign(field.type, lower.field(*this, c.name, field.name, result), argument);
+            }
+            return {c.name, result};
+        }
+    }
     if (finite_operations.contains(&e) && !lower.core() && !lower.module.instrument_budget) {
         const auto input=expression(*e.args[1]);
         at=e.token.at;

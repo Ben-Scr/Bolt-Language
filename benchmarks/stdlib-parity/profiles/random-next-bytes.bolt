@@ -1,0 +1,16 @@
+import System
+
+// Exercises full words and a three-byte tail. Expected checksum is 255624.
+static class Program {
+public:
+    void Main() {
+        Random random = Random(81904512ul);
+        byte[] chunk = new byte[65539];
+        long checksum = 0l;
+        for (int batch = 0; batch < 1000; batch++) {
+            random.NextBytes(chunk);
+            checksum += (long)chunk[batch] + (long)chunk[chunk.Length - batch - 1];
+        }
+        Print(checksum);
+    }
+}

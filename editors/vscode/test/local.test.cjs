@@ -272,7 +272,7 @@ test('rapid edits reset the idle timer but still reach the compiler during conti
 test('highlighting shares pending edits with dot completion and discards obsolete work', async () => {
     const { intellijColors } = require('../src/intellij-colors.cjs');
     const sync = batchDocumentChanges();
-    const colors = intellijColors(undefined, undefined, sync.pendingWrite);
+    const colors = intellijColors(undefined, undefined, sync.pendingColorWrite);
     const provide = colors.middleware.provideDocumentSemanticTokens;
     const sent = [];
     const send = async type => { sent.push(type); };
@@ -291,6 +291,40 @@ test('highlighting shares pending edits with dot completion and discards obsolet
     const completion = sync.sendRequest('textDocument/completion', {}, undefined, send);
     await Promise.all([first, second, obsolete, current, completion]);
     assert.deepEqual(sent, ['textDocument/didChange', 'textDocument/completion', 'textDocument/semanticTokens/full']);
+});
+test('fresh color providers send the typed version within a frame and obsolete requests keep batching', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { intellijColors } = require('../src/intellij-colors.cjs');
+    const sync = batchDocumentChanges(() => true);
+    const { middleware } = intellijColors(undefined, undefined, sync.pendingColorWrite);
+    const doc = { version: 1 }, at = { line: 0, character: 1 }, range = { start: at, end: at };
+    const writes = [];
+    const send = async (method, params) => { writes.push([method, params?.textDocument.version]); };
+    const edit = () => sync.sendNotification('textDocument/didChange', send, { textDocument: { uri: 'a', version: ++doc.version },
+        contentChanges: [{ range, text: 'x' }] });
+    const color = (extent, cancel = {}) => {
+        const method = 'textDocument/semanticTokens/' + extent;
+        const request = () => sync.sendRequest(method, { textDocument: { uri: 'a', version: doc.version } }, cancel, send);
+        return extent === 'full' ? middleware.provideDocumentSemanticTokens(doc, cancel, request) :
+            middleware.provideDocumentRangeSemanticTokens(doc, range, cancel, request);
+    };
+    for (const extent of ['full', 'range']) {
+        const sent = edit(), requested = color(extent);
+        t.mock.timers.tick(7);
+        assert.deepEqual(writes, []);
+        t.mock.timers.tick(1);
+        await Promise.all([sent, requested]);
+        assert.deepEqual(writes.splice(0), [['textDocument/didChange', doc.version], ['textDocument/semanticTokens/' + extent, doc.version]]);
+    }
+    const first = edit(), obsolete = color('range');
+    const second = edit(), token = { isCancellationRequested: false }, cancelled = color('full', token);
+    token.isCancellationRequested = true;
+    t.mock.timers.tick(16);
+    await Promise.all([obsolete, cancelled]);
+    assert.deepEqual(writes, []);
+    t.mock.timers.tick(484);
+    await Promise.all([first, second]);
+    assert.deepEqual(writes, [['textDocument/didChange', doc.version]]);
 });
 test('format matches common Allman layout and leaves tokens, literals, preprocessor branches intact', () => {
     const original = 'static class Program{public: void Main(){Print($"brace {ToString("}")}"); /* } */}}';
@@ -430,6 +464,35 @@ test('inactive modifier distinguishes active block continuations from disabled c
     const result = await colors.middleware.provideDocumentSemanticTokens(doc, { isCancellationRequested: false }, async () => raw);
     const types = capabilities.semanticTokensProvider.legend.tokenTypes;
     assert.deepEqual([3,8,13].map(i => types[result.data[i]]), ['comment','comment','boltInactiveCode']);
+});
+
+test('only current viewport replies update the requested palette range in document coordinates', async () => {
+    const { intellijColors } = require('../src/intellij-colors.cjs');
+    const updates = [];
+    const colors = intellijColors((...args) => updates.push(args));
+    const caps = { semanticTokensProvider: { range: true, full: true, legend: {
+        tokenTypes: ['keyword'], tokenModifiers: ['boltInactive'] } } };
+    colors.feature.preInitialize(caps);
+    const doc = { version: 1, lineAt: n => ({ text: n === 20 ? '  return;' : '' }) };
+    const range = { start: { line: 20, character: 0 }, end: { line: 21, character: 0 } };
+    const result = await colors.middleware.provideDocumentRangeSemanticTokens(doc, range, {}, async (d, r) => {
+        assert.equal(d, doc);
+        assert.equal(r, range);
+        return { data: new Uint32Array([20, 2, 6, 0, 0]) };
+    });
+    assert.equal(caps.semanticTokensProvider.legend.tokenTypes[result.data[3]], 'boltControlFlow');
+    assert.deepEqual(updates, [[doc, result.data, caps.semanticTokensProvider.legend.tokenTypes, range]]);
+    const provide = (token, callback) => colors.middleware.provideDocumentRangeSemanticTokens(doc, range, token, callback);
+    assert.equal(await provide({}, async () => undefined), undefined);
+    const token = { isCancellationRequested: false };
+    assert.equal(await provide(token, async () => { token.isCancellationRequested = true; return result; }), undefined);
+    assert.equal(await provide({}, async () => { doc.version++; return result; }), undefined);
+    assert.equal(updates.length, 1);
+    const empty = { data: new Uint32Array() };
+    await provide({}, async () => empty);
+    assert.equal(updates.length, 2);
+    assert.equal(updates[1][1], empty.data);
+    assert.equal(updates[1][3], range);
 });
 
 test('legacy comment colors follow compiler directives, project symbols and file-local defines', async () => {

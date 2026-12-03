@@ -143,15 +143,11 @@ public:
         Check();
         int kind = BinaryCodec.Kind<T>();
         if (kind == 1) {
-            byte* data = (byte*)&value;
-            byte[] bytes = new byte[(int)sizeof(T)];
-            for (int i = 0; i < bytes.Length; i++) bytes[i] = data[i];
-            view.Write(bytes);
+            view.WriteScalar((byte*)&value, (int)sizeof(T));
         } elif (kind == 2) {
             string text = *((string*)&value);
-            byte[] bytes = text.ToUtf8();
-            Write<uint>((uint)bytes.Length);
-            view.Write(bytes);
+            Write<uint>((uint)text.ByteLength);
+            view.WriteText(text);
         } elif (kind == 3) { view.Write(*((byte[]*)&value)); }
         else throw NotSupportedException("Unsupported binary value type.");
     }
@@ -171,12 +167,9 @@ public:
     byte[] ReadBytes(int count) {
         if (count < 0) throw ArgumentOutOfRangeException("Negative byte count.");
         byte[] bytes = new byte[count];
-        int used = 0;
-        while (used < count) {
+        if (count > 0) {
             Check();
-            int n = view.Read(bytes, used, count - used);
-            if (n == 0) throw EndOfStreamException("Not enough bytes remain.");
-            used += n;
+            view.ReadExactly(&bytes[0], count);
         }
         return bytes;
     }
@@ -185,14 +178,16 @@ public:
         T result;
         int kind = BinaryCodec.Kind<T>();
         if (kind == 1) {
-            byte[] bytes = ReadBytes((int)sizeof(T));
+            // Validate the wire representation before interpreting it as T.
+            ulong wire = 0ul;
+            byte* bytes = (byte*)&wire;
+            view.ReadExactly(bytes, (int)sizeof(T));
             if (Type.Name<T>() == "bool" && bytes[0] > 1) throw FormatException("Invalid binary bool byte.");
             if (Type.Name<T>() == "char") {
-                uint scalar = *((uint*)&bytes[0]);
+                uint scalar = *((uint*)bytes);
                 if (scalar > 1114111u || (scalar >= 55296u && scalar <= 57343u)) throw FormatException("Invalid binary Unicode scalar.");
             }
-            byte* dest = (byte*)&result;
-            for (int i = 0; i < bytes.Length; i++) dest[i] = bytes[i];
+            Bolt.Runtime.MemoryOps.Copy((byte*)&result, bytes, (ulong)sizeof(T));
         } elif (kind == 2) {
             uint length = Read<uint>();
             if (length > 67108864u) throw IOException("Binary string exceeds 64 MiB.");

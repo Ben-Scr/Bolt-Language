@@ -10,9 +10,11 @@
 namespace bolt::semantic {
 
 // Bind parser-retained physical type tokens using the compiler namespace and import rules.
-void Analyzer::navigation_bindings(bool collect_references) {
-    program.semantic_references.clear();
+void Analyzer::navigation_bindings(bool collect_references,std::string_view file,std::size_t begin,std::size_t end) {
+    if(end==std::string_view::npos)program.semantic_references.clear();
     dependent_source_types.clear();
+    const auto selected=[&](const Token& token){return (file.empty()||token.at.file==file) &&
+        token.at.offset>=begin && token.at.offset<end;};
     std::unordered_map<std::string,std::shared_ptr<const std::vector<Token>>> tokens_by_file;
     auto tokens_for = [&](const std::string& file) -> const std::vector<Token>* {
         auto [it, inserted] = tokens_by_file.try_emplace(file);
@@ -62,10 +64,11 @@ void Analyzer::navigation_bindings(bool collect_references) {
         scopes_by_file[name.at.file].push_back(std::move(scope));
     };
     for(const auto& c:program.classes) {
+        if(!selected(c.token)&&!c.is_global)continue;
         generics(c.token,c.generic_parameters,c.pack_parameter,false);
-        for(const auto& m:c.methods)if(!m.is_specialization)generics(m.token,m.generic_parameters,m.pack_parameter,true);
+        for(const auto& m:c.methods)if(!m.is_specialization&&selected(m.token))generics(m.token,m.generic_parameters,m.pack_parameter,true);
     }
-    for(const auto& c:program.concepts)generics(c.token,c.parameters,"",false);
+    for(const auto& c:program.concepts)if(selected(c.token))generics(c.token,c.parameters,"",false);
     auto parameter=[&](const SourceType& source,bool root=false)->const Token* {
         const auto found=scopes_by_file.find(source.token.at.file);
         if(found==scopes_by_file.end())return nullptr;
@@ -90,6 +93,7 @@ void Analyzer::navigation_bindings(bool collect_references) {
         }catch(const Error&) { /* Ambiguous names have no selected declaration. */ }
     };
     for(const auto& source:program.source_types) {
+        if(!selected(source.token))continue;
         if(source.name.find('.')!=std::string::npos&&parameter(source,true)) {
             dependent_source_types.emplace(source.token.at.file,source.token.at.offset);
             continue;
@@ -111,13 +115,14 @@ void Analyzer::navigation_bindings(bool collect_references) {
             auto name=is_primitive(source.name)?std::string(primitive_declaration(source.name)):resolve_name(source.name,context);
             if(name.empty()&&source.name.find('<')!=std::string::npos)name=resolve_name(generic_declaration_name(source.name),context);
             if(const auto* c=find_class(name))
-                bind(source.token,"class:"+c->name,c->short_name,is_primitive(source.name)?"type":c->is_interface?"interface":c->is_struct?"struct":"class",c->token.at,c->name,c->declaring_type.empty()?c->namespace_name:c->declaring_type);
+                bind(source.token,"class:"+c->name,c->short_name,is_primitive(source.name)?"type":!c->payload_cases.empty()?"enum":c->is_interface?"interface":c->is_struct?"struct":"class",c->token.at,c->name,c->declaring_type.empty()?c->namespace_name:c->declaring_type);
             else if(const auto* e=find_enum(name))
                 bind(source.token,"enum:"+e->name,e->short_name,"enum",e->token.at,e->name,e->declaring_type.empty()?e->namespace_name:e->declaring_type);
         }catch(const Error&) { /* Do not substitute another matching name. */ }
     }
     if(!collect_references)return;
     auto attribute=[&](const Attribute& a,Class* scope) {
+        if(!selected(a.token))return;
         if(a.token.text!=a.name.substr(0,a.name.find('.')))return; // synthetic native marker
         const Class* target=nullptr;
         const bool builtin=std::any_of(builtin_attribute_names().begin(),builtin_attribute_names().end(),[&](auto name){return name==a.name;});
@@ -152,12 +157,13 @@ void Analyzer::navigation_bindings(bool collect_references) {
         }
     };
     for(auto& c:program.classes) {
+        if(!selected(c.token)&&!c.is_global)continue;
         for(const auto& a:c.attributes)attribute(a,&c);
         for(const auto& f:c.fields)for(const auto& a:f.attributes)attribute(a,&c);
         for(const auto& p:c.properties)for(const auto& a:p.attributes)attribute(a,&c);
         for(const auto& m:c.methods)if(!m.is_specialization)for(const auto& a:m.attributes)attribute(a,&c);
     }
-    for(const auto& e:program.enums){Class scope;scope.namespace_name=e.namespace_name;scope.imports=e.imports;auto* owner=find_class(e.declaring_type);for(const auto& a:e.attributes)attribute(a,owner?owner:&scope);}
+    for(const auto& e:program.enums){if(!selected(e.token))continue;Class scope;scope.namespace_name=e.namespace_name;scope.imports=e.imports;auto* owner=find_class(e.declaring_type);for(const auto& a:e.attributes)attribute(a,owner?owner:&scope);}
     std::function<void(const Expr&,Class&)> concept_expression=[&](const Expr& e,Class& scope) {
         if(e.kind==Expr::Kind::Name)concept_ref(e.text,e.token,&scope);
         else if(e.kind==Expr::Kind::Member) {
@@ -165,7 +171,7 @@ void Analyzer::navigation_bindings(bool collect_references) {
             concept_ref(path(e),e.token,&scope);
         }else for(const auto& child:e.args)concept_expression(*child,scope);
     };
-    for(const auto& c:program.concepts)if(c.expression){Class scope;scope.namespace_name=c.namespace_name;scope.imports=c.imports;concept_expression(*c.expression,scope);}
+    for(const auto& c:program.concepts)if(c.expression&&selected(c.token)){Class scope;scope.namespace_name=c.namespace_name;scope.imports=c.imports;concept_expression(*c.expression,scope);}
 }
 
 } // namespace bolt::semantic

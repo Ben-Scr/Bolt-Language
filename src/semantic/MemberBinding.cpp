@@ -25,7 +25,8 @@ bool Analyzer::member_accessible(const Class& owner,bool pub,bool prot) const {
 
 void Analyzer::accessible(const Class& owner,bool pub,bool prot,const Expr& e) const {
     if(member_accessible(owner,pub,prot))return;
-    if(!prot&&current_class&&current_class->delegate_owner==owner.name&&current_method&&current_method->name=="Invoke"&&e.text==current_class->delegate_method)return;
+    if(current_class&&current_class->delegate_owner==owner.name&&current_method&&e.text==current_class->delegate_method&&
+       ((!prot&&current_method->name=="Invoke")||current_method->name=="Run"))return;
     throw Error(e.token.at,"'"+owner.name+"."+e.text+"' is "+(prot?"protected":"private"), "BLT2000");
 }
 
@@ -93,9 +94,11 @@ bool Analyzer::bind_type_or_namespace(Expr& e,const std::string& n,bool callee) 
     auto name=keyword?std::string(primitive_declaration(n)):resolve_name(generic_base(n),current_class);
     if(auto primitive=primitive_keyword(name);!primitive.empty()) {
         if(!e.type_args.empty())throw Error(e.token.at,"primitive types are not generic", "BLT2000");
-        if(const auto* declaration=find_class(name))
-            program.semantic_references.push_back({e.token,"class:"+name,declaration->short_name,
-                keyword?"type":declaration->is_struct?"struct":"class",name,"System",declaration->token.at});
+        if(record_references) {
+            if(const auto* declaration=find_class(name))
+                program.semantic_references.push_back({e.token,"class:"+name,declaration->short_name,
+                    keyword?"type":declaration->is_struct?"struct":"class",name,"System",declaration->token.at});
+        }
         if(callee) {
             e.binding=Expr::Binding::Cast;e.owner=resolve(std::string(primitive),current_class,e.token);e.type="#cast";
         }else {
@@ -142,7 +145,7 @@ void Analyzer::bind_member(Expr& e,Class& c,bool class_receiver,bool lvalue,bool
         if(!e.type_args.empty())throw Error(e.token.at,"property '"+e.text+"' is not a generic method", "BLT2250");
         accessible(*owner,p->is_public,p->is_protected,e);
         if(class_receiver!=p->is_static)throw Error(e.token.at,p->is_static?"access static properties through their type":"instance property requires an object", "BLT2250");
-        if(e.token.text==p->name)program.semantic_references.push_back({e.token,"property:"+owner->name+":"+p->name,p->name,"property",p->type+" "+p->name,owner->name,p->token.at});
+        if(record_references && e.token.text==p->name)program.semantic_references.push_back({e.token,"property:"+owner->name+":"+p->name,p->name,"property",p->type+" "+p->name,owner->name,p->token.at});
         e.binding=Expr::Binding::UserProperty;e.owner=owner->name;e.type=referred(p->type);e.declared_type=p->type;
         e.is_static=p->is_static;e.lvalue=p->is_static||lvalue;e.constant=!p->is_static&&constant;
         return;
@@ -155,7 +158,7 @@ void Analyzer::bind_member(Expr& e,Class& c,bool class_receiver,bool lvalue,bool
             std::any_of(f->attributes.begin(),f->attributes.end(),[](const Attribute& a){return a.name=="Reflect";});
         if(!reflected)accessible(*owner,f->is_public,f->is_protected,e);
         if(class_receiver!=f->is_static)throw Error(e.token.at,f->is_static?"access static fields through their class name":"instance field requires an object", "BLT2000");
-        if(e.token.text==f->name)program.semantic_references.push_back({e.token,"field:"+owner->name+":"+f->name,f->name,f->is_event?"event":f->native_getter.empty()?"field":"property",f->type+" "+f->name,owner->name,f->token.at});
+        if(record_references && e.token.text==f->name)program.semantic_references.push_back({e.token,"field:"+owner->name+":"+f->name,f->name,f->is_event?"event":f->native_getter.empty()?"field":"property",f->type+" "+f->name,owner->name,f->token.at});
         if(owner->is_native)program.require_cpp("native standard library / interop");
         if(f->is_event&&!e.authorized_event_access) {
             e.binding=Expr::Binding::Event;e.owner=owner->name;e.type="#event";

@@ -19,8 +19,9 @@ def deadline(seconds):
 
 
 class Client:
-    def __init__(self, bolt):
-        self.p = subprocess.Popen([str(bolt), 'lsp'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    def __init__(self, bolt=None, *, command=None, cwd=None, stderr=subprocess.PIPE):
+        self.p = subprocess.Popen(command if command is not None else [str(bolt), 'lsp'], cwd=cwd,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr)
         self.inbox = queue.Queue()
         self.history = []
         self.seq = 0
@@ -111,7 +112,7 @@ def main():
                     'workspaceFolders':[{'uri':root.as_uri(),'name':'test'}],
                     'initializationOptions':{'boltSemanticNotifications':True},'capabilities':{}})
             assert init['result']['capabilities']['positionEncoding'] == 'utf-16'
-            assert 'semanticTokensProvider' in init['result']['capabilities']
+            assert init['result']['capabilities']['semanticTokensProvider']['range']
             passed('initialize with UTF-16 and semantic token capabilities')
             c.send('initialized',{})
             c.send('textDocument/didOpen', {'textDocument':{'uri':uri,'languageId':'bolt','version':1,'text':text}})
@@ -125,6 +126,24 @@ def main():
             semantic = c.request('textDocument/semanticTokens/full',params)['result']['data']
             assert len(semantic)%5==0 and len(semantic)>20
             passed('standard semantic tokens framing')
+            def decoded(data):
+                line=col=0
+                result=[]
+                for i in range(0,len(data),5):
+                    delta,start,length,kind,modifiers=data[i:i+5]
+                    line+=delta;col=start if delta else col+start
+                    result.append((line,col,length,kind,modifiers))
+                return result
+            def compare_range(source,start,end):
+                full=decoded(c.request('textDocument/semanticTokens/full',params)['result']['data'])
+                lo,hi=(start['line'],start['character']),(end['line'],end['character'])
+                expected=[t for t in full if lo!=hi and (t[0],t[1])<hi and (t[0],t[1]+t[2])>lo]
+                result=c.request('textDocument/semanticTokens/range',
+                                 {**params,'range':{'start':start,'end':end}})['result']['data']
+                assert decoded(result)==expected,(result,expected,source)
+            compare_range(text,position(text,'Point point',inner=2),position(text,'point.Get',inner=3))
+            compare_range(text,position(text,'point.Get'),position(text,'point.Get'))
+            passed('range colors match full tokens at intersecting and empty ranges')
             valuepos = position(text,'value',1,1)
             hover = c.request('textDocument/hover',{**params,'position':valuepos})['result']
             assert hover and 'int value' in hover['contents']['value'], hover
@@ -169,6 +188,7 @@ def main():
             diag=c.latest('textDocument/publishDiagnostics',uri)['diagnostics'][0]
             # Compiler diagnoses the initializer, not the variable name.
             assert diag['range']['start']==position(utf,'"bad"'),diag
+            compare_range(utf,position(utf,'😀'),position(utf,'amount',inner=2))
             passed('UTF-8 source positions converted to UTF-16 after emoji')
             pair=position(utf,'😀')
             middle=dict(pair, character=pair['character']+1)
@@ -186,6 +206,7 @@ def main():
             c.barrier()
             assert c.latest('textDocument/publishDiagnostics',uri)['diagnostics'][0]['code']=='BLT1002'
             assert any(t['kind']=='string' for t in c.latest('bolt/semanticTokens',uri)['tokens'])
+            compare_range(incomplete,position(incomplete,'unfinished'),position(incomplete,'unfinished',inner=5))
             passed('unterminated string still receives syntax coloring')
             c.send('textDocument/didChange',{'textDocument':{'uri':uri,'version':8},'contentChanges':[{'text':text}]})
             c.barrier()

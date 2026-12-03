@@ -93,7 +93,8 @@ namespace Bolt.VisualStudio
         private readonly BoltTags services;
         private readonly ITextDocument document;
         private readonly Dictionary<string, ClassificationTag> styles = new Dictionary<string, ClassificationTag>();
-        private ITextSnapshot painted, whitespaceSnapshot;
+        private ITextSnapshot painted;
+        private NormalizedSpanCollection replaced = new NormalizedSpanCollection();
         private EditorHighlightData highlights, pending;
         private readonly List<ITrackingPoint> closers = new List<ITrackingPoint>();
         public event EventHandler<SnapshotSpanEventArgs> TagsChanged;
@@ -106,7 +107,7 @@ namespace Bolt.VisualStudio
             views.Add(this);
             view.Closed += Closed;
             view.VisualElement.PreviewTextInput += Typing;
-            view.TextBuffer.ChangedHighPriority += TrackWhitespace;
+            view.TextBuffer.ChangedHighPriority += TrackReplacements;
             view.TextBuffer.Changed += Changed;
             VSColorTheme.ThemeChanged += ThemeChanged;
             var rpc = BoltClient.Active?.Rpc;
@@ -118,7 +119,7 @@ namespace Bolt.VisualStudio
         {
             views.Remove(this);
             view.VisualElement.PreviewTextInput -= Typing;
-            view.TextBuffer.ChangedHighPriority -= TrackWhitespace;
+            view.TextBuffer.ChangedHighPriority -= TrackReplacements;
             view.TextBuffer.Changed -= Changed;
             VSColorTheme.ThemeChanged -= ThemeChanged;
             view.Closed -= Closed;
@@ -152,7 +153,8 @@ namespace Bolt.VisualStudio
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
                 if (editor.view.IsClosed || editor.pending != payload || target.Snapshot != editor.view.TextSnapshot ||
                     fingerprint != payload.Hash) continue;
-                editor.painted = editor.whitespaceSnapshot = target.Snapshot;
+                editor.painted = target.Snapshot;
+                editor.replaced = new NormalizedSpanCollection();
                 editor.highlights = payload;
                 editor.Invalidate();
             }
@@ -171,15 +173,19 @@ namespace Bolt.VisualStudio
             else map.AddExplicitTextProperties(type, props);
             return styles[hex] = new ClassificationTag(type);
         }
+        internal static bool DarkPalette()
+        {
+            var scheme = BoltPackage.Instance?.Options.Palette ?? ColorScheme.Automatic;
+            var color = VSColorTheme.GetThemedColor(EnvironmentColors.ToolWindowBackgroundColorKey);
+            return scheme == ColorScheme.Dark || (scheme == ColorScheme.Automatic && color.GetBrightness() < 0.5f);
+        }
         IEnumerable<ITagSpan<ClassificationTag>> ITagger<ClassificationTag>.GetTags(NormalizedSnapshotSpanCollection spans)
         {
             if (spans.Count == 0 || SystemParameters.HighContrast) yield break;
             var snapshot = spans[0].Snapshot;
             var source = painted;
-            if (source == null || (snapshot != source && snapshot != whitespaceSnapshot)) yield break;
-            var scheme = BoltPackage.Instance?.Options.Palette ?? ColorScheme.Automatic;
-            var color = VSColorTheme.GetThemedColor(EnvironmentColors.ToolWindowBackgroundColorKey);
-            int theme = scheme == ColorScheme.Dark || (scheme == ColorScheme.Automatic && color.GetBrightness() < 0.5f) ? 0 : 1;
+            if (source == null || snapshot.Version.VersionNumber < source.Version.VersionNumber) yield break;
+            int theme = DarkPalette() ? 0 : 1;
             var data = highlights;
             var paint = data.Paint;
             foreach (var span in spans) {
@@ -193,6 +199,7 @@ namespace Bolt.VisualStudio
                     int a = paint[i], b = paint[i+1];
                     var token = new SnapshotSpan(source, a, b-a);
                     if (snapshot != source) {
+                        if (replaced.OverlapsWith(token.Span)) continue;
                         token = token.TranslateTo(snapshot, SpanTrackingMode.EdgeExclusive);
                         if (token.Length != b-a || !token.OverlapsWith(span)) continue;
                     }
@@ -231,13 +238,17 @@ namespace Bolt.VisualStudio
                 closers.Remove(mark); view.Caret.MoveTo(point + 1); e.Handled = true;
             }
         }
-        // Keep the last confirmed colors available during Enter and auto-indent, even
-        // when several edits arrive before the language server finishes its next pass.
-        private void TrackWhitespace(object sender, TextContentChangedEventArgs e)
+        private void TrackReplacements(object sender, TextContentChangedEventArgs e)
         {
-            if (whitespaceSnapshot == null) return;
-            whitespaceSnapshot = whitespaceSnapshot == e.Before && e.Changes.All(change =>
-                string.IsNullOrWhiteSpace(change.NewText) && string.IsNullOrWhiteSpace(change.OldText)) ? e.After : null;
+            if (painted == null) return;
+            // Keep replaced characters in the confirmed snapshot's coordinates.
+            // Insertions inside a token are caught by its translated length.
+            var removed = e.Changes.Where(change => change.OldLength > 0)
+                .Select(change => new SnapshotSpan(e.Before, change.OldSpan)
+                    .TranslateTo(painted, SpanTrackingMode.EdgeExclusive).Span)
+                .Where(span => span.Length > 0);
+            var changes = new NormalizedSpanCollection(removed);
+            if (changes.Count > 0) replaced = NormalizedSpanCollection.Union(replaced, changes);
         }
         private void Changed(object sender, TextContentChangedEventArgs e)
         {

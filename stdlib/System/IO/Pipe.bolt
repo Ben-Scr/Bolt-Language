@@ -49,7 +49,7 @@ public:
             if (n == 0) break;
             if (n < 0) Failure.InvalidOperation("Unexpected pipe timeout.");
             if (n > maximumBytes - data.Length) Failure.Range("Pipe output exceeds the configured limit.");
-            for (int i = 0; i < n; i++) data.Add(buffer[i]);
+            data.AddRange(buffer, 0, n);
         }
         return data.ToArray();
     }

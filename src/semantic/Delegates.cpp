@@ -62,6 +62,7 @@ void Analyzer::bind_delegate(Expr& e,const std::string& action) {
         code+=method->type+" Invoke("+parameters+"){ "+(method->type=="void" ? "" : "return ")+receiver+handler+"("+arguments+"); } ";
         code+="[ReadOnly] ulong InvocationId(){return "+std::to_string(identity)+"ul;} ";
         code+="[ReadOnly] string InvocationKey(){return \""+key+"\";} ";
+        if(method->is_static && action_arity(action)>=0)code+="[ReadOnly] override bool OwnsThreadCapture(){return true;} ";
         code+="[ReadOnly] void* InvocationTarget(){return "+std::string(method->is_static?"null":"(void*)receiver")+";} }";
         auto generated=parse(code,"<bolt-generated>/"+short_name+".bolt",program.preprocessor);
         auto adapter=std::move(generated.classes.front());
@@ -121,14 +122,14 @@ std::string Analyzer::infer_lambda(const Expr& e) {
     return resolve(generic_name(contract,args),current_class,e.token);
 }
 
-void Analyzer::bind_lambda(Expr& e,const std::string& target) {
+void Analyzer::bind_lambda(Expr& e,const std::string& target,bool thread_entry) {
     using K=Expr::Kind;
     if(!current_class||!lambda_matches(e,target))
         throw Error(e.token.at,"lambda needs a matching Action or Func target signature","BLT2702");
     if(!current_method)ClosureConversion{}.run(e);
     const auto& invoke=*find_method(*find_class(target),"Invoke");
     const bool capture_receiver=current_method&&!static_context&&lambda_uses_receiver(*e.lambda);
-    const std::string key=current_class->name+"|"+(current_method?current_method->id:"@initializer")+"|"+e.token.at.file+"|"+std::to_string(e.token.at.offset)+"|"+target;
+    const std::string key=current_class->name+"|"+(current_method?current_method->id:"@initializer")+"|"+e.token.at.file+"|"+std::to_string(e.token.at.offset)+"|"+target+(thread_entry?"|thread":"");
     std::uint64_t identity=14695981039346656037ull;
     for(unsigned char ch:key){identity^=ch;identity*=1099511628211ull;}
     const auto suffix=std::to_string(identity);
@@ -141,12 +142,15 @@ void Analyzer::bind_lambda(Expr& e,const std::string& target) {
         helper.referenced=true;
         Substitution types{{"LambdaOwner",current_class->name},{"LambdaResult",invoke.type},{"LambdaTarget",target}};
         std::string fields,inputs,initializers,parameters,arguments;
+        bool owned=!capture_receiver || owns_thread_capture(current_class->name);
         auto field=[&](const std::string& type,const std::string& name) {
             fields+=type+" "+name+"; ";
             if(!inputs.empty()){inputs+=", ";initializers+=", ";}
             inputs+=type+" in"+name;initializers+=name+"(in"+name+")";
         };
-        if(capture_receiver) {
+        if(capture_receiver && thread_entry) {
+            field("LambdaOwner","receiver");
+        } else if(capture_receiver) {
             fields+="Bolt.Runtime.ICaptureCell<LambdaOwner> receiver; ";
             inputs="LambdaOwner inreceiver";
             initializers="receiver(Bolt.Runtime.ClosureStorage.Create(inreceiver))";
@@ -156,6 +160,7 @@ void Analyzer::bind_lambda(Expr& e,const std::string& target) {
             if(!variable)throw Error(e.token.at,"unresolved lambda capture '"+name+"'","BLT2702");
             if(is_pointer(variable->type)||is_reference(variable->type)||variable->type=="Arena")
                 throw Error(e.token.at,"a closure cannot capture a borrowed pointer, reference or Arena","BLT2702");
+            owned=owned && owns_thread_capture(variable->type);
             const auto index=std::to_string(helper.parameters.size()),type="Capture"+index,slot="slot"+index;
             types[type]=variable->type;
             helper.parameters.push_back({variable->type,name,e.token,e.token,variable->constant});
@@ -185,7 +190,9 @@ void Analyzer::bind_lambda(Expr& e,const std::string& target) {
         }
         prepare_method(*current_class,helper);
         std::string callbacks;
-        if(action_arity(target)>=0) {
+        if(thread_entry && !owned)
+            throw Error(e.token.at,"Thread.Start requires owned lambda captures; a capture contains borrowed or opaque storage","BLT2401");
+        if(!thread_entry && action_arity(target)>=0) {
             fields+="Bolt.Runtime.ICaptureCell<int> identity; void* identityAddress; ";
             if(!initializers.empty())initializers+=", ";
             initializers+="identity(Bolt.Runtime.ClosureStorage.Create(0))";
@@ -193,8 +200,11 @@ void Analyzer::bind_lambda(Expr& e,const std::string& target) {
         }
         const std::string ctor=adapter_short+"("+inputs+")"+(initializers.empty()?"":" : "+initializers)+
             " {"+(callbacks.empty()?"":"identityAddress=(void*)&identity.Get();")+"}";
-        const auto code="namespace Bolt.Generated; public sealed class "+adapter_short+" : LambdaTarget {private: "+fields+"public: "+ctor+
-            " LambdaResult Invoke("+parameters+"){"+(invoke.type=="void"?"":"return ")+(helper.is_static?"LambdaOwner.":"receiver.Get().")+"LambdaBody("+arguments+");}"+callbacks+"}";
+        if(!thread_entry && action_arity(target)>=0 && owned)
+            callbacks+="[ReadOnly] override bool OwnsThreadCapture(){return true;}";
+        const auto receiver=helper.is_static?"LambdaOwner.":thread_entry?"receiver.":"receiver.Get().";
+        const auto code="namespace Bolt.Generated; public sealed class "+adapter_short+(thread_entry?"":" : LambdaTarget")+" {private: "+fields+"public: "+ctor+
+            " LambdaResult Invoke("+parameters+"){"+(invoke.type=="void"?"":"return ")+receiver+"LambdaBody("+arguments+");}"+callbacks+"}";
         auto generated=parse(code,"<bolt-generated>/"+adapter_short+".bolt",program.preprocessor);
         auto adapter=std::move(generated.classes.front());
         adapter.delegate_owner=current_class->name;adapter.delegate_method=helper_name;adapter.reachable=true;

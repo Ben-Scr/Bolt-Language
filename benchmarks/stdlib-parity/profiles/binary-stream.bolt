@@ -1,0 +1,24 @@
+import System.IO
+
+static class Program {
+public:
+    static int Main() {
+        MemoryStream stream = MemoryStream(400000);
+        BinaryWriter writer = BinaryWriter(stream, true);
+        for (int i = 0; i < 100000; i++) writer.Write<int>(i);
+        if (stream.Position != 400000l) return 1;
+        writer.Close();
+        stream.Seek(0l);
+        BinaryReader reader = BinaryReader(stream, true);
+        long total = 0l;
+        for (int i = 0; i < 100000; i++) {
+            int value = reader.ReadInt();
+            if (value != i) return 2;
+            total += value;
+        }
+        reader.Dispose();
+        stream.Close();
+        Print(total);
+        return 0;
+    }
+}

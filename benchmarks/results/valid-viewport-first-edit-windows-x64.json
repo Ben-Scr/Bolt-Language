@@ -1,0 +1,185 @@
+{
+  "started_utc": "2026-12-03T20:51:37.821159+00:00",
+  "host": "Windows-11-10.0.26300-SP0",
+  "processor": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+  "logical_processors": 24,
+  "fixture_context": "plain",
+  "runs": 10,
+  "warmup": 0,
+  "states": [
+    "valid"
+  ],
+  "edits": [
+    "first_type_character"
+  ],
+  "bolt_oracle": "fresh process, first-open full tokens",
+  "binaries_sha256": {
+    "bolt": "ff4c6ee99f44401c6f71eea4572c0a2ccb897b7cbc1ffd4b08d0e1d4af64f82e",
+    "csharp": "e67f9559c27098575954eb482627f2531fb9632385fb52a05f3c4464127f2d81",
+    "bolt_before": "f94f3fde98ed1830a289c53343c10b04c768e067690c41b6e71c1b370ad5fdeb"
+  },
+  "roslyn_version": "5.13.0-1.26514.10+d82b7f7dc6c203f66c41a23207e10bf462af896f",
+  "fixtures": {
+    "locals_512": {
+      "scope": "new server and project per sample; initial full colors and cross-file definition before first edit",
+      "expected_token_counts": {
+        "bolt": 687,
+        "csharp": 687
+      },
+      "metrics": {
+        "bolt": {
+          "edit_to_viewport": {
+            "median_ms": 17.12715,
+            "p95_ms": 17.6567,
+            "samples_ms": [
+              17.0475,
+              17.2415,
+              16.0818,
+              17.5784,
+              15.7302,
+              17.525,
+              16.8661,
+              17.6567,
+              17.2068,
+              16.8179
+            ]
+          },
+          "open_to_initial_colors": {
+            "median_ms": 176.7043,
+            "p95_ms": 282.6285,
+            "samples_ms": [
+              181.0726,
+              282.6285,
+              224.3102,
+              188.2417,
+              168.4722,
+              167.1541,
+              164.8157,
+              172.336,
+              197.3848,
+              169.2801
+            ]
+          },
+          "open_to_revised_viewport": {
+            "median_ms": 195.14075,
+            "p95_ms": 300.912,
+            "samples_ms": [
+              199.2303,
+              300.912,
+              241.3979,
+              206.8285,
+              185.0611,
+              185.6353,
+              182.5349,
+              191.0512,
+              215.5459,
+              187.1545
+            ]
+          }
+        },
+        "csharp": {
+          "edit_to_viewport": {
+            "median_ms": 63.731700000000004,
+            "p95_ms": 143.7768,
+            "samples_ms": [
+              62.4692,
+              120.5724,
+              143.7768,
+              61.8978,
+              57.9349,
+              82.653,
+              71.2651,
+              64.9942,
+              60.9774,
+              55.4904
+            ]
+          },
+          "open_to_initial_colors": {
+            "median_ms": 4693.617700000001,
+            "p95_ms": 8516.9159,
+            "samples_ms": [
+              5093.0891,
+              6017.3941,
+              7507.1664,
+              8516.9159,
+              4294.1463,
+              4262.1382,
+              4246.477,
+              5305.5097,
+              3657.1017,
+              3418.6191
+            ]
+          },
+          "open_to_revised_viewport": {
+            "median_ms": 4754.76465,
+            "p95_ms": 8579.8253,
+            "samples_ms": [
+              5156.5854,
+              6139.0854,
+              7651.8758,
+              8579.8253,
+              4352.9439,
+              4345.7927,
+              4318.8357,
+              5371.7677,
+              3719.1663,
+              3475.1135
+            ]
+          }
+        },
+        "bolt_before": {
+          "edit_to_viewport": {
+            "median_ms": 95.24975,
+            "p95_ms": 145.3853,
+            "samples_ms": [
+              107.6131,
+              145.3853,
+              128.3987,
+              78.8029,
+              84.8971,
+              86.3349,
+              99.3269,
+              109.2683,
+              91.1726,
+              74.2579
+            ]
+          },
+          "open_to_initial_colors": {
+            "median_ms": 184.37655,
+            "p95_ms": 227.2967,
+            "samples_ms": [
+              189.0309,
+              227.2967,
+              214.5067,
+              179.7222,
+              175.6142,
+              171.3701,
+              189.8685,
+              165.5863,
+              193.2268,
+              164.5121
+            ]
+          },
+          "open_to_revised_viewport": {
+            "median_ms": 280.64865,
+            "p95_ms": 373.6922,
+            "samples_ms": [
+              297.5736,
+              373.6922,
+              343.9425,
+              259.5053,
+              261.5497,
+              258.7829,
+              290.2786,
+              275.8557,
+              285.4416,
+              239.6937
+            ]
+          }
+        }
+      }
+    }
+  },
+  "roslyn_assembly_sha256": "f3ea0b998ca144a8c48a72c5a44f33fb0d00400adb99960cf2ad711a70098886",
+  "finished_utc": "2026-12-03T20:53:20.979240+00:00"
+}

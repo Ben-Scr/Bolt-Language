@@ -68,20 +68,20 @@ public:
     FieldInfo[] GetProperties() { Check(); return properties; }
     MethodInfo[] GetMethods() { Check(); return methods; }
     bool HasField(string key) {
-        Check(); for (FieldInfo item : fields) if (item.Name == key) return true; return false;
+        Check(); for (int i = 0; i < fields.Length; i++) if (fields[i].Name == key) return true; return false;
     }
     bool HasProperty(string key) {
-        Check(); for (FieldInfo item : properties) if (item.Name == key) return true; return false;
+        Check(); for (int i = 0; i < properties.Length; i++) if (properties[i].Name == key) return true; return false;
     }
     bool HasMethod(string key) {
-        Check(); for (MethodInfo item : methods) if (item.Name == key) return true; return false;
+        Check(); for (int i = 0; i < methods.Length; i++) if (methods[i].Name == key) return true; return false;
     }
     FieldInfo GetField(string key) {
-        Check(); for (FieldInfo item : fields) if (item.Name == key) return item;
+        Check(); for (int i = 0; i < fields.Length; i++) if (fields[i].Name == key) return fields[i];
         throw ReflectionException("Field not found: " + key);
     }
     FieldInfo GetProperty(string key) {
-        Check(); for (FieldInfo item : properties) if (item.Name == key) return item;
+        Check(); for (int i = 0; i < properties.Length; i++) if (properties[i].Name == key) return properties[i];
         throw ReflectionException("Property not found: " + key);
     }
     [ReadOnly] string ToString() { Check(); return name; }

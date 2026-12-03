@@ -75,6 +75,36 @@ Use `if (condition) … elif (condition) … else …` for branching. `while (co
 
 A `switch (value)` evaluates the selector once. Integers, enums, characters, strings and booleans can select a branch. Use `case` with a constant and `default` for the remaining values. Consecutive labels can select the same block. Reaching the end of the selected branch continues after the switch. `break` leaves the nearest loop or switch early. A `continue` inside a switch within a loop advances the loop. [Switch and closure examples](../tests/features/closures-switch.bolt)
 
+### Enums with payloads
+
+A case can declare typed fields. Construct it with `Enum.Case(arguments)`. A case without fields uses `Enum.Case`.
+
+```bolt
+enum PlayerState {
+    Idle,
+    Running(float speed),
+    Stunned(float secondsLeft)
+}
+
+float MovementSpeed(PlayerState state) {
+    switch (state) {
+        case PlayerState.Idle:
+        case PlayerState.Stunned:
+            return 0.0f;
+        case PlayerState.Running(let speed):
+            return speed;
+    }
+}
+```
+
+A payload switch must cover every case or include `default`. The selector is evaluated once. A bare case name ignores its payload. To read the fields, bind each one in declaration order with `let`. These read-only locals belong to that branch and retain their values if the original enum is reassigned. A branch with bindings takes a single case label.
+
+A generic declaration such as `enum Result<T, E> { Ok(T value), Error(E reason) }` selects storage for each concrete combination of type arguments. For example, `Result<int, string>.Ok(42)` constructs a success value.
+
+Payload enums are values. Fields can hold storable Bolt types, including structs, strings, arrays, optionals and pointers. Payloads follow their type's normal copy and lifetime rules. References and arena owners cannot be fields. The first payload-free case is the default value. When every case carries data, construct a case explicitly.
+
+Direct native builds store the tag and payload slots inline. Cases reuse slots of the same storage type. Different storage types can increase the enum's size. An inactive user-defined payload runs no constructor or destructor. Both floating-point cases in `PlayerState` share one slot, so the complete native value occupies eight bytes on desktop targets. Ordinary integer enums retain their integer representation and switch rules.
+
 ## Functions, parameters and overloads
 
 A function declaration gives the result type, name and typed parameters. Parameters are values by default. Write `T&` to mutate a caller's variable and `const T&` to read a borrowed value. Trailing default arguments allow a caller to omit values. Methods can be overloaded by parameter signature.

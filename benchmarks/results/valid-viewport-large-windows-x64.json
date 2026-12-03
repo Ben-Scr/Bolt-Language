@@ -1,0 +1,433 @@
+{
+  "started_utc": "2026-12-03T20:50:16.355254+00:00",
+  "host": "Windows-11-10.0.26300-SP0",
+  "processor": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+  "logical_processors": 24,
+  "fixture_context": "plain",
+  "runs": 20,
+  "warmup": 5,
+  "states": [
+    "valid",
+    "unfinished_statement"
+  ],
+  "edits": [
+    "type_character"
+  ],
+  "bolt_oracle": "fresh process, first-open full tokens",
+  "binaries_sha256": {
+    "bolt": "ff4c6ee99f44401c6f71eea4572c0a2ccb897b7cbc1ffd4b08d0e1d4af64f82e",
+    "csharp": "e67f9559c27098575954eb482627f2531fb9632385fb52a05f3c4464127f2d81",
+    "bolt_before": "f94f3fde98ed1830a289c53343c10b04c768e067690c41b6e71c1b370ad5fdeb"
+  },
+  "roslyn_version": "5.13.0-1.26514.10+d82b7f7dc6c203f66c41a23207e10bf462af896f",
+  "fixtures": {
+    "locals_2048": {
+      "bolt": {
+        "server_info": {
+          "name": "Bolt Language Server",
+          "version": "0.1.0"
+        },
+        "supports_range": true,
+        "source_bytes": 100335,
+        "document_lines": 2056,
+        "edit_position": {
+          "line": 2049,
+          "character": 31
+        },
+        "metrics": {
+          "valid_document_type_character": {
+            "median_ms": 48.23385,
+            "p95_ms": 53.1203,
+            "samples_ms": [
+              49.3276,
+              49.5694,
+              53.1203,
+              50.1614,
+              43.1593,
+              45.4355,
+              46.6491,
+              45.0892,
+              44.0722,
+              47.1752,
+              48.4982,
+              52.2271,
+              47.5865,
+              46.6628,
+              53.3206,
+              50.9257,
+              50.7115,
+              49.1366,
+              47.9695,
+              46.6217
+            ],
+            "tokens_by_expression": {
+              "Values": 24607,
+              "Value": 24607
+            }
+          },
+          "valid_viewport_type_character": {
+            "median_ms": 25.3265,
+            "p95_ms": 34.4371,
+            "samples_ms": [
+              32.2506,
+              24.8632,
+              34.4371,
+              24.8552,
+              25.1587,
+              83.0431,
+              26.2095,
+              27.5884,
+              26.6315,
+              29.0508,
+              24.4281,
+              24.7568,
+              25.2533,
+              26.9131,
+              23.2548,
+              25.4294,
+              25.1054,
+              25.3997,
+              23.6909,
+              23.1158
+            ],
+            "tokens_by_expression": {
+              "Values": 687,
+              "Value": 687
+            }
+          },
+          "unfinished_statement_document_type_character": {
+            "median_ms": 47.42645,
+            "p95_ms": 50.8522,
+            "samples_ms": [
+              49.2506,
+              49.1287,
+              50.3245,
+              49.1783,
+              50.976,
+              45.468,
+              49.1161,
+              47.6164,
+              46.4684,
+              47.2365,
+              44.6953,
+              48.1435,
+              50.8522,
+              41.5555,
+              39.5231,
+              37.7811,
+              30.6891,
+              34.415,
+              49.3162,
+              41.9582
+            ],
+            "tokens_by_expression": {
+              "Values": 24608,
+              "Value": 24608
+            }
+          },
+          "unfinished_statement_viewport_type_character": {
+            "median_ms": 30.4498,
+            "p95_ms": 35.4733,
+            "samples_ms": [
+              27.6157,
+              32.539,
+              28.5887,
+              28.607,
+              30.1035,
+              29.1207,
+              28.1451,
+              30.7961,
+              35.4733,
+              31.3947,
+              29.0739,
+              32.1368,
+              26.9391,
+              25.1145,
+              34.6206,
+              31.7847,
+              32.446,
+              31.6046,
+              29.0476,
+              36.433
+            ],
+            "tokens_by_expression": {
+              "Values": 688,
+              "Value": 688
+            }
+          }
+        }
+      },
+      "csharp": {
+        "server_info": {
+          "name": "CSharpVisualBasicLanguageServerFactory"
+        },
+        "supports_range": true,
+        "source_bytes": 100334,
+        "document_lines": 2056,
+        "edit_position": {
+          "line": 2049,
+          "character": 31
+        },
+        "metrics": {
+          "valid_document_type_character": {
+            "median_ms": 128.95065,
+            "p95_ms": 250.3696,
+            "samples_ms": [
+              250.3696,
+              263.008,
+              185.2572,
+              130.9651,
+              127.6097,
+              130.2916,
+              109.8209,
+              167.921,
+              105.3453,
+              108.0344,
+              108.8651,
+              114.8728,
+              119.0459,
+              142.6622,
+              179.9418,
+              117.9114,
+              127.2455,
+              135.3196,
+              120.2966,
+              152.2319
+            ],
+            "tokens_by_expression": {
+              "Values": 24605,
+              "Value": 24605
+            }
+          },
+          "valid_viewport_type_character": {
+            "median_ms": 12.65905,
+            "p95_ms": 32.6706,
+            "samples_ms": [
+              48.8928,
+              11.0439,
+              18.9007,
+              13.8348,
+              10.472,
+              22.6739,
+              21.064,
+              14.587,
+              32.6706,
+              14.1186,
+              13.3391,
+              18.9179,
+              11.979,
+              11.3841,
+              11.0517,
+              10.3757,
+              10.8242,
+              11.7684,
+              9.4867,
+              10.2033
+            ],
+            "tokens_by_expression": {
+              "Values": 687,
+              "Value": 687
+            }
+          },
+          "unfinished_statement_document_type_character": {
+            "median_ms": 108.9511,
+            "p95_ms": 146.5579,
+            "samples_ms": [
+              157.6932,
+              108.7193,
+              115.2775,
+              113.2011,
+              105.5314,
+              109.1829,
+              112.7253,
+              113.423,
+              146.5579,
+              104.1987,
+              109.211,
+              114.5602,
+              99.8125,
+              93.3242,
+              96.9624,
+              87.5246,
+              117.1465,
+              93.231,
+              89.9613,
+              94.487
+            ],
+            "tokens_by_expression": {
+              "Values": 24606,
+              "Value": 24606
+            }
+          },
+          "unfinished_statement_viewport_type_character": {
+            "median_ms": 9.497599999999998,
+            "p95_ms": 17.6678,
+            "samples_ms": [
+              10.6645,
+              10.5348,
+              9.4355,
+              9.4217,
+              64.1592,
+              8.902,
+              9.5597,
+              9.0797,
+              10.0778,
+              10.5027,
+              7.6963,
+              8.8653,
+              9.849,
+              9.151,
+              7.821,
+              9.7425,
+              9.7605,
+              7.9593,
+              17.6678,
+              8.1958
+            ],
+            "tokens_by_expression": {
+              "Values": 688,
+              "Value": 688
+            }
+          }
+        }
+      },
+      "bolt_before": {
+        "server_info": {
+          "name": "Bolt Language Server",
+          "version": "0.1.0"
+        },
+        "supports_range": true,
+        "source_bytes": 100335,
+        "document_lines": 2056,
+        "edit_position": {
+          "line": 2049,
+          "character": 31
+        },
+        "metrics": {
+          "valid_document_type_character": {
+            "median_ms": 140.1845,
+            "p95_ms": 164.2522,
+            "samples_ms": [
+              222.8189,
+              153.0683,
+              133.0717,
+              144.6033,
+              131.8154,
+              134.9107,
+              129.8824,
+              128.4322,
+              136.5623,
+              141.7051,
+              140.6715,
+              133.0427,
+              139.927,
+              143.309,
+              164.2522,
+              151.317,
+              139.5422,
+              139.9931,
+              143.6901,
+              140.3759
+            ],
+            "tokens_by_expression": {
+              "Values": 24607,
+              "Value": 24607
+            }
+          },
+          "valid_viewport_type_character": {
+            "median_ms": 136.59395,
+            "p95_ms": 162.2987,
+            "samples_ms": [
+              162.2987,
+              139.7901,
+              131.9801,
+              137.1609,
+              133.3858,
+              188.3076,
+              142.0627,
+              149.4357,
+              153.5931,
+              143.8448,
+              144.2302,
+              136.027,
+              126.3805,
+              134.458,
+              125.1789,
+              138.6774,
+              117.0409,
+              116.3717,
+              114.3723,
+              121.6505
+            ],
+            "tokens_by_expression": {
+              "Values": 687,
+              "Value": 687
+            }
+          },
+          "unfinished_statement_document_type_character": {
+            "median_ms": 61.62015,
+            "p95_ms": 69.73,
+            "samples_ms": [
+              59.5514,
+              65.7055,
+              65.0342,
+              68.043,
+              66.8323,
+              64.905,
+              63.5177,
+              61.4491,
+              61.4607,
+              57.3604,
+              69.73,
+              81.3227,
+              65.097,
+              61.7796,
+              53.0708,
+              53.56,
+              53.6562,
+              56.5452,
+              57.9053,
+              56.2345
+            ],
+            "tokens_by_expression": {
+              "Values": 24608,
+              "Value": 24608
+            }
+          },
+          "unfinished_statement_viewport_type_character": {
+            "median_ms": 46.544399999999996,
+            "p95_ms": 51.8529,
+            "samples_ms": [
+              46.2763,
+              48.3219,
+              44.7239,
+              47.7454,
+              47.2323,
+              49.8904,
+              49.3495,
+              45.9174,
+              45.3578,
+              48.779,
+              45.5041,
+              44.6242,
+              43.7371,
+              45.1301,
+              46.0549,
+              52.0915,
+              45.9869,
+              46.8125,
+              47.6965,
+              51.8529
+            ],
+            "tokens_by_expression": {
+              "Values": 688,
+              "Value": 688
+            }
+          }
+        }
+      }
+    }
+  },
+  "roslyn_assembly_sha256": "f3ea0b998ca144a8c48a72c5a44f33fb0d00400adb99960cf2ad711a70098886",
+  "finished_utc": "2026-12-03T20:50:48.522299+00:00"
+}

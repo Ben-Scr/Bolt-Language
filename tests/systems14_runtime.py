@@ -33,8 +33,13 @@ def main():
    call([bolt,'run',ROOT/'tests'/f'{fixture}.bolt','--backend','cpp','--cxx',args.cxx,
          '-o',work/('completion'+('.exe' if os.name=='nt' else ''))],work)
    groups+=1
+  if not args.cpp_only and 'LLVM: not available:' not in backends:
+   output=work/('standalone-callables'+('.exe' if os.name=='nt' else ''))
+   r=call([bolt,'run',ROOT/'tests/systems14/ThreadCallables.bolt','--no-runtime','-o',output],work)
+   assert 'THREADCALLABLES14:ok' in r.stdout,r.stderr
+   groups+=1
   for label,flags in configs:
-   for case in ('Memory','Exceptions','Threading','Process','Network','Diagnostics','RawTransfer'):
+   for case in ('Memory','Exceptions','Threading','ThreadCallables','Process','Network','Diagnostics','RawTransfer'):
     output=work/(label+'-'+case+('.exe' if os.name=='nt' else ''))
     cmd=[bolt,'run',ROOT/'tests/systems14'/f'{case}.bolt',*flags,'--no-timings']
     if '--jit' not in flags:cmd+=['-o',output]
@@ -56,5 +61,21 @@ def main():
   # Fail-before-start validation: job callback missing, wrong atomic type.
   for name,source in [('no_run','import System.Threading\nclass Empty{}static class Program{public:void Main(){Thread t=Thread.Start(Empty());}}'),('wrong_atomic','import System.Threading\nstatic class Program{public:void Main(){Atomic<string> a;}}')]:
    f=work/(name+'.bolt');f.write_text(source,encoding='utf-8');r=call([bolt,'check',f],work,expected=1);assert 'error BLT' in r.stderr,r.stderr;groups+=1;print('PASS reject',name,flush=True)
+  invalid_callbacks = [
+   ('return type', 'int Work(){return 1;}', 'Thread.Start(Work);', 'no matching overload'),
+   ('argument type', 'void Work(int n){}', 'Thread.Start(Work,"bad");', 'no matching overload'),
+   ('ambiguous', 'void Work(int a,long b){} void Work(long a,int b){}', 'Thread.Start(Work,1,1);', 'ambiguous'),
+   ('reference', 'void Work(int& n){}', 'int n=3; Thread.Start(Work,n);', 'cannot retain'),
+   ('raw pointer', 'void Work(int* p){}', 'int n=3; Thread.Start(Work,&n);', 'cannot retain'),
+   ('borrowed capture', '', 'int n=3; int* p=&n; Thread.Start(() => {Print(*p);});', 'cannot capture'),
+   ('nested borrow', '', 'Box b; Thread.Start(() => {Print(*b.P);});', 'owned lambda captures'),
+   ('lambda arity', '', 'Thread.Start((n) => {Print(n);});', 'parameter count'),
+  ]
+  for name,methods,body,diagnostic in invalid_callbacks:
+   f=work/'invalid-callback.bolt'
+   f.write_text('import System.Threading\nclass Box{public:int* P;} static class Program{public:'+methods+' void Main(){'+body+'}}',encoding='utf-8')
+   result=call([bolt,'check',f],work,expected=1)
+   assert diagnostic in result.stderr,(name,result.stderr)
+   groups+=1
  print(f'{groups} System14 groups passed',flush=True)
 if __name__=='__main__':main()

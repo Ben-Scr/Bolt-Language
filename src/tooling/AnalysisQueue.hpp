@@ -12,7 +12,7 @@ class AnalysisQueue {
     std::thread worker;
 
 public:
-    explicit AnalysisQueue(std::function<void(const J&)> handle)
+    explicit AnalysisQueue(std::function<void(const J&,const std::vector<J>&)> handle)
         :worker([this,handle=std::move(handle)]{
             std::unique_lock lock(mutex);
             for(;;){
@@ -21,12 +21,28 @@ public:
                 auto entry=std::move(entries.front());
                 entries.pop_front();
                 queued_bytes-=entry.bytes;
+                std::vector<J> following;
+                const auto& first=entry.message;
+                if(!first.contains("id")&&first["method"].string()=="textDocument/didChange"){
+                    const auto uri=first["params"]["textDocument"]["uri"].string();
+                    // A request or a different document observes the preceding
+                    // snapshot. Only batch edits already waiting ahead of it.
+                    while(!entries.empty()){
+                        const auto& next=entries.front().message;
+                        if(next.contains("id")||next["method"].string()!="textDocument/didChange"||
+                           next["params"]["textDocument"]["uri"].string()!=uri)break;
+                        queued_bytes-=entries.front().bytes;
+                        following.push_back(std::move(entries.front().message));
+                        entries.pop_front();
+                    }
+                }
                 working=true;
                 changed.notify_all();
                 lock.unlock();
-                handle(entry.message);
+                handle(entry.message,following);
                 lock.lock();
                 working=false;
+                changed.notify_all();
             }
         }){}
     ~AnalysisQueue(){
@@ -37,6 +53,10 @@ public:
     bool idle(){
         std::lock_guard lock(mutex);
         return !working&&entries.empty();
+    }
+    void drain(){
+        std::unique_lock lock(mutex);
+        changed.wait(lock,[&]{return !working&&entries.empty();});
     }
     void push(J message,std::size_t bytes){
         std::unique_lock lock(mutex);

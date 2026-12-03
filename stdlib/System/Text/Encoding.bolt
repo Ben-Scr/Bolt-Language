@@ -83,6 +83,20 @@ public:
     }
 }
 
+#ifndef BoltStandaloneCore
+static class TextDecoding
+{
+public:
+    bool TryUtf8(const byte[]& bytes, string& result)
+    {
+        try { result = string.FromUtf8(bytes); }
+        catch (FormatException& error) { return false; }
+        catch (ArgumentException& error) { return false; }
+        return true;
+    }
+}
+#endif
+
 public static class ASCIIEncoding
 {
 public:
@@ -95,9 +109,18 @@ public:
 
     string GetString(const byte[]& bytes)
     {
-        for (int i = 0; i < bytes.Length; i++)
-            if (bytes[i] > 127) throw FormatException("Invalid ASCII byte.");
-        return string.FromUtf8(bytes);
+#ifdef BoltStandaloneCore
+        if (bytes.Length == 0) return "";
+        ulong length = (ulong)bytes.Length;
+        byte* data = Bolt.Runtime.TypedMemory.ArrayData(bytes, 0);
+        if (Bolt.Runtime.StandaloneCore.AsciiEnd(data, 0ul, length) != length)
+            throw FormatException("Invalid ASCII byte.");
+        return Bolt.Runtime.NativeString.FromUtf8(data, length);
+#else
+        string text;
+        if (TextDecoding.TryUtf8(bytes, text) && text.Length == bytes.Length) return text;
+        throw FormatException("Invalid ASCII byte.");
+#endif
     }
 }
 
@@ -225,8 +248,18 @@ public:
 
     string GetString(const byte[]& bytes)
     {
+#ifdef BoltStandaloneCore
+        if (bytes.Length == 0) return "";
+        ulong length = (ulong)bytes.Length;
+        byte* data = Bolt.Runtime.TypedMemory.ArrayData(bytes, 0);
+        if (Bolt.Runtime.StandaloneCore.ScalarCount(data, length) != ulong.MaxValue)
+            return Bolt.Runtime.NativeString.FromUtf8(data, length);
+#else
+        string text;
+        if (TextDecoding.TryUtf8(bytes, text)) return text;
+#endif
+        // Classify malformed input with the same diagnostics on every backend.
         int p = 0;
-
         while (p < bytes.Length)
         {
             int first = (int)bytes[p];
@@ -521,18 +554,28 @@ public:
 
 public static class HexEncoding
 {
+private:
+    // Uppercase and lowercase ASCII digits, addressed by a 16-byte offset.
+    static const byte[] Digits = {
+        48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 65, 66, 67, 68, 69, 70,
+        48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102
+    };
+    // The optimized native backend fills complete blocks. Other backends
+    // return zero and use the scalar loop for the whole input.
+    ulong EncodeBlocks(const byte& first, byte& dest, ulong blocks, bool uppercase) { return 0ul; }
 public:
     string Encode(const byte[]& bytes, bool uppercase = true)
     {
         if (bytes.Length == 0) return "";
         if (bytes.Length > int.MaxValue / 2) throw OverflowException("Hex output is too long.");
         byte[] result = new byte[bytes.Length * 2];
-        byte[] digits = (uppercase ? "0123456789ABCDEF" : "0123456789abcdef").ToUtf8();
-        for (int i = 0; i < bytes.Length; i++)
+        int digitOffset = uppercase ? 0 : 16;
+        ulong first = bytes.Length >= 16 ? EncodeBlocks(bytes[0], result[0], (ulong)(bytes.Length / 16), uppercase) * 16ul : 0ul;
+        for (int i = (int)first; i < bytes.Length; i++)
         {
             int value = (int)bytes[i];
-            result[i * 2] = digits[value >> 4];
-            result[i * 2 + 1] = digits[value & 15];
+            result[i * 2] = Digits[digitOffset + (value >> 4)];
+            result[i * 2 + 1] = Digits[digitOffset + (value & 15)];
         }
         return string.FromUtf8(result);
     }
@@ -555,9 +598,122 @@ public:
     }
 }
 
+static class Base64Encoder
+{
+private:
+    // The standard and URL alphabets occupy consecutive 64-byte ranges.
+    static const byte[] Alphabet = {
+        65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80,
+        81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 97, 98, 99, 100, 101, 102,
+        103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118,
+        119, 120, 121, 122, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 43, 47,
+        65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80,
+        81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 97, 98, 99, 100, 101, 102,
+        103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118,
+        119, 120, 121, 122, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 45, 95
+    };
+    // Each native block consumes twelve input bytes and writes sixteen ASCII bytes.
+    ulong EncodeBlocks(const byte& first, byte& dest, ulong blocks, bool url) { return 0ul; }
+public:
+    string Encode(const byte[]& bytes, bool url, bool padding)
+    {
+        int count = bytes.Length;
+        if (count == 0) return "";
+        long size = (((long)count + 2) / 3) * 4;
+        if (size > int.MaxValue) throw OverflowException("Base64 output is too long.");
+        int remainder = count % 3;
+        if (!padding && remainder != 0) size -= 3 - remainder;
+        byte[] result = new byte[(int)size];
+#ifdef BoltStandaloneCore
+        byte* input = Bolt.Runtime.TypedMemory.ArrayData(bytes, 0);
+        byte* dest = &result[0];
+#else
+        const byte[]& input = bytes;
+        byte[]& dest = result;
+#endif
+        // Each complete group reads three bytes and writes four. Access the
+        // final byte first so checked backends can reuse its bounds proof.
+        int alphabetOffset = url ? 64 : 0;
+        ulong full = (ulong)(count / 3);
+        ulong first = count >= 12 ? EncodeBlocks(bytes[0], result[0], full / 4ul, url) * 4ul : 0ul;
+        for (ulong group = first; group < full; group++)
+        {
+            ulong from = group * 3ul;
+            ulong to = group * 4ul;
+            int c = (int)input[from + 2ul];
+            int b = (int)input[from + 1ul];
+            int a = (int)input[from];
+            dest[to + 3ul] = Alphabet[alphabetOffset + (c & 63)];
+            dest[to + 2ul] = Alphabet[alphabetOffset + (((b & 15) << 2) | (c >> 6))];
+            dest[to + 1ul] = Alphabet[alphabetOffset + (((a & 3) << 4) | (b >> 4))];
+            dest[to] = Alphabet[alphabetOffset + (a >> 2)];
+        }
+        if (remainder > 0)
+        {
+            int p = count - remainder;
+            int outIndex = (int)(full * 4ul);
+            int n = (int)input[p] << 16;
+            if (remainder == 2) n |= (int)input[p + 1] << 8;
+            dest[outIndex++] = Alphabet[alphabetOffset + (n >> 18)];
+            dest[outIndex++] = Alphabet[alphabetOffset + ((n >> 12) & 63)];
+            if (remainder == 2) dest[outIndex++] = Alphabet[alphabetOffset + ((n >> 6) & 63)];
+            elif (padding) dest[outIndex++] = (byte)'=';
+            if (padding) dest[outIndex] = (byte)'=';
+        }
+
+#ifdef BoltStandaloneCore
+        return Bolt.Runtime.NativeString.FromUtf8(&result[0], (ulong)size);
+#else
+        return string.FromUtf8(result);
+#endif
+    }
+}
+
 public static class Base64Encoding
 {
 private:
+    // Complete ASCII quartets normally need a single read of each input byte.
+    // A zero table entry requests the whitespace and diagnostic path below.
+    byte[] TryDecodeQuartets(const byte[]& input)
+    {
+        int count = input.Length;
+        int padding = input[count - 1] == (byte)'=' ? (input[count - 2] == (byte)'=' ? 2 : 1) : 0;
+        int groups = count / 4;
+        byte[] result = new byte[groups * 3 - padding];
+        byte[] values = new byte[256];
+        for (int i = 0; i < 26; i++) {
+            values[(int)'A' + i] = (byte)(i + 1);
+            values[(int)'a' + i] = (byte)(i + 27);
+        }
+        for (int i = 0; i < 10; i++) values[(int)'0' + i] = (byte)(i + 53);
+        values[(int)'+'] = (byte)63;
+        values[(int)'/'] = (byte)64;
+        int complete = groups - (padding != 0 ? 1 : 0);
+        for (int g = 0; g < complete; g++) {
+            int from = g * 4;
+            int to = g * 3;
+            int d = (int)values[input[from + 3]] - 1;
+            int c = (int)values[input[from + 2]] - 1;
+            int b = (int)values[input[from + 1]] - 1;
+            int a = (int)values[input[from]] - 1;
+            if ((a | b | c | d) < 0) return new byte[0];
+            result[to + 2] = (byte)(((c & 3) << 6) | d);
+            result[to + 1] = (byte)(((b & 15) << 4) | (c >> 2));
+            result[to] = (byte)((a << 2) | (b >> 4));
+        }
+        if (padding != 0) {
+            int from = count - 4;
+            int to = complete * 3;
+            int a = (int)values[input[from]] - 1;
+            int b = (int)values[input[from + 1]] - 1;
+            int c = padding == 2 ? 0 : (int)values[input[from + 2]] - 1;
+            if ((a | b | c) < 0) return new byte[0];
+            result[to] = (byte)((a << 2) | (b >> 4));
+            if (padding == 1) result[to + 1] = (byte)(((b & 15) << 4) | (c >> 2));
+        }
+        return result;
+    }
+
     int Value(char c)
     {
         if (c >= 'A' && c <= 'Z') return (int)c - (int)'A';
@@ -571,39 +727,19 @@ private:
 public:
     string Encode(const byte[]& bytes)
     {
-        if (bytes.Length == 0) return "";
-        long size = (((long)bytes.Length + 2) / 3) * 4;
-        if (size > int.MaxValue) throw OverflowException("Base64 output is too long.");
-        byte[] result = new byte[(int)size];
-        byte[] alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".ToUtf8();
-        int p = 0;
-        int outIndex = 0;
-        while (p + 2 < bytes.Length)
-        {
-            int n = ((int)bytes[p] << 16) | ((int)bytes[p + 1] << 8) | (int)bytes[p + 2];
-            result[outIndex++] = alphabet[n >> 18];
-            result[outIndex++] = alphabet[(n >> 12) & 63];
-            result[outIndex++] = alphabet[(n >> 6) & 63];
-            result[outIndex++] = alphabet[n & 63];
-            p += 3;
-        }
-
-        int remaining = bytes.Length - p;
-        if (remaining > 0)
-        {
-            int n = (int)bytes[p] << 16;
-            if (remaining == 2) n |= (int)bytes[p + 1] << 8;
-            result[outIndex++] = alphabet[n >> 18];
-            result[outIndex++] = alphabet[(n >> 12) & 63];
-            result[outIndex++] = remaining == 2 ? alphabet[(n >> 6) & 63] : (byte)'=';
-            result[outIndex] = (byte)'=';
-        }
-
-        return string.FromUtf8(result);
+        return Base64Encoder.Encode(bytes, false, true);
     }
 
     byte[] Decode(const string& text)
     {
+        int size = text.Length;
+        // Eight quartets amortize the byte lookup table. A scalar count up to
+        // this limit also guarantees ByteLength fits an int for any UTF-8 text.
+        if (size >= 32 && size <= int.MaxValue / 4 && (size & 3) == 0 && text.ByteLength == size) {
+            byte[] ascii = text.ToUtf8();
+            byte[] decoded = TryDecodeQuartets(ascii);
+            if (decoded.Length != 0) return decoded;
+        }
         char[] compact = text.ToCharArray();
         int useful = 0;
         // Text produced by Encode has no whitespace and needs no writes.
@@ -670,13 +806,7 @@ public static class Base64UrlEncoding
 public:
     string Encode(const byte[]& bytes, bool padding = false)
     {
-        string value = Base64Encoding.Encode(bytes).Replace('+', '-').Replace('/', '_');
-        if (!padding)
-        {
-            while (value.Length > 0 && value[value.Length - 1] == '=')
-                value = value.Remove(value.Length - 1, 1);
-        }
-        return value;
+        return Base64Encoder.Encode(bytes, true, padding);
     }
 
     byte[] Decode(const string& value)

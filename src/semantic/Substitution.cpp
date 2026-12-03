@@ -1,4 +1,5 @@
 #include "Substitution.hpp"
+#include "../PayloadEnums.hpp"
 #include <bolt/Types.hpp>
 #include <cctype>
 #include <optional>
@@ -167,6 +168,21 @@ Substitution Substitution::without_parameters(const std::vector<std::string>& pa
 }
 
 void substitute(Class& instance, const Substitution& map) {
+    if (!instance.payload_cases.empty()) {
+        // Choose storage after substitution: two parameters can become the
+        // same type, and an already optional argument needs no extra wrapper.
+        std::vector<payload_enum::Declaration> cases;
+        for (auto& factory : instance.methods) {
+            for (auto& p : factory.parameters) p.type = substitute(p.type, map);
+            cases.push_back({factory.token, std::move(factory.parameters)});
+        }
+        instance.fields.clear();
+        instance.methods.clear();
+        instance.properties.clear();
+        instance.payload_cases.clear();
+        payload_enum::define(instance, cases);
+        return;
+    }
     instance.base = substitute(instance.base, map);
     for (auto& base : instance.interfaces) base = substitute(base, map);
     for (auto& field : instance.fields) {

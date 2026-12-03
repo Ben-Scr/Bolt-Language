@@ -1,0 +1,351 @@
+{
+  "clock": "simulated milliseconds",
+  "node": "v24.22.3",
+  "provider": "active viewport with production document sync and semantic middleware",
+  "arms": {
+    "control": [
+      {
+        "interval_ms": 8,
+        "response_ms": 85,
+        "edits": 20,
+        "document_writes": [
+          21
+        ],
+        "requested_versions": [
+          21
+        ],
+        "painted_versions": [
+          21
+        ],
+        "cancel_signals": 0,
+        "max_inflight": 1
+      },
+      {
+        "interval_ms": 24,
+        "response_ms": 85,
+        "edits": 20,
+        "document_writes": [
+          21
+        ],
+        "requested_versions": [
+          21
+        ],
+        "painted_versions": [
+          21
+        ],
+        "cancel_signals": 0,
+        "max_inflight": 1
+      },
+      {
+        "interval_ms": 35,
+        "response_ms": 85,
+        "edits": 20,
+        "document_writes": [
+          21
+        ],
+        "requested_versions": [
+          21
+        ],
+        "painted_versions": [
+          21
+        ],
+        "cancel_signals": 19,
+        "max_inflight": 1
+      },
+      {
+        "interval_ms": 40,
+        "response_ms": 85,
+        "edits": 20,
+        "document_writes": [
+          2,
+          5,
+          8,
+          11,
+          14,
+          17,
+          20,
+          21
+        ],
+        "requested_versions": [
+          2,
+          5,
+          8,
+          11,
+          14,
+          17,
+          20,
+          21
+        ],
+        "painted_versions": [
+          21
+        ],
+        "cancel_signals": 19,
+        "max_inflight": 1
+      },
+      {
+        "interval_ms": 50,
+        "response_ms": 85,
+        "edits": 20,
+        "document_writes": [
+          2,
+          4,
+          6,
+          8,
+          10,
+          12,
+          14,
+          16,
+          18,
+          20,
+          21
+        ],
+        "requested_versions": [
+          2,
+          4,
+          6,
+          8,
+          10,
+          12,
+          14,
+          16,
+          18,
+          20,
+          21
+        ],
+        "painted_versions": [
+          21
+        ],
+        "cancel_signals": 19,
+        "max_inflight": 1
+      },
+      {
+        "interval_ms": 100,
+        "response_ms": 85,
+        "edits": 20,
+        "document_writes": [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21
+        ],
+        "requested_versions": [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21
+        ],
+        "painted_versions": [
+          21
+        ],
+        "cancel_signals": 19,
+        "max_inflight": 1
+      }
+    ],
+    "candidate": [
+      {
+        "interval_ms": 8,
+        "response_ms": 85,
+        "edits": 20,
+        "document_writes": [
+          21
+        ],
+        "requested_versions": [
+          21
+        ],
+        "painted_versions": [
+          21
+        ],
+        "cancel_signals": 0,
+        "max_inflight": 1
+      },
+      {
+        "interval_ms": 24,
+        "response_ms": 85,
+        "edits": 20,
+        "document_writes": [
+          2,
+          21
+        ],
+        "requested_versions": [
+          2,
+          21
+        ],
+        "painted_versions": [
+          21
+        ],
+        "cancel_signals": 4,
+        "max_inflight": 1
+      },
+      {
+        "interval_ms": 35,
+        "response_ms": 85,
+        "edits": 20,
+        "document_writes": [
+          2,
+          21
+        ],
+        "requested_versions": [
+          2,
+          21
+        ],
+        "painted_versions": [
+          21
+        ],
+        "cancel_signals": 19,
+        "max_inflight": 1
+      },
+      {
+        "interval_ms": 40,
+        "response_ms": 85,
+        "edits": 20,
+        "document_writes": [
+          2,
+          4,
+          7,
+          10,
+          13,
+          16,
+          19,
+          21
+        ],
+        "requested_versions": [
+          2,
+          4,
+          7,
+          10,
+          13,
+          16,
+          19,
+          21
+        ],
+        "painted_versions": [
+          21
+        ],
+        "cancel_signals": 19,
+        "max_inflight": 1
+      },
+      {
+        "interval_ms": 50,
+        "response_ms": 85,
+        "edits": 20,
+        "document_writes": [
+          2,
+          4,
+          6,
+          8,
+          10,
+          12,
+          14,
+          16,
+          18,
+          20,
+          21
+        ],
+        "requested_versions": [
+          2,
+          4,
+          6,
+          8,
+          10,
+          12,
+          14,
+          16,
+          18,
+          20,
+          21
+        ],
+        "painted_versions": [
+          21
+        ],
+        "cancel_signals": 19,
+        "max_inflight": 1
+      },
+      {
+        "interval_ms": 100,
+        "response_ms": 85,
+        "edits": 20,
+        "document_writes": [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21
+        ],
+        "requested_versions": [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21
+        ],
+        "painted_versions": [
+          21
+        ],
+        "cancel_signals": 19,
+        "max_inflight": 1
+      }
+    ]
+  }
+}

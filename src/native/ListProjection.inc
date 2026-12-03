@@ -185,15 +185,23 @@ bool Builder::projected_sum(const Stmt& loop,const Expr& limit,const Expr& updat
     const auto acc_slot = locals.at(acc.local_id);
     auto sum=cast(load(Type::I32,acc_slot),Type::I64,"sext");
     const auto value_at=[&](unsigned index) {
-        return cast(projected_value(*this,p,*p.formula,integer(Type::I32,index)),Type::I64,"sext");
+        return projected_value(*this,p,*p.formula,integer(Type::I32,index));
     };
     const auto length=static_cast<unsigned>(p.length);
     for (unsigned first=0;first<length;) {
         const auto span=std::bit_floor(length-first);
-        auto part=value_at(first);
+        const auto low=value_at(first);
+        auto part=cast(low,Type::I64,"sext");
         if (span>1) {
-            part=instruction(Op::Add,Type::I64,{part,value_at(first+span-1)});
-            part=instruction(Op::Mul,Type::I64,{part,integer(Type::I64,span/2)});
+            // Equal endpoint bits contribute on every iteration; differing bits
+            // contribute exactly half the time. This also exposes XOR permutations
+            // whose subtotal is independent of the captured operands.
+            const auto high=value_at(first+span-1);
+            const auto fixed=cast(instruction(Op::And,Type::I32,{low,high}),Type::I64,"sext");
+            const auto varied=cast(instruction(Op::Xor,Type::I32,{low,high}),Type::I64,"zext");
+            part=instruction(Op::Add,Type::I64,{
+                instruction(Op::Mul,Type::I64,{fixed,integer(Type::I64,span)}),
+                instruction(Op::Mul,Type::I64,{varied,integer(Type::I64,span/2)})});
         }
         sum=instruction(Op::Add,Type::I64,{sum,part});
         first+=span;

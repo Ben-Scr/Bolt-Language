@@ -10,7 +10,7 @@ const path = require('node:path');
 const os = require('node:os');
 const sdk = require('../vscode/src/sdk.cjs');
 const editing = require('../vscode/src/editing.cjs');
-const { scanUntil, paintRange } = require('../vscode/src/editor-palette.cjs');
+const { scanUntil, paintRange, rewindLexical } = require('../vscode/src/editor-palette.cjs');
 const { intellijColors } = require('../vscode/src/intellij-colors.cjs');
 const { batchDocumentChanges } = require('../vscode/src/document-sync.cjs');
 const dark = require('../vscode/themes/dark.json');
@@ -51,6 +51,9 @@ async function serve() {
     const client = connection(process.stdin, process.stdout);
     const docs = new Map(), timers = new Map(), embedded = new Map(), originals = new Map(), models = new Map();
     const lastEdit = new Map();
+    // Typing normally repaints one document repeatedly. Keep its lexical
+    // spans without retaining an entire token array for every open tab.
+    let lexicalEntry;
     let supportsPendingCompletion = false;
     const sync = batchDocumentChanges(() => supportsPendingCompletion);
     let compiler, child, server, sdkError, cacheDir, types = [], generation = 0, supportsSnippets = false;
@@ -117,7 +120,7 @@ async function serve() {
         return value;
     }
     async function describe(doc, epoch) {
-        const text = doc.getText(), semantic = [], lexical = [], runs = [];
+        const text = doc.getText(), semantic = [], runs = [];
         if (server && types.length && settings.semanticHighlighting !== false) {
             const id = key(doc.uri);
             const token = { get isCancellationRequested() { return docs.get(id) !== doc || epoch !== generation; } };
@@ -133,10 +136,13 @@ async function serve() {
                 semantic.push({ start, end: start + data[i + 2], kind: types[data[i + 3]] });
             }
         }
-        if (docs.get(key(doc.uri)) !== doc || epoch !== generation) return;
-        scanUntil(text, 0, text.length, lexical);
+        const id = key(doc.uri);
+        if (docs.get(id) !== doc || epoch !== generation) return;
+        if (lexicalEntry?.id !== id) lexicalEntry = { id, lexical: [], cursor: 0 };
+        const entry = lexicalEntry;
+        if (entry.cursor < text.length) entry.cursor = scanUntil(text, entry.cursor, text.length, entry.lexical);
         let previousEnd = 0;
-        paintRange(lexical, semantic, 0, text.length, (a,b,kind) => {
+        paintRange(entry.lexical, semantic, 0, text.length, (a,b,kind) => {
             const id = kindIds.get(kind);
             if (id === undefined) return;
             runs.push(a - previousEnd, b - a, id);
@@ -199,6 +205,18 @@ async function serve() {
             return result;
         }
         const uri = params?.textDocument?.uri, doc = uri && docs.get(key(uri));
+        if (method === 'bolt/methodHover' || method === 'textDocument/hover') {
+            const hover = await relay('textDocument/hover', remoteParams(params), token);
+            const card = hover?.bolt?.symbolCard;
+            const pages = card ? [card] : hover?.bolt?.methodPages;
+            if (method === 'textDocument/hover') return pages?.length ? null : hover;
+            if (!pages?.length) return null;
+            return { range: hover.range, active: hover.bolt.activeOverload ?? 0, pages: pages.map(page => ({
+                kind: page.kind, layout: page.layout, comment: page.comment, runs: page.runs.map(([text, kind]) => ({
+                    text, dark: darkColors[kind], light: lightColors[kind],
+                })),
+            })) };
+        }
         if (method === 'textDocument/formatting') {
             if (!doc || originals.has(key(uri))) return [];
             const text = doc.getText(), formatted = editing.format(text);
@@ -248,10 +266,15 @@ async function serve() {
         if (item?.uri) {
             const id = key(item.uri);
             let doc = docs.get(id);
-            if (method === 'textDocument/didOpen') doc = snapshot(item.uri, item.version, item.text);
+            if (method === 'textDocument/didOpen') {
+                doc = snapshot(item.uri, item.version, item.text);
+                if (lexicalEntry?.id === id) lexicalEntry = undefined;
+            }
             if (method === 'textDocument/didChange' && doc) {
                 for (const change of params.contentChanges) {
                     const text = doc.getText();
+                    if (lexicalEntry?.id === id)
+                        rewindLexical(lexicalEntry, change.range ? doc.offsetAt({ line: change.range.start.line, character: 0 }) : 0);
                     doc = snapshot(item.uri, item.version, change.range
                         ? text.slice(0, doc.offsetAt(change.range.start)) + change.text + text.slice(doc.offsetAt(change.range.end))
                         : change.text);
@@ -259,6 +282,7 @@ async function serve() {
             }
             if (method === 'textDocument/didClose') {
                 clearTimeout(timers.get(id)); timers.delete(id); docs.delete(id); lastEdit.delete(id);
+                if (lexicalEntry?.id === id) lexicalEntry = undefined;
             }
             else if (doc) {
                 docs.set(id, doc);

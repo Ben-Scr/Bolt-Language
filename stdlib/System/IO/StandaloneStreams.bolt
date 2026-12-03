@@ -119,6 +119,7 @@ private:
 #endif
     }
 #endif
+protected:
     int ReadRaw(byte* buffer, int count)
     {
         RequireOpen();
@@ -146,7 +147,6 @@ private:
         s->Cursor += count;
         return count;
     }
-protected:
     void WriteRaw(const byte* buffer, int count)
     {
         RequireOpen();
@@ -314,6 +314,15 @@ public:
 class StreamView : Stream
 {
 public:
+    void ReadExactly(byte* destination, int count) {
+        int used = 0;
+        while (used < count) {
+            int n = ReadRaw(&destination[used], count - used);
+            if (n == 0) throw EndOfStreamException("Not enough bytes remain.");
+            used += n;
+        }
+    }
+    void WriteScalar(const byte* data, int count) { WriteRaw(data, count); }
     void WriteLine(const string& text) {
         ulong size = 0ul;
         const byte* data = TypedMemory.TextData(text, size);

@@ -1,0 +1,17 @@
+import Bolt.Runtime
+
+static class Program {
+public:
+    void Main() {
+        string[] parts = ["a\0b", "😀", "textures", "/"];
+        uint hash = 17u;
+        for (int pass = 0; pass < 8; pass++) {
+            string value = "";
+            for (int i = 0; i < 8192; i++) value += parts[(i + pass) & 3];
+            ulong length = 0ul;
+            byte* bytes = NativeString.Bytes(value, length);
+            for (ulong i = 0ul; i < length; i++) hash = (hash << 5) ^ (hash >> 2) ^ bytes[i];
+        }
+        Print(hash);
+    }
+}

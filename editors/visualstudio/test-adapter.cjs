@@ -53,7 +53,7 @@ test('packaged editor with the real Bolt SDK', { timeout: 30000 }, async t => {
     const project = path.join(root, 'Sample');
     execFileSync(bolt, ['init', project]);
     const file = path.join(project, 'src/Main.bolt'), uri = pathToFileURL(file).href;
-    const text = 'import Console\nstatic class Program {\npublic:\n int Main() {\n int value = 7;\n Console.WriteLine(value);\n return 0;\n }\n}\n';
+    const text = 'import Console\nstatic class Program {\npublic: void Test(System.Diagnostics.Stopwatch* timer) {}\n int Main() {\n int value = 7;\n Console.WriteLine(value);\n return 0;\n }\n}\n';
     await fs.writeFile(file, text);
     const { rpc, capabilities } = await session(t, bolt, project);
     assert.ok(capabilities.definitionProvider);
@@ -76,14 +76,41 @@ test('packaged editor with the real Bolt SDK', { timeout: 30000 }, async t => {
     assert.equal((await call('formatting'))[0].newText, format(text));
     assert.ok((await call('foldingRange')).length);
     const pos = { position: { line: 5, character: 20 } };
-    assert.match((await call('hover', pos)).contents.value, /value/);
+    const variable = await rpc.sendRequest('bolt/methodHover', { ...td, ...pos });
+    const primitive = { ...td, position: { line: 4, character: 2 } };
+    const typeCard = await rpc.sendRequest('bolt/methodHover', primitive);
+    assert.equal(typeCard.pages[0].kind, 'struct');
+    assert.equal(typeCard.pages[0].runs.map(r => r.text).join(''), 'struct System.Int32');
+    assert.equal(typeCard.pages[0].layout, '4 bytes');
+    assert.equal(await call('hover', primitive), null, 'the native type card replaces the fenced code block');
+    assert.equal(variable.pages[0].kind, 'variable');
+    assert.equal(variable.pages[0].layout, '4 bytes');
+    assert.equal(variable.pages[0].runs.map(r => r.text).join(''), 'int value');
     assert.ok((await call('definition', pos)).some(d => d.uri.toLowerCase() === uri.toLowerCase()));
     assert.ok((await call('references', { ...pos, context: { includeDeclaration: true } })).length >= 2);
     assert.ok(await call('rename', { ...pos, newName: 'amount' }));
+    const method = { ...td, position: { line: 5, character: 11 } };
+    const hover = await rpc.sendRequest('bolt/methodHover', method);
+    assert.ok(hover.pages.length >= 2);
+    const hoverSignatures = hover.pages.map(page => page.runs.map(run => run.text).join(''));
+    assert.equal(new Set(hoverSignatures).size, hoverSignatures.length);
+    assert.match(hoverSignatures[hover.active], /void System\.Console\.WriteLine\(.+\);/);
+    const methodName = hover.pages[hover.active].runs.find(run => run.text === 'WriteLine');
+    assert.ok(methodName.dark && methodName.light && methodName.dark !== methodName.light);
+    assert.equal(await call('hover', method), null, 'only native Quick Info renders the method');
     const stdlib = await call('definition', { position: { line: 5, character: 11 } });
     const cached = fileURLToPath(stdlib[0].uri);
     assert.match(await fs.readFile(cached, 'utf8'), /WriteLine/);
     const completions = await call('completion', { position: { line: 4, character: 1 } });
+    assert.ok(!(completions.items || completions).some(i => i.label.startsWith('@')));
+    const qualified = await rpc.sendRequest('bolt/methodHover', { ...td, position: { line: 2, character: 14 } });
+    const signatureRuns = qualified.pages[qualified.active].runs;
+    for (const word of ['System', 'Diagnostics']) {
+        const run = signatureRuns.find(r => r.text === word);
+        assert.equal(run.dark, '#DCDCDC');
+        assert.equal(run.light, '#000000');
+    }
+    assert.equal(signatureRuns.find(r => r.text === 'Stopwatch').dark, '#4EC9B0');
     assert.ok((completions.items || completions).some(i => i.kind === 15 && i.label === 'main'));
     const signatures = await call('signatureHelp', { position: { line: 5, character: 19 } });
     assert.ok(signatures.signatures.length);
@@ -140,13 +167,20 @@ test('offline editing shares the formatter and snippets', { timeout: 10000 }, as
             contentChanges: [{ text: text + suffix }] });
     }
     assert.ok(colorRuns(await edited, text + '// two').some(r => r.word === '// two'));
-    const restore = editorEvent(rpc);
+    const block = editorEvent(rpc);
+    const replace = (line, start, end, value) => ({ range: { start: { line, character: start }, end: { line, character: end } }, text: value });
     await rpc.sendNotification('textDocument/didChange', { textDocument: { ...td.textDocument, version: 4 },
+        contentChanges: [replace(1, 0, 6, '/* start\nfinish'), replace(2, 6, 6, ' */ int number;')] });
+    const rebuilt = colorRuns(await block, text + '/* start\nfinish */ int number;');
+    assert.ok(rebuilt.some(r => r.word === '/* start\nfinish */'));
+    assert.ok(rebuilt.some(r => r.word === 'number'));
+    const restore = editorEvent(rpc);
+    await rpc.sendNotification('textDocument/didChange', { textDocument: { ...td.textDocument, version: 5 },
         contentChanges: [{ text }] });
     await restore;
     assert.equal((await rpc.sendRequest('textDocument/formatting', td))[0].newText, format(text));
     const contexts = ['Type.', 'value->Member42', 'return ordinary', '😀.name', 'ordinary'];
-    await rpc.sendNotification('textDocument/didChange', { textDocument: { ...td.textDocument, version: 5 },
+    await rpc.sendNotification('textDocument/didChange', { textDocument: { ...td.textDocument, version: 6 },
         contentChanges: [{ text: contexts.join('\r\n') }] });
     for (const [line, value] of contexts.entries()) {
         const reply = await rpc.sendRequest('textDocument/completion', { ...td, position: { line, character: value.length } });

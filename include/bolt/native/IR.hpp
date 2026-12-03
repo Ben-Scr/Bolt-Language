@@ -21,7 +21,7 @@ enum class Op {
     FAdd, FSub, FMul, FDiv, FNeg,
     CheckedAdd, CheckedSub, CheckedMul,
     Compare, Cast, Call, CallIndirect, Jump, Branch, Return, Select,
-    // A fixed-size copy between whole array elements, identical or disjoint.
+    // A fixed-size copy of a value between identical or disjoint ranges.
     CopyElement, AtomicCompareExchange, AtomicAdd, FSqrt, AtomicLoad, AtomicExchange, UMulHigh
 };
 struct Instruction {
@@ -43,6 +43,8 @@ struct Block {
     bool cold = false;
 };
 struct Function {
+    enum class CodecBlocks { None, Hex, Base64 };
+    CodecBlocks codec_blocks = CodecBlocks::None;
     std::string name, display_name;
     Type result = Type::Void;
     std::vector<Type> parameters;

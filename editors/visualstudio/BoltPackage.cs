@@ -345,7 +345,8 @@ namespace Bolt.VisualStudio
                 bstrArg = string.Join(" ", args.Select(Tools.Quote)),
                 bstrEnv = env.HasValues ? string.Join("\0", env.Properties().Select(p => p.Name + "=" + (string)p.Value)) + "\0\0" : null,
                 guidLaunchDebugEngine = VSConstants.DebugEnginesGuids.NativeOnly_guid,
-                LaunchFlags = (uint)__VSDBGLAUNCHFLAGS2.DBGLAUNCH_MergeEnv | (debug ? 0u : (uint)__VSDBGLAUNCHFLAGS.DBGLAUNCH_NoDebug)
+                LaunchFlags = (uint)__VSDBGLAUNCHFLAGS158.DBGLAUNCH_IntegratedConsole |
+                    (uint)__VSDBGLAUNCHFLAGS2.DBGLAUNCH_MergeEnv | (debug ? 0u : (uint)__VSDBGLAUNCHFLAGS.DBGLAUNCH_NoDebug)
             };
             debugger.LaunchDebugTargets4(1, new[] {target}, new VsDebugTargetProcessInfo[1]);
         }

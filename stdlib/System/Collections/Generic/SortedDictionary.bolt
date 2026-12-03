@@ -1,4 +1,5 @@
 import Bolt.Runtime
+import Type
 namespace System.Collections.Generic;
 
 // Sorted contiguous entries. An unsuccessful search returns the complemented insertion index.
@@ -7,6 +8,15 @@ public sealed class SortedDictionary<TKey, TValue> : IStringable
 {
 private:
     List<KeyValuePair<TKey, TValue>> entries;
+    int FindForWrite(const TKey& key)
+    {
+        // Numeric keys in ascending order can be appended in a single comparison.
+        // Keep user-defined comparison calls on the ordinary binary search path.
+        int count = entries.Count;
+        if ((Type.IsInteger<TKey>() || Type.IsFloatingPoint<TKey>()) && count > 0 && entries[count - 1].Key < key)
+            return ~count;
+        return Find(key);
+    }
     int Find(const TKey& key)
     {
         int low = 0;
@@ -25,7 +35,7 @@ public:
     int Length => entries.Count;
     bool TryAdd(TKey key, TValue value)
     {
-        int index = Find(key);
+        int index = FindForWrite(key);
         if (index >= 0) return false;
         entries.Insert(~index, KeyValuePair<TKey, TValue>(key, value));
         return true;
@@ -36,7 +46,7 @@ public:
     }
     void Set(TKey key, TValue value)
     {
-        int index = Find(key);
+        int index = FindForWrite(key);
         if (index < 0) entries.Insert(~index, KeyValuePair<TKey, TValue>(key, value));
         else entries[index] = KeyValuePair<TKey, TValue>(entries[index].Key, value);
     }

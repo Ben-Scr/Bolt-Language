@@ -234,7 +234,7 @@ std::pair<Class*,Method*> Analyzer::select(std::vector<std::pair<Class*,Method*>
     }
     std::sort(viable.begin(),viable.end(),[](const auto& a,const auto& b){return a.score<b.score;});
     if(viable.size()>1&&viable[0].score==viable[1].score) {
-        for(const auto& candidate:viable)if(candidate.score==viable.front().score) {
+        if(record_references)for(const auto& candidate:viable)if(candidate.score==viable.front().score) {
             const auto& method=*candidate.m;const auto& owner=*candidate.c;
             const auto id=method.id.empty()?"template:"+owner.name+":"+method.name+":"+std::to_string(method.token.at.offset):"method:"+owner.name+":"+method.id;
             program.semantic_references.push_back({at,id,method.name,"method","",owner.name,method.token.at,true});
@@ -342,7 +342,10 @@ void Analyzer::normalize_arguments(Class& owner,Method& method,std::vector<ExprP
         const bool array_form=arguments.size()-start==method.parameters.size()&&arguments.back()->type==parameter.type;
         if(!array_form) {
             auto pack=std::make_unique<Expr>(Expr::Kind::Array,method.token);pack->type=parameter.type;
-            while(arguments.size()>start+fixed) {pack->args.push_back(std::move(arguments[start+fixed]));arguments.erase(arguments.begin()+static_cast<std::ptrdiff_t>(start+fixed));}
+            const auto first=start+fixed;
+            pack->args.reserve(arguments.size()-first);
+            for(auto i=first;i<arguments.size();++i)pack->args.push_back(std::move(arguments[i]));
+            arguments.resize(first);
             for(auto& item:pack->args)convertible(element_type(parameter.type),*item,parameter.constant);
             pack->dimensions={pack->args.size()};arguments.push_back(std::move(pack));
         }
@@ -370,6 +373,8 @@ std::pair<Class*,Method*> Analyzer::constructor(const std::string& t,std::vector
         nullptr,nullptr
     };
     prepare(*c);
+    if(!c->payload_cases.empty()&&!c->payload_cases.front().slots.empty()&&current_class!=c)
+        throw Error(at.at,"'"+t+"' has no payload-free default; construct an enum case explicitly","BLT2000");
     if(c->is_abstract&&!base_subobject)throw Error(at.at,"abstract class '"+t+"' cannot be instantiated","BLT2220");
     if(c->is_interface)throw Error(at.at,"interface '"+t+"' cannot be constructed; initialize it from an implementing value", "BLT2202");
     auto candidates=methods(*c,c->short_name,true);

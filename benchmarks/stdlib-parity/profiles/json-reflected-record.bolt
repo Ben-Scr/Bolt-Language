@@ -1,0 +1,69 @@
+// Run with the previous SDK to measure the fragment-based encoder.
+import System
+import System.Collections.Generic
+import System.Diagnostics
+import System.Text.Json
+import System.Text.Json.Internal
+import Bolt.Runtime
+
+[Reflect] public struct Record {
+public:
+    bool Active;
+    int Id;
+    string Name;
+    int[] Scores;
+}
+
+static class Program {
+public:
+    void Main(string[] args) {
+        Record item;
+        item.Active = true;
+        item.Id = 42;
+        item.Name = "Ada \"é😀\"";
+        item.Scores = [-7, 0, 25, 1000];
+
+        int repeats = int.Parse(args[1]);
+        byte[] active = Json.SerializeBytes<bool>(item.Active);
+        byte[] id = Json.SerializeBytes<int>(item.Id);
+        byte[] name = Json.SerializeBytes<string>(item.Name);
+        byte[] scores = Json.SerializeBytes<int[]>(item.Scores);
+        byte[] document = Json.SerializeBytes<Record>(item);
+        long total = 0l;
+        Stopwatch timer = Stopwatch.StartNew();
+        if (args[0] == "parts") {
+            for (int i = 0; i < repeats; i++) {
+                byte[] a = Json.SerializeBytes<bool>(item.Active);
+                byte[] b = Json.SerializeBytes<int>(item.Id);
+                byte[] c = Json.SerializeBytes<string>(item.Name);
+                byte[] d = Json.SerializeBytes<int[]>(item.Scores);
+                total += (long)a.Length + b.Length + c.Length + d.Length;
+            }
+        } else if (args[0] == "assembly") {
+            for (int i = 0; i < repeats; i++) {
+                List<byte> output;
+                JsonText.AppendField(output, "Active", active);
+                JsonText.AppendField(output, "Id", id);
+                JsonText.AppendField(output, "Name", name);
+                JsonText.AppendField(output, "Scores", scores);
+                byte[] result = JsonText.EndObject(output);
+                total += (long)result.Length;
+            }
+        } else if (args[0] == "finish") {
+            for (int i = 0; i < repeats; i++) {
+                string result = NativeString.FromUtf8(&document[0], (ulong)document.Length);
+                total += (long)result.ByteLength;
+            }
+        } else if (args[0] == "full") {
+            for (int i = 0; i < repeats; i++) {
+                string result = Json.Serialize<Record>(item);
+                total += (long)result.ByteLength;
+            }
+        } else {
+            throw ArgumentException("Expected full, parts, assembly or finish.");
+        }
+        timer.Stop();
+        Print(timer.ElapsedTicks);
+        Print(total);
+    }
+}

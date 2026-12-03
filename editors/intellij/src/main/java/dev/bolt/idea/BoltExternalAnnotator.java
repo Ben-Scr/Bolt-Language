@@ -94,11 +94,14 @@ public final class BoltExternalAnnotator extends ExternalAnnotator<BoltExternalA
         if (doc == null || doc.getModificationStamp() != input.stamp() || !snapshotText(doc).equals(input.text())
             || BoltProjectService.getInstance(file.getProject()).generation() != input.generation()) return;
         int length = input.text().length();
+        var service = BoltProjectService.getInstance(file.getProject());
         if (output.failure() != null) {
+            service.publishColors(file.getVirtualFile(), doc, input, List.of());
             holder.newAnnotation(HighlightSeverity.WEAK_WARNING, output.failure())
                 .range(range(0, 1, length)).create(); return;
         }
         var analysis = output.analysis();
+        var colors = new ArrayList<BoltSemanticHighlights.ColorSpan>();
         boolean ordered = true;
         int lastEnd = 0;
         if (input.options().semanticColors()) for (var span : analysis.spans()) {
@@ -106,9 +109,9 @@ public final class BoltExternalAnnotator extends ExternalAnnotator<BoltExternalA
             lastEnd = span.end();
             if (span.end() <= span.start() || span.end() > length) continue;
             TextAttributesKey key = BoltColors.semantic(span.kind(), input.text(), span.start(), span.end());
-            if (key != null) holder.newSilentAnnotation(HighlightSeverity.INFORMATION)
-                .range(new TextRange(span.start(), span.end())).textAttributes(key).create();
+            if (key != null) colors.add(new BoltSemanticHighlights.ColorSpan(span.start(), span.end(), key));
         }
+        service.publishColors(file.getVirtualFile(), doc, input, colors);
         if (input.options().diagnostics()) for (var problem : analysis.problems()) {
             HighlightSeverity severity = switch (problem.severity()) {
                 case 2 -> HighlightSeverity.WARNING;

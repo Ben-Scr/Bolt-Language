@@ -1,0 +1,978 @@
+{
+  "platform": "Windows-11-10.0.26300-SP0",
+  "cpu": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+  "locals": 512,
+  "source_state": "valid edited statement",
+  "edit": "alternate Add(input) and Value",
+  "warmup": 5,
+  "samples_per_language": 20,
+  "method_color": "rgb(211, 24, 132)",
+  "field_color": "rgb(14, 239, 122)",
+  "adapter": "vscode-languageclient 9.0.1 range-only",
+  "clients": {
+    "bolt": {
+      "server_sha256": "ff4c6ee99f44401c6f71eea4572c0a2ccb897b7cbc1ffd4b08d0e1d4af64f82e",
+      "samples": [
+        {
+          "keyToColorMs": 162.40000000037253,
+          "textToColorMs": 152.30000000074506,
+          "keyToTextMs": 10.099999999627471,
+          "name": "Add",
+          "color": "rgb(211, 24, 132)",
+          "classes": "mtk23",
+          "version": 8,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 164.69999999925494,
+          "textToColorMs": 159.2999999988824,
+          "keyToTextMs": 5.400000000372529,
+          "name": "Value",
+          "color": "rgb(14, 239, 122)",
+          "classes": "mtk24",
+          "version": 9,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 157.59999999962747,
+          "textToColorMs": 155,
+          "keyToTextMs": 2.599999999627471,
+          "name": "Add",
+          "color": "rgb(211, 24, 132)",
+          "classes": "mtk23",
+          "version": 10,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 165.09999999962747,
+          "textToColorMs": 159.5,
+          "keyToTextMs": 5.599999999627471,
+          "name": "Value",
+          "color": "rgb(14, 239, 122)",
+          "classes": "mtk24",
+          "version": 11,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 164,
+          "textToColorMs": 160.69999999925494,
+          "keyToTextMs": 3.300000000745058,
+          "name": "Add",
+          "color": "rgb(211, 24, 132)",
+          "classes": "mtk23",
+          "version": 12,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 164,
+          "textToColorMs": 159.5,
+          "keyToTextMs": 4.5,
+          "name": "Value",
+          "color": "rgb(14, 239, 122)",
+          "classes": "mtk24",
+          "version": 13,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 165.5,
+          "textToColorMs": 163.2999999988824,
+          "keyToTextMs": 2.200000001117587,
+          "name": "Add",
+          "color": "rgb(211, 24, 132)",
+          "classes": "mtk23",
+          "version": 14,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 165,
+          "textToColorMs": 159.2999999988824,
+          "keyToTextMs": 5.700000001117587,
+          "name": "Value",
+          "color": "rgb(14, 239, 122)",
+          "classes": "mtk24",
+          "version": 15,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 164.39999999850988,
+          "textToColorMs": 162,
+          "keyToTextMs": 2.399999998509884,
+          "name": "Add",
+          "color": "rgb(211, 24, 132)",
+          "classes": "mtk23",
+          "version": 16,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 164.2999999988824,
+          "textToColorMs": 159.39999999850988,
+          "keyToTextMs": 4.900000000372529,
+          "name": "Value",
+          "color": "rgb(14, 239, 122)",
+          "classes": "mtk24",
+          "version": 17,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 164.09999999962747,
+          "textToColorMs": 161.90000000037253,
+          "keyToTextMs": 2.199999999254942,
+          "name": "Add",
+          "color": "rgb(211, 24, 132)",
+          "classes": "mtk23",
+          "version": 18,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 165.09999999962747,
+          "textToColorMs": 159.5,
+          "keyToTextMs": 5.599999999627471,
+          "name": "Value",
+          "color": "rgb(14, 239, 122)",
+          "classes": "mtk24",
+          "version": 19,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 164.40000000037253,
+          "textToColorMs": 161.7000000011176,
+          "keyToTextMs": 2.699999999254942,
+          "name": "Add",
+          "color": "rgb(211, 24, 132)",
+          "classes": "mtk23",
+          "version": 20,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 164.5,
+          "textToColorMs": 159.60000000149012,
+          "keyToTextMs": 4.899999998509884,
+          "name": "Value",
+          "color": "rgb(14, 239, 122)",
+          "classes": "mtk24",
+          "version": 21,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 164.59999999962747,
+          "textToColorMs": 162.5,
+          "keyToTextMs": 2.099999999627471,
+          "name": "Add",
+          "color": "rgb(211, 24, 132)",
+          "classes": "mtk23",
+          "version": 22,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 164.59999999962747,
+          "textToColorMs": 159.5,
+          "keyToTextMs": 5.099999999627471,
+          "name": "Value",
+          "color": "rgb(14, 239, 122)",
+          "classes": "mtk24",
+          "version": 23,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 164.30000000074506,
+          "textToColorMs": 161.40000000037253,
+          "keyToTextMs": 2.900000000372529,
+          "name": "Add",
+          "color": "rgb(211, 24, 132)",
+          "classes": "mtk23",
+          "version": 24,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 164.40000000037253,
+          "textToColorMs": 159.59999999962747,
+          "keyToTextMs": 4.800000000745058,
+          "name": "Value",
+          "color": "rgb(14, 239, 122)",
+          "classes": "mtk24",
+          "version": 25,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 157.59999999962747,
+          "textToColorMs": 155.40000000037253,
+          "keyToTextMs": 2.199999999254942,
+          "name": "Add",
+          "color": "rgb(211, 24, 132)",
+          "classes": "mtk23",
+          "version": 26,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 165.5,
+          "textToColorMs": 160.09999999962747,
+          "keyToTextMs": 5.400000000372529,
+          "name": "Value",
+          "color": "rgb(14, 239, 122)",
+          "classes": "mtk24",
+          "version": 27,
+          "range": [
+            452,
+            519
+          ]
+        }
+      ],
+      "host": {
+        "language": "bolt",
+        "vscode": "1.148.0",
+        "server": {
+          "name": "Bolt Language Server",
+          "version": "0.1.0"
+        },
+        "nativeExtent": {
+          "range": true,
+          "full": true
+        },
+        "full": false,
+        "range": true,
+        "finished": true,
+        "requests": [
+          {
+            "extent": "range",
+            "version": 2,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 3,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 4,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 5,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 6,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 7,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 8,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 9,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 10,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 11,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 12,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 13,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 14,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 15,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 16,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 17,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 18,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 19,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 20,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 21,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 22,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 23,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 24,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 25,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 26,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 27,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          }
+        ]
+      },
+      "keyToColorMs": {
+        "median": 164.40000000037253,
+        "p95": 165.5
+      },
+      "keyToTextMs": {
+        "median": 4.650000000372529,
+        "p95": 5.700000001117587
+      },
+      "textToColorMs": {
+        "median": 159.54999999981374,
+        "p95": 162.5
+      }
+    },
+    "csharp": {
+      "server_sha256": "e67f9559c27098575954eb482627f2531fb9632385fb52a05f3c4464127f2d81",
+      "samples": [
+        {
+          "keyToColorMs": 165.5,
+          "textToColorMs": 159.59999999962747,
+          "keyToTextMs": 5.900000000372529,
+          "name": "Add",
+          "color": "rgb(211, 24, 132)",
+          "classes": "mtk23",
+          "version": 8,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 172.89999999850988,
+          "textToColorMs": 169.2999999988824,
+          "keyToTextMs": 3.599999999627471,
+          "name": "Value",
+          "color": "rgb(14, 239, 122)",
+          "classes": "mtk24",
+          "version": 9,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 171.69999999925494,
+          "textToColorMs": 166.69999999925494,
+          "keyToTextMs": 5,
+          "name": "Add",
+          "color": "rgb(211, 24, 132)",
+          "classes": "mtk23",
+          "version": 10,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 172.39999999850988,
+          "textToColorMs": 166.7999999988824,
+          "keyToTextMs": 5.599999999627471,
+          "name": "Value",
+          "color": "rgb(14, 239, 122)",
+          "classes": "mtk24",
+          "version": 11,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 180.60000000149012,
+          "textToColorMs": 172.2000000011176,
+          "keyToTextMs": 8.400000000372529,
+          "name": "Add",
+          "color": "rgb(211, 24, 132)",
+          "classes": "mtk23",
+          "version": 12,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 171.80000000074506,
+          "textToColorMs": 168.7000000011176,
+          "keyToTextMs": 3.099999999627471,
+          "name": "Value",
+          "color": "rgb(14, 239, 122)",
+          "classes": "mtk24",
+          "version": 13,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 172.59999999962747,
+          "textToColorMs": 166.59999999962747,
+          "keyToTextMs": 6,
+          "name": "Add",
+          "color": "rgb(211, 24, 132)",
+          "classes": "mtk23",
+          "version": 14,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 172.2000000011176,
+          "textToColorMs": 169.2000000011176,
+          "keyToTextMs": 3,
+          "name": "Value",
+          "color": "rgb(14, 239, 122)",
+          "classes": "mtk24",
+          "version": 15,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 172.30000000074506,
+          "textToColorMs": 166.59999999962747,
+          "keyToTextMs": 5.700000001117587,
+          "name": "Add",
+          "color": "rgb(211, 24, 132)",
+          "classes": "mtk23",
+          "version": 16,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 172.09999999962747,
+          "textToColorMs": 169,
+          "keyToTextMs": 3.099999999627471,
+          "name": "Value",
+          "color": "rgb(14, 239, 122)",
+          "classes": "mtk24",
+          "version": 17,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 172.09999999962747,
+          "textToColorMs": 166.2999999988824,
+          "keyToTextMs": 5.800000000745058,
+          "name": "Add",
+          "color": "rgb(211, 24, 132)",
+          "classes": "mtk23",
+          "version": 18,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 200.19999999925494,
+          "textToColorMs": 194.89999999850988,
+          "keyToTextMs": 5.300000000745058,
+          "name": "Value",
+          "color": "rgb(14, 239, 122)",
+          "classes": "mtk24",
+          "version": 19,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 172,
+          "textToColorMs": 166.40000000037253,
+          "keyToTextMs": 5.599999999627471,
+          "name": "Add",
+          "color": "rgb(211, 24, 132)",
+          "classes": "mtk23",
+          "version": 20,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 171.69999999925494,
+          "textToColorMs": 168.80000000074506,
+          "keyToTextMs": 2.899999998509884,
+          "name": "Value",
+          "color": "rgb(14, 239, 122)",
+          "classes": "mtk24",
+          "version": 21,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 171.69999999925494,
+          "textToColorMs": 166.40000000037253,
+          "keyToTextMs": 5.299999998882413,
+          "name": "Add",
+          "color": "rgb(211, 24, 132)",
+          "classes": "mtk23",
+          "version": 22,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 171.80000000074506,
+          "textToColorMs": 168.90000000037253,
+          "keyToTextMs": 2.900000000372529,
+          "name": "Value",
+          "color": "rgb(14, 239, 122)",
+          "classes": "mtk24",
+          "version": 23,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 171.90000000037253,
+          "textToColorMs": 166.69999999925494,
+          "keyToTextMs": 5.200000001117587,
+          "name": "Add",
+          "color": "rgb(211, 24, 132)",
+          "classes": "mtk23",
+          "version": 24,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 172,
+          "textToColorMs": 167.90000000037253,
+          "keyToTextMs": 4.099999999627471,
+          "name": "Value",
+          "color": "rgb(14, 239, 122)",
+          "classes": "mtk24",
+          "version": 25,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 172.19999999925494,
+          "textToColorMs": 163.7999999988824,
+          "keyToTextMs": 8.400000000372529,
+          "name": "Add",
+          "color": "rgb(211, 24, 132)",
+          "classes": "mtk23",
+          "version": 26,
+          "range": [
+            452,
+            519
+          ]
+        },
+        {
+          "keyToColorMs": 172.2999999988824,
+          "textToColorMs": 169.59999999962747,
+          "keyToTextMs": 2.699999999254942,
+          "name": "Value",
+          "color": "rgb(14, 239, 122)",
+          "classes": "mtk24",
+          "version": 27,
+          "range": [
+            452,
+            519
+          ]
+        }
+      ],
+      "roslyn_dll_sha256": "f3ea0b998ca144a8c48a72c5a44f33fb0d00400adb99960cf2ad711a70098886",
+      "host": {
+        "language": "csharp",
+        "vscode": "1.148.0",
+        "server": {
+          "name": "CSharpVisualBasicLanguageServerFactory"
+        },
+        "nativeExtent": {
+          "range": true,
+          "full": false
+        },
+        "full": false,
+        "range": true,
+        "finished": true,
+        "requests": [
+          {
+            "extent": "range",
+            "version": 1,
+            "start": 452,
+            "end": 519
+          },
+          {
+            "extent": "range",
+            "version": 1,
+            "start": 452,
+            "end": 519
+          },
+          {
+            "extent": "range",
+            "version": 2,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 3,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 4,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 5,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 6,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 7,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 8,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 9,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 10,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 11,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 12,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 13,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 14,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 15,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 16,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 17,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 18,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 19,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 20,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 21,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 22,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 23,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 24,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 25,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          },
+          {
+            "extent": "range",
+            "version": 26,
+            "start": 452,
+            "end": 519,
+            "memberKind": "method"
+          },
+          {
+            "extent": "range",
+            "version": 27,
+            "start": 452,
+            "end": 519,
+            "memberKind": "field"
+          }
+        ]
+      },
+      "keyToColorMs": {
+        "median": 172.09999999962747,
+        "p95": 180.60000000149012
+      },
+      "keyToTextMs": {
+        "median": 5.25,
+        "p95": 8.400000000372529
+      },
+      "textToColorMs": {
+        "median": 167.34999999962747,
+        "p95": 172.2000000011176
+      }
+    }
+  }
+}

@@ -3,8 +3,9 @@
 J editor_navigation(const std::string& file,const J& pos,bool hover)const {
     const auto source=text_for(file);
     const auto byte=offset(source,pos);
-    const auto active=active_source(file,source);
-    const EditorTokens scan(active.text);
+    const auto& syntax=editor_syntax(file,source);
+    const auto& active=syntax.active;
+    const auto& scan=syntax.tokens;
     auto index=scan.at(byte);
     if(index>=scan.tokens.size()||scan.tokens[index].start!=byte){
         if(!index)return hover?J(nullptr):J(A{});
@@ -64,16 +65,28 @@ J editor_navigation(const std::string& file,const J& pos,bool hover)const {
     }
     std::set<std::string> details;
     std::set<std::tuple<std::string,int,int>> targets;
-    A definitions;
+    A definitions,pages,labels;J card;
+    std::string owner;int selected=-1;
     std::string description;
     for(const auto& item:candidates){
         if(item.name!=token.text)continue;
-        if(item.category=="method"&&argument_count&&(*argument_count<item.required_arguments||
-            (!item.value_pack&&*argument_count>item.parameters.size())))continue;
-        // Declaration-only recovery can expose multiple overloads. Return each
-        // distinct declaration without guessing which call will type-check.
-        if(!description.empty()&&item.category!="method")break;
-        if(details.insert(item.detail).second){
+        const bool callable=item.category=="method";
+        if(!description.empty()&&!callable)break;
+        const bool viable=!callable||!argument_count||(*argument_count>=item.required_arguments&&
+                          (item.value_pack||*argument_count<=item.parameters.size()));
+        const bool distinct=details.insert(item.detail).second;
+        if(hover&&callable&&distinct){
+            if(owner.empty())owner=item.method_owner;
+            if(viable&&selected<0)selected=static_cast<int>(pages.size());
+            pages.emplace_back(method_page(file,item.detail,item.name,item.method_owner,item.declaration));
+            labels.emplace_back(item.detail);
+        }
+        if(hover&&!callable&&distinct){
+            Symbol target{"",item.name,item.type,item.category,"",item.declaration};
+            card=symbol_card(file,target,item.detail,hover_size(file,target));
+        }
+        if(!viable)continue;
+        if(distinct){
             if(!description.empty())description+='\n';
             description+=item.detail;
         }
@@ -84,8 +97,16 @@ J editor_navigation(const std::string& file,const J& pos,bool hover)const {
     }
     if(!hover)return definitions;
     if(description.empty())return nullptr;
-    return O{{"contents",O{{"kind","markdown"},{"value","```bolt\n"+description+"\n```"}}},
+    if(!pages.empty()){
+        selected=std::max(0,selected);
+        return O{{"contents",O{{"kind","markdown"},{"value","```bolt\n"+description+"\n```"}}},
+                 {"range",range_json(source,scan.location(file,index))},{"bolt",O{{"owner",owner},{"label",labels[selected]},
+                 {"overloads",labels},{"methodPages",pages},{"activeOverload",selected}}}};
+    }
+    J result=O{{"contents",O{{"kind","markdown"},{"value","```bolt\n"+description+"\n```"}}},
              {"range",range_json(source,scan.location(file,index))}};
+    if(!card.is_null())result["bolt"]=O{{"symbolCard",std::move(card)}};
+    return result;
 }
 
 J import_actions(const std::string& file,const J& params)const {

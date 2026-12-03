@@ -167,7 +167,7 @@ public:
     [ReadOnly] bool SequenceEqual(ReadOnlySpan<T> other)
     {
         if (length != other.Length) return false;
-        for (int i = 0; i < length; i++) if (!Values.Equal<T>(data[i], other[i])) return false;
+        for (int i = 0; i < length; i++) if (!Values.Equal<T>(data[i], other.data[i])) return false;
         return true;
     }
     [ReadOnly] bool StartsWith(ReadOnlySpan<T> other)

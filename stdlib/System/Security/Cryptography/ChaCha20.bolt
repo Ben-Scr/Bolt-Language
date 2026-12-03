@@ -1,72 +1,175 @@
 import System
 namespace System.Security.Cryptography;
 
-// RFC 8439 ChaCha20 implemented entirely in Bolt.
-public static class ChaCha20
+// Four rows in the RFC 8439 state matrix. Each double round visits four columns
+// and four diagonals, selecting one word from each row.
+struct ChaCha20Row
+{
+public:
+    uint A, B, C, D;
+    ChaCha20Row() {}
+    ChaCha20Row(uint a, uint b, uint c, uint d) { A = a; B = b; C = c; D = d; }
+
+    void WriteSum(const ChaCha20Row& original, byte[]& output, int offset)
+    {
+        CryptoPrimitives.WriteUInt32LE(CryptoPrimitives.Add32(A, original.A), output, offset);
+        CryptoPrimitives.WriteUInt32LE(CryptoPrimitives.Add32(B, original.B), output, offset + 4);
+        CryptoPrimitives.WriteUInt32LE(CryptoPrimitives.Add32(C, original.C), output, offset + 8);
+        CryptoPrimitives.WriteUInt32LE(CryptoPrimitives.Add32(D, original.D), output, offset + 12);
+    }
+}
+
+struct ChaCha20State
+{
+public:
+    ChaCha20Row Constants, KeyLow, KeyHigh, CounterNonce;
+}
+
+static class ChaCha20Core
 {
 private:
-    void QuarterRound(uint[]& state, int a, int b, int c, int d)
+    void QuarterRound(uint& a, uint& b, uint& c, uint& d)
     {
-        state[a] = CryptoPrimitives.Add32(state[a], state[b]); state[d] = state[d] ^ state[a]; state[d] = CryptoPrimitives.RotL32(state[d], 16);
-        state[c] = CryptoPrimitives.Add32(state[c], state[d]); state[b] = state[b] ^ state[c]; state[b] = CryptoPrimitives.RotL32(state[b], 12);
-        state[a] = CryptoPrimitives.Add32(state[a], state[b]); state[d] = state[d] ^ state[a]; state[d] = CryptoPrimitives.RotL32(state[d], 8);
-        state[c] = CryptoPrimitives.Add32(state[c], state[d]); state[b] = state[b] ^ state[c]; state[b] = CryptoPrimitives.RotL32(state[b], 7);
+        uint x = a, y = b, z = c, w = d;
+        x = CryptoPrimitives.Add32(x, y); w = CryptoPrimitives.RotL32(w ^ x, 16);
+        z = CryptoPrimitives.Add32(z, w); y = CryptoPrimitives.RotL32(y ^ z, 12);
+        x = CryptoPrimitives.Add32(x, y); w = CryptoPrimitives.RotL32(w ^ x, 8);
+        z = CryptoPrimitives.Add32(z, w); y = CryptoPrimitives.RotL32(y ^ z, 7);
+        a = x; b = y; c = z; d = w;
+    }
+
+    // LLVM can consume whole batches here. Other backends use the Bolt rounds below.
+    int TryNativeBatches(const uint[]& initial, uint counter, const byte[]& input, byte[]& output) { return 0; }
+
+    ChaCha20Row ReadRow(const byte[]& key, int offset)
+    {
+        return ChaCha20Row(CryptoPrimitives.ReadUInt32LE(key, offset), CryptoPrimitives.ReadUInt32LE(key, offset + 4),
+            CryptoPrimitives.ReadUInt32LE(key, offset + 8), CryptoPrimitives.ReadUInt32LE(key, offset + 12));
     }
 
 public:
-    byte[] Block(const byte[]& key, const byte[]& nonce, uint counter)
+    ChaCha20State InitialState(const byte[]& key, const byte[]& nonce)
     {
         if (key.Length != 32) throw ArgumentException("ChaCha20 key must contain exactly 32 bytes.");
         if (nonce.Length != 12) throw ArgumentException("ChaCha20 nonce must contain exactly 12 bytes.");
+        ChaCha20State state;
+        state.Constants = ChaCha20Row(1634760805u, 857760878u, 2036477234u, 1797285236u);
+        state.KeyLow = ReadRow(key, 0);
+        state.KeyHigh = ReadRow(key, 16);
+        state.CounterNonce = ChaCha20Row(0u, CryptoPrimitives.ReadUInt32LE(nonce, 0),
+            CryptoPrimitives.ReadUInt32LE(nonce, 4), CryptoPrimitives.ReadUInt32LE(nonce, 8));
+        return state;
+    }
 
-        uint[] state = new uint[16];
-        state[0] = 1634760805u;
-        state[1] = 857760878u;
-        state[2] = 2036477234u;
-        state[3] = 1797285236u;
-        for (int i = 0; i < 8; i++) state[4 + i] = CryptoPrimitives.ReadUInt32LE(key, i * 4);
-        state[12] = counter;
-        state[13] = CryptoPrimitives.ReadUInt32LE(nonce, 0);
-        state[14] = CryptoPrimitives.ReadUInt32LE(nonce, 4);
-        state[15] = CryptoPrimitives.ReadUInt32LE(nonce, 8);
+    int TransformBatches(const ChaCha20State& state, uint initialCounter, const byte[]& input, byte[]& output)
+    {
+        uint[] initial = [state.Constants.A, state.Constants.B, state.Constants.C, state.Constants.D,
+            state.KeyLow.A, state.KeyLow.B, state.KeyLow.C, state.KeyLow.D,
+            state.KeyHigh.A, state.KeyHigh.B, state.KeyHigh.C, state.KeyHigh.D,
+            0u, state.CounterNonce.B, state.CounterNonce.C, state.CounterNonce.D];
+        int nativeBytes = TryNativeBatches(initial, initialCounter, input, output);
+        if (nativeBytes != 0) return nativeBytes;
+        // Each state word occupies 16 adjacent lanes, one per block counter.
+        uint[] words = new uint[16 * 16];
+        int offset = 0;
+        while (output.Length - offset >= 16 * 64)
+        {
+            uint counter = initialCounter + (uint)(offset / 64);
+            for (int word = 0; word < 16; word++)
+                for (int lane = 0; lane < 16; lane++) words[16 * word + lane] = initial[word];
+            for (int lane = 0; lane < 16; lane++) words[16 * 12 + lane] = counter + (uint)lane;
+            for (int round = 0; round < 10; round++)
+            {
+                // First the four columns, then the four diagonals of the RFC state.
+                for (int group = 0; group < 8; group++)
+                {
+                    int diagonal = group >> 2;
+                    int a = 16 * (group & 3);
+                    int b = 64 + 16 * ((group + diagonal) & 3);
+                    int c = 128 + 16 * ((group + 2 * diagonal) & 3);
+                    int d = 192 + 16 * ((group + 3 * diagonal) & 3);
+                    for (int lane = 0; lane < 16; lane++)
+                    {
+                        uint x = words[a + lane], y = words[b + lane], z = words[c + lane], w = words[d + lane];
+                        QuarterRound(x, y, z, w);
+                        words[a + lane] = x; words[b + lane] = y; words[c + lane] = z; words[d + lane] = w;
+                    }
+                }
+            }
+            for (int lane = 0; lane < 16; lane++)
+            {
+                initial[12] = counter + (uint)lane;
+                int block = offset + 64 * lane;
+                for (int word = 0; word < 16; word++)
+                {
+                    uint sum = CryptoPrimitives.Add32(words[16 * word + lane], initial[word]);
+                    int index = block + 4 * word;
+                    output[index] = (byte)(input[index] ^ (byte)(sum & 255u));
+                    output[index + 1] = (byte)(input[index + 1] ^ (byte)((sum >> 8) & 255u));
+                    output[index + 2] = (byte)(input[index + 2] ^ (byte)((sum >> 16) & 255u));
+                    output[index + 3] = (byte)(input[index + 3] ^ (byte)(sum >> 24));
+                }
+            }
+            offset += 16 * 64;
+        }
+        return offset;
+    }
 
-        uint[] working = new uint[16];
-        for (int i = 0; i < 16; i++) working[i] = state[i];
+    void WriteBlock(ChaCha20State& state, uint counter, byte[]& output)
+    {
+        state.CounterNonce.A = counter;
+        ChaCha20State w = state;
         for (int round = 0; round < 10; round++)
         {
-            QuarterRound(working, 0, 4, 8, 12);
-            QuarterRound(working, 1, 5, 9, 13);
-            QuarterRound(working, 2, 6, 10, 14);
-            QuarterRound(working, 3, 7, 11, 15);
-            QuarterRound(working, 0, 5, 10, 15);
-            QuarterRound(working, 1, 6, 11, 12);
-            QuarterRound(working, 2, 7, 8, 13);
-            QuarterRound(working, 3, 4, 9, 14);
+            QuarterRound(w.Constants.A, w.KeyLow.A, w.KeyHigh.A, w.CounterNonce.A);
+            QuarterRound(w.Constants.B, w.KeyLow.B, w.KeyHigh.B, w.CounterNonce.B);
+            QuarterRound(w.Constants.C, w.KeyLow.C, w.KeyHigh.C, w.CounterNonce.C);
+            QuarterRound(w.Constants.D, w.KeyLow.D, w.KeyHigh.D, w.CounterNonce.D);
+            QuarterRound(w.Constants.A, w.KeyLow.B, w.KeyHigh.C, w.CounterNonce.D);
+            QuarterRound(w.Constants.B, w.KeyLow.C, w.KeyHigh.D, w.CounterNonce.A);
+            QuarterRound(w.Constants.C, w.KeyLow.D, w.KeyHigh.A, w.CounterNonce.B);
+            QuarterRound(w.Constants.D, w.KeyLow.A, w.KeyHigh.B, w.CounterNonce.C);
         }
+        w.Constants.WriteSum(state.Constants, output, 0);
+        w.KeyLow.WriteSum(state.KeyLow, output, 16);
+        w.KeyHigh.WriteSum(state.KeyHigh, output, 32);
+        w.CounterNonce.WriteSum(state.CounterNonce, output, 48);
+    }
+}
 
+// RFC 8439 ChaCha20 with a portable Bolt implementation for every message length.
+public static class ChaCha20
+{
+public:
+    byte[] Block(const byte[]& key, const byte[]& nonce, uint counter)
+    {
+        ChaCha20State state = ChaCha20Core.InitialState(key, nonce);
         byte[] output = new byte[64];
-        for (int i = 0; i < 16; i++)
-            CryptoPrimitives.WriteUInt32LE(CryptoPrimitives.Add32(working[i], state[i]), output, i * 4);
+        ChaCha20Core.WriteBlock(state, counter, output);
         return output;
     }
 
     byte[] Transform(const byte[]& input, const byte[]& key, const byte[]& nonce, uint initialCounter = 1u)
     {
+        if (input.Length == 0) return new byte[0];
+        ChaCha20State state = ChaCha20Core.InitialState(key, nonce);
+        if ((uint)((input.Length - 1) / 64) > uint.MaxValue - initialCounter)
+            throw InvalidOperationException("ChaCha20 counter exhausted.");
         byte[] output = new byte[input.Length];
-        uint counter = initialCounter;
         int offset = 0;
+        if (input.Length >= 16 * 64)
+        {
+            offset = ChaCha20Core.TransformBatches(state, initialCounter, input, output);
+            if (offset == input.Length) return output;
+        }
+        byte[] stream = new byte[64];
         while (offset < input.Length)
         {
-            byte[] stream = Block(key, nonce, counter);
+            ChaCha20Core.WriteBlock(state, initialCounter + (uint)(offset / 64), stream);
             int count = input.Length - offset;
             if (count > 64) count = 64;
             for (int i = 0; i < count; i++) output[offset + i] = (byte)(input[offset + i] ^ stream[i]);
             offset += count;
-            if (offset < input.Length)
-            {
-                if (counter == uint.MaxValue) throw InvalidOperationException("ChaCha20 counter exhausted.");
-                counter = CryptoPrimitives.Add32(counter, 1u);
-            }
         }
         return output;
     }

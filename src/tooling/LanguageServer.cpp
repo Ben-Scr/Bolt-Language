@@ -4,6 +4,7 @@
 #include "../PreprocessedText.hpp"
 #include "../ReadSource.hpp"
 #include "../ProjectInputs.hpp"
+#include "../semantic/Analyze.hpp"
 #include <bolt/Version.hpp>
 #include <bolt/Tooling.hpp>
 #include <bolt/Project.hpp>
@@ -19,6 +20,7 @@
 #include <thread>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <iomanip>
 #include <limits>
@@ -27,6 +29,7 @@
 #include <set>
 #include <sstream>
 #include <tuple>
+#include <unordered_map>
 #include <unordered_set>
 #ifdef _WIN32
 #include <fcntl.h>
@@ -120,45 +123,58 @@ J range_json(std::string_view source,const Location& at){
     return O{{"start",pos_json(position(source,start))},{"end",pos_json(position(source,end))}};
 }
 std::string hash_text(std::string_view text){std::uint64_t hash=14695981039346656037ull;for(unsigned char c:text){hash^=c;hash*=1099511628211ull;}std::ostringstream out;out<<std::hex<<std::setfill('0')<<std::setw(16)<<hash;return out.str();}
-struct LexToken{std::size_t start=0,length=0;std::string text,kind;bool inactive=false;};
+struct LexToken{std::size_t start=0,length=0;std::string text,kind;bool inactive=false,open_at_end=false;};
 // Error-tolerant lexical coloring is deliberately separate from compiler parsing:
 // unfinished strings/comments still get colored while the user is typing.
-std::vector<LexToken> lex(std::string_view source){
+std::vector<LexToken> lex(std::string_view source,std::size_t first_line_start=0,std::size_t range_end=std::string::npos){
     std::vector<LexToken> out;
     std::size_t i=0;
+    // Classification of an unbound call can look past comments and up to 128
+    // generic-argument tokens. Preserve that lookahead beyond a viewport.
+    unsigned lookahead=0;
     unsigned nesting=0;
-    auto add=[&](std::size_t start,const std::string& kind){
-        if(i>start)out.push_back({start,i-start,std::string(source.substr(start,i-start)),kind});
+    auto add=[&](std::size_t start,const std::string& kind,bool open_at_end=false){
+        if(i<=start||i<=first_line_start)return;
+        out.push_back({start,i-start,std::string(source.substr(start,i-start)),kind,false,open_at_end});
+        if(start>=range_end&&kind!="comment")++lookahead;
     };
     std::function<void(bool)> code;
     std::function<void()> interpolation;
     interpolation=[&](){
         auto start=i;i+=2;
-        while(i<source.size()) {
+        while(i<source.size()&&lookahead<130) {
             const char c=source[i];
             if(c=='\\') {i+=std::min<std::size_t>(2,source.size()-i);continue;}
             if(c=='"') {++i;add(start,"string");return;}
-            if(c=='\n'||c=='\r') {add(start,"string");return;}
+            if(c=='\n'||c=='\r') {add(start,"string",true);return;}
             if(source.substr(i,2)=="{{"||source.substr(i,2)=="}}") {i+=2;continue;}
             if(c=='{') {
-                add(start,"string");start=i++;add(start,"operator");
+                add(start,"string",true);start=i++;add(start,"operator");
                 if(nesting<128) {++nesting;code(true);--nesting;}
                 else {while(i<source.size()&&source[i]!='}')++i;if(i<source.size())++i;}
                 start=i;continue;
             }
             ++i;
         }
-        add(start,"string");
+        add(start,"string",true);
     };
     code=[&](bool stop_at_brace){
-        while(i<source.size()) {
+        while(i<source.size()&&lookahead<130) {
+            if(i<first_line_start){
+                // Ordinary code before this physical line cannot influence
+                // the viewport. Strings, comments and interpolation braces can.
+                const auto before=source.substr(i,first_line_start-i);
+                const auto special=before.find_first_of(stop_at_brace?"\"'/${}":"\"'/$");
+                if(special==before.npos){i=first_line_start;continue;}
+                i+=special;
+            }
             unsigned char c=static_cast<unsigned char>(source[i]);
             if(std::isspace(c)){++i;continue;}
-            auto start=i;std::string kind;
-            if(source.substr(i,2)=="//") {kind="comment";while(i<source.size()&&source[i]!='\n')++i;}
-            else if(source.substr(i,2)=="/*") {kind="comment";i+=2;while(i<source.size()&&source.substr(i,2)!="*/")++i;if(i<source.size())i+=2;}
+            auto start=i;std::string kind;bool open_at_end=false;
+            if(source.substr(i,2)=="//") {kind="comment";while(i<source.size()&&source[i]!='\n')++i;open_at_end=true;}
+            else if(source.substr(i,2)=="/*") {kind="comment";i+=2;while(i<source.size()&&source.substr(i,2)!="*/")++i;if(i<source.size())i+=2;else open_at_end=true;}
             else if(source.substr(i,2)=="$\"") {interpolation();continue;}
-            else if(c=='"'||c=='\'') {kind=c=='"'?"string":"character";const char quote=static_cast<char>(c);++i;while(i<source.size()){char t=source[i++];if(t==quote)break;if(t=='\\'&&i<source.size())++i;if(t=='\n')break;}}
+            else if(c=='"'||c=='\'') {kind=c=='"'?"string":"character";const char quote=static_cast<char>(c);open_at_end=true;++i;while(i<source.size()){char t=source[i++];if(t==quote){open_at_end=false;break;}if(t=='\\'&&i<source.size())++i;if(t=='\n'){open_at_end=false;break;}}}
             else if(alpha(static_cast<char>(c))) {++i;while(i<source.size()&&(alpha(source[i])||digit(source[i])))++i;auto t=std::string(source.substr(start,i-start));kind=keywords.contains(t)?"keyword":primitives.contains(t)?"type":"";}
             else if(digit(static_cast<char>(c))||(c=='.'&&i+1<source.size()&&digit(source[i+1]))) {
                 kind="number";
@@ -168,7 +184,7 @@ std::vector<LexToken> lex(std::string_view source){
                 while(i<source.size()&&(alpha(source[i])||digit(source[i])))++i;
             }
             else {++i;kind="operator";}
-            add(start,kind);
+            add(start,kind,open_at_end);
             if(stop_at_brace&&c=='}')return;
             if(stop_at_brace&&c=='{'&&nesting<128){++nesting;code(true);--nesting;}
         }
@@ -177,29 +193,103 @@ std::vector<LexToken> lex(std::string_view source){
     return out;
 }
 #include "EditorCompletion.hpp"
-bool known_library_member(const std::string& owner,const std::string& name,std::string* detail=nullptr) {
-    EditorTokens empty("");EditorContext context(nullptr,empty,"",0);
-    const auto type=owner=="Primitive"?"int":owner=="Array"?"int[]":owner;
-    for(const auto& member:context.members(type,owner!="Primitive"&&!is_collection(type)&&!is_array(type)))if(member.name==name){if(detail)*detail=member.detail;return true;}
-    return owner=="Intrinsic"&&name=="Reinterpret";
-}
 struct Symbol {std::string id,name,type,category,owner;Location at;int kind=13;};
 struct Occurrence {Location at;std::string symbol,category;bool declaration=false;std::string detail;};
+struct LibraryBodyFiles {
+    bool inspected=false;
+    bool opaque=false;
+    std::unordered_set<std::string> physical;
+};
 struct Index {
+    // A color request reads occurrence categories in one physical file. Skip
+    // navigation payloads while retaining the declarations needed by expr().
+    std::string color_file;
+    bool recovered_file=false;
+    int color_first_line=0,color_last_line=std::numeric_limits<int>::max();
+    bool includes(const Location& at)const{return color_file.empty()||
+        (color_file==at.file&&at.line>=color_first_line&&at.line<=color_last_line);}
     std::map<std::string,Symbol> symbols;
+    mutable std::optional<std::map<std::pair<std::string,std::string>,std::vector<std::string>>> method_groups;
+    const std::vector<std::string>& overloads(const Symbol& symbol)const{
+        if(!method_groups){
+            auto& groups=method_groups.emplace();
+            for(const auto& [id,entry]:symbols)if(entry.category=="method")groups[{entry.owner,entry.name}].push_back(id);
+        }
+        return method_groups->at({symbol.owner,symbol.name});
+    }
     std::vector<Occurrence> occurrences;
     auto line_begin(const std::string& file,int line)const{
         return std::lower_bound(occurrences.begin(),occurrences.end(),std::tie(file,line),
             [](const Occurrence& hit,const auto& key){return std::tie(hit.at.file,hit.at.line)<key;});
     }
+    // Compiler intrinsics have no navigable declaration, but still have method hovers.
+    std::map<std::pair<std::string,std::string>,std::vector<EditorItem>> intrinsic_methods;
+    std::map<std::tuple<std::string,int,int>,std::pair<std::string,std::string>> intrinsic_calls;
+    std::map<std::string,std::map<std::string,std::string>> library_members;
+    bool known_library_member(const std::string& owner,const std::string& name,std::string* detail=nullptr){
+        auto [it,inserted]=library_members.try_emplace(owner);
+        if(inserted){
+            EditorTokens empty("");EditorContext context(nullptr,empty,"",0);
+            const auto type=owner=="Primitive"?"int":owner=="Array"?"int[]":owner;
+            const bool stat=owner!="Primitive"&&!is_collection(type)&&!is_array(type);
+            for(auto& member:context.members(type,stat))
+                it->second.try_emplace(std::move(member.name),std::move(member.detail));
+        }
+        if(auto member=it->second.find(name);member!=it->second.end()){
+            if(detail)*detail=member->second;
+            return true;
+        }
+        return owner=="Intrinsic"&&name=="Reinterpret";
+    }
+    void intrinsic(const Expr& e){
+        if(!color_file.empty())return;
+        const auto key=std::make_pair(e.owner,e.text);
+        auto [it,added]=intrinsic_methods.try_emplace(key);
+        if(added){
+            EditorTokens empty("");EditorContext context(nullptr,empty,"",0);
+            auto type=e.owner=="Array"?"int[]":e.owner;
+            for(auto& member:context.members(type,e.binding!=Expr::Binding::Collection))
+                if(member.name==e.text&&member.category=="method")it->second.push_back(std::move(member));
+        }
+        if(!it->second.empty())intrinsic_calls[{e.token.at.file,e.token.at.line,e.token.at.column}]=key;
+    }
     std::map<std::string,std::string> accessor_properties;
     std::map<std::string,std::string> extension_signatures;
     std::map<std::tuple<std::string,int,int>,std::vector<std::string>> ambiguous;
+    std::unordered_set<std::size_t> color_parameters;
+    LibraryBodyFiles* recording_body_files=nullptr;
+    void note_body_file(const Location& at){
+        if(recording_body_files&&!at.file.empty()&&!at.file.starts_with("<bolt-stdlib>/"))
+            recording_body_files->physical.insert(at.file);
+    }
     static std::string local(std::size_t id){return "local:"+std::to_string(id);}
-    void add(Symbol symbol){auto id=symbol.id;if(!symbol.at.file.empty())occurrences.push_back({symbol.at,id,symbol.category,true,{}});symbols.emplace(id,std::move(symbol));}
-    void ref(const Token& t,const std::string& id,const std::string& kind,std::string detail={}){occurrences.push_back({t.at,id,kind,false,std::move(detail)});}
+    void add(Symbol symbol,bool needed_for_colors=false){
+        if(!symbol.at.file.empty()&&includes(symbol.at))occurrences.push_back({symbol.at,symbol.id,symbol.category,true,{}});
+        if(needed_for_colors||recovered_file||color_file.empty()||symbol.kind==14||symbol.category=="parameter"||symbol.category=="struct"||
+           symbol.category=="interface"||symbol.category=="property"||symbol.category=="event"){
+            auto id=symbol.id;
+            symbols.emplace(std::move(id),std::move(symbol));
+        }
+    }
+    void ref(const Token& t,const std::string& id,const std::string& kind,std::string detail={}){
+        if(includes(t.at))occurrences.push_back({t.at,id,kind,false,std::move(detail)});
+    }
+    void parameter(const Parameter& a,bool declaration){
+        if(!a.local_id)return;
+        if(!color_file.empty()&&!recovered_file){
+            color_parameters.insert(a.local_id);
+            if(declaration&&includes(a.name_token.at))
+                occurrences.push_back({a.name_token.at,local(a.local_id),"parameter",true,{}});
+        }else{
+            Symbol symbol{local(a.local_id),a.name,a.type,"parameter","",a.name_token.at,13};
+            if(declaration)add(std::move(symbol));
+            else symbols.emplace(local(a.local_id),std::move(symbol));
+        }
+    }
     void variables(const Stmt& s,const Method& m){
-        if((s.kind==Stmt::Kind::Variable||s.kind==Stmt::Kind::ForEach||s.kind==Stmt::Kind::Catch)&&s.local_id)add({local(s.local_id),s.name,s.type,"variable","",s.name_token.at,13});
+        if(s.local_id)note_body_file(s.name_token.at);
+        if((s.kind==Stmt::Kind::Variable||s.kind==Stmt::Kind::ForEach||s.kind==Stmt::Kind::Catch)&&s.local_id&&
+           (recovered_file||includes(s.name_token.at)))add({local(s.local_id),s.name,s.type,"variable","",s.name_token.at,13});
         if(s.init)variables(*s.init,m);
         if(s.body)variables(*s.body,m);
         if(s.alternative)variables(*s.alternative,m);
@@ -207,7 +297,10 @@ struct Index {
     }
     void expr(const Expr& e){
         using B=Expr::Binding;using K=Expr::Kind;
+        note_body_file(e.token.at);
         if(!e.constant_owner.empty()){
+            note_body_file(e.constant_token.at);
+            if(!includes(e.constant_token.at))return;
             std::string id;
             for(const auto& [key,symbol]:symbols)if(symbol.kind==14&&symbol.owner==e.constant_owner&&symbol.name==e.constant_token.text){id=key;break;}
             ref(e.constant_token,id,"property","const "+e.type+" "+e.constant_token.text);
@@ -219,13 +312,25 @@ struct Index {
         if((e.kind==K::OptionalHas||e.kind==K::OptionalValue)&&(e.token.text=="HasValue"||e.token.text=="Value"))
             ref(e.token,"","property",e.type+" "+e.text+(e.kind==K::OptionalValue?" (checked optional payload)":" { get; }"));
         if(e.kind==K::Default)ref(e.token,"","keyword",e.type+" default");
-        if(e.kind==K::Name||e.kind==K::Member){
-            if(e.binding==B::Local){auto id=local(e.local_id);auto it=symbols.find(id);ref(e.token,id,it==symbols.end()?"variable":it->second.category);}
+        if((e.kind==K::Name||e.kind==K::Member)&&includes(e.token.at)){
+            if(e.binding==B::Local&&e.text=="@switch"){
+                // This synthetic name suppresses its children at its own position.
+                // A different physical-file filter could visit such children.
+                if(recording_body_files&&(e.arena||!e.args.empty()))recording_body_files->opaque=true;
+                return;
+            }
+            if(e.binding==B::Local){
+                auto id=local(e.local_id);
+                if(!color_file.empty()&&!recovered_file)ref(e.token,id,color_parameters.contains(e.local_id)?"parameter":"variable");
+                else{auto it=symbols.find(id);ref(e.token,id,it==symbols.end()?"variable":it->second.category);}
+            }
             else if(e.binding==B::This)ref(e.token,"","keyword",e.type+"& this");
             else if(e.binding==B::Field&&!e.text.starts_with("@")){const auto id="field:"+e.owner+":"+e.text;auto found=symbols.find(id);ref(e.token,id,found==symbols.end()?"field":found->second.category);}
-            else if(e.binding==B::Method&&e.token.text==e.text){
+            else if(e.binding==B::Method&&(e.token.text==e.text||e.text=="@get."+e.token.text)){
                 auto id=e.resolved.empty()?std::string{}:"method:"+e.owner+":"+e.resolved;
-                if(auto it=accessor_properties.find(id);it!=accessor_properties.end())ref(e.token,it->second,"property");
+                if(auto it=accessor_properties.find(id);it!=accessor_properties.end())id=it->second;
+                if(auto it=symbols.find(id);it!=symbols.end()&&it->second.category=="enumMember")ref(e.token,id,"enumMember");
+                else if(id.starts_with("property:"))ref(e.token,id,"property");
                 else ref(e.token,id,"method",e.is_extension&&extension_signatures.contains(id)?extension_signatures.at(id):std::string{});
             }
             else if(e.binding==B::Class){auto id="class:"+e.owner;auto found=symbols.find(id);ref(e.token,id,found==symbols.end()?"class":found->second.category);}
@@ -234,10 +339,11 @@ struct Index {
             else if(e.binding==B::Namespace)ref(e.token,"","namespace");
             else if(e.binding==B::Builtin){
                 std::string detail;
-                const auto category=e.kind==K::Member?(known_library_member(e.owner,e.text,is_numeric(e.owner)?&detail:nullptr)?"method":"identifier"):"class";
+                const std::string category=e.kind==K::Member?(known_library_member(e.owner,e.text,is_numeric(e.owner)?&detail:nullptr)?"method":"identifier"):"class";
+                if(category=="method")intrinsic(e);
                 ref(e.token,"",category,std::move(detail));
             }
-            else if(e.binding==B::Collection)ref(e.token,"",known_library_member(e.owner,e.text)?"method":"identifier");
+            else if(e.binding==B::Collection){intrinsic(e);ref(e.token,"",known_library_member(e.owner,e.text)?"method":"identifier");}
             else if(e.binding==B::Property){
                 std::string detail;
                 if(e.owner=="Math")detail="const "+e.type+" Math."+e.text+(e.type_args.empty()?"":"<"+e.type+">");
@@ -249,40 +355,84 @@ struct Index {
         for(const auto& a:e.args)expr(*a);
     }
     void stmt(const Stmt& s){if(s.expression)expr(*s.expression);if(s.condition)expr(*s.condition);if(s.increment)expr(*s.increment);if(s.init)stmt(*s.init);if(s.body)stmt(*s.body);if(s.alternative)stmt(*s.alternative);for(const auto& x:s.statements)stmt(*x);}
-    void build(const Program& p){
-        symbols.clear();occurrences.clear();accessor_properties.clear();extension_signatures.clear();ambiguous.clear();
+    void build(const Program& p,LibraryBodyFiles* origins=nullptr){
+        library_members.clear();
+        color_parameters.clear();
+        const bool navigation=recovered_file||color_file.empty();
+        const bool skip_library=origins&&origins->inspected&&!origins->opaque&&!navigation&&
+            !color_file.starts_with("<bolt-stdlib>/")&&!origins->physical.contains(color_file);
+        auto need_bodies=[&](const Class& c){
+            const bool library=origins&&c.token.at.file.starts_with("<bolt-stdlib>/");
+            recording_body_files=library&&!origins->inspected?origins:nullptr;
+            return !(library&&skip_library);
+        };
+        method_groups.reset();
+        intrinsic_methods.clear();intrinsic_calls.clear();symbols.clear();occurrences.clear();accessor_properties.clear();extension_signatures.clear();ambiguous.clear();
         for(const auto& c:p.classes){
-            if(!c.is_global&&c.delegate_owner.empty())add({"class:"+c.name,c.short_name,c.name,c.is_interface?"interface":c.is_struct?"struct":"class",c.declaring_type.empty()?c.namespace_name:c.declaring_type,c.token.at,c.is_interface?11:c.is_struct?23:5});
-            for(const auto& f:c.fields)if(!f.name.starts_with("@"))add({"field:"+c.name+":"+f.name,f.name,f.is_event?(f.event_type.empty()?f.type:f.event_type):f.type,f.is_event?"event":f.native_getter.empty()?"field":"property",c.name,f.token.at,f.is_event?24:f.native_getter.empty()?8:7});
+            // Recovered physical files are parsed separately. Their bodies are
+            // masked, so cross-file type bindings come from semantic_references.
+            if(recovered_file&&!includes(c.token.at))continue;
+            if(!c.payload_cases.empty()) {
+                // Lowered case constructors and accessors still have enum colors.
+                // References may occur in the viewport while declarations are elsewhere.
+                add({"class:"+c.name,c.short_name,c.name,"enum",c.declaring_type.empty()?c.namespace_name:c.declaring_type,c.token.at,10},true);
+                for(const auto& item:c.payload_cases) {
+                    const auto* factory=find_method(c,item.name);
+                    if(factory) {
+                        add({"method:"+c.name+":"+factory->id,item.name,EditorContext::method_item(*factory).detail,"enumMember",c.name,factory->token.at,22},true);
+                    }else {
+                        const auto* property=find_property(c,item.name);
+                        const auto id="property:"+c.name+":"+item.name;
+                        accessor_properties["method:"+c.name+":"+find_method(c,property->getter)->id]=id;
+                        add({id,item.name,c.name,"enumMember",c.name,property->token.at,22},true);
+                    }
+                }
+                continue;
+            }
+            if(!c.is_global&&c.delegate_owner.empty()&&(navigation||c.is_interface||c.is_struct||includes(c.token.at)))add({"class:"+c.name,c.short_name,c.name,c.is_interface?"interface":c.is_struct?"struct":"class",c.declaring_type.empty()?c.namespace_name:c.declaring_type,c.token.at,c.is_interface?11:c.is_struct?23:5});
+            const bool body=need_bodies(c);
+            for(const auto& f:c.fields)if(!f.name.starts_with("@")&&(navigation||f.is_event||!f.native_getter.empty()||includes(f.token.at)))add({"field:"+c.name+":"+f.name,f.name,f.is_event?(f.event_type.empty()?f.type:f.event_type):f.type,f.is_event?"event":f.native_getter.empty()?"field":"property",c.name,f.token.at,f.is_event?24:f.native_getter.empty()?8:7});
             for(const auto& prop:c.properties)if(!prop.is_indexer)add({"property:"+c.name+":"+prop.name,prop.name,prop.type,"property",c.name,prop.token.at,7});
             for(const auto& m:c.methods){
                 if(!m.property_name.empty()) {
                     accessor_properties["method:"+c.name+":"+m.id]="property:"+c.name+":"+m.property_name;
-                    for(const auto& a:m.parameters)if(a.local_id)symbols.emplace(local(a.local_id),Symbol{local(a.local_id),a.name,a.type,"parameter","",a.name_token.at,13});
-                    if(m.body)variables(*m.body,m);
+                    for(const auto& a:m.parameters)parameter(a,false);
+                    if(body&&m.body)variables(*m.body,m);
                     continue;
                 }
                 if(m.is_constant_template&&m.is_specialization)continue;
-                std::string signature;
-                if(m.is_constant_template){
-                    signature="const "+m.type+" "+m.name;
-                    if(!m.generic_parameters.empty()){signature+="<";for(const auto& parameter:m.generic_parameters){if(signature.back()!='<')signature+=", ";signature+=parameter;}signature+=">";}
-                }else{
-                    signature=EditorContext::method_item(m).detail;
+                // Ordinary method references already carry their category.
+                // Only their visible declarations require a symbol ID.
+                if(navigation||m.is_constant_template||includes(m.token.at)){
+                    std::string signature;
+                    if(m.is_constant_template){
+                        signature="const "+m.type+" "+m.name;
+                        if(!m.generic_parameters.empty()){signature+="<";for(const auto& parameter:m.generic_parameters){if(signature.back()!='<')signature+=", ";signature+=parameter;}signature+=">";}
+                    }else if(color_file.empty()){
+                        signature=EditorContext::method_item(m).detail;
+                    }
+                    auto id=m.is_constant_template?"constant:"+c.name+":"+m.name:m.id.empty()?"template:"+c.name+":"+m.name+":"+std::to_string(m.token.at.offset):"method:"+c.name+":"+m.id;
+                    if(m.is_extension&&color_file.empty())extension_signatures[id]=EditorContext::method_item(m,true).detail;
+                    add({std::move(id),m.name,signature,m.is_constant_template?"property":"method",c.name,m.token.at,m.is_constant_template?14:m.is_constructor?9:6});
                 }
-                auto id=m.is_constant_template?"constant:"+c.name+":"+m.name:m.id.empty()?"template:"+c.name+":"+m.name+":"+std::to_string(m.token.at.offset):"method:"+c.name+":"+m.id;
-                if(m.is_extension)extension_signatures[id]=EditorContext::method_item(m,true).detail;
-                add({std::move(id),m.name,signature,m.is_constant_template?"property":"method",c.name,m.token.at,m.is_constant_template?14:m.is_constructor?9:6});
-                if(m.body){for(const auto& a:m.parameters)if(a.local_id)add({local(a.local_id),a.name,a.type,"parameter","",a.name_token.at,13});variables(*m.body,m);}
+                if(m.body){for(const auto& a:m.parameters)parameter(a,true);if(body)variables(*m.body,m);}
             }
         }
-        for(const auto& e:p.enums){add({"enum:"+e.name,e.short_name,e.name,"enum",e.declaring_type.empty()?e.namespace_name:e.declaring_type,e.token.at,10});for(const auto& m:e.members)add({"enum-value:"+e.name+":"+m.name,m.name,e.name,"enumMember",e.name,m.token.at,22});}
-        for(const auto& c:p.concepts)add({"concept:"+c.name,c.name,"concept "+c.name,"concept",c.namespace_name,c.token.at,26});
-        for(const auto& c:p.classes){for(const auto& f:c.fields)if(f.initializer)expr(*f.initializer);for(const auto& m:c.methods)if(m.body&&!m.is_constant_template)stmt(*m.body);}
+        for(const auto& e:p.enums){
+            if(recovered_file&&!includes(e.token.at))continue;
+            if(navigation||includes(e.token.at))add({"enum:"+e.name,e.short_name,e.name,"enum",e.declaring_type.empty()?e.namespace_name:e.declaring_type,e.token.at,10});
+            for(const auto& m:e.members)if(navigation||includes(m.token.at))
+                add({"enum-value:"+e.name+":"+m.name,m.name,e.name,"enumMember",e.name,m.token.at,22});
+        }
+        for(const auto& c:p.concepts)if(includes(c.token.at))add({"concept:"+c.name,c.name,"concept "+c.name,"concept",c.namespace_name,c.token.at,26});
+        for(const auto& c:p.classes){if(!c.payload_cases.empty()||(recovered_file&&!includes(c.token.at))||!need_bodies(c))continue;for(const auto& f:c.fields)if(f.initializer)expr(*f.initializer);for(const auto& m:c.methods)if(m.body&&!m.is_constant_template)stmt(*m.body);}
+        recording_body_files=nullptr;
+        if(origins)origins->inspected=true;
         // Only the compiler can create these bindings. The parser retained the
         // exact physical token, and semantic analysis selected its declaration.
         for(const auto& binding:p.semantic_references) {
-            if(!binding.symbol.empty()&&!binding.declaration.file.empty())symbols.try_emplace(binding.symbol,Symbol{binding.symbol,binding.name,binding.detail,binding.category,binding.owner,binding.declaration,13});
+            if(!includes(binding.token.at))continue;
+            if((recovered_file||color_file.empty())&&!binding.symbol.empty()&&!binding.declaration.file.empty())symbols.try_emplace(binding.symbol,Symbol{binding.symbol,binding.name,binding.detail,binding.category,binding.owner,binding.declaration,13});
             ref(binding.token,binding.symbol,binding.category,binding.detail);
             if(binding.ambiguous)ambiguous[{binding.token.at.file,binding.token.at.line,binding.token.at.column}].push_back(binding.symbol);
         }
@@ -296,6 +446,10 @@ class Server {
     std::mutex& writer;
     bool completion_view=false, silent=false, trace_checks=false;
     bool compact_completions=false;
+    // Keep only the most recently requested open document's wire representation.
+    // Any new inspection, including one triggered by another file, invalidates it.
+    std::string colored_file,encoded_colors;
+    std::pair<std::size_t,std::size_t> colored_range;
     struct Document{std::string uri,text;std::int64_t version=0;};
     std::map<std::string,Document> documents;
     std::uint64_t next_draft_id=0;
@@ -303,19 +457,37 @@ class Server {
     std::map<std::string,Inspection> inspections;
     std::map<std::string,ParseCache> syntax_by_root;
     std::map<std::string,Index> indexes;
+    // A checked library body can contain project locations introduced by lowering.
+    // Remember its observed files only while the identical checked bodies survive.
+    std::map<std::string,LibraryBodyFiles> library_body_files;
     std::map<std::string,std::unique_ptr<Program>> declaration_programs;
     struct RecoveredFile {
         std::string source,configuration;
         std::optional<Program> syntax;
     };
-    std::map<std::string,std::map<std::string,RecoveredFile>> recovered_by_root;
+    struct Recovery {
+        std::map<std::string,RecoveredFile> files;
+        std::optional<Index> last_colors;
+    };
+    std::map<std::string,Recovery> recovered_by_root;
     std::set<std::string> published;
     struct LocationFile {
         std::string text,uri;
         SourceLines lines;
+        mutable std::optional<std::vector<LexToken>> tokens;
         LocationFile(std::string source,std::string uri_):text(std::move(source)),uri(std::move(uri_)),lines(text){}
     };
     mutable std::map<std::string,LocationFile> location_files;
+    struct EditorSyntax {
+        std::string file;
+        PreprocessedSource active;
+        EditorTokens tokens;
+        EditorSyntax(const std::string& path,PreprocessedSource processed)
+            :file(path),active(std::move(processed)),tokens(active.text){}
+    };
+    // Keep the most recently queried document on each lane. A large workspace
+    // must not retain an extra lexical tree for every open buffer.
+    mutable std::optional<EditorSyntax> recent_syntax;
     mutable std::map<std::string,std::string> query_roots;
     bool read_query=false;
     bool initialized=false,shutdown=false,custom_tokens=false,versioned_workspace_edits=false;
@@ -338,11 +510,21 @@ class Server {
         }else if(auto it=inspections.find(root);it!=inspections.end())program=it->second.program.get();
         if(program){
             Index index;
-            index.build(*program);
+            const auto checked=inspections.find(root);
+            const bool valid=checked!=inspections.end()&&checked->second.program.get()==program&&checked->second.diagnostics.empty();
+            index.build(*program,valid?&library_body_files[root]:nullptr);
             indexes.emplace(root,std::move(index));
         }
     }
-    void send(J message){if(silent)return;auto body=message.dump();std::lock_guard lock(writer);output<<"Content-Length: "<<body.size()<<"\r\n\r\n";output.write(body.data(),static_cast<std::streamsize>(body.size()));output.flush();}
+    void send_body(std::initializer_list<std::string_view> parts){
+        std::size_t size=0;
+        for(auto part:parts)size+=part.size();
+        std::lock_guard lock(writer);
+        output<<"Content-Length: "<<size<<"\r\n\r\n";
+        for(auto part:parts)output.write(part.data(),static_cast<std::streamsize>(part.size()));
+        output.flush();
+    }
+    void send(J message){if(!silent)send_body({message.dump()});}
     void notify(const std::string& method,J params){
         O message{{"jsonrpc","2.0"},{"method",method}};
         message.emplace("params",std::move(params));
@@ -355,10 +537,10 @@ class Server {
     }
     void error(J id,int code,std::string text){send(O{{"jsonrpc","2.0"},{"id",std::move(id)},{"error",O{{"code",code},{"message",std::move(text)}}}});}
     std::string document_path(const std::string& uri,bool opening){
+        for(const auto& [file,doc]:documents)if(doc.uri==uri)return file;
         if(uri.starts_with("bolt-stdlib:///"))return "<bolt-stdlib>/"+uri.substr(15);
         if(uri.starts_with("bolt-stdlib:/")&&!uri.starts_with("bolt-stdlib://"))return "<bolt-stdlib>/"+uri.substr(13);
         if(!uri.starts_with("untitled:"))return uri_path(uri);
-        for(const auto& [file,doc]:documents)if(doc.uri==uri)return file;
         if(!opening)throw std::invalid_argument("Untitled document is not open");
         // Only the source overlay uses this key. Each unnamed buffer is a separate script.
         const auto base=fs::temp_directory_path()/"bolt-lsp-unsaved";
@@ -421,35 +603,101 @@ class Server {
             it=location_files.try_emplace(file,text_for(file),document_uri(file)).first;
         return it->second;
     }
+    const EditorSyntax& editor_syntax(const std::string& file,const std::string& source)const{
+        if(!recent_syntax||recent_syntax->file!=file)
+            recent_syntax.emplace(file,active_source(file,source));
+        return *recent_syntax;
+    }
     J location(const Location& at)const{
         const auto& source=location_file(at.file);
         return O{{"uri",source.uri},{"range",source.lines.range(source.text,at)}};
     }
     J diagnostic(const Diagnostic& d)const{
-        auto text=text_for(d.location.file);J j=O{{"range",range_json(text,d.location)},{"severity",d.severity==Severity::Warning?2:d.severity==Severity::Information?3:1},{"code",d.code},{"source","Bolt"},{"message",d.message+(d.hint.empty()?"":"\nHelp: "+d.hint)}};
+        J j=O{{"range",source_range(d.location)},{"severity",d.severity==Severity::Warning?2:d.severity==Severity::Information?3:1},{"code",d.code},{"source","Bolt"},{"message",d.message+(d.hint.empty()?"":"\nHelp: "+d.hint)}};
         A related;for(const auto& note:d.notes)related.emplace_back(O{{"location",location(note.location)},{"message",note.message}});if(!related.empty())j["relatedInformation"]=related;
         return j;
     }
-    template<class Emit> void colors(const std::string& file,Emit emit)const {
-        auto source=text_for(file);
-        auto processed=active_source(file,source);
-        auto tokens=lex(processed.text);
+    J source_range(const Location& at)const{
+        const auto& file=location_file(at.file);
+        return file.lines.range(file.text,at);
+    }
+    template<class Emit> void colors(const std::string& file,Emit emit,
+                                     std::size_t range_begin=0,std::size_t range_end=std::string::npos) {
+        if(range_begin==range_end)return;
+        const auto& snapshot=location_file(file);
+        const auto& source=snapshot.text;
+        const auto& lines=snapshot.lines.starts;
+        const int first_line=static_cast<int>(std::upper_bound(lines.begin(),lines.end(),range_begin)-lines.begin());
+        const int last_line=static_cast<int>(std::upper_bound(lines.begin(),lines.end(),range_end)-lines.begin());
+        const auto line_offset=lines[first_line-1];
+        auto root=root_for(file);
+        const auto inspection=inspections.find(root);
+        const bool incomplete=inspection==inspections.end()||!inspection->second.diagnostics.empty();
+        const auto* syntax=recent_syntax&&recent_syntax->file==file?&*recent_syntax:nullptr;
+        std::optional<PreprocessedSource> fresh;
+        if(!syntax)fresh=active_source(file,source);
+        const auto& processed=syntax?syntax->active:*fresh;
+        // Recovery uses the tokens preceding diagnostics to propagate unknown
+        // receivers. A completely checked file only needs the viewport.
+        auto tokens=incomplete?lex(processed.text):lex(processed.text,line_offset,range_end);
         for(const auto& at:processed.directives)if(at.length>0)tokens.push_back({at.offset,static_cast<std::size_t>(at.length),source.substr(at.offset,at.length),"macro"});
         for(const auto& at:processed.inactive)if(at.length>0)tokens.push_back({at.offset,static_cast<std::size_t>(at.length),source.substr(at.offset,at.length),"comment",true});
-        std::sort(tokens.begin(),tokens.end(),[](const auto& a,const auto& b){return a.start<b.start;});
+        if(!processed.directives.empty()||!processed.inactive.empty())
+            std::sort(tokens.begin(),tokens.end(),[](const auto& a,const auto& b){return a.start<b.start;});
         std::map<std::pair<int,int>,std::string> semantic;
         std::set<std::pair<int,int>> resolved_symbols;
-        auto root=root_for(file);
-        if(auto index=indexes.find(root);index!=indexes.end())
-            for(const auto& occurrence:index->second.occurrences)
-                if(occurrence.at.file==file){
-                    semantic[{occurrence.at.line,occurrence.at.column}]=occurrence.category;
-                    if(!occurrence.symbol.empty()&&index->second.symbols.contains(occurrence.symbol))
-                        resolved_symbols.emplace(occurrence.at.line,occurrence.at.column);
-                }
+        const auto recovered=declaration_programs.find(root);
+        if(incomplete&&recovered==declaration_programs.end())ensure_index(root);
+        const Index* index=nullptr;
+        std::optional<Index> file_index;
+        if(auto existing=indexes.find(root);existing!=indexes.end())index=&existing->second;
+        else if(recovered!=declaration_programs.end()){
+            // A paint request only needs bindings whose occurrence is in this
+            // document. Name resolution still sees all project declarations.
+            auto& previous=recovered_by_root.at(root).last_colors;
+            if(!previous||previous->color_file!=file){
+                ParseCacheScope cache(syntax_by_root[root]);
+                cache.retain_unvisited();
+                bind_navigation_file(*recovered->second,file);
+                auto& local=previous.emplace();
+                local.color_file=file;
+                local.recovered_file=true;
+                local.build(*recovered->second);
+            }
+            index=&*previous;
+        }
+        else if(inspection!=inspections.end()&&inspection->second.program){
+            file_index.emplace();
+            file_index->color_file=file;
+            if(!incomplete){
+                file_index->color_first_line=first_line;
+                file_index->color_last_line=last_line;
+            }
+            file_index->build(*inspection->second.program,incomplete?nullptr:&library_body_files[root]);
+            index=&*file_index;
+        }
+        // Both streams are in source order. The recovery pass also needs random
+        // lookups, but a checked file can consume its bindings in one walk.
+        const Occurrence* binding=nullptr;
+        const Occurrence* bindings_end=nullptr;
+        if(index){
+            const auto first=index->line_begin(file,incomplete?0:first_line);
+            const auto last=std::partition_point(first,index->occurrences.end(),
+                [&](const Occurrence& hit){return hit.at.file==file;});
+            if(first!=last){
+                binding=&*first;
+                bindings_end=binding+(last-first);
+            }
+            if(incomplete)for(auto hit=first;hit!=last;++hit){
+                const auto& occurrence=*hit;
+                semantic[{occurrence.at.line,occurrence.at.column}]=occurrence.category;
+                if(!occurrence.symbol.empty()&&index->symbols.contains(occurrence.symbol))
+                    resolved_symbols.emplace(occurrence.at.line,occurrence.at.column);
+            }
+        }
         // Builtin binding can precede validation of the member name. Unknown
         // names must explicitly override a syntactic method-name classification.
-        if(auto inspection=inspections.find(root);inspection!=inspections.end())
+        if(inspection!=inspections.end())
             for(const auto& d:inspection->second.diagnostics)if(d.location.file==file&&
                 !resolved_symbols.contains({d.location.line,d.location.column})&&
                 (d.message.find("unknown")!=std::string::npos||d.message.find("has no member")!=std::string::npos))
@@ -458,32 +706,39 @@ class Server {
         // stale-token cache: deleting/renaming a type cannot leave old references.
         // Parsing a broken statement may stop compilation, but does not turn
         // every otherwise known method name in the file into "identifier".
-        const auto inspection=inspections.find(root);
-        const bool incomplete=inspection==inspections.end()||!inspection->second.diagnostics.empty();
-        std::map<std::size_t,std::string> recovered_kinds;
+        std::unordered_map<std::size_t,std::string> recovered_kinds;
         if(incomplete) {
-            EditorTokens scan(processed.text);
+            std::optional<EditorTokens> fresh_scan;
+            if(!syntax)fresh_scan.emplace(processed.text);
+            const auto& scan=syntax?syntax->tokens:*fresh_scan;
             const auto* p=completion_program(file);
             std::unique_ptr<EditorContext> context;
-            std::size_t contexts=0;bool boundary=true;
+            std::optional<EditorMethodScopes> method_scopes;
+            RecoveryLookups lookups;
+            std::size_t contexts=0,line=0;bool boundary=true;
             std::optional<std::size_t> context_point;
             for(std::size_t n=0;n<scan.tokens.size();++n) {
                 const auto& token=scan.tokens[n];
+                if(token.start>=range_end)break;
                 if(token.text==";"||token.text=="{"||token.text=="}"){boundary=true;continue;}
                 if(!EditorContext::is_name(token)||!token.kind.empty())continue;
                 // Bounded fallback; lexical classifications remain available even
                 // for pathological multi-megabyte unfinished method bodies.
                 if(boundary&&contexts<2048){context_point=token.start+token.length;++contexts;boundary=false;}
-                const auto token_at=scan.location(file,n);
-                if(auto known=semantic.find({token_at.line,token_at.column});known!=semantic.end()&&!known->second.empty())continue;
+                if(token.start+token.length<=range_begin)continue;
+                while(line+1<scan.lines.size()&&scan.lines[line+1]<=token.start)++line;
+                auto key=std::pair{static_cast<int>(line+1),static_cast<int>(token.start-scan.lines[line]+1)};
+                if(auto known=semantic.find(key);known!=semantic.end()&&!known->second.empty())continue;
                 if(context_point){
-                    context=std::make_unique<EditorContext>(p,scan,file,*context_point);
+                    if(context&&p&&!method_scopes)method_scopes.emplace(*p,scan,file);
+                    if(!context||!method_scopes||!context->advance_recovery(*context_point,*method_scopes))
+                        context=std::make_unique<EditorContext>(p,scan,file,*context_point,std::string::npos,
+                                                                method_scopes?&*method_scopes:nullptr,&lookups);
                     context_point.reset();
                 }
                 if(!context)continue;
-                for(const auto& item:context->candidates(n,token.text))if(item.name==token.text) {
-                    recovered_kinds[token.start]=item.category;break;
-                }
+                auto kind=context->recovered_category(n);
+                if(!kind.empty())recovered_kinds.emplace(token.start,std::move(kind));
             }
         }
         // An unresolved receiver poisons only its own member chain, not other
@@ -491,8 +746,9 @@ class Server {
         if(inspection!=inspections.end())for(const auto& d:inspection->second.diagnostics)
             if(d.location.file==file&&!resolved_symbols.contains({d.location.line,d.location.column})&&
                 (d.message.find("unknown")!=std::string::npos||d.message.find("has no member")!=std::string::npos)){
-                auto i=std::find_if(tokens.begin(),tokens.end(),[&](const auto& token){return token.start==d.location.offset;});
-                if(i==tokens.end())continue;
+                auto i=std::lower_bound(tokens.begin(),tokens.end(),d.location.offset,
+                    [](const auto& token,std::size_t at){return token.start<at;});
+                if(i==tokens.end()||i->start!=d.location.offset)continue;
                 auto n=static_cast<std::size_t>(i-tokens.begin())+1;
                 while(n+1<tokens.size()&&(tokens[n].text=="."||tokens[n].text=="->")){
                     if(!tokens[n+1].kind.empty())break;
@@ -501,8 +757,8 @@ class Server {
             }
         // Walk UTF-8 once. Re-scanning the whole prefix for every token would make
         // coloring quadratic for large files, even though lexing is linear.
-        std::size_t cursor=0,line_start=0;
-        Pos current;
+        std::size_t cursor=line_offset,line_start=line_offset;
+        Pos current{first_line-1,0};
         auto advance=[&](std::size_t target) {
             while(cursor<target) {
                 auto c=static_cast<unsigned char>(source[cursor]);
@@ -515,11 +771,22 @@ class Server {
         };
         for(std::size_t token_index=0;token_index<tokens.size();++token_index) {
             const auto& token=tokens[token_index];
+            if(token.start>=range_end)break;
+            if(token.start+token.length<=range_begin)continue;
             advance(token.start);
             auto kind=token.kind;
             if(kind.empty()) {
                 const auto key=std::make_pair(current.line+1,static_cast<int>(cursor-line_start)+1);
-                if(auto it=semantic.find(key);it!=semantic.end())kind=it->second;
+                if(incomplete){
+                    if(auto it=semantic.find(key);it!=semantic.end())kind=it->second;
+                }else{
+                    while(binding!=bindings_end){
+                        const auto at=std::pair{binding->at.line,binding->at.column};
+                        if(at>key)break;
+                        if(at==key)kind=binding->category;
+                        ++binding;
+                    }
+                }
             }
             const auto end=token.start+token.length;
             if(kind.empty())if(auto r=recovered_kinds.find(token.start);r!=recovered_kinds.end())kind=r->second;
@@ -541,23 +808,38 @@ class Server {
             }
             while(cursor<end) {
                 const auto begin=current;
-                auto newline=source.find('\n',cursor);
-                auto stop=std::min(end,newline==source.npos?end:newline);
+                const auto segment_start=cursor;
+                const auto segment=std::string_view(source).substr(cursor,end-cursor);
+                const auto line_length=segment.find('\n');
+                const auto line_end=line_length==segment.npos?end:cursor+line_length;
+                auto stop=line_end;
                 if(stop>cursor&&source[stop-1]=='\r')--stop;
                 advance(stop);
-                if(current.character>begin.character)emit(begin,current.character-begin.character,kind,token.inactive);
-                if(newline==source.npos||newline>=end) { advance(end);break; }
-                advance(newline+1);
+                if(current.character>begin.character&&stop>range_begin&&segment_start<range_end)
+                    emit(begin,current.character-begin.character,kind,token.inactive);
+                if(line_length==segment.npos){advance(end);break;}
+                advance(line_end+1);
             }
         }
     }
-    static std::optional<Program> parse_declarations(const std::string& name,const std::string& source,const PreprocessorOptions& options){
-        std::string filtered;try{filtered=preprocess_text(source,name,options);}catch(const Error&){filtered=source;}
-        auto recovered=declaration_source(filtered);
+    static std::string recover_declarations(const std::string& name,const std::string& source,const PreprocessorOptions& options,
+                                            std::optional<EditorSyntax>* live=nullptr){
+        std::string recovered;
+        try{
+            if(live){
+                auto& syntax=live->emplace(name,preprocess(source,name,options));
+                recovered=declaration_source(syntax.active.text,syntax.tokens);
+            }else{
+                auto filtered=preprocess_text(source,name,options);
+                recovered=declaration_source(filtered,EditorTokens(filtered));
+            }
+        }catch(const Error&){
+            recovered=declaration_source(source,EditorTokens(source));
+        }
         // An incomplete import ("import System.") is an ordinary edit
         // state. Preserve byte positions while recovering declarations.
-        auto ts=lex(recovered);
-        for(const auto& token:ts)if(token.text=="import"&&token.kind=="keyword") {
+        if(recovered.find("import")==std::string::npos)return recovered;
+        for(const auto& token:lex(recovered))if(token.text=="import"&&token.kind=="keyword") {
             auto end=recovered.find('\n',token.start);
             if(end==std::string::npos)end=recovered.size();
             auto begin=token.start+6;while(begin<end&&std::isspace(static_cast<unsigned char>(recovered[begin])))++begin;
@@ -565,6 +847,48 @@ class Server {
             if(begin==last||(last>begin&&recovered[last-1]=='.'))
                 for(auto n=token.start;n<end;++n)if(recovered[n]!='\r')recovered[n]=' ';
         }
+        return recovered;
+    }
+    void send_semantic_tokens(const std::string& file,const J& id,const J* range){
+        std::size_t begin_byte=0,end_byte=std::string::npos;
+        if(range){
+            const auto& text=location_file(file).text;
+            begin_byte=offset(text,(*range)["start"]);
+            end_byte=offset(text,(*range)["end"]);
+            if(end_byte<begin_byte)throw std::invalid_argument("Reversed semantic token range");
+            if(!begin_byte&&end_byte==text.size())end_byte=std::string::npos;
+        }
+        const auto bounds=std::pair{begin_byte,end_byte};
+        if(colored_file!=file||colored_file.empty()||colored_range!=bounds){
+            std::string data;
+            Pos last;
+            auto append=[&](int n){
+                char buffer[16];
+                auto end=std::to_chars(buffer,buffer+sizeof(buffer),n).ptr;
+                data.append(buffer,end);
+                data.push_back(',');
+            };
+            colors(file,[&](Pos begin,int length,const std::string& kind,bool inactive){
+                const auto it=std::find(token_types.begin(),token_types.end(),kind);
+                if(it==token_types.end())return;
+                append(begin.line-last.line);
+                append(begin.line==last.line?begin.character-last.character:begin.character);
+                append(length);
+                append(static_cast<int>(it-token_types.begin()));
+                append(inactive?1:0);
+                last=begin;
+            },begin_byte,end_byte);
+            if(!data.empty())data.pop_back();
+            colored_file=documents.contains(file)?file:std::string{};
+            colored_range=bounds;
+            encoded_colors=std::move(data);
+        }
+        // Token arrays contain five integers per span. Writing those integers
+        // directly avoids constructing a JSON variant for every coordinate.
+        send_body({"{\"jsonrpc\":\"2.0\",\"id\":",id.dump(),",\"result\":{\"data\":[",encoded_colors,"]}}"});
+    }
+
+    static std::optional<Program> parse_declarations(const std::string& name,std::string recovered,const PreprocessorOptions& options){
         try {
             auto part=parse(recovered,name,options);
             part.active_sources[name]=std::move(recovered);
@@ -572,17 +896,7 @@ class Server {
             return part;
         } catch(const std::exception&) { return {}; }
     }
-    static void append_declarations(Program& declarations,const std::string& name,const std::string& source,
-                                    const PreprocessorOptions& options,RecoveredFile* cached=nullptr){
-        std::optional<Program> part;
-        if(cached){
-            const auto config=preprocessor_identity(options);
-            if(cached->configuration!=config||cached->source!=source)
-                *cached={source,config,parse_declarations(name,source,options)};
-            // Navigation binds the assembled recovery model. Keep its mutations
-            // away from the per-file syntax that the next edit will reuse.
-            if(cached->syntax)part=copy_syntax_tree(*cached->syntax);
-        }else part=parse_declarations(name,source,options);
+    static void append_declarations(Program& declarations,std::optional<Program> part){
         if(!part)return;
         for(auto& type:part->source_types)declarations.source_types.push_back(std::move(type));
         for(auto& c:part->classes)declarations.classes.push_back(std::move(c));
@@ -603,6 +917,75 @@ class Server {
         p.sources.erase(file);
         p.active_sources.erase(file);
         p.source_preprocessors.erase(file);
+    }
+    // Recovery builds physical declarations first, followed by the embedded
+    // library. Keep that ordering (including for duplicate names) without
+    // cloning the library's method bodies on every broken document version.
+    static void replace_recovered_sources(Program& model,Program&& physical){
+        const auto replace_prefix=[](auto& entries,auto& replacement){
+            const auto library=std::find_if(entries.begin(),entries.end(),[](const auto& entry){
+                return entry.token.at.file.starts_with("<bolt-stdlib>/");
+            });
+            entries.erase(entries.begin(),library);
+            entries.insert(entries.begin(),std::make_move_iterator(replacement.begin()),std::make_move_iterator(replacement.end()));
+        };
+        replace_prefix(model.classes,physical.classes);
+        replace_prefix(model.enums,physical.enums);
+        replace_prefix(model.concepts,physical.concepts);
+        replace_prefix(model.source_types,physical.source_types);
+        model.imports=std::move(physical.imports);
+        const auto replace_files=[](auto& files,auto& replacement){
+            std::erase_if(files,[](const auto& entry){return !entry.first.starts_with("<bolt-stdlib>/");});
+            files.merge(replacement);
+        };
+        replace_files(model.sources,physical.sources);
+        replace_files(model.active_sources,physical.active_sources);
+        replace_files(model.source_preprocessors,physical.source_preprocessors);
+        model.semantic_references.clear();
+    }
+
+    void refresh_recovery(const std::string& root,const Inspection& inspection,const std::string& edited){
+        auto& model=declaration_programs[root];
+        auto& recovery=recovered_by_root[root];
+        auto& files=recovery.files;
+        const bool new_library=!model||preprocessor_identity(model->preprocessor)!=preprocessor_identity(inspection.preprocessor);
+        bool changed=std::erase_if(files,[&](const auto& item){return !inspection.sources.contains(item.first);})!=0;
+        for(const auto& [file,source]:inspection.sources){
+            const auto own=inspection.source_preprocessors.find(file);
+            const auto& options=own==inspection.source_preprocessors.end()?inspection.preprocessor:own->second;
+            const auto config=preprocessor_identity(options);
+            auto [entry,inserted]=files.try_emplace(file);
+            auto& cached=entry->second;
+            if(!inserted&&cached.source==source&&cached.configuration==config)continue;
+            auto recovered=recover_declarations(file,source,options,file==edited?&recent_syntax:nullptr);
+            cached.source=source;
+            // Equal masked bytes include every newline and physical offset.
+            // The navigation bindings for these declarations are still exact.
+            if(!inserted&&cached.configuration==config&&cached.syntax&&cached.syntax->active_sources.at(file)==recovered)continue;
+            cached.configuration=config;
+            cached.syntax=parse_declarations(file,std::move(recovered),options);
+            changed=true;
+        }
+        if(!new_library&&!changed){
+            const auto& prior=inspections.at(root).sources;
+            if(std::equal(prior.begin(),prior.end(),inspection.sources.begin(),inspection.sources.end(),
+                          [](const auto& a,const auto& b){return a.first==b.first;}))return;
+        }
+        recovery.last_colors.reset();
+        indexes.erase(root);
+        Program declarations;
+        declarations.preprocessor=inspection.preprocessor;
+        for(const auto& [file,source]:inspection.sources){
+            const auto& syntax=files.at(file).syntax;
+            if(syntax)append_declarations(declarations,copy_syntax_tree(*syntax));
+        }
+        if(new_library){
+            // Only the embedded sources share syntax with regular compilations.
+            ParseCacheScope cache(syntax_by_root[root]);
+            cache.retain_unvisited();
+            add_standard_library(declarations);
+            model=std::make_unique<Program>(std::move(declarations));
+        }else replace_recovered_sources(*model,std::move(declarations));
     }
     void refresh_completion_root(const std::string& root,const Inspection& current){
         auto previous=inspections.find(root);
@@ -625,13 +1008,14 @@ class Server {
                    preprocessor_identity(old.source_preprocessors.at(file))==preprocessor_identity(options))continue;
                 remove_declarations(*model,file);
             }
-            append_declarations(*model,file,source,options);
+            append_declarations(*model,parse_declarations(file,recover_declarations(file,source,options),options));
         }
         if(rebuild)add_standard_library(*model);
     }
     // The completion view owns its syntax separately from semantic analysis.
     // Only the changed file needs new declarations, even across project references.
     void update_completion_source(const std::string& file) {
+        const auto current_root=root_for(file);
         for(auto& [root,inspection]:inspections){
             auto previous=inspection.sources.find(file);
             if(previous==inspection.sources.end())continue;
@@ -639,11 +1023,19 @@ class Server {
             if(previous->second==source)continue;
             previous->second=source;
             auto& p=*declaration_programs.at(root);
+            const auto& options=inspection.source_preprocessors.at(file);
+            auto recovered=recover_declarations(file,source,options,root==current_root?&recent_syntax:nullptr);
+            // The declaration tree includes all physical offsets. If every
+            // masked byte still matches, the existing tree is exactly current.
+            if(auto old=p.active_sources.find(file);old!=p.active_sources.end()&&old->second==recovered)continue;
             remove_declarations(p,file);
-            append_declarations(p,file,source,inspection.source_preprocessors.at(file));
+            append_declarations(p,parse_declarations(file,std::move(recovered),options));
         }
     }
     void analyze_all(const std::string& edited={}){
+        colored_file.clear();
+        encoded_colors.clear();
+        recent_syntax.reset();
         if(completion_view && !edited.empty()){update_completion_source(edited);return;}
         if(trace_checks&&!completion_view)notify("$/logTrace",O{{"message","Checking Bolt project"}});
         std::set<std::string> active;SourceOverrides overlays;for(const auto& [file,d]:documents){overlays[file]=d.text;active.insert(root_for(file));}
@@ -651,6 +1043,7 @@ class Server {
         std::erase_if(inspections,inactive);std::erase_if(indexes,inactive);
         std::erase_if(declaration_programs,inactive);std::erase_if(syntax_by_root,inactive);
         std::erase_if(recovered_by_root,inactive);
+        std::erase_if(library_body_files,inactive);
         std::map<std::string,A> diags;
         for(const auto& file:published)diags[file]={};
         for(const auto& [file,d]:documents){(void)d;diags[file]={};}
@@ -659,8 +1052,15 @@ class Server {
             auto prior=inspections.find(root);
             if(!edited.empty() && root!=edited_root && prior!=inspections.end() &&
                prior->second.diagnostics.empty() && !prior->second.sources.contains(edited))continue;
-            indexes.erase(root);
-            if(!completion_view)declaration_programs.erase(root);
+            // Only a previously clean inspection can supply checked declarations.
+            // Workspace changes and failed checks start a new semantic generation.
+            Inspection* previous=!completion_view&&!edited.empty()&&prior!=inspections.end()&&
+                prior->second.program&&prior->second.diagnostics.empty()?&prior->second:nullptr;
+            std::future<void> cleanup;
+            if(!previous && !completion_view && prior!=inspections.end() && prior->second.program &&
+               std::thread::hardware_concurrency()>1) {
+                cleanup=std::async([old=std::move(prior->second.program)]() mutable {old.reset();});
+            }
             Inspection inspection;
             try{
                 const auto inputs=project_inputs(path_from_utf8(root),overlays);
@@ -671,7 +1071,7 @@ class Server {
                     read_inspection_sources(inspection,inputs,path_from_utf8(root),overlays,session_preprocessing);
                 }else{
                     ParseCacheScope cache(syntax_by_root[root]);
-                    inspection=inspect_project(inputs,path_from_utf8(root),overlays,false,session_preprocessing,true,false,session_check_mode);
+                    inspection=inspect_project(inputs,path_from_utf8(root),overlays,false,session_preprocessing,true,false,session_check_mode,previous);
                     // Even a failed inspection can parse many unchanged files.
                     // Each syntax entry is keyed by source bytes and preprocessing.
                     // A syntax error can stop the pass before it visits the library.
@@ -679,28 +1079,18 @@ class Server {
                 }
             }catch(const Error& e){inspection.diagnostics.push_back(e.diagnostic);}
             catch(const std::exception& e){auto d=tooling_diagnostic(e.what());for(const auto& [file,doc]:documents){(void)doc;if(root_for(file)==root){d.location={file,1,1};break;}}inspection.diagnostics.push_back(std::move(d));}
-            if(completion_view)refresh_completion_root(root,inspection);
-            else if(!inspection.program&&!inspection.sources.empty()){
-                // A fresh declaration model survives unfinished expressions;
-                // the original source and compiler diagnostics remain intact.
-                // Recover each file separately. One unfinished declaration/import
-                // must not discard declarations from every other project file.
-                auto declarations=std::make_unique<Program>();
-                declarations->preprocessor=inspection.preprocessor;
-                auto& recovery=recovered_by_root[root];
-                std::erase_if(recovery,[&](const auto& item){return !inspection.sources.contains(item.first);});
-                for(const auto& [name,source]:inspection.sources) {
-                    auto options=inspection.preprocessor;
-                    if(auto own=inspection.source_preprocessors.find(name);own!=inspection.source_preprocessors.end())options=own->second;
-                    append_declarations(*declarations,name,source,options,&recovery[name]);
-                }
-                // Only the embedded sources share cache entries with a regular
-                // compilation. The masked project buffers above must stay separate.
-                ParseCacheScope cache(syntax_by_root[root]);
-                cache.retain_unvisited();
-                add_standard_library(*declarations);
-                declaration_programs[root]=std::move(declarations);
+            if(completion_view){indexes.erase(root);refresh_completion_root(root,inspection);}
+            else if(!inspection.program&&!inspection.sources.empty())refresh_recovery(root,inspection,root==edited_root?edited:std::string{});
+            else {
+                indexes.erase(root);
+                declaration_programs.erase(root);
+                if(auto cached=recovered_by_root.find(root);cached!=recovered_by_root.end())cached->second.last_colors.reset();
             }
+            // Only a certified body recheck transfers the previous Program into
+            // the new inspection. A full check can introduce different foreign
+            // locations even if every physical source filename is unchanged.
+            if(!previous||previous->program||!inspection.program||!inspection.diagnostics.empty())library_body_files.erase(root);
+            if(cleanup.valid())cleanup.wait();
             inspections.insert_or_assign(root,std::move(inspection));
         }
         if(completion_view)return;
@@ -708,7 +1098,6 @@ class Server {
         published.clear();
         for(auto& [file,values]:diags){J p=O{{"uri",document_uri(file)},{"diagnostics",values}};if(auto it=documents.find(file);it!=documents.end())p["version"]=it->second.version;if(!values.empty())published.insert(file);notify("textDocument/publishDiagnostics",p);}
         if(custom_tokens)for(const auto& [file,d]:documents){
-            ensure_index(root_for(file));
             A spans;
             colors(file,[&](Pos begin,int length,const std::string& kind,bool inactive){
                 O span{{"line",begin.line},{"start",begin.character},{"length",length},{"kind",kind}};
@@ -737,14 +1126,14 @@ class Server {
         }
         return fallback;
     }
-    std::optional<J> import_completion(const std::string& file,const std::string& source,std::size_t caret)const {
+    std::optional<J> import_completion(const std::string& file,const std::string& source,const EditorTokens& scan,std::size_t caret)const {
         auto line=caret?source.rfind('\n',caret-1):std::string::npos;
         auto begin=line==std::string::npos?0:line+1;
         while(begin<caret&&(source[begin]==' '||source[begin]=='\t'))++begin;
         if(source.compare(begin,6,"import")!=0||begin+6>=caret||!std::isspace(static_cast<unsigned char>(source[begin+6])))return {};
         // Do not treat text inside a multiline comment or string as an import.
-        bool is_import=false;for(const auto& t:lex(source))if(t.start==begin&&t.text=="import"&&t.kind=="keyword"){is_import=true;break;}
-        if(!is_import)return {};
+        auto index=scan.at(begin);
+        if(index==scan.tokens.size()||scan.tokens[index].start!=begin||scan.tokens[index].text!="import")return {};
         auto start=begin+6;while(start<caret&&(source[start]==' '||source[start]=='\t'))++start;
         const auto prefix=source.substr(start,caret-start);
         for(char c:prefix)if(!alpha(c)&&!digit(c)&&c!='.')return {};
@@ -893,10 +1282,14 @@ class Server {
             if(offset(source,pos)!=insertion+text.size())return nullptr;
         }
         const auto caret=offset(source,pos);
-        const auto active=active_source(file,source);
+        std::optional<EditorSyntax> speculative;
+        if(insertion!=std::string::npos)speculative.emplace(file,active_source(file,source));
+        const auto& syntax=speculative?*speculative:editor_syntax(file,source);
+        const auto& active=syntax.active;
         for(const auto& span:active.inactive)if(caret>=span.offset&&caret<=span.offset+static_cast<std::size_t>(span.length))return O{{"isIncomplete",false},{"items",A{}}};
-        if(insertion==std::string::npos)if(auto imports=import_completion(file,source,caret))return *imports;
-        EditorTokens scan(active.text);
+        const auto& scan=syntax.tokens;
+        if(scan.inside_comment_or_literal(caret))return O{{"isIncomplete",false},{"items",A{}}};
+        if(insertion==std::string::npos)if(auto imports=import_completion(file,source,scan,caret))return *imports;
         if(insertion==std::string::npos) {
             if(auto attrs=attribute_completion(file,active.text,scan,caret))return *attrs;
         }
@@ -949,7 +1342,8 @@ class Server {
         return list;
     }
     J signature_help(const std::string& file,const J& pos)const {
-        const auto source=text_for(file);const auto caret=offset(source,pos);EditorTokens scan(active_source(file,source).text);
+        const auto source=text_for(file);const auto caret=offset(source,pos);
+        const auto& scan=editor_syntax(file,source).tokens;
         EditorContext context(completion_program(file),scan,file,caret);
         auto end=scan.at(caret);int nested=0;std::size_t open=scan.tokens.size();
         for(auto i=end;i>0;){--i;const auto& t=scan.tokens[i].text;
@@ -979,7 +1373,7 @@ class Server {
             }
         }
         arguments.push_back(context.argument_type(begin,end,0));
-        auto candidates=context.candidates(name);
+        auto candidates=context.candidates(name,word);
         // Prefer the exact overload selected by the semantic analyzer whenever
         // the complete call is available; partial input still lists candidates.
         Location resolved_declaration;
@@ -987,7 +1381,9 @@ class Server {
             if(hit->declaration)return nullptr; // parameter declarations are not calls
             if(auto index=indexes.find(root_for(file));index!=indexes.end())if(auto symbol=index->second.symbols.find(hit->symbol);symbol!=index->second.symbols.end())resolved_declaration=symbol->second.at;
         }
-        for(const auto& item:context.candidates(name))if(item.name==word&&(item.category=="class"||item.category=="struct")) {
+        const auto named=candidates.size();
+        for(std::size_t n=0;n<named;++n)if(candidates[n].name==word&&(candidates[n].category=="class"||candidates[n].category=="struct")) {
+            const auto& item=candidates[n];
             if(const auto* c=context.find_class(item.type))for(const auto& m:c->methods)if(m.is_constructor&&!m.is_specialization&&(m.is_public||c==context.owner||(m.is_protected&&context.owner&&derives_from(*context.program,context.owner->name,c->name)))) {
                 auto constructor=EditorContext::method_item(m);constructor.name=word;constructor.kind=2;constructor.type_parameters=c->generic_parameters;constructor.type_pack=c->pack_parameter;candidates.push_back(std::move(constructor));
             }
@@ -1025,13 +1421,34 @@ class Server {
         return O{{"signatures",signatures},{"activeSignature",active},{"activeParameter",active_parameter},{"boltCallStart",pos_json(position(source,scan.tokens[open].start))}};
     }
 
+#include "MethodHover.hpp"
 #include "EditorFeatures15.hpp"
 #include "EditorRecovery.hpp"
 
-    void handle(const J& message){
-        location_files.clear();
-        query_roots.clear();
+    static bool apply_changes(Document& doc,const J& params){
+        const auto version=params["textDocument"]["version"].integer();
+        if(version<=doc.version)return false;
+        auto text=doc.text;
+        for(const auto& change:params["contentChanges"].array()){
+            auto replacement=change["text"].string();
+            if(change.contains("range")){
+                const auto begin=offset(text,change["range"]["start"]),end=offset(text,change["range"]["end"]);
+                if(end<begin)throw std::invalid_argument("Reversed edit range");
+                text.replace(begin,end-begin,replacement);
+            }else text=std::move(replacement);
+            if(text.size()>max_document)throw std::invalid_argument("Document exceeds 4 MiB");
+        }
+        doc.text=std::move(text);
+        doc.version=version;
+        return true;
+    }
+
+    void handle(const J& message,const std::vector<J>& following_edits={}){
+        if(recent_syntax&&!documents.contains(recent_syntax->file))recent_syntax.reset();
+        if(!message.contains("id")||location_files.size()!=1||!documents.contains(location_files.begin()->first))location_files.clear();
         read_query=message.contains("id")&&message["method"].string().starts_with("textDocument/");
+        if(!read_query)query_roots.clear();
+        else std::erase_if(query_roots,[&](const auto& entry){return !documents.contains(entry.first);});
         const bool request=message.contains("id");const auto id=message["id"];auto method=message["method"].string();const auto& params=message["params"];
         if(request&&!id.is_integer()&&!id.is_string()&&!id.is_null()){error(nullptr,-32600,"Invalid JSON-RPC id");return;}
         try{
@@ -1053,7 +1470,7 @@ class Server {
                 if(roots.empty()&&params["rootUri"].is_string())roots.push_back(uri_path(params["rootUri"].string()));
                 if(roots.empty()&&params["rootPath"].is_string())roots.push_back(canonical_path(path_from_utf8(params["rootPath"].string())));
                 A legend;for(const auto& name:token_types)legend.emplace_back(name);
-                result(id,O{{"capabilities",O{{"experimental",O{{"boltPendingCompletion",true}}},{"positionEncoding","utf-16"},{"textDocumentSync",O{{"openClose",true},{"change",2},{"save",O{{"includeText",true}}}}},{"hoverProvider",true},{"codeActionProvider",O{{"codeActionKinds",A{"quickfix"}}}},{"definitionProvider",true},{"referencesProvider",true},{"renameProvider",O{{"prepareProvider",true}}},{"documentSymbolProvider",true},{"completionProvider",O{{"resolveProvider",false},{"triggerCharacters",A{".",">"," ","[",","}}}},{"signatureHelpProvider",O{{"triggerCharacters",A{"(",","}},{"retriggerCharacters",A{","}}}},{"semanticTokensProvider",O{{"legend",O{{"tokenTypes",legend},{"tokenModifiers",A{"boltInactive"}}}},{"full",true}}}}},{"serverInfo",O{{"name","Bolt Language Server"},{"version",BOLT_VERSION_STRING}}}});return;
+                result(id,O{{"capabilities",O{{"experimental",O{{"boltPendingCompletion",true}}},{"positionEncoding","utf-16"},{"textDocumentSync",O{{"openClose",true},{"change",2},{"save",O{{"includeText",true}}}}},{"hoverProvider",true},{"codeActionProvider",O{{"codeActionKinds",A{"quickfix"}}}},{"definitionProvider",true},{"referencesProvider",true},{"renameProvider",O{{"prepareProvider",true}}},{"documentSymbolProvider",true},{"completionProvider",O{{"resolveProvider",false},{"triggerCharacters",A{".",">"," ","[",","}}}},{"signatureHelpProvider",O{{"triggerCharacters",A{"(",","}},{"retriggerCharacters",A{","}}}},{"semanticTokensProvider",O{{"legend",O{{"tokenTypes",legend},{"tokenModifiers",A{"boltInactive"}}}},{"full",true},{"range",true}}}}},{"serverInfo",O{{"name","Bolt Language Server"},{"version",BOLT_VERSION_STRING}}}});return;
             }
             if(!initialized){if(request)error(id,-32002,"Server not initialized");return;}
             if(method=="shutdown"){shutdown=true;result(id,nullptr);return;}
@@ -1093,13 +1510,18 @@ class Server {
             }
             if(method=="textDocument/didChange"){
                 auto d=documents.find(file);if(d==documents.end())throw std::invalid_argument("Document is not open");
-                auto version=params["textDocument"]["version"].integer();if(version<=d->second.version)return;
-                auto text=d->second.text;
-                for(const auto& change:params["contentChanges"].array()){
-                    auto replacement=change["text"].string();if(change.contains("range")){auto begin=offset(text,change["range"]["start"]),end=offset(text,change["range"]["end"]);if(end<begin)throw std::invalid_argument("Reversed edit range");text.replace(begin,end-begin,replacement);}else text=std::move(replacement);
-                    if(text.size()>max_document)throw std::invalid_argument("Document exceeds 4 MiB");
-                }
-                d->second.text=std::move(text);d->second.version=version;analyze_all(file);return;
+                bool changed=false;
+                auto apply=[&](const J& edit){
+                    try{if(apply_changes(d->second,edit))changed=true;}
+                    catch(const std::invalid_argument& e){
+                        if(request)error(id,-32602,e.what());
+                        else notify("window/logMessage",O{{"type",1},{"message","Bolt: "+std::string(e.what())}});
+                    }
+                };
+                apply(params);
+                for(const auto& edit:following_edits)apply(edit["params"]);
+                if(changed)analyze_all(file);
+                return;
             }
             if(method=="textDocument/didClose"){published.erase(file);documents.erase(file);notify("textDocument/publishDiagnostics",O{{"uri",uri},{"diagnostics",A{}}});analyze_all();return;}
             if(method=="textDocument/didSave"){if(params["text"].is_string()&&documents.contains(file)){auto text=params["text"].string();if(text.size()>max_document)throw std::invalid_argument("Document exceeds 4 MiB");documents[file].text=text;}analyze_all();return;}
@@ -1108,21 +1530,10 @@ class Server {
                 result(id,completion(file,params["position"],params["edit"]));return;
             }
             if(method=="textDocument/completion"){result(id,completion(file,params["position"]));return;}
-            ensure_index(root_for(file));
-            if(method=="textDocument/semanticTokens/full"){
-                A data;Pos last;
-                colors(file,[&](Pos begin,int length,const std::string& kind,bool inactive){
-                    const auto it=std::find(token_types.begin(),token_types.end(),kind);
-                    if(it==token_types.end())return;
-                    data.emplace_back(begin.line-last.line);
-                    data.emplace_back(begin.line==last.line?begin.character-last.character:begin.character);
-                    data.emplace_back(length);
-                    data.emplace_back(static_cast<int>(it-token_types.begin()));
-                    data.emplace_back(inactive?1:0);
-                    last=begin;
-                });
-                result(id,O{{"data",std::move(data)}});return;
+            if(method=="textDocument/semanticTokens/full"||method=="textDocument/semanticTokens/range"){
+                send_semantic_tokens(file,id,method=="textDocument/semanticTokens/range"?&params["range"]:nullptr);return;
             }
+            ensure_index(root_for(file));
             if(method=="textDocument/codeAction"){result(id,import_actions(file,params));return;}
             if(method=="textDocument/signatureHelp"){result(id,signature_help(file,params["position"]));return;}
             if(method=="textDocument/boltSymbolIndex"){result(id,symbol_index(file));return;}
@@ -1139,7 +1550,9 @@ class Server {
                 if(!o||index==indexes.end()||!index->second.symbols.contains(o->symbol)){
                     if(method=="textDocument/references"){result(id,A{});return;}
                     const bool hover=method=="textDocument/hover";
-                    if(hover&&o&&!o->detail.empty())result(id,O{{"contents",O{{"kind","markdown"},{"value","```bolt\n"+o->detail+"\n```"}}},{"range",range_json(text_for(file),o->at)}});
+                    if(hover&&o&&index!=indexes.end()&&index->second.intrinsic_calls.contains({file,o->at.line,o->at.column}))
+                        result(id,intrinsic_hover(index->second,*o));
+                    else if(hover&&o&&!o->detail.empty())result(id,O{{"contents",O{{"kind","markdown"},{"value","```bolt\n"+o->detail+"\n```"}}},{"range",source_range(o->at)}});
                     else result(id,editor_navigation(file,params["position"],hover));
                     return;
                 }
@@ -1156,9 +1569,21 @@ public:
     Server(std::istream& in,std::ostream& out,std::ostream& err,std::mutex& output_mutex)
         :input(in),output(out),log(err),writer(output_mutex){}
     int run(){
-        completion_view=true;
         Server checker(input,output,log,writer);
-        AnalysisQueue analysis([&](const J& message){checker.handle(message);});
+        Server completion_server(input,output,log,writer);
+        completion_server.completion_view=true;
+        AnalysisQueue analysis([&](const J& message,const std::vector<J>& edits){checker.handle(message,edits);});
+        // Reading the next viewport request must not wait for the other lane
+        // to parse completion declarations. Each lane sees edits in wire order.
+        AnalysisQueue completions([&](const J& message,const std::vector<J>& edits){
+            const auto method=message["method"].string();
+            completion_server.silent=method!="textDocument/completion"&&method!="textDocument/boltPendingCompletion";
+            completion_server.handle(message,edits);
+        });
+        auto exit_status=[&]{
+            analysis.drain();
+            return checker.shutdown?0:1;
+        };
         // Some .NET Framework clients flush a UTF-8 preamble when exposing a
         // redirected input stream. Accept that optional preamble exactly once;
         // subsequent messages still use ordinary ASCII LSP headers.
@@ -1176,17 +1601,17 @@ public:
                     std::size_t n=0;auto r=std::from_chars(number.data(),number.data()+number.size(),n);if(length||r.ec!=std::errc{}||r.ptr!=number.data()+number.size()||n>max_message){log<<"Invalid Content-Length\n";return 1;}length=n;
                 }
             }
-            if(!input)return shutdown?0:1;
+            if(!input)return exit_status();
             if(!length){log<<"Missing Content-Length\n";return 1;}
             std::string body(*length,'\0');input.read(body.data(),static_cast<std::streamsize>(*length));if(static_cast<std::size_t>(input.gcount())!=*length){log<<"Truncated message\n";return 1;}
             J message;
             try{message=J::parse(body);}catch(const std::exception& e){error(nullptr,-32700,e.what());continue;}
             if(!message.is_object()||message["jsonrpc"].string()!="2.0"||!message["method"].is_string()){error(nullptr,-32600,"Invalid JSON-RPC request");continue;}
             const auto method=message["method"].string();
-            if(method=="exit")return shutdown?0:1;
+            if(method=="exit")return exit_status();
             const bool completion=method=="textDocument/completion"||method=="textDocument/boltPendingCompletion";
             if(completion && !analysis.idle()){
-                handle(message);
+                completions.push(std::move(message),body.size());
                 continue;
             }
             // Apply lifecycle and overlay messages in wire order on both lanes.
@@ -1195,9 +1620,7 @@ public:
                method=="textDocument/didOpen"||method=="textDocument/didChange"||
                method=="textDocument/didSave"||method=="textDocument/didClose"){
                 analysis.push(message,body.size());
-                silent=true;
-                handle(message);
-                silent=false;
+                completions.push(std::move(message),body.size());
             }else analysis.push(std::move(message),body.size());
         }
     }

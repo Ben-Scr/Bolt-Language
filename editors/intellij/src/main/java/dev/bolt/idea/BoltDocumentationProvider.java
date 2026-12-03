@@ -20,7 +20,7 @@ public final class BoltDocumentationProvider extends AbstractDocumentationProvid
     private static BoltDocElement page(PsiElement element,PsiElement original){
         if(element instanceof BoltDocElement d)return d;
         var r=original==null?null:BoltNavigation.resolve(original);if(r==null)r=element==null?null:BoltNavigation.resolve(element);
-        return r==null?null:new BoltDocElement(original==null?element:original,r,Math.max(0,r.hit().symbol().overloads().indexOf(r.hit().symbol().label())));
+        return r==null?null:new BoltDocElement(original==null?element:original,r,r.snapshot().activeOverload(r.hit().symbol()));
     }
     private static EditorColorsScheme colorsScheme(Editor editor){
         if(editor!=null) {
@@ -47,7 +47,7 @@ public final class BoltDocumentationProvider extends AbstractDocumentationProvid
             declaration=BoltProjectService.getInstance(p.getProject()).symbols(Path.of(file.getVirtualFile().getPath()),file.getText());
         final var types=declaration;
         var ownerDefinition=snapshot.ownerDefinition(symbol);var ownerKind=snapshot.ownerKind(symbol);
-        return BoltSymbols.documentation(symbol,p.overload,definition,label->BoltDocumentationHtml.signature(label,symbol,
+        return snapshot.hoverDocumentation(symbol,p.overload,definition,label->BoltDocumentationHtml.signature(label,symbol,
             name->{String kind=types==null?"":types.typeKind(name);return kind.isEmpty()?snapshot.typeKind(name):kind;},
             name->snapshot.typeDefinition(symbol,name),ownerDefinition,ownerKind,scheme));
     }

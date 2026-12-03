@@ -102,13 +102,25 @@ void Analyzer::call_expression(Expr& e, bool callee, const std::string& expected
     else if(target.binding==B::Method) {
         auto* c=find_class(target.owner);
         auto candidates=methods(*c,target.text);
-        if(!target.callback_method.empty() && generated_metadata(target.token)) {
+        if(!target.callback_method.empty() && (generated_metadata(target.token) ||
+           (current_class && current_class->token.at.file==target.token.at.file &&
+            target.token.at.file.starts_with("<bolt-generated>/ThreadInvocation")))) {
             candidates.clear();
-            for(auto& method:c->methods)if(method.id==target.callback_method)
-                candidates.emplace_back(c,&method);
+            auto* bound=target.callback_owner.empty()?c:find_class(target.callback_owner);
+            if(bound)for(auto& method:bound->methods)if(method.id==target.callback_method)
+                candidates.emplace_back(bound,&method);
         }
         std::vector<std::string> type_args;
         for(const auto& t:target.type_args)type_args.push_back(resolve(t,current_class,target.token,true));
+        if(c->name=="System.Threading.Thread" && target.text=="Start" && target.is_static &&
+           c->token.at.file=="<bolt-stdlib>/System/Thread.bolt" && !args.empty()) {
+            std::erase_if(candidates,[](const auto& candidate){return candidate.second->is_extern;});
+            if(bind_thread_job(e,type_args)) {
+                args={e.args[1].get()};
+                type_args={args.front()->type};
+                target.type_args=type_args;
+            }
+        }
         if(c->name=="Ecs.Registry"&&target.text=="Add"&&type_args.size()==1&&e.args.size()>2&&
            (e.args.size()!=3||e.args[2]->type!=type_args[0])){
             auto construct=std::make_unique<Expr>(K::Call,e.token);

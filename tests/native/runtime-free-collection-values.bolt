@@ -24,10 +24,28 @@ private:
         Check(ScalarConversion.Float<T>(text, actual, error) && error == 0 && actual == expected, text);
     }
     bool SameError(Exception& a, Exception& b) { return Values.Equal<Exception>(a,b); }
+    byte[] ReplaceFirst(byte[]& value) { value[0] = (byte)42; return value; }
     string Show(Label& value) { return Values.Format<Label>(value); }
     string ShowTag(Tagged& value) { return Values.Format<Tagged>(value); }
 public:
     void Main() {
+        byte[] left = new byte[17], right = new byte[17];
+        Check(left == right,"equal byte arrays");
+        right[16] = (byte)1;
+        Check(left != right,"unequal trailing byte");
+        right[16] = (byte)0;
+        right[7] = (byte)255;
+        Check(left != right,"unequal interior byte");
+        Check(left != ReplaceFirst(left),"snapshot before mutating comparison operand");
+        int[,] wide = new int[2,3], tall = new int[3,2];
+        Check(wide != tall,"array shape");
+        double[] positive = [0.0], negative = [-0.0];
+        Check(positive == negative,"floating signed zero");
+        Buffer<int> firstBuffer, secondBuffer;
+        firstBuffer.Add(1); secondBuffer.Add(1);
+        Check(firstBuffer == secondBuffer,"equal scalar buffers");
+        secondBuffer[0] = 2;
+        Check(firstBuffer != secondBuffer,"unequal scalar buffers");
         Conversion("false", false); Conversion("😀", '😀'); Conversion(" a\0b ", " a\0b ");
         Conversion("255", (byte)255); Conversion("-2", (short)-2); Conversion("65", (ushort)65);
         Conversion("-42", -42); Conversion("100", 100u); Conversion("-78", -78l); Conversion("98", 98ul);

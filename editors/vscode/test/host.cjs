@@ -57,7 +57,9 @@ async function run() {
         return r?.length && r;
     }, 'definition');
     assert.equal(nav[0].uri.fsPath, file.fsPath);
-    assert.ok((await exec('vscode.executeHoverProvider', file, pos('Twice', 2, 1))).length);
+    const [methodHover] = await exec('vscode.executeHoverProvider', file, pos('Twice', 2, 1));
+    const signature = methodHover.contents[0].value.replace(/<[^>]+>/g, '').replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)));
+    assert.match(signature, /int Program\.Twice\(int n\);/);
     assert.ok((await exec('vscode.executeReferenceProvider', file, pos('Twice'))).length >= 2);
     assert.ok((await exec('vscode.executeDocumentSymbolProvider', file)).length);
     assert.ok((await exec('vscode.provideDocumentSemanticTokens', file))?.data.length);

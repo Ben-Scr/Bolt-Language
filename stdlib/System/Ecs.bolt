@@ -195,6 +195,34 @@ public:
     Row(Shared<State> value, Ecs.Entity handle) : base(value,handle) {}
     Ecs.Entity Entity { get { if(!IsValid()) throw InvalidOperationException("The query entity no longer exists."); return entity; } }
 }
+private struct QueryFilter {
+private:
+    Pool*[] pools;
+    int requiredCount;
+    int poolCount;
+public:
+    void Resolve(Ecs.State& state, const List<byte*>& required, const List<byte*>& excluded) {
+        requiredCount=required.Length;
+        poolCount=0;
+        if(requiredCount==0 && excluded.Length==0) return;
+        pools=new Pool*[requiredCount+excluded.Length];
+        for(int i=0;i<required.Length;i++) {
+            Pool* pool=state.FindKey(required.ItemAt(i));
+            if(pool==null) { requiredCount=-1; return; }
+            pools[poolCount++]=pool;
+        }
+        for(int i=0;i<excluded.Length;i++) {
+            Pool* pool=state.FindKey(excluded.ItemAt(i));
+            if(pool!=null) pools[poolCount++]=pool;
+        }
+    }
+    bool CanMatch => requiredCount>=0;
+    bool Matches(uint index) {
+        for(int i=0;i<requiredCount;i++) if(!pools[i]->Has(index)) return false;
+        for(int i=requiredCount;i<poolCount;i++) if(pools[i]->Has(index)) return false;
+        return true;
+    }
+}
 public struct QueryData {
 public:
     Shared<State> State;
@@ -213,10 +241,19 @@ private:
     }
     long CountMatches(bool firstOnly) {
         Ecs.State& state=State.Get();
-        if(Required.Length==0 && Excluded.Length==0) return (long)state.DenseCount;
+        if(state.DenseCount==0 || (Required.Length==0 && Excluded.Length==0)) return (long)state.DenseCount;
+        int start=0;
+        if(firstOnly || state.DenseCount==1) {
+            if(MatchesIndex(state,state.Dense[0])) return 1l;
+            if(state.DenseCount==1) return 0l;
+            start=1;
+        }
+        QueryFilter filter;
+        filter.Resolve(state,Required,Excluded);
+        if(!filter.CanMatch) return 0l;
         long count=0l;
-        for(int i=0;i<state.DenseCount;i++) {
-            if(MatchesIndex(state,state.Dense[i])) {
+        for(int i=start;i<state.DenseCount;i++) {
+            if(filter.Matches(state.Dense[i])) {
                 if(firstOnly) return 1l;
                 count++;
             }
@@ -229,6 +266,9 @@ public:
     bool IsEmpty() { return CountMatches(true)==0l; }
 }
 public class Iteration {
+private:
+    QueryFilter filter;
+    int resolvedPoolCount;
 public:
     QueryData Data;
     List<Entity> Snapshot;
@@ -236,12 +276,41 @@ public:
     Iteration() {}
     void Initialize(QueryData data) {
         Data=data;
-        if(Data.IsStable) { for(int i=0;i<Data.State.Get().DenseCount;i++) { Entity entity=Data.State.Get().Handle(Data.State.Get().Dense[i]); if(Data.Matches(entity)) Snapshot.Add(entity); } }
-        else { Data.State.Get().Iterators++; Guarded=true; }
+        Ecs.State& state=Data.State.Get();
+        filter.Resolve(state,Data.Required,Data.Excluded);
+        resolvedPoolCount=state.Pools.Length;
+        if(Data.IsStable) {
+            if(!filter.CanMatch) return;
+            for(int i=0;i<state.DenseCount;i++) {
+                uint index=state.Dense[i];
+                if(filter.Matches(index)) Snapshot.Add(state.Handle(index));
+            }
+        }
+        else { state.Iterators++; Guarded=true; }
     }
     ~Iteration() { if(Guarded) Data.State.Get().Iterators--; }
     int Length => Data.IsStable?Snapshot.Length:Data.State.Get().DenseCount;
     Entity At(int index) { return Data.IsStable?Snapshot[index]:Data.State.Get().Handle(Data.State.Get().Dense[index]); }
+    bool MoveNext(int& index) {
+        Ecs.State& state=Data.State.Get();
+        if(!Data.IsStable) {
+            if(!filter.CanMatch) return false;
+            while(++index<state.DenseCount) if(filter.Matches(state.Dense[index])) return true;
+            return false;
+        }
+        while(++index<Snapshot.Length) {
+            Entity entity=Snapshot[index];
+            // Reset deletes pools but also invalidates every snapshot handle.
+            // For a surviving handle, pools can only have been appended.
+            if(!state.Valid(entity)) continue;
+            if(state.Pools.Length!=resolvedPoolCount) {
+                filter.Resolve(state,Data.Required,Data.Excluded);
+                resolvedPoolCount=state.Pools.Length;
+            }
+            if(filter.Matches(entity.Index)) return true;
+        }
+        return false;
+    }
 }
 public struct QueryEnumerator {
 private:
@@ -249,7 +318,7 @@ private:
     int index=-1;
 public:
     QueryEnumerator(QueryData data) { iteration=Shared<Iteration>.Create(); iteration.Get().Initialize(data); }
-    bool MoveNext() { while(++index<iteration.Get().Length) if(iteration.Get().Data.Matches(iteration.Get().At(index))) return true; return false; }
+    bool MoveNext() { return iteration.Get().MoveNext(index); }
     Row Current => Row(iteration.Get().Data.State,iteration.Get().At(index));
 }
 public struct ComponentEnumerator {
@@ -258,7 +327,7 @@ private:
     int index=-1;
 public:
     ComponentEnumerator(QueryData data) { iteration=Shared<Iteration>.Create(); iteration.Get().Initialize(data); }
-    bool MoveNext() { while(++index<iteration.Get().Length) if(iteration.Get().Data.Matches(iteration.Get().At(index))) return true; return false; }
+    bool MoveNext() { return iteration.Get().MoveNext(index); }
     Components Current => Components(iteration.Get().Data.State,iteration.Get().At(index));
 }
 public class Query {

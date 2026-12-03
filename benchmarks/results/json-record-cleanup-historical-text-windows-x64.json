@@ -1,0 +1,1024 @@
+{
+  "date_utc": "2026-12-03T19:40:34.019429+00:00",
+  "host": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "cpu": "AMD Ryzen 9 7900X 12-Core Processor",
+    "advertised_features": null,
+    "python": "3.13.7",
+    "cpu_affinity": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23
+    ]
+  },
+  "cpu": 10,
+  "documents_per_sample": 8000,
+  "bytes": 10252,
+  "warmup_rounds": 2,
+  "sha256": {
+    "historical": "8ea9b3dc5849f645dd14b0adcaac690ff69ede39f562ad47a3681c02e4cb75d8",
+    "previous": "7196f88656222ab18d845b5ebf3b7dccae0593a21b8b11a5741626e70c40122d"
+  },
+  "rounds": [
+    {
+      "historical": {
+        "ns": 15117.7625,
+        "cycles": 77509.16875
+      },
+      "previous": {
+        "ns": 15234.7,
+        "cycles": 78824.2875
+      }
+    },
+    {
+      "previous": {
+        "ns": 15401.0,
+        "cycles": 79176.96375
+      },
+      "historical": {
+        "ns": 15228.6375,
+        "cycles": 78509.21125
+      }
+    },
+    {
+      "previous": {
+        "ns": 15719.1375,
+        "cycles": 80750.28875
+      },
+      "historical": {
+        "ns": 16188.65,
+        "cycles": 82815.645
+      }
+    },
+    {
+      "historical": {
+        "ns": 15616.5875,
+        "cycles": 79021.39375
+      },
+      "previous": {
+        "ns": 15760.2125,
+        "cycles": 81541.475
+      }
+    },
+    {
+      "previous": {
+        "ns": 15638.1875,
+        "cycles": 80714.33375
+      },
+      "historical": {
+        "ns": 15227.325,
+        "cycles": 78040.85625
+      }
+    },
+    {
+      "historical": {
+        "ns": 14715.2625,
+        "cycles": 75291.59125
+      },
+      "previous": {
+        "ns": 14305.6,
+        "cycles": 74403.05625
+      }
+    },
+    {
+      "historical": {
+        "ns": 15147.8625,
+        "cycles": 77897.15375
+      },
+      "previous": {
+        "ns": 15153.8125,
+        "cycles": 78324.85375
+      }
+    },
+    {
+      "previous": {
+        "ns": 14931.7375,
+        "cycles": 77315.1175
+      },
+      "historical": {
+        "ns": 15301.5625,
+        "cycles": 78572.30875
+      }
+    },
+    {
+      "historical": {
+        "ns": 13928.6875,
+        "cycles": 73266.185
+      },
+      "previous": {
+        "ns": 15931.3375,
+        "cycles": 81811.49
+      }
+    },
+    {
+      "previous": {
+        "ns": 15971.575,
+        "cycles": 81972.3475
+      },
+      "historical": {
+        "ns": 15859.7,
+        "cycles": 81517.27
+      }
+    },
+    {
+      "historical": {
+        "ns": 15575.8125,
+        "cycles": 80099.75
+      },
+      "previous": {
+        "ns": 16073.025,
+        "cycles": 82493.63625
+      }
+    },
+    {
+      "previous": {
+        "ns": 14213.5375,
+        "cycles": 74007.19875
+      },
+      "historical": {
+        "ns": 15660.3625,
+        "cycles": 80043.2325
+      }
+    },
+    {
+      "historical": {
+        "ns": 14602.2875,
+        "cycles": 75217.5075
+      },
+      "previous": {
+        "ns": 14319.75,
+        "cycles": 73447.31125
+      }
+    },
+    {
+      "previous": {
+        "ns": 13039.9625,
+        "cycles": 66848.1
+      },
+      "historical": {
+        "ns": 15281.325,
+        "cycles": 78669.07
+      }
+    },
+    {
+      "historical": {
+        "ns": 15447.8875,
+        "cycles": 78185.38125
+      },
+      "previous": {
+        "ns": 15517.2875,
+        "cycles": 79522.59
+      }
+    },
+    {
+      "previous": {
+        "ns": 15272.2375,
+        "cycles": 78381.3125
+      },
+      "historical": {
+        "ns": 15151.275,
+        "cycles": 77868.3075
+      }
+    },
+    {
+      "historical": {
+        "ns": 15389.55,
+        "cycles": 78898.5475
+      },
+      "previous": {
+        "ns": 15530.0,
+        "cycles": 79695.84375
+      }
+    },
+    {
+      "previous": {
+        "ns": 14637.8375,
+        "cycles": 75409.855
+      },
+      "historical": {
+        "ns": 14890.5125,
+        "cycles": 76257.79375
+      }
+    },
+    {
+      "historical": {
+        "ns": 14843.225,
+        "cycles": 76326.88375
+      },
+      "previous": {
+        "ns": 15702.525,
+        "cycles": 79742.785
+      }
+    },
+    {
+      "previous": {
+        "ns": 15126.9375,
+        "cycles": 77563.16
+      },
+      "historical": {
+        "ns": 15722.85,
+        "cycles": 79838.7825
+      }
+    },
+    {
+      "historical": {
+        "ns": 14129.6875,
+        "cycles": 73128.76875
+      },
+      "previous": {
+        "ns": 13998.125,
+        "cycles": 72467.185
+      }
+    },
+    {
+      "previous": {
+        "ns": 15768.4375,
+        "cycles": 81079.75875
+      },
+      "historical": {
+        "ns": 15521.25,
+        "cycles": 79621.93625
+      }
+    },
+    {
+      "previous": {
+        "ns": 15871.8125,
+        "cycles": 79588.7425
+      },
+      "historical": {
+        "ns": 15399.7125,
+        "cycles": 79566.35875
+      }
+    },
+    {
+      "historical": {
+        "ns": 15859.6375,
+        "cycles": 80899.8075
+      },
+      "previous": {
+        "ns": 13772.3875,
+        "cycles": 70641.705
+      }
+    },
+    {
+      "historical": {
+        "ns": 13848.125,
+        "cycles": 72137.95
+      },
+      "previous": {
+        "ns": 13569.1125,
+        "cycles": 70596.7025
+      }
+    },
+    {
+      "previous": {
+        "ns": 15314.125,
+        "cycles": 78656.4975
+      },
+      "historical": {
+        "ns": 15258.2875,
+        "cycles": 77404.4175
+      }
+    },
+    {
+      "previous": {
+        "ns": 15890.9125,
+        "cycles": 81558.2775
+      },
+      "historical": {
+        "ns": 15260.5625,
+        "cycles": 78848.4925
+      }
+    },
+    {
+      "historical": {
+        "ns": 15077.7375,
+        "cycles": 78001.72875
+      },
+      "previous": {
+        "ns": 14975.275,
+        "cycles": 77905.32
+      }
+    },
+    {
+      "historical": {
+        "ns": 15739.1,
+        "cycles": 80025.1375
+      },
+      "previous": {
+        "ns": 15790.0375,
+        "cycles": 80615.28125
+      }
+    },
+    {
+      "previous": {
+        "ns": 16120.1125,
+        "cycles": 82322.85
+      },
+      "historical": {
+        "ns": 16082.7125,
+        "cycles": 82863.52625
+      }
+    },
+    {
+      "previous": {
+        "ns": 15652.7,
+        "cycles": 79385.7025
+      },
+      "historical": {
+        "ns": 15821.25,
+        "cycles": 81272.69375
+      }
+    },
+    {
+      "historical": {
+        "ns": 15440.625,
+        "cycles": 79361.67375
+      },
+      "previous": {
+        "ns": 14990.025,
+        "cycles": 77487.255
+      }
+    },
+    {
+      "previous": {
+        "ns": 15954.0375,
+        "cycles": 82126.91875
+      },
+      "historical": {
+        "ns": 16477.8,
+        "cycles": 83523.23
+      }
+    },
+    {
+      "historical": {
+        "ns": 15932.5125,
+        "cycles": 80652.94
+      },
+      "previous": {
+        "ns": 15574.625,
+        "cycles": 80307.31375
+      }
+    },
+    {
+      "historical": {
+        "ns": 15875.4,
+        "cycles": 81114.8325
+      },
+      "previous": {
+        "ns": 13879.9375,
+        "cycles": 72058.57875
+      }
+    },
+    {
+      "previous": {
+        "ns": 15925.0375,
+        "cycles": 81542.7675
+      },
+      "historical": {
+        "ns": 16257.575,
+        "cycles": 82312.98
+      }
+    },
+    {
+      "previous": {
+        "ns": 16065.3125,
+        "cycles": 81495.35625
+      },
+      "historical": {
+        "ns": 14489.2375,
+        "cycles": 75301.285
+      }
+    },
+    {
+      "historical": {
+        "ns": 15295.625,
+        "cycles": 78480.835
+      },
+      "previous": {
+        "ns": 16122.3875,
+        "cycles": 82468.1975
+      }
+    },
+    {
+      "previous": {
+        "ns": 14781.1,
+        "cycles": 75791.1425
+      },
+      "historical": {
+        "ns": 15804.525,
+        "cycles": 80982.88
+      }
+    },
+    {
+      "historical": {
+        "ns": 15539.675,
+        "cycles": 80118.9025
+      },
+      "previous": {
+        "ns": 15287.4875,
+        "cycles": 77907.435
+      }
+    },
+    {
+      "previous": {
+        "ns": 15340.1375,
+        "cycles": 78513.91125
+      },
+      "historical": {
+        "ns": 13395.65,
+        "cycles": 69414.535
+      }
+    },
+    {
+      "historical": {
+        "ns": 15229.5375,
+        "cycles": 78257.2325
+      },
+      "previous": {
+        "ns": 15502.25,
+        "cycles": 80161.96625
+      }
+    },
+    {
+      "previous": {
+        "ns": 15916.0875,
+        "cycles": 81778.88375
+      },
+      "historical": {
+        "ns": 15719.3,
+        "cycles": 80595.07125
+      }
+    },
+    {
+      "historical": {
+        "ns": 14660.725,
+        "cycles": 75483.9975
+      },
+      "previous": {
+        "ns": 13854.275,
+        "cycles": 72482.5775
+      }
+    },
+    {
+      "historical": {
+        "ns": 15217.25,
+        "cycles": 78544.34375
+      },
+      "previous": {
+        "ns": 14270.625,
+        "cycles": 74358.7
+      }
+    },
+    {
+      "previous": {
+        "ns": 15320.3125,
+        "cycles": 78229.855
+      },
+      "historical": {
+        "ns": 13245.4125,
+        "cycles": 69425.345
+      }
+    },
+    {
+      "historical": {
+        "ns": 13137.95,
+        "cycles": 68155.9925
+      },
+      "previous": {
+        "ns": 15281.4375,
+        "cycles": 78515.85
+      }
+    },
+    {
+      "previous": {
+        "ns": 15316.8375,
+        "cycles": 78568.3725
+      },
+      "historical": {
+        "ns": 15642.2625,
+        "cycles": 81179.4575
+      }
+    },
+    {
+      "previous": {
+        "ns": 17177.425,
+        "cycles": 79230.66125
+      },
+      "historical": {
+        "ns": 15084.175,
+        "cycles": 77134.34375
+      }
+    },
+    {
+      "historical": {
+        "ns": 15426.525,
+        "cycles": 79640.73625
+      },
+      "previous": {
+        "ns": 15258.325,
+        "cycles": 78272.09625
+      }
+    },
+    {
+      "previous": {
+        "ns": 15501.2125,
+        "cycles": 79887.48625
+      },
+      "historical": {
+        "ns": 15838.125,
+        "cycles": 81030.2325
+      }
+    },
+    {
+      "historical": {
+        "ns": 15572.3,
+        "cycles": 79465.54375
+      },
+      "previous": {
+        "ns": 15635.325,
+        "cycles": 80327.5825
+      }
+    },
+    {
+      "historical": {
+        "ns": 15377.6375,
+        "cycles": 78215.52
+      },
+      "previous": {
+        "ns": 15119.55,
+        "cycles": 78465.03125
+      }
+    },
+    {
+      "previous": {
+        "ns": 14999.075,
+        "cycles": 77452.5925
+      },
+      "historical": {
+        "ns": 14987.7375,
+        "cycles": 78029.4
+      }
+    },
+    {
+      "historical": {
+        "ns": 14981.7,
+        "cycles": 77336.5025
+      },
+      "previous": {
+        "ns": 14854.8875,
+        "cycles": 77124.35625
+      }
+    },
+    {
+      "previous": {
+        "ns": 15664.5375,
+        "cycles": 80111.91125
+      },
+      "historical": {
+        "ns": 15453.0875,
+        "cycles": 79315.14375
+      }
+    },
+    {
+      "previous": {
+        "ns": 18208.5875,
+        "cycles": 85708.08375
+      },
+      "historical": {
+        "ns": 13439.5625,
+        "cycles": 69706.93375
+      }
+    },
+    {
+      "historical": {
+        "ns": 14946.775,
+        "cycles": 77062.7275
+      },
+      "previous": {
+        "ns": 15913.45,
+        "cycles": 81844.56625
+      }
+    },
+    {
+      "previous": {
+        "ns": 17344.45,
+        "cycles": 82845.8425
+      },
+      "historical": {
+        "ns": 16015.8875,
+        "cycles": 82385.595
+      }
+    },
+    {
+      "historical": {
+        "ns": 15827.625,
+        "cycles": 80900.57125
+      },
+      "previous": {
+        "ns": 14494.9875,
+        "cycles": 75650.43625
+      }
+    },
+    {
+      "previous": {
+        "ns": 16104.5625,
+        "cycles": 82519.95625
+      },
+      "historical": {
+        "ns": 15624.9875,
+        "cycles": 80718.09375
+      }
+    },
+    {
+      "historical": {
+        "ns": 15737.1875,
+        "cycles": 80909.2075
+      },
+      "previous": {
+        "ns": 14489.1375,
+        "cycles": 75410.9125
+      }
+    },
+    {
+      "previous": {
+        "ns": 15730.3125,
+        "cycles": 80881.65375
+      },
+      "historical": {
+        "ns": 15648.575,
+        "cycles": 80435.2125
+      }
+    },
+    {
+      "historical": {
+        "ns": 13720.225,
+        "cycles": 71145.545
+      },
+      "previous": {
+        "ns": 15482.025,
+        "cycles": 79375.42125
+      }
+    },
+    {
+      "previous": {
+        "ns": 15172.5625,
+        "cycles": 78215.99
+      },
+      "historical": {
+        "ns": 14646.025,
+        "cycles": 75582.63875
+      }
+    },
+    {
+      "historical": {
+        "ns": 15096.9375,
+        "cycles": 78072.81625
+      },
+      "previous": {
+        "ns": 15188.75,
+        "cycles": 78221.865
+      }
+    },
+    {
+      "historical": {
+        "ns": 15155.1625,
+        "cycles": 77757.27
+      },
+      "previous": {
+        "ns": 15576.35,
+        "cycles": 79590.27
+      }
+    },
+    {
+      "previous": {
+        "ns": 15699.5625,
+        "cycles": 80157.38375
+      },
+      "historical": {
+        "ns": 13795.9875,
+        "cycles": 71446.345
+      }
+    },
+    {
+      "previous": {
+        "ns": 15698.6125,
+        "cycles": 80127.89125
+      },
+      "historical": {
+        "ns": 13625.475,
+        "cycles": 70417.3975
+      }
+    },
+    {
+      "historical": {
+        "ns": 14968.7625,
+        "cycles": 76905.7475
+      },
+      "previous": {
+        "ns": 13809.8375,
+        "cycles": 71943.89875
+      }
+    },
+    {
+      "historical": {
+        "ns": 15627.875,
+        "cycles": 80469.9925
+      },
+      "previous": {
+        "ns": 15299.05,
+        "cycles": 78521.3725
+      }
+    },
+    {
+      "previous": {
+        "ns": 14779.9625,
+        "cycles": 75644.67875
+      },
+      "historical": {
+        "ns": 15275.925,
+        "cycles": 78785.68875
+      }
+    },
+    {
+      "previous": {
+        "ns": 13880.2,
+        "cycles": 71934.0875
+      },
+      "historical": {
+        "ns": 13323.5,
+        "cycles": 69572.22
+      }
+    },
+    {
+      "historical": {
+        "ns": 13344.5625,
+        "cycles": 69024.67
+      },
+      "previous": {
+        "ns": 14473.4125,
+        "cycles": 73846.81125
+      }
+    },
+    {
+      "previous": {
+        "ns": 13968.3,
+        "cycles": 72036.0775
+      },
+      "historical": {
+        "ns": 14431.55,
+        "cycles": 73294.09125
+      }
+    },
+    {
+      "historical": {
+        "ns": 14432.875,
+        "cycles": 74075.4075
+      },
+      "previous": {
+        "ns": 17650.3875,
+        "cycles": 83031.845
+      }
+    },
+    {
+      "historical": {
+        "ns": 14142.8125,
+        "cycles": 71372.6725
+      },
+      "previous": {
+        "ns": 15911.4125,
+        "cycles": 81158.3075
+      }
+    },
+    {
+      "previous": {
+        "ns": 16597.4125,
+        "cycles": 84127.2975
+      },
+      "historical": {
+        "ns": 15639.25,
+        "cycles": 80424.6375
+      }
+    },
+    {
+      "historical": {
+        "ns": 16181.375,
+        "cycles": 82619.36125
+      },
+      "previous": {
+        "ns": 15925.325,
+        "cycles": 81371.57
+      }
+    },
+    {
+      "previous": {
+        "ns": 16197.6875,
+        "cycles": 82928.03375
+      },
+      "historical": {
+        "ns": 15886.4875,
+        "cycles": 81523.85
+      }
+    },
+    {
+      "historical": {
+        "ns": 15908.95,
+        "cycles": 81660.855
+      },
+      "previous": {
+        "ns": 14270.1875,
+        "cycles": 74494.94125
+      }
+    },
+    {
+      "previous": {
+        "ns": 15512.9625,
+        "cycles": 79826.915
+      },
+      "historical": {
+        "ns": 15787.4875,
+        "cycles": 81191.795
+      }
+    },
+    {
+      "previous": {
+        "ns": 14256.0625,
+        "cycles": 73790.76375
+      },
+      "historical": {
+        "ns": 15422.6875,
+        "cycles": 79494.80125
+      }
+    },
+    {
+      "historical": {
+        "ns": 15008.0875,
+        "cycles": 77037.28875
+      },
+      "previous": {
+        "ns": 15268.2375,
+        "cycles": 78583.11875
+      }
+    },
+    {
+      "previous": {
+        "ns": 13949.45,
+        "cycles": 71944.95625
+      },
+      "historical": {
+        "ns": 15696.0625,
+        "cycles": 80266.18875
+      }
+    },
+    {
+      "historical": {
+        "ns": 14790.8375,
+        "cycles": 76236.7025
+      },
+      "previous": {
+        "ns": 15678.975,
+        "cycles": 79978.54875
+      }
+    },
+    {
+      "historical": {
+        "ns": 12983.925,
+        "cycles": 67274.68375
+      },
+      "previous": {
+        "ns": 15815.7625,
+        "cycles": 76043.2975
+      }
+    },
+    {
+      "previous": {
+        "ns": 15168.6375,
+        "cycles": 78028.87125
+      },
+      "historical": {
+        "ns": 14672.4375,
+        "cycles": 75809.29625
+      }
+    },
+    {
+      "historical": {
+        "ns": 14929.6125,
+        "cycles": 75574.29625
+      },
+      "previous": {
+        "ns": 13017.5,
+        "cycles": 68589.03875
+      }
+    },
+    {
+      "previous": {
+        "ns": 14645.075,
+        "cycles": 75801.54125
+      },
+      "historical": {
+        "ns": 14942.0625,
+        "cycles": 77615.85875
+      }
+    },
+    {
+      "previous": {
+        "ns": 13571.4375,
+        "cycles": 70932.34125
+      },
+      "historical": {
+        "ns": 15185.2875,
+        "cycles": 77521.15375
+      }
+    },
+    {
+      "historical": {
+        "ns": 13986.9125,
+        "cycles": 72791.485
+      },
+      "previous": {
+        "ns": 15847.025,
+        "cycles": 76361.2525
+      }
+    },
+    {
+      "historical": {
+        "ns": 15326.625,
+        "cycles": 78671.7725
+      },
+      "previous": {
+        "ns": 15510.0375,
+        "cycles": 78999.77375
+      }
+    },
+    {
+      "previous": {
+        "ns": 13548.2875,
+        "cycles": 70247.14
+      },
+      "historical": {
+        "ns": 16540.775,
+        "cycles": 81404.41125
+      }
+    },
+    {
+      "historical": {
+        "ns": 15725.3875,
+        "cycles": 80857.2725
+      },
+      "previous": {
+        "ns": 15223.8625,
+        "cycles": 78401.405
+      }
+    },
+    {
+      "previous": {
+        "ns": 15544.375,
+        "cycles": 80156.09125
+      },
+      "historical": {
+        "ns": 15421.85,
+        "cycles": 79738.49625
+      }
+    }
+  ],
+  "paired": {
+    "previous/historical": {
+      "ns": {
+        "median_ratio": 1.0038533686277513,
+        "bootstrap_95": [
+          0.9872301547048268,
+          1.0102223183325951
+        ]
+      },
+      "cycles": {
+        "median_ratio": 1.00470314659293,
+        "bootstrap_95": [
+          0.9909531671145495,
+          1.0104766456532606
+        ]
+      }
+    }
+  }
+}

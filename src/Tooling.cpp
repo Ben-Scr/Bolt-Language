@@ -1,4 +1,5 @@
 #include "ProjectInputs.hpp"
+#include "EditorBodyCheck.hpp"
 #include "semantic/Analyze.hpp"
 #include "ReadSource.hpp"
 #include "ParseCache.hpp"
@@ -53,19 +54,31 @@ Inspection inspect_project(const std::filesystem::path& root,const SourceOverrid
 }
 Inspection inspect_project(const ProjectInputs& inputs,const std::filesystem::path& root,const SourceOverrides& overrides,
                            bool require_entry,const PreprocessorOptions& preprocessing,bool collect_references,bool warn_missing_override,
-                           std::optional<project::CheckMode> check_mode) {
+                           std::optional<project::CheckMode> check_mode,Inspection* previous) {
     Inspection result;
+    auto* cache=current_parse_cache();
+    auto body_checks=cache?cache->take_body_checks(previous?previous->program.get():nullptr):nullptr;
     try {
         // The common valid edit needs only one parse. If a project fails to
         // load, collect every file's syntax errors for the editor in one pass.
         Program p;
-        try { p=load_project(inputs,root,overrides,require_entry,false,preprocessing); }
+        FailedSourceParse failed;
+        ProjectSyntax syntax;
+        const bool try_rebind=cache && previous && previous->program && previous->diagnostics.empty()
+            && collect_references && !warn_missing_override && (!require_entry || (inputs.graph && inputs.graph->main.kind!="executable"));
+        try { p=load_project(inputs,root,overrides,require_entry,false,preprocessing,&failed,try_rebind?&syntax:nullptr); }
         catch(const Error& first) {
             read_inspection_sources(result,inputs,root,overrides,preprocessing);
             for(const auto& file:inputs.files) {
                 const auto name=path_to_utf8(std::filesystem::weakly_canonical(std::filesystem::absolute(file)));
                 const auto& source=result.sources.at(name);
                 const auto& options=result.source_preprocessors.at(name);
+                // Preserve project diagnostic order and avoid parsing the exact
+                // same broken buffer twice. Disk inputs can change between reads.
+                if(name==failed.file&&source==failed.source&&preprocessor_identity(options)==failed.configuration){
+                    result.diagnostics.push_back(first.diagnostic);
+                    continue;
+                }
                 try { validate_syntax(source,name,options); }
                 catch(const Error& error){result.diagnostics.push_back(error.diagnostic);}
             }
@@ -79,7 +92,21 @@ Inspection inspect_project(const ProjectInputs& inputs,const std::filesystem::pa
         result.program=std::make_unique<Program>(std::move(p));
         try {
             const bool needs_entry = require_entry && !result.program->library_mode;
-            analyze_program(*result.program,needs_entry,collect_references,warn_missing_override?&result.diagnostics:nullptr);
+            bool rebound=false;
+            if(try_rebind) {
+                try {rebound=editor_check::rebind(*previous->program,*result.program,syntax,body_checks);}
+                catch(const Error&) { /* Full analysis supplies the original error and partial tree. */ }
+            }
+            if(rebound) {
+                result.program=std::move(previous->program);
+                if(cache){
+                    cache->remember_body_checks(result.program.get(),std::move(body_checks));
+                    cache->reuse_standard_library();
+                }
+            } else {
+                syntax.materialize(*result.program);
+                analyze_program(*result.program,needs_entry,collect_references,warn_missing_override?&result.diagnostics:nullptr);
+            }
             const auto mode=check_mode.value_or(inputs.graph?inputs.graph->main.check_mode:project::CheckMode::Portable);
             if(mode==project::CheckMode::Interpreter) {
                 const auto requirement=interpreter_requirement(*result.program);

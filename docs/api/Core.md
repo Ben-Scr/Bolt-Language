@@ -24,6 +24,7 @@ void Invoke(T... values)
 ulong InvocationId()
 string InvocationKey()
 void* InvocationTarget()
+bool OwnsThreadCapture()
 ```
 
 ### ArgumentException

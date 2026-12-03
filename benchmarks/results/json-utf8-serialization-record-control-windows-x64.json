@@ -1,0 +1,549 @@
+{
+  "date_utc": "2026-12-03T20:21:23.081039+00:00",
+  "host": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "cpu": "AMD Ryzen 9 7900X 12-Core Processor",
+    "advertised_features": null,
+    "python": "3.13.7",
+    "cpu_affinity": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23
+    ]
+  },
+  "cpu": 10,
+  "documents_per_sample": 160000,
+  "bytes": 71,
+  "warmup_rounds": 2,
+  "sha256": {
+    "historical": "0390a652f8101a8c71dded6c2f13f5a0cb2fd5d3212c723f3c19048e5ab5d0a8",
+    "previous": "c3c4cbd89f6559abb85b06148cb7ce84353a7fabdc7c933edbd7f647bd9cbb51"
+  },
+  "rounds": [
+    {
+      "historical": {
+        "ns": 337.008125,
+        "cycles": 1970.903875
+      },
+      "previous": {
+        "ns": 359.916875,
+        "cycles": 2067.98825
+      }
+    },
+    {
+      "previous": {
+        "ns": 342.54875,
+        "cycles": 1987.917875
+      },
+      "historical": {
+        "ns": 362.36375,
+        "cycles": 2063.3793125
+      }
+    },
+    {
+      "previous": {
+        "ns": 350.535625,
+        "cycles": 2050.3955625
+      },
+      "historical": {
+        "ns": 377.98625,
+        "cycles": 2086.300625
+      }
+    },
+    {
+      "historical": {
+        "ns": 357.439375,
+        "cycles": 2065.4414375
+      },
+      "previous": {
+        "ns": 359.143125,
+        "cycles": 2092.2843125
+      }
+    },
+    {
+      "previous": {
+        "ns": 348.825625,
+        "cycles": 2029.6744375
+      },
+      "historical": {
+        "ns": 328.01,
+        "cycles": 1930.1813125
+      }
+    },
+    {
+      "historical": {
+        "ns": 250.966875,
+        "cycles": 1575.6250625
+      },
+      "previous": {
+        "ns": 342.7025,
+        "cycles": 1929.8435
+      }
+    },
+    {
+      "historical": {
+        "ns": 344.635625,
+        "cycles": 1981.7226875
+      },
+      "previous": {
+        "ns": 353.61125,
+        "cycles": 2027.9765625
+      }
+    },
+    {
+      "previous": {
+        "ns": 324.47375,
+        "cycles": 1929.026875
+      },
+      "historical": {
+        "ns": 349.339375,
+        "cycles": 2031.1196875
+      }
+    },
+    {
+      "historical": {
+        "ns": 328.121875,
+        "cycles": 1953.7576875
+      },
+      "previous": {
+        "ns": 359.825,
+        "cycles": 2001.0485
+      }
+    },
+    {
+      "previous": {
+        "ns": 336.11125,
+        "cycles": 1951.140375
+      },
+      "historical": {
+        "ns": 342.70125,
+        "cycles": 1984.70425
+      }
+    },
+    {
+      "historical": {
+        "ns": 338.20375,
+        "cycles": 1982.8036875
+      },
+      "previous": {
+        "ns": 362.6175,
+        "cycles": 2102.221875
+      }
+    },
+    {
+      "previous": {
+        "ns": 349.64,
+        "cycles": 2052.096375
+      },
+      "historical": {
+        "ns": 348.64,
+        "cycles": 2016.864
+      }
+    },
+    {
+      "historical": {
+        "ns": 359.869375,
+        "cycles": 1920.0175625
+      },
+      "previous": {
+        "ns": 352.17875,
+        "cycles": 2011.300375
+      }
+    },
+    {
+      "previous": {
+        "ns": 362.381875,
+        "cycles": 2088.215875
+      },
+      "historical": {
+        "ns": 326.659375,
+        "cycles": 1918.122875
+      }
+    },
+    {
+      "historical": {
+        "ns": 330.96125,
+        "cycles": 1989.698
+      },
+      "previous": {
+        "ns": 334.2075,
+        "cycles": 1964.4854375
+      }
+    },
+    {
+      "previous": {
+        "ns": 342.5075,
+        "cycles": 1946.6841875
+      },
+      "historical": {
+        "ns": 351.6925,
+        "cycles": 2049.6788125
+      }
+    },
+    {
+      "historical": {
+        "ns": 339.28125,
+        "cycles": 1948.1705625
+      },
+      "previous": {
+        "ns": 362.754375,
+        "cycles": 2124.7906875
+      }
+    },
+    {
+      "previous": {
+        "ns": 356.998125,
+        "cycles": 2095.9415
+      },
+      "historical": {
+        "ns": 341.304375,
+        "cycles": 1986.625375
+      }
+    },
+    {
+      "historical": {
+        "ns": 323.2425,
+        "cycles": 1898.1684375
+      },
+      "previous": {
+        "ns": 367.004375,
+        "cycles": 2102.8064375
+      }
+    },
+    {
+      "previous": {
+        "ns": 357.16,
+        "cycles": 2070.2413125
+      },
+      "historical": {
+        "ns": 358.789375,
+        "cycles": 2074.503625
+      }
+    },
+    {
+      "historical": {
+        "ns": 354.058125,
+        "cycles": 2047.6225625
+      },
+      "previous": {
+        "ns": 366.5925,
+        "cycles": 2114.853125
+      }
+    },
+    {
+      "previous": {
+        "ns": 366.118125,
+        "cycles": 2101.035125
+      },
+      "historical": {
+        "ns": 359.399375,
+        "cycles": 2077.535125
+      }
+    },
+    {
+      "previous": {
+        "ns": 366.8025,
+        "cycles": 2121.151125
+      },
+      "historical": {
+        "ns": 356.42,
+        "cycles": 2081.4096875
+      }
+    },
+    {
+      "historical": {
+        "ns": 354.72875,
+        "cycles": 2065.77925
+      },
+      "previous": {
+        "ns": 362.886875,
+        "cycles": 2115.546375
+      }
+    },
+    {
+      "historical": {
+        "ns": 361.139375,
+        "cycles": 2093.1596875
+      },
+      "previous": {
+        "ns": 346.616875,
+        "cycles": 2034.1276875
+      }
+    },
+    {
+      "previous": {
+        "ns": 362.409375,
+        "cycles": 2100.2214375
+      },
+      "historical": {
+        "ns": 353.223125,
+        "cycles": 2055.29825
+      }
+    },
+    {
+      "previous": {
+        "ns": 424.460625,
+        "cycles": 2040.2846875
+      },
+      "historical": {
+        "ns": 345.2725,
+        "cycles": 2063.4733125
+      }
+    },
+    {
+      "historical": {
+        "ns": 344.10375,
+        "cycles": 2038.1109375
+      },
+      "previous": {
+        "ns": 353.558125,
+        "cycles": 2066.7456875
+      }
+    },
+    {
+      "historical": {
+        "ns": 351.726875,
+        "cycles": 2051.4589375
+      },
+      "previous": {
+        "ns": 355.47,
+        "cycles": 2008.34525
+      }
+    },
+    {
+      "previous": {
+        "ns": 350.00875,
+        "cycles": 2041.591875
+      },
+      "historical": {
+        "ns": 341.75625,
+        "cycles": 2018.326875
+      }
+    },
+    {
+      "previous": {
+        "ns": 379.76375,
+        "cycles": 2183.943125
+      },
+      "historical": {
+        "ns": 359.774375,
+        "cycles": 2107.4476875
+      }
+    },
+    {
+      "historical": {
+        "ns": 328.065,
+        "cycles": 1977.5984375
+      },
+      "previous": {
+        "ns": 359.7675,
+        "cycles": 2118.6689375
+      }
+    },
+    {
+      "previous": {
+        "ns": 358.435,
+        "cycles": 2078.310625
+      },
+      "historical": {
+        "ns": 339.58375,
+        "cycles": 1975.68025
+      }
+    },
+    {
+      "historical": {
+        "ns": 326.043125,
+        "cycles": 1952.6120625
+      },
+      "previous": {
+        "ns": 353.875625,
+        "cycles": 2091.6850625
+      }
+    },
+    {
+      "historical": {
+        "ns": 349.866875,
+        "cycles": 2085.02575
+      },
+      "previous": {
+        "ns": 343.181875,
+        "cycles": 2032.4356875
+      }
+    },
+    {
+      "previous": {
+        "ns": 347.943125,
+        "cycles": 2069.1191875
+      },
+      "historical": {
+        "ns": 325.439375,
+        "cycles": 1952.0421875
+      }
+    },
+    {
+      "previous": {
+        "ns": 338.785625,
+        "cycles": 2032.1066875
+      },
+      "historical": {
+        "ns": 343.365625,
+        "cycles": 2031.545625
+      }
+    },
+    {
+      "historical": {
+        "ns": 338.1275,
+        "cycles": 2015.172
+      },
+      "previous": {
+        "ns": 344.50125,
+        "cycles": 2034.953125
+      }
+    },
+    {
+      "previous": {
+        "ns": 347.765625,
+        "cycles": 2055.7241875
+      },
+      "historical": {
+        "ns": 342.935625,
+        "cycles": 2026.011375
+      }
+    },
+    {
+      "historical": {
+        "ns": 333.105625,
+        "cycles": 2003.157625
+      },
+      "previous": {
+        "ns": 356.649375,
+        "cycles": 2091.3736875
+      }
+    },
+    {
+      "previous": {
+        "ns": 354.891875,
+        "cycles": 2092.6661875
+      },
+      "historical": {
+        "ns": 350.8175,
+        "cycles": 2068.0910625
+      }
+    },
+    {
+      "historical": {
+        "ns": 351.205,
+        "cycles": 2065.9173125
+      },
+      "previous": {
+        "ns": 369.88625,
+        "cycles": 2153.804375
+      }
+    },
+    {
+      "previous": {
+        "ns": 369.075625,
+        "cycles": 2160.7633125
+      },
+      "historical": {
+        "ns": 360.113125,
+        "cycles": 2091.6439375
+      }
+    },
+    {
+      "historical": {
+        "ns": 355.73125,
+        "cycles": 2078.28125
+      },
+      "previous": {
+        "ns": 370.846875,
+        "cycles": 2157.61725
+      }
+    },
+    {
+      "historical": {
+        "ns": 355.49125,
+        "cycles": 2094.772375
+      },
+      "previous": {
+        "ns": 372.775,
+        "cycles": 2102.6184375
+      }
+    },
+    {
+      "previous": {
+        "ns": 353.645,
+        "cycles": 2097.73925
+      },
+      "historical": {
+        "ns": 359.9575,
+        "cycles": 2132.6396875
+      }
+    },
+    {
+      "historical": {
+        "ns": 362.839375,
+        "cycles": 2130.14575
+      },
+      "previous": {
+        "ns": 360.621875,
+        "cycles": 2139.9951875
+      }
+    },
+    {
+      "previous": {
+        "ns": 356.650625,
+        "cycles": 2119.71175
+      },
+      "historical": {
+        "ns": 342.83875,
+        "cycles": 2068.240875
+      }
+    }
+  ],
+  "paired": {
+    "previous/historical": {
+      "ns": {
+        "median_ratio": 1.0260253716753893,
+        "bootstrap_95": [
+          1.0140842760211919,
+          1.0459816842371272
+        ]
+      },
+      "cycles": {
+        "median_ratio": 1.0204753898237935,
+        "bootstrap_95": [
+          1.011526874208619,
+          1.033045478611725
+        ]
+      }
+    }
+  },
+  "workload": "71-byte reflected record",
+  "labels": {
+    "historical": "previous benchmark executable",
+    "previous": "updated benchmark executable"
+  }
+}

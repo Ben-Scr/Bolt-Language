@@ -4,6 +4,20 @@
 
 namespace bolt::ir::lowering {
 
+const Expr* local_append_suffix(const Expr& assignment) {
+    if (assignment.kind != K::Assign || assignment.binding != B::None) return nullptr;
+    const auto& local = *assignment.args[0];
+    const auto& value = *assignment.args[1];
+    if (local.kind != K::Name || local.binding != B::Local || local.type != "string" ||
+        is_reference(local.declared_type)) return nullptr;
+    if (assignment.text == "+=" && value.type == "string") return &value;
+    if (assignment.text != "=" || value.kind != K::Binary || value.binding != B::None || value.text != "+")
+        return nullptr;
+    const auto& prefix = *value.args[0];
+    return prefix.kind == K::Name && prefix.binding == B::Local && prefix.local_id == local.local_id &&
+           value.args[1]->type == "string" ? value.args[1].get() : nullptr;
+}
+
 // These tests return a canonical bool. Evaluating a second test eagerly
 // cannot call user code, dereference an alias, or fail a checked conversion.
 static bool simple_integer_test(const Expr& e) {
@@ -18,11 +32,232 @@ static bool simple_integer_test(const Expr& e) {
     return is_integer(left.type) && left.type==right.type && plain(left) && plain(right);
 }
 
+// All byte ranges stay alive until the join. A call or overloaded operation
+// could mutate an earlier operand, so keep ordinary evaluation for those.
+static bool collect_concat_parts(const Expr& e, std::vector<const Expr*>& parts) {
+    if (e.type != "string") return false;
+    if (e.kind == K::Binary && e.binding == B::None && e.text == "+")
+        return collect_concat_parts(*e.args[0],parts) && collect_concat_parts(*e.args[1],parts);
+    if (!cannot_change_string(e)) return false;
+    parts.push_back(&e);
+    return true;
+}
+
+// A joined local can use frame storage only when its sole borrow is another
+// local and all uses of that pointer read individual bytes by value.
+static const Expr* local_byte_borrow(const Stmt& scope, std::size_t start, std::size_t text_id) {
+    using S = Stmt::Kind;
+    auto local = [](const Expr& e,std::size_t id) {
+        return e.kind == K::Name && e.binding == B::Local && e.local_id == id;
+    };
+    const Stmt* borrow = nullptr;
+    for (auto i = start; i < scope.statements.size(); ++i) {
+        const auto& s = *scope.statements[i];
+        const auto* e = s.expression.get();
+        if (s.kind == S::Variable && s.type == "byte*" && e && e->kind == K::Call &&
+            e->binding == B::Method && !e->is_extension && e->owner == "Bolt.Runtime.NativeString" &&
+            e->args.size() == 3 && e->args[0]->text == "Bytes" && local(*e->args[1],text_id) &&
+            e->args[2]->kind == K::Name && e->args[2]->binding == B::Local &&
+            !is_reference(e->args[2]->declared_type)) {
+            borrow = &s;
+            break;
+        }
+    }
+    if (!borrow) return nullptr;
+    auto safe = [&](auto&& visit,const Expr& e,bool by_value) -> bool {
+        if (e.kind == K::Index && e.binding == B::None && e.args.size() == 2 &&
+            local(*e.args[0],borrow->local_id))
+            return by_value && e.type == "byte" && visit(visit,*e.args[1],true);
+        if (e.kind == K::Lambda || local(e,text_id) || local(e,borrow->local_id)) return false;
+        if (e.arena && !visit(visit,*e.arena,false)) return false;
+        for (std::size_t i = 0; i < e.args.size(); ++i) {
+            const bool scalar = e.binding == B::None &&
+                ((e.kind == K::Binary && e.text != "," && e.text != "??" &&
+                  (is_numeric(e.type) || e.type == "bool")) ||
+                 (e.kind == K::Assign && i == 1 && is_numeric(e.type)));
+            if (!visit(visit,*e.args[i],scalar)) return false;
+        }
+        return true;
+    };
+    auto statement = [&](auto&& visit,const Stmt& s) -> bool {
+        if (&s == borrow) return true;
+        if (s.expression && !safe(safe,*s.expression,s.kind == S::Variable &&
+                                 !is_reference(s.type) && is_numeric(s.type))) return false;
+        for (const auto* e : {s.condition.get(),s.increment.get()})
+            if (e && !safe(safe,*e,false)) return false;
+        for (const auto* child : {s.init.get(),s.body.get(),s.alternative.get()})
+            if (child && !visit(visit,*child)) return false;
+        return std::all_of(s.statements.begin(),s.statements.end(),[&](const auto& child){ return visit(visit,*child); });
+    };
+    if (std::all_of(scope.statements.begin()+start,scope.statements.end(),
+                    [&](const auto& s){ return statement(statement,*s); })) return borrow->expression.get();
+    return nullptr;
+}
+
+void Builder::copy_frame_part(Reg to,Reg from,Reg size) {
+    const auto copied = block(), big = block(), small = block();
+    branch(cmp("ule",size,integer(Type::I64,8)),small,big);
+    current = big;
+    call("br_memory_move",Type::Void,{context,site(),to,from,size},false);
+    fn.blocks[current].code.back().disjoint_copy = true;
+    jump(copied);
+    current = small;
+    // Copy both ends at a width that fits. For two through eight bytes these ranges cover
+    // the whole fragment without reading beyond either endpoint.
+    for (auto width : {4u,2u,1u}) {
+        const auto word = width == 4 ? Type::I32 : width == 2 ? Type::I16 : Type::I8;
+        const auto apply = block(), tail = block();
+        const auto bytes = integer(Type::I64,width);
+        branch(cmp("uge",size,bytes),apply,tail);
+        current = apply;
+        store(to,load(word,from));
+        if (width > 1) {
+            const auto last = instruction(Op::Sub,Type::I64,{size,bytes});
+            store(instruction(Op::Offset,Type::Ptr,{to,last}),
+                  load(word,instruction(Op::Offset,Type::Ptr,{from,last})));
+        }
+        jump(copied);
+        current = tail;
+    }
+    jump(copied);
+    current = copied;
+}
+
+// Copy into the fresh frame payload while each part fits. A partial scratch
+// buffer is private, so the ordinary owning join can retry unchanged on overflow.
+Reg Builder::hosted_byte_join(Reg headers,std::size_t count,Reg result,Reg scratch,std::size_t capacity) {
+    const auto slow = block(), done = block();
+    const auto output = offset(scratch,sizeof(BrTextHeader));
+    const auto selected = alloc(sizeof(void*),false);
+    const auto limit = integer(Type::I64,capacity);
+    auto used = integer(Type::I64,0);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto header = text_header(load(Type::Ptr,offset(headers,i*sizeof(void*))));
+        const auto size = load(Type::I64,offset(header,offsetof(BrTextHeader,size)));
+        const auto fits = block();
+        branch(cmp("ule",size,instruction(Op::Sub,Type::I64,{limit,used})),fits,slow);
+        current = fits;
+        const auto to = instruction(Op::Offset,Type::Ptr,{output,used});
+        const auto from = load(Type::Ptr,offset(header,offsetof(BrTextHeader,data)));
+        copy_frame_part(to,from,size);
+        used = instruction(Op::Add,Type::I64,{used,size});
+    }
+    store(instruction(Op::Offset,Type::Ptr,{output,used}),integer(Type::I8,0));
+    store(offset(scratch,offsetof(BrTextHeader,data)),output);
+    store(offset(scratch,offsetof(BrTextHeader,size)),used);
+    store(selected,scratch);
+    jump(done);
+    current = slow;
+    call("br_concat_parts",Type::Void,{context,site(),result,headers,integer(Type::I64,count)});
+    store(selected,load(Type::Ptr,result));
+    jump(done);
+    current = done;
+    return load(Type::Ptr,selected);
+}
+
+Value Builder::join_strings(const std::vector<const Expr*>& parts,const Location& location,bool local_bytes) {
+    const auto headers = alloc(parts.size() * sizeof(void*),false);
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        const auto& part = *parts[i];
+        const auto header = part.kind == K::Literal ?
+            address(lower.text_literal(literal_value(part).as_string())) :
+            load(Type::Ptr,expression(part).value);
+        store(offset(headers,i * sizeof(void*)),header);
+    }
+    const auto result = temp("string");
+    at = location;
+    const auto count = integer(Type::I64,parts.size());
+    if (local_bytes) {
+        // The owning result tracks only the heap fallback. A stack header
+        // never enters normal string copy, assignment or destruction.
+        constexpr std::size_t capacity = 64;
+        const auto scratch = alloc(sizeof(BrTextHeader) + capacity + 1,false);
+        const auto header = lower.core() ? lower.core_call(*this,"JoinTextParts",Type::Ptr,
+            {context,site(),result,headers,count,scratch,integer(Type::I64,capacity)},true) :
+            hosted_byte_join(headers,parts.size(),result,scratch,capacity);
+        const auto borrowed = alloc(sizeof(void*),false);
+        store(borrowed,header);
+        return {"string",borrowed};
+    }
+    if (lower.core()) lower.core_call(*this,"ConcatParts",Type::Void,{context,site(),result,headers,count},true);
+    else call("br_concat_parts",Type::Void,{context,site(),result,headers,count});
+    return {"string",result};
+}
+
+// The value of a newly declared local is unobservable between consecutive
+// appends whose operands only read other values. Evaluate those reads in order.
+std::size_t Builder::join_local_appends(const Stmt& scope,std::size_t start) {
+    using S = Stmt::Kind;
+    const auto& decl = *scope.statements[start];
+    if (decl.kind != S::Variable || decl.type != "string" || !decl.expression ||
+        start + 1 == scope.statements.size() || !lower.options.optimize_loops ||
+        lower.module.instrument_budget || !(lower.core() || lower.options.standalone_executable)) return 0;
+    const auto& init = *decl.expression;
+    if (init.kind != K::Binary || init.binding != B::None || init.text != "+") return 0;
+
+    std::vector<const Expr*> parts;
+    if (!independent_of(init,decl.local_id) || !collect_concat_parts(init,parts)) return 0;
+    std::size_t next = start + 1;
+    for (; next < scope.statements.size(); ++next) {
+        const auto& stmt = *scope.statements[next];
+        if (stmt.kind != S::Expression || !stmt.expression) break;
+        const auto& assignment = *stmt.expression;
+        const auto* suffix = local_append_suffix(assignment);
+        if (!suffix || assignment.args[0]->local_id != decl.local_id || !independent_of(*suffix,decl.local_id)) break;
+        const auto prior = parts.size();
+        if (!collect_concat_parts(*suffix,parts)) { parts.resize(prior); break; }
+    }
+    // Bound both frame storage per method and the number of unrolled hosted copies.
+    const bool bounded = (lower.core() || parts.size() <= 8) && joined_byte_borrows.size() < 8;
+    const auto* borrow = bounded ? local_byte_borrow(scope,next,decl.local_id) : nullptr;
+    if (next == start + 1 && !borrow) return 0;
+    if (borrow) joined_byte_borrows.insert(borrow);
+    locals[decl.local_id] = join_strings(parts,scope.statements[next - 1]->expression->token.at,borrow != nullptr).value;
+    return next - start;
+}
+
+void Builder::append_with_room(Reg dest,Reg suffix,Reg room_slot) {
+    const auto tail = text_header(suffix);
+    const auto bytes = load(Type::I64,offset(tail,offsetof(BrTextHeader,size)));
+    const auto room = load(Type::I64,room_slot);
+    const auto fast=block(), slow=block(), done=block();
+    branch(instruction(Op::And,Type::I32,{cmp("ne",room,integer(Type::I64,0)),cmp("ule",bytes,room)}),fast,slow);
+    current=fast;
+    const auto header=load(Type::Ptr,dest);
+    const auto size_slot=offset(header,offsetof(BrTextHeader,size));
+    const auto used=load(Type::I64,size_slot);
+    const auto data=load(Type::Ptr,offset(header,offsetof(BrTextHeader,data)));
+    const auto target=instruction(Op::Offset,Type::Ptr,{data,used});
+    const auto from=load(Type::Ptr,offset(tail,offsetof(BrTextHeader,data)));
+    copy_frame_part(target,from,bytes);
+    const auto total=instruction(Op::Add,Type::I64,{used,bytes});
+    store(size_slot,total);
+    store(instruction(Op::Offset,Type::Ptr,{data,total}),integer(Type::I8,0));
+    store(room_slot,instruction(Op::Sub,Type::I64,{room,bytes}));
+    jump(done);
+    current=slow;
+    store(room_slot,call("br_append_room",Type::I64,{context,site(),dest,suffix}));
+    jump(done);
+    current=done;
+}
+
 Value Builder::expression(const Expr& e){
+    if (remainder_cursor && remainder_cursor->expression == &e) {
+        const auto fraction = load(Type::I64,remainder_cursor->slot);
+        const auto residue = instruction(Op::UMulHigh,Type::I64,{fraction,remainder_cursor->modulus});
+        return {"int",cast(residue,Type::I32,"trunc")};
+    }
     if(lower.options.edit_data && e.kind==K::RuntimeOperand) {
         auto& slot=lower.options.edit_data->slots.at(&e);
         slot.emitted=true;
         return from_memory(e.type,address(slot.symbol));
+    }
+    if (e.kind == K::Call && joined_byte_borrows.contains(&e)) {
+        // The pointer is confined to scalar byte reads and the string is never
+        // reassigned or shared, so the public data/length header suffices.
+        const auto header = text_header(load(Type::Ptr,locals.at(e.args[1]->local_id)));
+        store(reference(*e.args[2]),load(Type::I64,offset(header,offsetof(BrTextHeader,size))));
+        return {"byte*",load(Type::Ptr,offset(header,offsetof(BrTextHeader,data)))};
     }
     if (e.kind == K::Call && !projected_calls.empty()) {
         if (auto it = projected_calls.find(&e); it != projected_calls.end())
@@ -119,7 +354,7 @@ Value Builder::expression(const Expr& e){
         current=no;assign(e.type,result,expression(*e.args[2]));jump(done);current=done;return from_memory(e.type,result);
     }
     if(e.kind==K::Default){auto p=temp(e.type);initialize(e.type,p);return from_memory(e.type,p);}
-    if(e.kind==K::Literal){if(e.type=="null")return {"null",null()};auto v=literal_value(e);if(e.type=="string"){auto s=v.as_string();auto p=temp("string");call("br_string",Type::Void,{context,site(),p,string(s),integer(Type::I64,s.size())});return {e.type,p};}auto l=lower.layout(e.type);std::uint64_t bits=0;if(e.type=="bool")bits=v.as_bool()?1:0;else if(e.type=="float")bits=std::bit_cast<std::uint32_t>(std::get<float>(v.data));else if(e.type=="double")bits=std::bit_cast<std::uint64_t>(std::get<double>(v.data));else bits=is_unsigned(e.type)?std::stoull(v.to_string()):static_cast<std::uint64_t>(v.as_int());return {e.type,integer(l.ir,bits)};}
+    if(e.kind==K::Literal){if(e.type=="null")return {"null",null()};auto v=literal_value(e);if(e.type=="string"){auto s=v.as_string();auto p=temp("string");call("br_string",Type::Void,{context,site(),p,string(s),integer(Type::I64,s.size())});return {e.type,p};}const auto& l=lower.layout(e.type);std::uint64_t bits=0;if(e.type=="bool")bits=v.as_bool()?1:0;else if(e.type=="float")bits=std::bit_cast<std::uint32_t>(std::get<float>(v.data));else if(e.type=="double")bits=std::bit_cast<std::uint64_t>(std::get<double>(v.data));else bits=is_unsigned(e.type)?std::stoull(v.to_string()):static_cast<std::uint64_t>(v.as_int());return {e.type,integer(l.ir,bits)};}
     if(e.binding==B::EnumValue){const auto* en=lower.program.find_enum(e.type);for(const auto& m:en->members)if(m.name==e.text){auto bits=is_unsigned(en->underlying)?std::stoull(m.value):static_cast<std::uint64_t>(std::stoll(m.value));return {e.type,integer(lower.layout(e.type).ir,bits)};}throw std::runtime_error("unknown enum value during lowering");}
     if(e.binding==B::Field){
         if(const auto* c=lower.program.find_class(e.owner);c&&c->is_native&&!native_abi::library_pair(*c)){
@@ -264,6 +499,18 @@ Value Builder::expression(const Expr& e){
         auto ptr=reference(a);
         if (memory_region && memory_region->write == &e) memory_region->written_address = ptr;
         const bool append_string = e.text == "+=" && a.type == "string";
+        if (const auto* suffix = lower.options.optimize_loops ? local_append_suffix(e) : nullptr) {
+            auto prefix = from_memory("string",ptr);
+            // The suffix can call code that overwrites this local through a reference.
+            if (!cannot_change_string(*suffix)) prefix = snapshot(prefix);
+            auto tail = concat_operand(*suffix);
+            at = append_string ? e.token.at : b.token.at;
+            if (append_loop.assignment == &e && prefix.value == ptr)
+                append_with_room(ptr,load(Type::Ptr,tail.value),append_loop.room);
+            else
+                call("br_concat",Type::Void,{context,site(),ptr,prefix.value,tail.value});
+            return from_memory(e.type,ptr);
+        }
         Value old;
         if (e.text != "=") {
             old = from_memory(a.type,ptr);
@@ -273,12 +520,6 @@ Value Builder::expression(const Expr& e){
                 old = snapshot(old);
         }
         auto rhs=append_string && b.type=="string" ? concat_operand(b) : expression(b);at=e.token.at;
-        if (append_string && b.type == "string" && a.binding == B::Local &&
-            !is_reference(a.declared_type) && lower.options.optimize_loops) {
-            // Both implementations read the inputs before replacing the result.
-            call("br_concat",Type::Void,{context,site(),ptr,old.value,rhs.value});
-            return from_memory(e.type,ptr);
-        }
         if (bounded_additions.contains(&e)) {
             const auto gain = converted(std::move(rhs), "ulong");
             rhs = {"ulong", instruction(Op::Add, Type::I64, {old.value, gain.value})};
@@ -316,7 +557,13 @@ Value Builder::expression(const Expr& e){
         }
         if(e.text=="&"||e.text=="|"||e.text=="^"||e.text=="<<"||e.text==">>"){auto left=snapshot(expression(a));auto right=expression(b);return bitwise(e.text,left,right,e.type);}
         if(e.text=="+"&&(a.type=="string"||b.type=="string")){
-            if (lower.options.optimize_loops && lower.options.standalone_executable && !lower.core() &&
+            if ((lower.core() || lower.options.standalone_executable) && lower.options.optimize_loops && !lower.module.instrument_budget &&
+                (a.kind == K::Binary || b.kind == K::Binary)) {
+                std::vector<const Expr*> parts;
+                if (collect_concat_parts(e,parts) && parts.size() >= 3)
+                    return join_strings(parts,e.token.at);
+            }
+            if (lower.options.optimize_loops && !lower.module.instrument_budget && lower.options.standalone_executable && !lower.core() &&
                 a.kind == K::Binary && a.binding == B::None && a.text == "+" &&
                 a.args[0]->type == "string" && a.args[1]->type == "string" && b.type == "string" &&
                 cannot_change_string(*a.args[1]) && cannot_change_string(b)) {
@@ -355,10 +602,40 @@ Value Builder::expression(const Expr& e){
             if(e.text=="&&")branch(left.value,right,done);else branch(left.value,done,right);
             current=right;auto v=expression(b);store(p,v.value);jump(done);current=done;return from_memory("bool",p);
         }
+        // Reading two local slots and comparing scalar elements cannot run user
+        // code. A value snapshot would allocate and copy both entire sequences.
+        bool borrow_sequences = false;
+        if (lower.options.optimize_loops && (e.text == "==" || e.text == "!=") &&
+            a.kind == K::Name && a.binding == B::Local && b.kind == K::Name && b.binding == B::Local &&
+            a.type == b.type) {
+            if (is_array(a.type) && is_integer(element_type(a.type))) {
+                const auto x = private_arrays.find(a.local_id), y = private_arrays.find(b.local_id);
+                if (x != private_arrays.end() && y != private_arrays.end() &&
+                    x->second.length && y->second.length && x->second.data && y->second.data) {
+                    const auto result = temp("bool",false);
+                    store(result,integer(Type::I8,0));
+                    const auto compare = block(), done = block();
+                    branch(cmp("eq",x->second.length,y->second.length),compare,done);
+                    current = compare;
+                    const auto size = integer(Type::I64,lower.layout(element_type(a.type)).size);
+                    const auto bytes = instruction(Op::Mul,Type::I64,{x->second.length,size});
+                    const auto left = x->second.data, right = y->second.data;
+                    store(result,bytes_equal(left,right,bytes));
+                    jump(done);
+                    current = done;
+                    const auto equal = load(Type::I8,result);
+                    return {"bool",e.text == "==" ? equal : instruction(Op::Xor,Type::I8,{equal,integer(Type::I8,1)})};
+                }
+            }
+            if (is_array(a.type))
+                borrow_sequences = native_abi::scalar_storage_kind(lower.layout(element_type(a.type)).kind);
+            else if (collection_kind(a.type) == "List")
+                borrow_sequences = native_abi::scalar_storage_kind(lower.layout(generic_args(a.type).at(0)).kind);
+        }
         auto left = expression(a);
-        if (left.type != "string" || !cannot_change_string(b)) left = snapshot(left);
+        if (!borrow_sequences && (left.type != "string" || !cannot_change_string(b))) left = snapshot(left);
         auto right = expression(b);
-        if (right.type != "string") right = snapshot(right);
+        if (!borrow_sequences && right.type != "string") right = snapshot(right);
         at = e.token.at;
         bool compare=e.text=="=="||e.text=="!="||e.text=="<"||e.text=="<="||e.text==">"||e.text==">=";
         if(lower.core() && compare && is_pointer(left.type) && is_pointer(right.type) &&
@@ -374,7 +651,7 @@ Value Builder::expression(const Expr& e){
             return {"bool", e.text == "==" ? same : instruction(Op::Xor,Type::I8,{same,integer(Type::I8,1)})};
         }
         if(compare){auto common=common_numeric(left.type,right.type);if(!common.empty()){left=converted(std::move(left),common);right=converted(std::move(right),common);}else if(is_pointer(left.type)&&right.type=="null")right=converted(std::move(right),left.type);else if(left.type=="null"&&is_pointer(right.type))left=converted(std::move(left),right.type);
-            auto layout=lower.layout(left.type);Reg result=0;
+            const auto& layout=lower.layout(left.type);Reg result=0;
             if(layout.aggregate){int op=e.text=="=="?0:e.text=="!="?1:e.text=="<"?2:e.text=="<="?3:e.text==">"?4:5;result=call("br_compare",Type::I32,{context,site(),type(left.type),left.value,right.value,integer(Type::I32,static_cast<std::uint64_t>(op))});}
             else {std::string pred=e.text=="=="?"eq":e.text=="!="?"ne":e.text=="<"?"lt":e.text=="<="?"le":e.text==">"?"gt":"ge";if(layout.kind==native_abi::Float)pred=e.text=="!="?"une":"o"+pred;else if(e.text!="=="&&e.text!="!=")pred=(layout.kind==native_abi::Signed?"s":"u")+pred;result=cmp(pred,left.value,right.value);}return {"bool",boolean(result)};
         }

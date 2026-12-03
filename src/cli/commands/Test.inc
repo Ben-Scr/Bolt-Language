@@ -186,15 +186,16 @@ R"BOLT_LIB(rror);
         WriteProject(project, scratch, tests, project.profile);
         WriteEntry(scratch, files);
         string[] buildEnv = ["BOLT_BUILD_ROOT=" + Path.Combine(scratch, "build")];
-        if (Execute(compiler, ["compile", scratch, "--profile", project.profile, "--require-native", "--no-timings"], project.root, buildEnv) != 0)
+        if (Execute(compiler, ["compile", scratch, "--project-dependency-root", project.root,
+            "--profile", project.profile, "--require-native", "--no-timings"], project.root, buildEnv) != 0)
             return 1;
         int failures = 0;
-        for (int i = 0; i < files.Length; i++) {
-        )BOLT_LIB"
-R"BOLT_LIB(    string label = files[i].Substring(tests.Length + 1);
+  )BOLT_LIB"
+R"BOLT_LIB(      for (int i = 0; i < files.Length; i++) {
+            string label = files[i].Substring(tests.Length + 1);
             // Use the ordinary launcher so native runtime directories from
             // both the project and its dependencies are on the search path.
-            int status = Execute(compiler, ["run", scratch, "--no-compile", "--require-native",
+            int status = Execute(compiler, ["run", scratch, "--project-dependency-root", project.root, "--no-compile", "--require-native",
                 "--profile", project.profile, "--working-directory", project.root, "--", (string)i], project.root, buildEnv);
             if (status == 0) Print("PASS " + label);
             else {

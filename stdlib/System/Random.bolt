@@ -176,12 +176,37 @@ public:
     bool NextBool() { return (RandomIntegers.Raw(state) & 1ul) != 0ul; }
     void NextBytes(byte[]& values)
     {
+        int length = values.Length;
+        if (length == 0) return;
+#ifdef BoltStandaloneCore
+        byte* output = &values[0];
+        FillBytes(output, length);
+#else
+        FillBytes(values, length);
+#endif
+    }
+private:
+    void FillBytes<T>(T& output, int length)
+    {
+        int full = length - length % 8;
         int i = 0;
-        while (i < values.Length)
+        for (; i < full; i += 8)
         {
-            ulong value = RandomIntegers.Raw(state);
-            for (int j = 0; j < 8 && i < values.Length; j++, i++)
-                values[i] = (byte)((value >> (j * 8)) & 255ul);
+            ulong word = RandomIntegers.Raw(state);
+            for (int j = 0; j < 8; j++)
+            {
+                output[i + j] = (byte)(word & 255ul);
+                word >>= 8;
+            }
+        }
+        if (i < length)
+        {
+            ulong word = RandomIntegers.Raw(state);
+            for (; i < length; i++)
+            {
+                output[i] = (byte)(word & 255ul);
+                word >>= 8;
+            }
         }
     }
 }

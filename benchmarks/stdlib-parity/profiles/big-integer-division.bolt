@@ -1,0 +1,19 @@
+import System.Numerics
+
+// The sum of the decimal lengths of all quotient/remainder pairs is 311555.
+static class Program {
+public:
+    void Main() {
+        BigInteger divisor = BigInteger.Parse("987654321123456789987654321123456789");
+        BigInteger dividend = BigInteger.Parse("918273645098172635498273645908172635409182736450918273645091827364509182736450");
+        BigInteger step = BigInteger.Parse("712389076543216789054321678909876543212345678900987654321");
+        long checksum = 0l;
+        for (int i = 0; i < 4000; i++) {
+            BigInteger quotient, remainder;
+            BigInteger.DivRem(dividend, divisor, quotient, remainder);
+            checksum += quotient.ToString().Length + remainder.ToString().Length;
+            dividend = dividend + step;
+        }
+        Print(checksum);
+    }
+}

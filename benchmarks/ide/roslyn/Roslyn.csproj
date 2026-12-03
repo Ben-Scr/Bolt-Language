@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- The SDK ships the compiler and editor services together with dotnet-format. -->
+    <RoslynDir>$(MSBuildSDKsPath)/../DotnetTools/dotnet-format</RoslynDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(RoslynDir)/Microsoft.DiaSymReader.dll" />
+    <Reference Include="$(RoslynDir)/Microsoft.CodeAnalysis.dll" />
+    <Reference Include="$(RoslynDir)/Microsoft.CodeAnalysis.CSharp.dll" />
+    <Reference Include="$(RoslynDir)/Microsoft.CodeAnalysis.Workspaces.dll" />
+    <Reference Include="$(RoslynDir)/Microsoft.CodeAnalysis.CSharp.Workspaces.dll" />
+    <Reference Include="$(RoslynDir)/Microsoft.CodeAnalysis.Features.dll" />
+    <Reference Include="$(RoslynDir)/Microsoft.CodeAnalysis.CSharp.Features.dll" />
+    <Reference Include="$(RoslynDir)/System.Composition.*.dll" />
+  </ItemGroup>
+</Project>

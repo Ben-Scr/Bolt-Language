@@ -4,10 +4,12 @@ import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.components.Service;
+import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.EditorFactory;
 import com.intellij.openapi.editor.event.DocumentEvent;
 import com.intellij.openapi.editor.event.DocumentListener;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
+import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileEditor.FileEditorManagerListener;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.progress.ProgressManager;
@@ -16,6 +18,7 @@ import com.intellij.openapi.vfs.VirtualFileManager;
 import com.intellij.openapi.vfs.newvfs.BulkFileListener;
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent;
 import com.intellij.util.Alarm;
+import com.intellij.psi.PsiManager;
 import dev.bolt.idea.core.*;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -28,10 +31,12 @@ import java.util.concurrent.CancellationException;
 @Service(Service.Level.PROJECT)
 public final class BoltProjectService implements Disposable {
     private final Project project;
+    private final BoltSemanticHighlights highlights = new BoltSemanticHighlights();
     private final BoltSession session = new BoltSession();
     private final AtomicLong diskEpoch = new AtomicLong();
     private final AtomicLong generation = new AtomicLong();
     private final Alarm refresh = new Alarm(Alarm.ThreadToUse.SWING_THREAD, this);
+    private boolean fullRefreshPending;
     private volatile boolean disposed;
     private volatile long retryAfter;
     private volatile String previousFailure = "";
@@ -119,13 +124,17 @@ public final class BoltProjectService implements Disposable {
         EditorFactory.getInstance().getEventMulticaster().addDocumentListener(new DocumentListener() {
             @Override public void documentChanged(DocumentEvent event) {
                 VirtualFile file = FileDocumentManager.getInstance().getFile(event.getDocument());
-                if (file != null && "bolt".equalsIgnoreCase(file.getExtension())) { generation.incrementAndGet(); scheduleRefresh(); }
+                if (file != null && "bolt".equalsIgnoreCase(file.getExtension())) {
+                    generation.incrementAndGet();
+                    scheduleRefresh(file);
+                }
             }
         }, this);
         project.getMessageBus().connect(this).subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER,
             new FileEditorManagerListener() {
                 @Override public void fileClosed(com.intellij.openapi.fileEditor.FileEditorManager manager, VirtualFile file) {
                     if ("bolt".equalsIgnoreCase(file.getExtension())) {
+                        highlights.clear(file);
                         if(file.isInLocalFileSystem())symbolSnapshots.remove(Path.of(file.getPath()).toAbsolutePath().normalize());
                         else {var source=file.getUserData(BoltNavigation.VIRTUAL_SOURCE);if(source!=null)virtualSnapshots.remove(source);}
                         generation.incrementAndGet(); scheduleRefresh();
@@ -136,11 +145,31 @@ public final class BoltProjectService implements Disposable {
     public static BoltProjectService getInstance(Project project) { return project.getService(BoltProjectService.class); }
     public long epoch() { return diskEpoch.get(); }
     public long generation() { return generation.get(); }
-    private void scheduleRefresh() {
+    private void scheduleRefresh() { scheduleRefresh(null); }
+    private synchronized void scheduleRefresh(VirtualFile edited) {
         if (disposed || project.isDisposed()) return;
+        fullRefreshPending |= edited == null;
         refresh.cancelAllRequests();
         refresh.addRequest(() -> {
-            if (!disposed && !project.isDisposed()) DaemonCodeAnalyzer.getInstance(project).restart();
+            if (disposed || project.isDisposed()) return;
+            boolean full;
+            synchronized (this) {
+                full = fullRefreshPending;
+                fullRefreshPending = false;
+            }
+            var daemon = DaemonCodeAnalyzer.getInstance(project);
+            if (full) {
+                daemon.restart();
+                return;
+            }
+            // IDEA already schedules the edited file. Other open Bolt files can
+            // depend on its declarations and still need their own fresh analysis.
+            var psi = PsiManager.getInstance(project);
+            for (var file : FileEditorManager.getInstance(project).getOpenFiles()) {
+                if (file.equals(edited) || !"bolt".equalsIgnoreCase(file.getExtension())) continue;
+                var dependent = psi.findFile(file);
+                if (dependent != null) daemon.restart(dependent);
+            }
         }, 350);
     }
     public BoltSession.Analysis analyze(BoltExternalAnnotator.Input input) throws IOException {
@@ -169,7 +198,18 @@ public final class BoltProjectService implements Disposable {
             retryAfter = System.nanoTime() + 2_000_000_000L; throw e;
         }
     }
+    void publishColors(VirtualFile file, Document doc, BoltExternalAnnotator.Input input,
+                       List<BoltSemanticHighlights.ColorSpan> colors) {
+        ApplicationManager.getApplication().invokeLater(() -> {
+            if (disposed || project.isDisposed() || input.generation() != generation() ||
+                doc.getModificationStamp() != input.stamp() || !FileEditorManager.getInstance(project).isFileOpen(file) ||
+                FileDocumentManager.getInstance().getCachedDocument(file) != doc) return;
+            highlights.replace(project, file, doc, colors);
+        });
+    }
+
     public synchronized void restart() {
+        highlights.clear();
         completionKey = null; completionFuture = null;queries.clear();symbolSnapshots.clear();virtualSnapshots.clear();
         retryAfter = 0; previousFailure = ""; diskEpoch.incrementAndGet(); generation.incrementAndGet();
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
@@ -178,6 +218,7 @@ public final class BoltProjectService implements Disposable {
     }
     @Override public void dispose() {
         disposed = true;
+        highlights.clear();
         // Never block the UI while a compiler finishes or shuts down.
         ApplicationManager.getApplication().executeOnPooledThread(session::close);
     }

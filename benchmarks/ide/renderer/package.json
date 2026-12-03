@@ -1,0 +1,18 @@
+{
+  "name": "bolt-renderer-benchmark",
+  "displayName": "Bolt renderer benchmark",
+  "publisher": "bolt-bench",
+  "version": "0.0.1",
+  "engines": { "vscode": "^1.85.0" },
+  "activationEvents": ["onStartupFinished", "onLanguage:bolt", "onLanguage:csharp"],
+  "main": "./extension.cjs",
+  "contributes": {
+    "languages": [{ "id": "bolt", "extensions": [".bolt"] }],
+    "semanticTokenTypes": [{ "id": "field", "superType": "property", "description": "A member field" }],
+    "commands": [
+      { "command": "surfaceBench.flip", "title": "Replace benchmark member" },
+      { "command": "surfaceBench.finish", "title": "Verify benchmark member" },
+      { "command": "surfaceBench.lexical", "title": "Check plain benchmark foreground" }
+    ]
+  }
+}

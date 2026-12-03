@@ -77,6 +77,7 @@ namespace bolt {
         std::size_t local_id = 0;
         ExprPtr expression, condition, increment;
         StmtPtr init, body, alternative;
+        std::size_t pattern_arity = 0;
         std::vector<StmtPtr> statements;
         Stmt(Kind k, Token t) : kind(k), token(std::move(t)) {
         }
@@ -143,6 +144,14 @@ namespace bolt {
         std::vector<Parameter> parameters;
         std::vector<Attribute> attributes;
     };
+    struct PayloadSlot {
+        std::string field;
+        bool unwrap;
+    };
+    struct PayloadCase {
+        std::string name;
+        std::vector<PayloadSlot> slots;
+    };
     struct Class {
         std::string name, short_name, namespace_name, base;
         // Lexical type owner; nested declarations remain in Program's flat tables.
@@ -163,6 +172,7 @@ namespace bolt {
         std::string pack_parameter;
         std::vector<Constraint> constraints;
         std::vector<Field> fields;
+        std::vector<PayloadCase> payload_cases;
         std::vector<Property> properties;
         std::deque<Method> methods;
     };

@@ -11,12 +11,35 @@ public:
     int Replace(string& value) { value = "different"; return 2; }
     string ChangeNeedle(string& value) { value = "nothing here"; return "begin"; }
 
+    bool AppendFragments() {
+        string alphabet = "0123456789abcdefghijk";
+        for (int n = 0; n <= alphabet.Length; n++) {
+            string suffix = alphabet.Substring(0,n);
+            string value = "!";
+            string saved = value;
+            value += suffix;
+            if (saved != "!" || value.Length != n + 1 || value[0] != '!') return false;
+            for (int i = 0; i < n; i++) if (value[i+1] != alphabet[i]) return false;
+            suffix += suffix;
+            if (suffix.Length != 2 * n) return false;
+            for (int i = 0; i < n; i++)
+                if (suffix[i] != alphabet[i] || suffix[n+i] != alphabet[i]) return false;
+        }
+        return true;
+    }
+
     void Main() {
         string text = "";
         for (int i = 0; i < 16; i++) text += "abcdefghijk😀";
-        bool ok = text.Length == 192;
+        bool ok = text.Length == 192 && AppendFragments();
         for (int i = 47; i < 192; i += 12) ok = ok && text[i] == '😀';
         string copy = text;
+        // Append inside reserved capacity after the old scalar index was used.
+        // Snapshots, byte length, scalar length and cached positions must agree.
+        text += "é\0";
+        ok = ok && text.Length == 194 && text[191] == '😀' && text[192] == 'é' && text[193] == '\0';
+        ok = ok && copy.Length == 192;
+        text = copy;
         ulong byteCount = 0ul;
         byte* raw = NativeString.Bytes(text, byteCount);
         ok = ok && byteCount == 240ul;

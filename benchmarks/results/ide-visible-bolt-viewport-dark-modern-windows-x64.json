@@ -1,0 +1,296 @@
+{
+  "platform": "Windows-11-10.0.26300-SP0",
+  "cpu": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+  "locals": 512,
+  "source_state": "unfinished edited statement",
+  "edit": "alternate Add(input) and Value",
+  "warmup": 2,
+  "samples_per_language": 10,
+  "method_color": "rgb(220, 220, 170)",
+  "field_color": "rgb(220, 220, 220)",
+  "adapter": "packaged Bolt extension",
+  "clients": {
+    "bolt_before": {
+      "server_sha256": "b1a30e938f9a467dd575c88de847c7efa8f733be4fdf6de796f2d2bab6b5be46",
+      "samples": [
+        {
+          "keyToColorMs": 526.1999999992549,
+          "textToColorMs": 521,
+          "keyToTextMs": 5.199999999254942,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "classes": "mtk10 ced-1-TextEditorDecorationType14-1",
+          "version": 5,
+          "verifiedSemanticKind": "field"
+        },
+        {
+          "keyToColorMs": 478.8999999994412,
+          "textToColorMs": 475.09999999962747,
+          "keyToTextMs": 3.7999999998137355,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "classes": "mtk17 ced-1-TextEditorDecorationType13-1",
+          "version": 6,
+          "verifiedSemanticKind": "method"
+        },
+        {
+          "keyToColorMs": 527.6999999992549,
+          "textToColorMs": 523.6999999992549,
+          "keyToTextMs": 4,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "classes": "mtk10 ced-1-TextEditorDecorationType14-1",
+          "version": 7,
+          "verifiedSemanticKind": "field"
+        },
+        {
+          "keyToColorMs": 484.59999999962747,
+          "textToColorMs": 479.3999999994412,
+          "keyToTextMs": 5.2000000001862645,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "classes": "mtk17 ced-1-TextEditorDecorationType13-1",
+          "version": 8,
+          "verifiedSemanticKind": "method"
+        },
+        {
+          "keyToColorMs": 533.7000000001863,
+          "textToColorMs": 528.4000000003725,
+          "keyToTextMs": 5.2999999998137355,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "classes": "mtk10 ced-1-TextEditorDecorationType14-1",
+          "version": 9,
+          "verifiedSemanticKind": "field"
+        },
+        {
+          "keyToColorMs": 486.90000000037253,
+          "textToColorMs": 479.30000000074506,
+          "keyToTextMs": 7.599999999627471,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "classes": "mtk17 ced-1-TextEditorDecorationType13-1",
+          "version": 10,
+          "verifiedSemanticKind": "method"
+        },
+        {
+          "keyToColorMs": 519.5999999996275,
+          "textToColorMs": 514.7000000001863,
+          "keyToTextMs": 4.8999999994412065,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "classes": "mtk10 ced-1-TextEditorDecorationType14-1",
+          "version": 11,
+          "verifiedSemanticKind": "field"
+        },
+        {
+          "keyToColorMs": 479.09999999962747,
+          "textToColorMs": 475.3999999994412,
+          "keyToTextMs": 3.7000000001862645,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "classes": "mtk17 ced-1-TextEditorDecorationType13-1",
+          "version": 12,
+          "verifiedSemanticKind": "method"
+        },
+        {
+          "keyToColorMs": 520.7000000001863,
+          "textToColorMs": 517.7000000001863,
+          "keyToTextMs": 3,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "classes": "mtk10 ced-1-TextEditorDecorationType14-1",
+          "version": 13,
+          "verifiedSemanticKind": "field"
+        },
+        {
+          "keyToColorMs": 486.20000000018626,
+          "textToColorMs": 482.70000000018626,
+          "keyToTextMs": 3.5,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "classes": "mtk17 ced-1-TextEditorDecorationType13-1",
+          "version": 14,
+          "verifiedSemanticKind": "method"
+        }
+      ],
+      "vsix_sha256": "7e10cc3082008ec8cb8775f2609a41c03922fec4ba63047ef5c5ecbc48c6e060",
+      "host": {
+        "language": "bolt",
+        "vscode": "1.148.0",
+        "extension": "ben-schneider.bolt-language",
+        "extensionVersion": "0.2.20",
+        "compiler": "bolt.exe",
+        "theme": "Dark Modern",
+        "finished": true,
+        "checkedVersion": 14,
+        "finalKind": "method"
+      },
+      "keyToColorMs": {
+        "median": 503.25,
+        "p95": 533.7000000001863
+      },
+      "keyToTextMs": {
+        "median": 4.449999999720603,
+        "p95": 7.599999999627471
+      },
+      "textToColorMs": {
+        "median": 498.70000000018626,
+        "p95": 528.4000000003725
+      },
+      "semanticDisabled": {
+        "Add": {
+          "name": "Add",
+          "color": "rgb(212, 212, 212)",
+          "classes": "mtk10 ced-1-TextEditorDecorationType17-1"
+        },
+        "Value": {
+          "name": "Value",
+          "color": "rgb(212, 212, 212)",
+          "classes": "mtk10 ced-1-TextEditorDecorationType17-1"
+        }
+      }
+    },
+    "bolt": {
+      "server_sha256": "b1a30e938f9a467dd575c88de847c7efa8f733be4fdf6de796f2d2bab6b5be46",
+      "samples": [
+        {
+          "keyToColorMs": 97.40000000037253,
+          "textToColorMs": 93.20000000018626,
+          "keyToTextMs": 4.2000000001862645,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "classes": "mtk10 ced-1-TextEditorDecorationType14-1",
+          "version": 5,
+          "verifiedSemanticKind": "field"
+        },
+        {
+          "keyToColorMs": 85.1000000005588,
+          "textToColorMs": 81.1000000005588,
+          "keyToTextMs": 4,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "classes": "mtk10 ced-1-TextEditorDecorationType13-1",
+          "version": 6,
+          "verifiedSemanticKind": "method"
+        },
+        {
+          "keyToColorMs": 92.79999999981374,
+          "textToColorMs": 88,
+          "keyToTextMs": 4.7999999998137355,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "classes": "mtk10 ced-1-TextEditorDecorationType14-1",
+          "version": 7,
+          "verifiedSemanticKind": "field"
+        },
+        {
+          "keyToColorMs": 104.09999999962747,
+          "textToColorMs": 100.09999999962747,
+          "keyToTextMs": 4,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "classes": "mtk10 ced-1-TextEditorDecorationType13-1",
+          "version": 8,
+          "verifiedSemanticKind": "method"
+        },
+        {
+          "keyToColorMs": 89.40000000037253,
+          "textToColorMs": 85.40000000037253,
+          "keyToTextMs": 4,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "classes": "mtk10 ced-1-TextEditorDecorationType14-1",
+          "version": 9,
+          "verifiedSemanticKind": "field"
+        },
+        {
+          "keyToColorMs": 89.79999999981374,
+          "textToColorMs": 86.29999999981374,
+          "keyToTextMs": 3.5,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "classes": "mtk10 ced-1-TextEditorDecorationType13-1",
+          "version": 10,
+          "verifiedSemanticKind": "method"
+        },
+        {
+          "keyToColorMs": 89.59999999962747,
+          "textToColorMs": 86.3999999994412,
+          "keyToTextMs": 3.2000000001862645,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "classes": "mtk10 ced-1-TextEditorDecorationType14-1",
+          "version": 11,
+          "verifiedSemanticKind": "field"
+        },
+        {
+          "keyToColorMs": 83.20000000018626,
+          "textToColorMs": 79.6000000005588,
+          "keyToTextMs": 3.599999999627471,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "classes": "mtk10 ced-1-TextEditorDecorationType13-1",
+          "version": 12,
+          "verifiedSemanticKind": "method"
+        },
+        {
+          "keyToColorMs": 89.79999999981374,
+          "textToColorMs": 86.5,
+          "keyToTextMs": 3.2999999998137355,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "classes": "mtk10 ced-1-TextEditorDecorationType14-1",
+          "version": 13,
+          "verifiedSemanticKind": "field"
+        },
+        {
+          "keyToColorMs": 97.20000000018626,
+          "textToColorMs": 93.3999999994412,
+          "keyToTextMs": 3.800000000745058,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "classes": "mtk10 ced-1-TextEditorDecorationType13-1",
+          "version": 14,
+          "verifiedSemanticKind": "method"
+        }
+      ],
+      "vsix_sha256": "1a5452b6ad2360c4c2f187027c6b85bdc195d470a413a748c2a2b3e49adb3f39",
+      "host": {
+        "language": "bolt",
+        "vscode": "1.148.0",
+        "extension": "ben-schneider.bolt-language",
+        "extensionVersion": "0.2.21",
+        "compiler": "bolt.exe",
+        "theme": "Dark Modern",
+        "finished": true,
+        "checkedVersion": 14,
+        "finalKind": "method"
+      },
+      "keyToColorMs": {
+        "median": 89.79999999981374,
+        "p95": 104.09999999962747
+      },
+      "keyToTextMs": {
+        "median": 3.900000000372529,
+        "p95": 4.7999999998137355
+      },
+      "textToColorMs": {
+        "median": 86.4499999997206,
+        "p95": 100.09999999962747
+      },
+      "semanticDisabled": {
+        "Add": {
+          "name": "Add",
+          "color": "rgb(212, 212, 212)",
+          "classes": "mtk10 ced-1-TextEditorDecorationType17-1"
+        },
+        "Value": {
+          "name": "Value",
+          "color": "rgb(212, 212, 212)",
+          "classes": "mtk10 ced-1-TextEditorDecorationType17-1"
+        }
+      }
+    }
+  }
+}

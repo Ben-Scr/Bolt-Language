@@ -224,10 +224,12 @@ void Analyzer::validate_template_type_access() {
             if(path.empty()||dependent_base||names.contains(std::string_view(path).substr(0,path.find('.'))))return;
             const auto name=resolve_name(path,&c);
             if(name.empty())return;
-            if(const auto* type=find_class(name))
-                program.semantic_references.push_back({expression.token,"class:"+type->name,type->short_name,type->is_interface?"interface":type->is_struct?"struct":"class",type->name,type->declaring_type.empty()?type->namespace_name:type->declaring_type,type->token.at});
-            else if(const auto* type=find_enum(name))
-                program.semantic_references.push_back({expression.token,"enum:"+type->name,type->short_name,"enum",type->name,type->declaring_type.empty()?type->namespace_name:type->declaring_type,type->token.at});
+            if(record_references) {
+                if(const auto* type=find_class(name))
+                    program.semantic_references.push_back({expression.token,"class:"+type->name,type->short_name,type->is_interface?"interface":type->is_struct?"struct":"class",type->name,type->declaring_type.empty()?type->namespace_name:type->declaring_type,type->token.at});
+                else if(const auto* type=find_enum(name))
+                    program.semantic_references.push_back({expression.token,"enum:"+type->name,type->short_name,"enum",type->name,type->declaring_type.empty()?type->namespace_name:type->declaring_type,type->token.at});
+            }
             require_type_access(name,&c,expression.token);
         };
         std::function<void(const Stmt&)> statement_access=[&](const Stmt& statement) {

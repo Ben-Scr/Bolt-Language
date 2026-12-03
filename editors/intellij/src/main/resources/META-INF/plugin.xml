@@ -1,7 +1,7 @@
 <idea-plugin>
     <id>dev.bolt.intellij</id>
     <name>Bolt Language</name>
-    <version>0.10.5</version>
+    <version>0.10.10</version>
     <vendor>Ben Schneider / Bolt</vendor>
     <description><![CDATA[
         Bolt LLVM/LLDB debugging with breakpoints, stepping, variables and watches; .bolt syntax highlighting, C#-style colors, New Bolt Class creation, whole-file formatting, brace-block folding, member completion, and compiler diagnostics through bolt lsp.

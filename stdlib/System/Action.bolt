@@ -7,6 +7,9 @@ public interface Action<T...>
     [ReadOnly] ulong InvocationId();
     [ReadOnly] string InvocationKey();
     [ReadOnly] void* InvocationTarget();
+    // An erased callback may borrow its receiver. Worker startup checks this
+    // contract before launch. User-defined actions must opt in explicitly.
+    [ReadOnly] bool OwnsThreadCapture() { return false; }
 }
 
 // Public type arguments are ordered as inputs followed by the result.

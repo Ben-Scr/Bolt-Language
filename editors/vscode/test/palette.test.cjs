@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { editorPalette, scanUntil, rewindLexical, semanticViewport } = require('../src/editor-palette.cjs');
+const { visibleColorRefresh } = require('../src/visible-color-refresh.cjs');
 const theme = require('../themes/dark.json');
 
 class Position {
@@ -12,6 +13,161 @@ class Range {
         this.start.character === other.start.character && this.end.character === other.end.character; }
 }
 const range = (l, a, b) => new Range(new Position(l, a), new Position(l, b));
+
+test('active viewport requests coalesce edits and wait for canceled work to finish', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let clock = 0;
+    t.mock.method(performance, 'now', () => clock);
+    const doc = { languageId: 'bolt', version: 1 }, other = { ...doc };
+    const editor = { document: doc, visibleRanges: [range(3, 0, 4), range(90, 0, 6)] };
+    let edit, focus, config, strategy = 'palette', native = 0;
+    const window = { activeTextEditor: editor, visibleTextEditors: [editor],
+        onDidChangeActiveTextEditor(f) { focus = f; }, onDidChangeActiveColorTheme() {} };
+    const workspace = { onDidChangeTextDocument(f) { edit = f; }, onDidChangeConfiguration(f) { config = f; } };
+    class CancellationTokenSource {
+        token = { isCancellationRequested: false };
+        cancel() { this.token.isCancellationRequested = true; }
+        dispose() {}
+    }
+    const calls = [];
+    const provider = { full: {}, onDidChangeSemanticTokensEmitter: { fire() { native++; } },
+        range: { provideDocumentRangeSemanticTokens(document, extent, token) {
+            return new Promise((resolve, reject) => calls.push({ version: document.version, extent, token, resolve, reject }));
+        } } };
+    const refresh = visibleColorRefresh({ workspace, window, CancellationTokenSource }, [], () => provider, () => strategy);
+    function type(document = doc) { document.version++; edit({ document, contentChanges: [{}] }); }
+    function tick(ms) { clock += ms; t.mock.timers.tick(ms); }
+    type(other);
+    tick(32);
+    type();
+    tick(8);
+    type();
+    tick(31);
+    assert.equal(calls.length, 0);
+    tick(1);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].version, doc.version);
+    assert.equal(calls[0].extent, editor.visibleRanges[0]);
+    type();
+    assert.equal(calls[0].token.isCancellationRequested, true);
+    tick(32);
+    assert.equal(calls.length, 1);
+    type();
+    tick(32);
+    calls[0].resolve();
+    await Promise.resolve();
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].version, doc.version);
+    calls[1].resolve();
+    await Promise.resolve();
+    assert.equal(calls[2].extent, editor.visibleRanges[1]);
+    window.activeTextEditor = { document: other };
+    focus();
+    assert.equal(calls[2].token.isCancellationRequested, true);
+    calls[2].reject(Error('server stopped'));
+    await Promise.resolve();
+    window.activeTextEditor = editor;
+    strategy = 'native';
+    type();
+    config({ affectsConfiguration: () => true });
+    tick(40);
+    assert.equal(native, 0);
+    window.visibleTextEditors = [editor, { document: other }];
+    type();
+    tick(32);
+    assert.equal(native, 0);
+    window.visibleTextEditors = [editor, { document: doc }];
+    type();
+    tick(32);
+    assert.equal(native, 1);
+    strategy = undefined;
+    type();
+    tick(32);
+    assert.equal(native, 1);
+    strategy = 'palette';
+    type();
+    refresh.cancel();
+    tick(32);
+    assert.equal(calls.length, 3);
+});
+
+test('isolated viewport edits start in one frame and rapid typing keeps the longer quiet period', t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let now = 0, change;
+    t.mock.method(performance, 'now', () => now);
+    const doc = { languageId: 'bolt', version: 1 }, editor = { document: doc };
+    const versions = [], noop = () => {};
+    const workspace = { onDidChangeTextDocument(fn) { change = fn; }, onDidChangeConfiguration: noop };
+    const window = { activeTextEditor: editor, visibleTextEditors: [editor],
+        onDidChangeActiveTextEditor: noop, onDidChangeActiveColorTheme: noop };
+    class CancellationTokenSource { dispose() {} }
+    const provider = { full: {}, onDidChangeSemanticTokensEmitter: { fire() { versions.push(doc.version); } } };
+    visibleColorRefresh({ workspace, window, CancellationTokenSource }, [], () => provider, () => 'native');
+    function edit() { ++doc.version; change({ document: doc, contentChanges: [{}] }); }
+    function tick(ms) { now += ms; t.mock.timers.tick(ms); }
+    edit();
+    tick(15);
+    assert.deepEqual(versions, []);
+    tick(1);
+    assert.deepEqual(versions, [2]);
+    tick(19);
+    edit(); // 35 ms since the preceding edit
+    tick(31);
+    assert.deepEqual(versions, [2]);
+    tick(1);
+    assert.deepEqual(versions, [2, 3]);
+    tick(20);
+    edit();
+    tick(16);
+    assert.deepEqual(versions, [2, 3, 4]);
+});
+
+test('active refresh respects semantic settings, native themes, and high contrast', t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let mode = 'configuredByTheme', themeName = 'Dark Modern', changed;
+    const noop = () => {}, doc = { languageId: 'bolt', version: 1 };
+    const window = { activeColorTheme: { kind: 2 }, visibleTextEditors: [], createTextEditorDecorationType: noop,
+        onDidChangeVisibleTextEditors: noop, onDidChangeActiveColorTheme: noop, onDidChangeTextEditorVisibleRanges: noop };
+    const workspace = { onDidChangeTextDocument: noop, onDidChangeConfiguration(f) { changed = f; },
+        getConfiguration(section) { return { get: () => section === 'editor' ? mode : themeName }; } };
+    const palette = editorPalette({ workspace, window, Range, Position, ColorThemeKind: { Light: 1, Dark: 2 } }, []);
+    assert.equal(palette.refreshMode(doc), undefined);
+    palette.setSemantic(doc, new Uint32Array(), []);
+    assert.equal(palette.refreshMode(doc), 'palette');
+    changed({ affectsConfiguration: () => true });
+    assert.equal(palette.refreshMode(doc), undefined);
+    mode = true;
+    assert.equal(palette.refreshMode(doc), 'palette');
+    themeName = theme.name;
+    assert.equal(palette.refreshMode(doc), 'native');
+    mode = false;
+    assert.equal(palette.refreshMode(doc), undefined);
+    mode = true;
+    window.activeColorTheme.kind = 3;
+    assert.equal(palette.refreshMode(doc), undefined);
+});
+
+test('partial semantic replies preserve offscreen tokens, replace gaps and rebase on edits', () => {
+    const legend = ['field', 'method', 'class'];
+    const semantic = semanticViewport(Uint32Array.of(
+        0, 0, 2, 0, 0,
+        2, 1, 8, 0, 0,  0, 11, 3, 0, 0,
+        1, 2, 3, 0, 0,
+        3, 0, 4, 0, 0), legend, new Set(legend), line => line * 20);
+    const all = new Range(new Position(0, 0), new Position(8, 0));
+    const spans = () => semantic(all).map(({ start, end, kind }) => [start, end, kind]);
+    // The returned token crosses the start column. The response has no tokens
+    // on line 3. Its exclusive end at column zero leaves the next row alone.
+    semantic.replaceRange(new Range(new Position(2, 5), new Position(4, 0)),
+        Uint32Array.of(2, 3, 4, 1, 0), legend);
+    assert.deepEqual(spans(), [[0, 2, 'field'], [41, 43, 'field'], [43, 47, 'method'], [120, 124, 'field']]);
+    semantic.replaceRange(range(2, 4, 6), new Uint32Array(), legend);
+    assert.deepEqual(spans(), [[0, 2, 'field'], [41, 43, 'field'], [43, 44, 'method'], [46, 47, 'method'], [120, 124, 'field']]);
+    semantic.replaceRange(range(1, 0, 10), Uint32Array.of(1, 2, 5, 2, 0), legend);
+    semantic.applyChanges([{ range: range(0, 0, 0), text: '\r\n' }]);
+    assert.deepEqual(spans(), [[20, 22, 'field'], [42, 47, 'class'], [61, 63, 'field'], [63, 64, 'method'],
+        [66, 67, 'method'], [140, 144, 'field']]);
+});
 
 test('coalesced edits preserve the lexical prefix and extend a multiline token at EOF', () => {
     let text = 'int x;\r\n/* first\r\nsecond\r\n', lexical = [];
@@ -49,6 +205,44 @@ test('semantic viewport decodes skipped lines, UTF-16 deltas and overlapping scr
     assert.deepEqual(scrolled[2], { start: 45, end: 46, kind: 'method' });
     assert.deepEqual(visible(view(0, 1)), [{ start: 7, end: 9, kind: 'method' }]);
     assert.deepEqual(called, [3, 5, 0]);
+});
+
+test('semantic colors track mixed edits before the next response, including unvisited rows', () => {
+    let lines = ['One Two', 'abc', 'Three Four', '', 'Five'];
+    const data = Uint32Array.of(0,0,3,0,0, 0,4,3,1,0, 2,0,5,0,0, 0,6,4,1,0, 2,0,4,0,0);
+    const viewport = semanticViewport(data, ['class', 'method'], new Set(['class', 'method']),
+        line => lines.slice(0, line).reduce((n, text) => n + text.length + 2, 0));
+    const painted = end => viewport(new Range(new Position(0, 0), new Position(end, lines[end].length)))
+        .map(s => [lines.join('\r\n').slice(s.start, s.end), s.kind, s.start]);
+    assert.equal(painted(0).length, 2);
+    // Replace inside Two with the same number of UTF-16 units, and insert a
+    // surrogate pair on a later row in the same multi-cursor event.
+    lines[0] = 'One Txo';
+    lines[2] = 'Three 😀Four';
+    viewport.applyChanges([{ range: range(0, 5, 6), text: 'x' }, { range: range(2, 6, 6), text: '😀' }]);
+    assert.deepEqual(painted(4), [['One','class',0], ['Three','class',14], ['Four','method',22], ['Five','class',30]]);
+    // Join different lines and remove a complete token, with the old suffix still visible.
+    lines.splice(0, 3, 'One Four');
+    viewport.applyChanges([{ range: new Range(new Position(0, 4), new Position(2, 8)), text: '' }]);
+    assert.deepEqual(painted(2), [['One','class',0], ['Four','method',4], ['Five','class',12]]);
+    lines.splice(0, 1, 'One ', '', '  Four');
+    viewport.applyChanges([{ range: range(0, 4, 4), text: '\r\n\r\n  ' }]);
+    assert.deepEqual(painted(4), [['One','class',0], ['Four','method',10], ['Five','class',18]]);
+});
+
+test('semantic rows keep line/column ranges across offset shifts and invalidate them when their line moves', () => {
+    let base = 10;
+    const visible = semanticViewport(Uint32Array.of(2, 1, 3, 0, 0), ['class'], new Set(['class']), () => base);
+    const view = new Range(new Position(0, 0), new Position(3, 3));
+    const token = visible(view)[0];
+    token.range = range(2, 1, 4);
+    base += 2;
+    visible.applyChanges([{ range: range(0, 0, 0), text: '😀' }]);
+    assert.equal(visible(view)[0].start, 13);
+    assert.equal(visible(view)[0].range, token.range);
+    base++;
+    visible.applyChanges([{ range: range(0, 0, 0), text: '\n' }]);
+    assert.deepEqual(visible(view), [{ start: 14, end: 17, kind: 'class' }]);
 });
 
 test('split editors keep their clipped colors through unsaved edits, visibility and profile changes', t => {
@@ -90,9 +284,17 @@ test('split editors keep their clipped colors through unsaved edits, visibility 
         palette.setSemantic(doc, Uint32Array.of(line, col, 3, 0, 0), [kind]);
         render();
     }
-    semantic(1, 'method');
+    palette.setSemantic(doc, Uint32Array.of(1, col, 3, 0, 0), ['method'], range(1, col + 1, col + 2));
+    render();
     assert.deepEqual(full.groups.get(method), [range(1, col, col + 3)]);
     assert.deepEqual(clipped.groups.get(method), [range(1, col + 1, col + 3)]);
+    semantic(1, 'class');
+    assert.deepEqual(full.groups.get(method), []);
+    assert.deepEqual(full.groups.get(type), [range(1, col, col + 3)]);
+    palette.setSemantic(doc, Uint32Array.of(1, col, 3, 0, 0), ['method'], range(1, col, col + 3));
+    render();
+    assert.deepEqual(full.groups.get(method), [range(1, col, col + 3)]);
+    assert.deepEqual(full.groups.get(type), []);
     const fullRanges = full.visibleRanges;
     Object.defineProperty(full, 'visibleRanges', { configurable: true, get() {
         assert.fail('scrolling a split must not revisit its stationary sibling');
@@ -122,7 +324,7 @@ test('split editors keep their clipped colors through unsaved edits, visibility 
     onEdit({ document: doc, contentChanges: [{ range: range(0, 0, 0), rangeOffset: 0, text: '// inserted\r\n' }] });
     full.visibleRanges = [range(4, 0, literal.length)];
     render();
-    assert.deepEqual(full.groups.get(method), []);
+    assert.deepEqual(full.groups.get(method), [range(4, col, col + 3)]);
 
     semantic(4, 'class');
     window.visibleTextEditors = [full, clipped];

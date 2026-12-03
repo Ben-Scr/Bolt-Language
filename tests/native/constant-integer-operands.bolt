@@ -1,0 +1,41 @@
+import System
+
+static class Program {
+public:
+    int Main() {
+        long value = -19l;
+        if (value / 8 != -2l || value % 8 != -3l) return 1;
+        short narrow = -9;
+        if (narrow / 4 != -2 || narrow % 4 != -1) return 2;
+        ulong high = ulong.MaxValue;
+        if (high / 9223372036854775808ul != 1ul || high % 9223372036854775808ul != (high >> 1)) return 3;
+        if ((value >> 2) != -5l || (1ul << 63) != 9223372036854775808ul) return 4;
+
+        int evaluations = 1;
+        bool failed = false;
+        try { value = evaluations++ / 0; }
+        catch (DivideByZeroException error) { failed = true; }
+        if (!failed || evaluations != 2 || value != -19l) return 5;
+        failed = false;
+        try { value %= 0l; }
+        catch (DivideByZeroException error) { failed = true; }
+        if (!failed || value != -19l) return 6;
+
+        value = long.MinValue;
+        if (value % -1 != 0l) return 7;
+        failed = false;
+        try { value /= -1; }
+        catch (OverflowException error) { failed = true; }
+        if (!failed || value != long.MinValue) return 8;
+
+        failed = false;
+        try { value <<= 64; }
+        catch (Exception error) { failed = error.Message == "shift count is outside the integer bit width"; }
+        if (!failed) return 9;
+        failed = false;
+        try { value >>= -1; }
+        catch (Exception error) { failed = error.Message == "negative shift count"; }
+        if (!failed) return 10;
+        return 0;
+    }
+}

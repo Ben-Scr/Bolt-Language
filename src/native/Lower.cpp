@@ -1,9 +1,10 @@
+#include "Lower.hpp"
 #include "lowering/Lowering.hpp"
 #include <algorithm>
 
 namespace bolt::ir {
 struct MethodEnvironment {
-    std::map<std::string,lowering::Layout> layouts;
+    std::map<std::string,lowering::Layout,std::less<>> layouts;
     std::map<std::string,int> virtual_slots;
     std::unordered_map<std::string,External> signatures;
     std::unordered_set<std::string> globals;
@@ -183,7 +184,7 @@ std::string_view Lower::source_line(const std::string& file,int line) {
 Module Lower::run() {
     for(const auto& c:program.classes)if(emitted_class(c)&&(c.generic_parameters.empty()&&c.pack_parameter.empty())&&!c.is_native){
         (void)layout(c.name);
-        for(const auto& f:c.fields)if(f.is_static){statics.emplace_back(&c,&f);auto l=layout(f.type);module.globals.push_back({static_name(c.name,f.name),std::vector<std::uint8_t>(l.size),true,8,{}});module.globals.push_back({static_name(c.name,f.name)+"_state",std::vector<std::uint8_t>(4),true,4,{}});}
+        for(const auto& f:c.fields)if(f.is_static){statics.emplace_back(&c,&f);const auto& l=layout(f.type);module.globals.push_back({static_name(c.name,f.name),std::vector<std::uint8_t>(l.size),true,8,{}});module.globals.push_back({static_name(c.name,f.name)+"_state",std::vector<std::uint8_t>(4),true,4,{}});}
         for(const auto& m:c.methods)if(concrete(m)&&m.is_virtual&&!virtual_slots.contains(m.id))virtual_slots[m.id]=static_cast<int>(virtual_slots.size());
     }
     for(const auto& c:program.classes)if(c.is_native&&layouts.contains(c.name))for(const auto& m:c.methods)if(m.is_virtual&&concrete(m)&&!virtual_slots.contains(m.id))virtual_slots[m.id]=static_cast<int>(virtual_slots.size());
@@ -377,6 +378,12 @@ Reg Builder::scalar_math(const std::string& method,Reg value) {
 void Lower::method(const Class& c,const Method& m) {
     if(m.is_async){async_method(c,m);return;}
     Builder b(*this,method_symbol(c,m),result_type(m),parameters(m),m.token.at);b.fn.display_name=c.name+"."+m.name;b.return_type=m.type;b.owner=c.name;if(m.is_constructor)b.completes_type=c.name;
+    if (!module.instrument_budget && c.token.at.file == "<bolt-stdlib>/System/Text/Encoding.bolt" &&
+        m.id == "EncodeBlocks(const byte&,byte&,ulong,bool,)" && m.type == "ulong" &&
+        m.is_static && !m.is_public && !m.is_protected) {
+        if (c.name == "System.Text.Base64Encoder") b.fn.codec_blocks = Function::CodecBlocks::Base64;
+        if (c.name == "System.Text.HexEncoding") b.fn.codec_blocks = Function::CodecBlocks::Hex;
+    }
     if (&c==core() || c.name=="Bolt.Runtime.ThreadKernel" || c.name=="Bolt.Runtime.SystemLifetime") { b.kernel_body=true; b.frames=false; }
     // These source-runtime routines construct an exception or append an error
     // frame. Keep them out of the normal path even when a caller is inlined.
@@ -879,7 +886,7 @@ void Lower::entry(){
     start.current=no_context;auto failure_status=start.call("br_finish",Type::I32,{start.context,start.integer(Type::I32,1)},false);Instruction failed_return;failed_return.op=Op::Return;failed_return.args={failure_status};start.emit(failed_return);start.current=okay;
     if(program.entry_accepts_arguments)start.call("br_process_arguments",Type::Void,{start.context,1,2},true);
     start.call("bolt_module_initialize",Type::Void,{start.context},true,false);auto rc=start.call("bolt_entry",Type::I32,{start.context},false,false);start.store(start.return_slot,rc);start.jump(start.exit);
-    start.current=start.error;start.jump(start.exit);start.current=start.exit;start.call("bolt_module_finalize",Type::Void,{start.context},false,false);auto status=start.call("br_finish",Type::I32,{start.context,start.load(Type::I32,start.return_slot)},false);Instruction ret;ret.op=Op::Return;ret.args={status};start.emit(ret);auto& code=start.fn.blocks[0].code;code.insert(code.begin(),start.prologue.begin(),start.prologue.end());module.functions.push_back(std::move(start.fn));
+    start.current=start.error;start.jump(start.exit);start.current=start.exit;start.call("bolt_module_finalize",Type::Void,{start.context},false,false);auto status=start.call("br_finish",Type::I32,{start.context,start.load(Type::I32,start.return_slot)},false);Instruction ret;ret.op=Op::Return;ret.args={status};start.emit(std::move(ret));start.publish();
 #ifdef _WIN32
     Builder os(*this,"bolt_start",Type::Void,{},main->token.at);os.fn.exported=true;os.frames=false;auto s=os.call("bolt_program_entry",Type::I32,{os.integer(Type::I32,0xffffffff),os.null()},false,false);os.call("br_process_exit",Type::Void,{s},false);os.jump(os.exit);os.finish();
 #elif defined(__APPLE__) || defined(__FreeBSD__)
@@ -929,6 +936,9 @@ Module lower_methods(const Program& p,const Class& owner,const std::vector<Metho
 }
 Module lower(const Program& p,LowerOptions o){
     if(auto reason=native_abi::direct_requirement(p);!reason.empty())throw std::runtime_error("The direct native/JIT backend does not yet lower '"+reason+"'; use the C++ native backend.");
+    return lower_direct_program(p,o);
+}
+Module lower_direct_program(const Program& p,LowerOptions o){
     return lowering::Lower(p,o).run();
 }
 

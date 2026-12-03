@@ -1,0 +1,16 @@
+import System.Text
+static class Program {
+public:
+    void Main() {
+        byte[] source = new byte[4097];
+        for (int i = 0; i < source.Length; i++) source[i] = (byte)(i & 127);
+        long total = 0l;
+        for (int i = 0; i < 8192; i++) {
+            source[i & 4095] = (byte)((i * 3) & 127);
+            string a = ASCIIEncoding.GetString(source);
+            string b = UTF8Encoding.GetString(source);
+            total += a.ByteLength + b.ByteLength + (int)a[17] + (int)b[24];
+        }
+        Print(total);
+    }
+}

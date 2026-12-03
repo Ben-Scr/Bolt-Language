@@ -465,7 +465,9 @@ bool Analyzer::pure(const Expr& e) const {
         for(const auto& a:e.args)if(!pure(*a))return false;
         return true;
     }
-    if(e.kind==Expr::Kind::Call&&(e.binding==Expr::Binding::Cast||e.binding==Expr::Binding::Construct)) {
+    const auto* factory=e.binding==Expr::Binding::Method?find_class(e.owner):nullptr;
+    const bool case_factory=factory&&!factory->payload_cases.empty()&&e.type==factory->name;
+    if(e.kind==Expr::Kind::Call&&(case_factory||e.binding==Expr::Binding::Cast||e.binding==Expr::Binding::Construct)) {
         for(std::size_t i=1;i<e.args.size();++i)if(!pure(*e.args[i]))return false;
         return true;
     }

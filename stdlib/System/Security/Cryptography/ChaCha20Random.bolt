@@ -7,8 +7,7 @@ namespace System.Security.Cryptography;
 public sealed class ChaCha20Random
 {
 private:
-    byte[] key;
-    byte[] nonce;
+    ChaCha20State state;
     uint counter;
     byte[] buffer;
     int bufferOffset;
@@ -18,8 +17,7 @@ private:
     {
         if (seed.Length < 32) throw ArgumentException("ChaCha20Random seed must contain at least 32 bytes.");
         byte[] material = SHA512.Hash(seed);
-        key = CryptoPrimitives.Slice(material, 0, 32);
-        nonce = CryptoPrimitives.Slice(material, 32, 12);
+        state = ChaCha20Core.InitialState(CryptoPrimitives.Slice(material, 0, 32), CryptoPrimitives.Slice(material, 32, 12));
         counter = 0u;
         buffer = new byte[64];
         bufferOffset = 64;
@@ -29,7 +27,7 @@ private:
     void Refill()
     {
         if (exhausted) throw InvalidOperationException("ChaCha20Random stream exhausted; reseed the generator.");
-        buffer = ChaCha20.Block(key, nonce, counter);
+        ChaCha20Core.WriteBlock(state, counter, buffer);
         bufferOffset = 0;
         if (counter == uint.MaxValue) exhausted = true;
         else counter = CryptoPrimitives.Add32(counter, 1u);
@@ -48,7 +46,16 @@ public:
 
     void NextBytes(byte[]& output)
     {
-        for (int i = 0; i < output.Length; i++) output[i] = NextByte();
+        int offset = 0;
+        while (offset < output.Length)
+        {
+            if (bufferOffset >= 64) Refill();
+            int count = 64 - bufferOffset;
+            if (count > output.Length - offset) count = output.Length - offset;
+            for (int i = 0; i < count; i++) output[offset + i] = buffer[bufferOffset + i];
+            bufferOffset += count;
+            offset += count;
+        }
     }
 
     byte[] NextBytes(int count)

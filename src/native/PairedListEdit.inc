@@ -28,7 +28,7 @@ std::size_t Builder::paired_list_edit(const Stmt& scope, std::size_t index) {
     const auto* cls=lower.program.find_class(list.type);
     if (!cls || cls->token.at.file!="<bolt-stdlib>/System/Collections/Generic/List.bolt") return 0;
     const auto element=generic_args(list.type).at(0);
-    const auto layout=lower.layout(element);
+    const auto& layout=lower.layout(element);
     if (item.type!=element || !native_abi::scalar_storage_kind(layout.kind)) return 0;
 
     std::size_t last=index+1;

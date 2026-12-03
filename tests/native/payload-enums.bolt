@@ -1,0 +1,108 @@
+enum PlayerState {
+    Idle,
+    Running(float speed),
+    Stunned(float secondsLeft)
+}
+
+struct Point {
+public:
+    int X;
+    Point(int x) : X(x) {}
+}
+
+enum Message {
+    Title(string text),
+    Empty,
+    Hit(Point where, int damage),
+    Counts(int[] numbers),
+    Maybe(int? value)
+}
+
+enum Result<T, E> { Ok(T value), Error(E reason) }
+
+enum Pair { Left(int x, int y), Right(int x, int y) }
+
+public static class Program {
+public:
+    PlayerState Tick(PlayerState state, float dt, bool wantsToRun) {
+        switch (state) {
+            case PlayerState.Idle:
+                if (wantsToRun) return PlayerState.Running(6.0f);
+                return PlayerState.Idle;
+            case PlayerState.Running(let speed):
+                if (wantsToRun) return PlayerState.Running(speed);
+                return PlayerState.Idle;
+            case PlayerState.Stunned(let secondsLeft):
+                if (secondsLeft <= dt) return PlayerState.Idle;
+                return PlayerState.Stunned(secondsLeft - dt);
+        }
+    }
+
+    int Read(Message message) {
+        switch (message) {
+            case Message.Title(let text): return text.Length;
+            case Message.Empty: return 0;
+            case Message.Hit(let point, let damage): return point.X + damage;
+            case Message.Counts(let numbers): return numbers[0];
+            case Message.Maybe(let value): return value ?? -1;
+        }
+    }
+
+    int Sum(Pair pair) {
+        switch (pair) {
+            case Pair.Left(let a, let b): return a + b;
+            case Pair.Right(let a, let b): return a - b;
+        }
+    }
+
+    PlayerState initial = PlayerState.Idle;
+    Message greeting = Message.Title("Bolt");
+
+    Message Once(int& calls) {
+        calls++;
+        return Message.Counts([calls]);
+    }
+
+    int Main() {
+        if (sizeof(PlayerState) != 8) return 1;
+        var state = Tick(PlayerState.Stunned(0.5f), 0.25f, false);
+        switch (state) {
+            case PlayerState.Stunned(let time): if (time != 0.25f) return 2; break;
+            default: return 3;
+        }
+        Message empty;
+        if (Read(empty) != 0) return 4;
+        Message message = Message.Title("Bolt");
+        Message saved = message;
+        message = Message.Hit(Point(3), 7);
+        if (Read(saved) != 4 || Read(message) != 10) return 5;
+        int[] numbers = [42];
+        message = Message.Counts(numbers);
+        numbers[0] = 0;
+        if (Read(message) != 42) return 6;
+        if (Read(Message.Maybe(null)) != -1) return 7;
+        if (Sum(Pair.Left(9, 4)) != 13 || Sum(Pair.Right(9, 4)) != 5) return 8;
+        int calls = 0;
+        switch (Once(calls)) {
+            case Message.Counts(let items): if (items[0] != 1) return 9; break;
+            default: return 10;
+        }
+        if (calls != 1 || Read(greeting) != 4) return 11;
+        switch (saved) {
+            case Message.Title(let text):
+                saved = Message.Empty;
+                Func<int> length = () => text.Length;
+                if (length() != 4) return 12;
+                break;
+            default: return 13;
+        }
+        Result<int?, string> result = Result<int?, string>.Ok(null);
+        switch (result) {
+            case Result<int?, string>.Ok(let value): if (value != null) return 14; break;
+            case Result<int?, string>.Error: return 15;
+        }
+        if (sizeof(Result<int, int>) != 8) return 16;
+        Print("payload enums OK");
+        return 0;
+    }
+}

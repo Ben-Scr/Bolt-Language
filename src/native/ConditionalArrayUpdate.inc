@@ -200,7 +200,7 @@ bool Builder::select_array_cursor(const Stmt& s) {
         current = slow; branch(choice,chosen,other);
         current = fast;
     }
-    const auto layout = lower.layout(src.type);
+    const auto& layout = lower.layout(src.type);
     const auto size = integer(Type::I64,layout.size);
     const auto from = [&](Reg index) {
         return load(layout.ir,instruction(Op::Offset,Type::Ptr,{input.data,instruction(Op::Mul,Type::I64,{index,size})}));

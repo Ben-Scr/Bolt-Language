@@ -198,7 +198,11 @@ bool Builder::elide_record_refill(const Stmt& scope, std::size_t position) {
     current = finish;
     store(dest,load(Type::I32,prefix));
     at = update.token.at;
-    guard(cmp("sgt",load(Type::I64,wide),integer(Type::I64,INT32_MAX)),"integer overflow in +");
+    // A complete-period replay was entered because an actual endpoint failed
+    // or the exact final sum exceeded INT_MAX. If construction finishes, the
+    // latter is the only possibility. Expose that exit to the enclosing loop.
+    const auto overflow = a && b ? integer(Type::I32,1) : cmp("sgt",load(Type::I64,wide),integer(Type::I64,INT32_MAX));
+    guard(overflow,"integer overflow in +");
     jump(done);
     current = done;
     return true;

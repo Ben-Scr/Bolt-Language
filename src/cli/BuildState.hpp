@@ -4,6 +4,7 @@
 // do not read .bolt sources, probe a compiler/linker, or load LLVM when running.
 #include "../tooling/Json.hpp"
 #include "FileDigest.hpp"
+#include "../project/AtomicFile.hpp"
 #include "../project/BuildRoot.hpp"
 #include <bolt/Version.hpp>
 #include <bolt/Path.hpp>
@@ -44,22 +45,7 @@ inline Json read_receipt(const fs::path& path) {
     if (record["product"].string()!=product) throw std::runtime_error("Unrecognized successful-build record: "+bolt::path_to_utf8(path));
     return record;
 }
-inline void replace_file(const fs::path& source,const fs::path& target) {
-#ifdef _WIN32
-    // Replace atomically where the filesystem supports it; do not delete the old
-    // receipt before publishing its replacement (a failed build must preserve it).
-    // A concurrent reader can briefly hold the previous receipt without delete sharing.
-    for (DWORD delay=1;;delay*=2) {
-        if (MoveFileExW(source.c_str(),target.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) return;
-        const DWORD error=GetLastError();
-        if ((error!=ERROR_ACCESS_DENIED && error!=ERROR_SHARING_VIOLATION) || delay>128)
-            throw std::runtime_error("Cannot publish build record (Windows error "+std::to_string(error)+"): "+bolt::path_to_utf8(target));
-        Sleep(delay);
-    }
-#else
-    fs::rename(source,target);
-#endif
-}
+using project_files::replace_file;
 inline void write_receipt(const fs::path& path,const Json& record) {
     const auto folder=path.parent_path();
     for (const auto& dir : {folder.parent_path(),folder}) {
@@ -67,7 +53,10 @@ inline void write_receipt(const fs::path& path,const Json& record) {
         fs::create_directories(dir);
     }
     if (fs::is_symlink(path)) throw std::runtime_error("Refusing a symlinked build record: "+bolt::path_to_utf8(path));
-    if (fs::exists(path)) (void)read_receipt(path); // Do not overwrite unrelated user files.
+    const auto contents=record.dump();
+    // A verified cache hit usually points to the same executable. The last-build
+    // index can still differ if another output was selected in the meantime.
+    if (fs::exists(path) && read_receipt(path).dump()==contents) return;
     // Independent staging directories allow concurrent builds with different
     // outputs to publish their shared "last" index without colliding on .tmp.
     static std::atomic<std::uint64_t> sequence{0};
@@ -81,7 +70,7 @@ inline void write_receipt(const fs::path& path,const Json& record) {
     const auto temporary=staging/"record.json";
     try {
         std::ofstream out(temporary,std::ios::binary|std::ios::trunc);
-        out<<record.dump()<<'\n';out.close();
+        out<<contents<<'\n';out.close();
         if (!out) throw std::runtime_error("Cannot write build record: "+bolt::path_to_utf8(temporary));
         replace_file(temporary,path);
         fs::remove(staging);

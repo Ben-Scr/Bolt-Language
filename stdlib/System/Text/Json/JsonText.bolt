@@ -3,6 +3,167 @@ import System.Collections.Generic
 import Bolt.Runtime
 namespace System.Text.Json.Internal;
 
+// The generated method owns this scratch space for the lifetime of the writer.
+struct JsonInlineBytes { ulong A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P; }
+
+struct JsonRecordWriter
+{
+private:
+#ifdef BoltStandaloneCore
+    byte* data;
+    byte[] spill;
+#else
+    byte[] data;
+#endif
+    int capacity = (int)sizeof(JsonInlineBytes);
+    int used;
+    [ReadOnly] void CopyOut(int first, byte[]& dest, int offset, int count) {
+        if (count == 0) return;
+#ifdef BoltStandaloneCore
+        StandaloneCore.Bytes(&dest[offset], &data[first], (ulong)count);
+#else
+        for (int i = 0; i < count; i++) dest[offset + i] = data[first + i];
+#endif
+    }
+    static void OutputTooLarge() { throw JsonException("JSON output exceeds the array length limit."); }
+    static void InvalidRange() { throw JsonException("Invalid JSON byte range."); }
+    static void InvalidTokenWidth() { throw JsonException("Invalid JSON token width."); }
+    static void InvalidFieldRange() { throw JsonException("Invalid JSON field range."); }
+    // Keep owned temporaries off the common path. Only growth needs a new buffer.
+    void Ensure(int extra) {
+        if (extra > capacity - used) Grow(extra);
+    }
+    void Grow(int extra) {
+        if (extra > int.MaxValue - used) OutputTooLarge();
+        long next = (long)capacity * 2l;
+        if (next > int.MaxValue) next = int.MaxValue;
+        if (next < used + extra) next = used + extra;
+        byte[] replacement = new byte[(int)next];
+        CopyOut(0, replacement, 0, used);
+#ifdef BoltStandaloneCore
+        spill = replacement;
+        data = &spill[0];
+#else
+        data = replacement;
+#endif
+        capacity = (int)next;
+    }
+public:
+    void Start(JsonInlineBytes& scratch) {
+#ifdef BoltStandaloneCore
+        data = (byte*)&scratch;
+#else
+        data = new byte[capacity];
+#endif
+    }
+#ifdef BoltStandaloneCore
+    void StartString(JsonInlineBytes& scratch, ulong bytes) {
+        Start(scratch);
+        if (bytes > (ulong)(int.MaxValue - 2)) OutputTooLarge();
+        int minimum = (int)bytes + 2;
+        if (minimum <= capacity) return;
+        // Start in the same geometric capacity class as a growing writer.
+        // Common escapes then fit without copying a partially written string.
+        while (capacity < minimum && capacity <= int.MaxValue / 2) capacity *= 2;
+        if (capacity < minimum) capacity = minimum;
+        spill = new byte[capacity];
+        data = &spill[0];
+    }
+#endif
+    int Length => used;
+    void Add(byte value) { Ensure(1); data[used++] = value; }
+    void AddRange(const byte[]& src, int first, int count) {
+        if (first < 0 || count < 0 || first > src.Length - count) InvalidRange();
+        Ensure(count);
+#ifdef BoltStandaloneCore
+        if (count != 0) StandaloneCore.Bytes(&data[used], TypedMemory.ArrayData(src, first), (ulong)count);
+#else
+        for (int i = 0; i < count; i++) data[used + i] = src[first + i];
+#endif
+        used += count;
+    }
+    void Token(const string& token) {
+#ifdef BoltStandaloneCore
+        int size = token.ByteLength;
+        Ensure(size);
+        if (size != 0) {
+            ulong length = 0ul;
+            byte* src = TypedMemory.TextData(token, length);
+            StandaloneCore.Bytes(&data[used], src, (ulong)size);
+            used += size;
+        }
+#else
+        byte[] bytes = token.ToUtf8();
+        AddRange(bytes, 0, bytes.Length);
+#endif
+    }
+#ifdef BoltStandaloneCore
+    // The string owner stays alive for the entire synchronous escaping pass.
+    void AddRange(byte* src, int first, int count) {
+        if (count == 0) return;
+        Ensure(count);
+        StandaloneCore.Bytes(&data[used], &src[first], (ulong)count);
+        used += count;
+    }
+#endif
+    void TokenBytes(ulong word, int count) {
+        if (count < 1 || count > 8) InvalidTokenWidth();
+        Ensure(count);
+        for (int i = 0; i < count; i++) {
+            data[used + i] = (byte)(word & 255ul);
+            word >>= 8;
+        }
+        used += count;
+    }
+    void Integer<T>(T value) : Integer<T> {
+        bool negative = value < (T)0;
+        ulong magnitude = negative ? (ulong)(-((long)value + 1l)) + 1ul : (ulong)value;
+        int count = DecimalDigits.Count(magnitude) + (negative ? 1 : 0);
+        Ensure(count);
+        used += count;
+#ifdef BoltStandaloneCore
+        DecimalDigits.Write(data, (ulong)used, magnitude, negative);
+#else
+        DecimalDigits.WriteArray(data, used, magnitude, negative);
+#endif
+    }
+    void Integers<T>(const T[]& values) : Integer<T> {
+        Add((byte)91);
+        for (int i = 0; i < values.Length; i++) {
+            if (i != 0) Add((byte)44);
+            Integer<T>(values[i]);
+        }
+        Add((byte)93);
+    }
+    [ReadOnly] byte[] ResultStorage() {
+        if (used == int.MaxValue) OutputTooLarge();
+        byte[] result = new byte[used + 1];
+        result[used] = 125;
+        return result;
+    }
+    [ReadOnly] void CopyField(byte[]& result, int& offset, int first, int end) {
+        if (first < 0 || end < first || end > used || offset < 0 || offset > result.Length - (end - first))
+            InvalidFieldRange();
+        int count = end - first;
+        CopyOut(first, result, offset, count);
+        offset += count;
+    }
+    [ReadOnly] byte[] Finish() {
+        byte[] result = ResultStorage();
+        CopyOut(0, result, 0, used);
+        return result;
+    }
+#ifdef BoltStandaloneCore
+    [ReadOnly] string WrittenString() {
+        return NativeString.FromUtf8(data, (ulong)used);
+    }
+    string FinishString() {
+        Add((byte)125);
+        return WrittenString();
+    }
+#endif
+}
+
 // Wire grammar and escaping are ordinary Bolt, shared by every Json<T> call.
 // Input is walked as bytes, not repeated linear UTF-8 scalar indexing.
 public static class JsonText
@@ -129,13 +290,55 @@ private:
         }
         return Number(data, p, tree);
     }
-    void Quoted(const string& text, List<byte>& output)
+#ifdef BoltStandaloneCore
+    // Independent byte tests let LLVM compare several lanes per instruction.
+    bool PlainBlock(byte* bytes) {
+        byte special = 0;
+        for (ulong i = 0ul; i < 64ul; i++) {
+            byte c = bytes[i];
+            special = (byte)(special | (c < 32 ? 1 : 0) | (c == 34 ? 1 : 0) | (c == 92 ? 1 : 0));
+        }
+        return special == 0;
+    }
+    bool PlainEight(byte* data)
+    {
+        // Test eight independent byte lanes. Each sum fits in its lane.
+        // A high bit survives all three tests for any byte we can copy verbatim.
+        const ulong lanes = 72340172838076673ul;
+        ulong word = 0ul;
+        StandaloneCore.Bytes((byte*)&word, data, 8ul);
+        ulong low = lanes * 127ul, high = lanes * 128ul;
+        ulong quote = word ^ (lanes * 34ul), slash = word ^ (lanes * 92ul);
+        ulong printable = word | ((word & low) + lanes * 96ul);
+        ulong nonQuote = quote | ((quote & low) + low);
+        ulong nonSlash = slash | ((slash & low) + low);
+        return (printable & nonQuote & nonSlash & high) == high;
+    }
+#endif
+    void Quoted<W>(const string& text, W& output)
     {
         byte[] bytes = text.ToUtf8();
+        QuotedBytes(bytes, bytes.Length, output);
+    }
+    void QuotedBytes<B,W>(B& bytes, int length, W& output)
+    {
         output.Add((byte)34);
         int start = 0;
-        for (int i = 0; i < bytes.Length; i++)
+#ifdef BoltStandaloneCore
+        byte* data = length == 0 ? null : &bytes[0];
+        int checkedEnd = 0;
+#endif
+        for (int i = 0; i < length; i++)
         {
+#ifdef BoltStandaloneCore
+            // After a block contains an escape, use the short scan until its
+            // end. This bounds the work on input with many escaped characters.
+            if (i >= checkedEnd && length - i >= 64) {
+                checkedEnd = i + 64;
+                if (PlainBlock(&data[i])) { i = checkedEnd - 1; continue; }
+            }
+            if (length - i >= 8 && PlainEight(&data[i])) { i += 7; continue; }
+#endif
             int c = bytes[i];
             if (c >= 32 && c != 34 && c != 92) continue;
             output.AddRange(bytes, start, i - start);
@@ -149,38 +352,141 @@ private:
             }
             start = i + 1;
         }
-        output.AddRange(bytes, start, bytes.Length - start);
+        output.AddRange(bytes, start, length - start);
         output.Add((byte)34);
     }
-    void Write(const ValueTree& tree, int node, List<byte>& output, int depth)
+    int Digits<T>(byte[]& scratch, int end, T value) : Integer<T>
+    {
+        bool negative = value < (T)0;
+        ulong magnitude = negative ? (ulong)(-((long)value + 1l)) + 1ul : (ulong)value;
+        return DecimalDigits.WriteArray(scratch, end, magnitude, negative);
+    }
+    int FillIntegerChunk<T>(const T[]& values, int first, int count, byte[]& scratch, int end) : Integer<T> {
+#ifdef BoltStandaloneCore
+        byte* data = &scratch[0];
+#endif
+        for (int i = first + count; i > first;) {
+            T value = values[--i];
+#ifdef BoltStandaloneCore
+            bool negative = value < (T)0;
+            ulong magnitude = negative ? (ulong)(-((long)value + 1l)) + 1ul : (ulong)value;
+            end = (int)DecimalDigits.Write(data, (ulong)end, magnitude, negative);
+            data[--end] = (byte)(i == 0 ? 91 : 44);
+#else
+            end = Digits<T>(scratch, end, value);
+            scratch[--end] = (byte)(i == 0 ? 91 : 44);
+#endif
+        }
+        return end;
+    }
+    void Write(const ValueTree& tree, int node, List<byte>& output, byte[]& scratch, int depth)
     {
         Depth(depth); int kind = tree.Kind(node);
         if (kind == 0) output.AddRange("null".ToUtf8());
         elif (kind == 1) output.AddRange((tree.Boolean(node) ? "true" : "false").ToUtf8());
-        elif (kind >= 2 && kind <= 4) output.AddRange(tree.NumberText(node).ToUtf8());
+        elif (kind == 2 || kind == 3)
+        {
+            if (scratch.Length == 0) scratch = new byte[20];
+            int start = kind == 2 ? Digits<long>(scratch, 20, tree.Integer(node))
+                                  : Digits<ulong>(scratch, 20, tree.Natural(node));
+            output.AddRange(scratch, start, 20 - start);
+        }
+        elif (kind == 4) output.AddRange(tree.NumberText(node).ToUtf8());
         elif (kind == 5) Quoted(tree.String(node), output);
         elif (kind == 6)
         {
             output.Add((byte)91);
             int count = tree.Count(node);
             for (int i = 0; i < count; i++)
-            { if (i > 0) output.Add((byte)44); Write(tree, tree.Child(node, i), output, depth + 1); }
+            { if (i > 0) output.Add((byte)44); Write(tree, tree.Child(node, i), output, scratch, depth + 1); }
             output.Add((byte)93);
         }
         else
         {
             output.Add((byte)123);
-            string[] keys = tree.Keys(node);
-            for (int i = 0; i < keys.Length; i++)
+            int count = tree.Count(node);
+            for (int i = 0; i < count; i++)
             {
                 if (i > 0) output.Add((byte)44);
-                Quoted(keys[i], output); output.Add((byte)58);
-                Write(tree, tree.Member(node, keys[i]), output, depth + 1);
+                string key;
+                int child = tree.MemberAt(node, i, key);
+                Quoted(key, output); output.Add((byte)58);
+                Write(tree, child, output, scratch, depth + 1);
             }
             output.Add((byte)125);
         }
     }
 public:
+    void WriteString(const string& validated, JsonRecordWriter& output) {
+#ifdef BoltStandaloneCore
+        ulong length = 0ul;
+        byte* bytes = TypedMemory.TextData(validated, length);
+        QuotedBytes(bytes, validated.ByteLength, output);
+#else
+        Quoted(validated, output);
+#endif
+    }
+    byte[] StringBytes(const string& validated) {
+        List<byte> bytes; Quoted(validated, bytes); return bytes.ToArray();
+    }
+#ifdef BoltStandaloneCore
+    string StringValue(const string& text) {
+        ulong length = 0ul;
+        byte* bytes = TypedMemory.TextData(text, length);
+        JsonInlineBytes scratch;
+        JsonRecordWriter writer;
+        writer.StartString(scratch, length);
+        QuotedBytes(bytes, (int)length, writer);
+        return writer.WrittenString();
+    }
+#endif
+    void AppendField(List<byte>& bytes, const string& key, const byte[]& value) {
+        bytes.Add((byte)(bytes.Length == 0 ? 123 : 44));
+        Quoted(key, bytes);
+        bytes.Add((byte)58);
+        bytes.AddRange(value);
+    }
+    byte[] EndObject(List<byte>& bytes) {
+        if (bytes.Length == 0) bytes.Add((byte)123);
+        bytes.Add((byte)125);
+        return bytes.ToArray();
+    }
+    byte[] IntegerArray<T>(const T[]& values) : Integer<T>
+    {
+        int length = values.Length;
+        if (length == 0) return "[]".ToUtf8();
+        // Decimal formatting writes backwards. Fill bounded chunks from the
+        // last element to the first, then append each completed range once.
+        int chunk = length < 128 ? length : 128;
+        byte[] scratch = new byte[chunk * 21];
+        Buffer<byte> output;
+        for (int first = 0; first < length;)
+        {
+            int count = length - first < chunk ? length - first : chunk;
+            int start = FillIntegerChunk<T>(values, first, count, scratch, scratch.Length);
+            output.AppendRange(scratch, start, scratch.Length - start);
+            first += count;
+        }
+        output.Add((byte)93);
+        return output.ToArray();
+    }
+#ifdef BoltStandaloneCore
+    string IntegerArrayString<T>(const T[]& values) : Integer<T> {
+        int length = values.Length;
+        if (length == 0) return "[]";
+        // A decimal integer and its delimiter occupy at most 21 bytes. Limit
+        // speculative storage to 8 KiB and use the chunked writer beyond it.
+        if (length > (8192 - 1) / 21) {
+            byte[] encoded = IntegerArray<T>(values);
+            return NativeString.FromUtf8(&encoded[0], (ulong)encoded.Length);
+        }
+        int end = length * 21;
+        byte[] scratch = new byte[end + 1];
+        scratch[end] = 93;
+        int start = FillIntegerChunk<T>(values, 0, length, scratch, end);
+        return NativeString.FromUtf8(&scratch[start], (ulong)(end + 1 - start));
+    }
+#endif
     ValueTree Parse(const byte[]& data)
     {
         ValueTree result; int p = 0;
@@ -189,5 +495,5 @@ public:
         return result;
     }
     byte[] Encode(const ValueTree& tree)
-    { List<byte> bytes; Write(tree, tree.Root(), bytes, 0); return bytes.ToArray(); }
+    { List<byte> bytes; byte[] scratch; Write(tree, tree.Root(), bytes, scratch, 0); return bytes.ToArray(); }
 }

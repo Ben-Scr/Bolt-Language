@@ -71,16 +71,16 @@ void Lower::finish_layouts() {
     pending_layouts.clear();
 }
 
-Layout& Lower::layout(std::string t) {
+Layout& Lower::layout(std::string_view t) {
+    if(is_reference(t))t.remove_suffix(1);
+    if(auto i=layouts.find(t);i!=layouts.end())return i->second;
     ++layout_depth;
     Layout* result=nullptr;
-    try{result=&layout_raw(std::move(t));}catch(...){--layout_depth;throw;}
+    try{result=&layout_raw(std::string(t));}catch(...){--layout_depth;throw;}
     --layout_depth;if(!layout_depth&&!pending_layouts.empty())finish_layouts();return *result;
 }
 
 Layout& Lower::layout_raw(std::string t) {
-    t=referred(t);
-    if(auto i=layouts.find(t);i!=layouts.end())return i->second;
     if(t.empty()||t=="void")throw std::runtime_error("void does not have a native value layout");
     pending_layouts.push_back(t);
     Layout l;l.name=t;l.id=layouts.size();
@@ -105,7 +105,7 @@ Layout& Lower::layout_raw(std::string t) {
     else if(t=="Arena"){l.size=8;l.alignment=8;l.ir=Type::Ptr;l.kind=native_abi::Arena;l.aggregate=true;}
     else if(is_array(t)){l.size=8;l.alignment=8;l.ir=Type::Ptr;l.kind=Array;l.aggregate=true;}
     else if(is_collection(t)){l.size=8;l.alignment=8;l.ir=Type::Ptr;l.aggregate=true;auto k=collection_kind(t);l.kind=k=="List"?List:k=="HashSet"?HashSet:k=="Dictionary"?Dictionary:Queue;}
-    else if(auto* e=program.find_enum(t)){auto underlying=layout(e->underlying);l.size=underlying.size;l.alignment=underlying.alignment;l.ir=underlying.ir;l.kind=underlying.kind;}
+    else if(auto* e=program.find_enum(t)){const auto& underlying=layout(e->underlying);l.size=underlying.size;l.alignment=underlying.alignment;l.ir=underlying.ir;l.kind=underlying.kind;}
     else if(auto* c=program.find_class(t)){
         if(c->is_native&&!native_abi::library_pair(*c)){
             if(!native_abi::library_type_supported(*c))throw std::runtime_error("native library type is not in the shared ABI: "+t);
@@ -129,8 +129,8 @@ Layout& Lower::layout_raw(std::string t) {
         auto [it,inserted]=layouts.emplace(t,std::move(l));(void)inserted;
         auto& result=it->second;
         module.globals.push_back({result.symbol,std::vector<std::uint8_t>(8),true,8,{}});
-        if(!c->is_struct&&!c->base.empty()){const auto base=layout(c->base);result.size=base.size;result.alignment=base.alignment;result.fields=base.fields;result.marker=base.marker;}
-        for(const auto& f:c->fields)if(!f.is_static){const auto field=layout(f.type);result.size=(result.size+field.alignment-1)/field.alignment*field.alignment;result.fields.push_back({c->name,f.name,f.type,result.size});result.size+=field.size;result.alignment=std::max(result.alignment,field.alignment);}
+        if(!c->is_struct&&!c->base.empty()){const auto& base=layout(c->base);result.size=base.size;result.alignment=base.alignment;result.fields=base.fields;result.marker=base.marker;}
+        for(const auto& f:c->fields)if(!f.is_static){const auto& field=layout(f.type);result.size=(result.size+field.alignment-1)/field.alignment*field.alignment;result.fields.push_back({c->name,f.name,f.type,result.size});result.size+=field.size;result.alignment=std::max(result.alignment,field.alignment);}
         if(c->is_struct)result.size=(std::max<std::size_t>(1,result.size)+result.alignment-1)/result.alignment*result.alignment;
         else {
             result.alignment=8;result.size=(result.size+7)/8*8;
@@ -205,7 +205,7 @@ const Method* Lower::default_constructor(const Class& c) {
     return selected;
 }
 
-Type Lower::result_type(const Method& m) {if(m.is_constructor||m.type=="void")return Type::Void;if(is_reference(m.type))return Type::Ptr;auto l=layout(m.type);return l.aggregate?Type::Void:l.ir;}
+Type Lower::result_type(const Method& m) {if(m.is_constructor||m.type=="void")return Type::Void;if(is_reference(m.type))return Type::Ptr;const auto& l=layout(m.type);return l.aggregate?Type::Void:l.ir;}
 
 std::vector<Type> Lower::parameters(const Method& m) {std::vector<Type> p{Type::Ptr};if(m.type!="void"&&!m.is_constructor&&!is_reference(m.type)&&layout(m.type).aggregate)p.push_back(Type::Ptr);if(!m.is_static)p.push_back(Type::Ptr);for(const auto& a:m.parameters)p.push_back(is_reference(a.type)?Type::Ptr:layout(a.type).ir);return p;}
 

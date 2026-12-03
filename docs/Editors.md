@@ -2,9 +2,11 @@
 
 The compiler supplies the language server. Select the same executable in the editor that you use in the terminal. That keeps project discovery, type checking and conditional compilation consistent across both.
 
+In Visual Studio, IntelliJ IDEA, and VS Code, hovering a method shows its fully qualified signature. Use the arrows beside the signature to browse overloads. Each page shows the comment attached to that declaration, including comments from another project file. Hovering a class, struct, interface, or enum shows its kind, qualified name, declaration comment, and value size when available. The compact cards require an updated compiler and editor extension.
+
 ## VS Code
 
-1. Install the Bolt VSIX. The Windows source tree includes a package under `editors/vscode`. In VS Code open **Extensions → … → Install from VSIX…**. The desktop SDK setup can also install its bundled extension.
+1. In VS Code, open **Extensions → … → Install from VSIX…** and choose the Bolt extension package. The desktop SDK setup can also install its bundled extension. [Bolt VS Code extension 0.2.22](../editors/vscode/bolt-language-0.2.22.vsix)
 2. Open your application folder so `bolt.proj` and `src` share a workspace. Open `src/Main.bolt`. Use **Bolt: Select Compiler…** to select the SDK's `bolt` or `bolt.exe`.
 3. Use **Bolt: Select Build and Analysis Profile** to pick the project default, Debug or Release. The selected profile also controls which `#if` blocks participate in diagnostics.
 4. Run with the triangle in the editor or `Ctrl+F5`. For a command-line program that reads from the console, enter input in the run terminal. Use **Bolt: Show Toolchain Info** to see which compiler the extension launched.
@@ -37,7 +39,7 @@ Install the [Bolt Language Tools VSIX](../build/visualstudio/Release/Bolt.Visual
 
 ## IntelliJ IDEA
 
-Install the [Bolt plugin for IDEA 2026.2.3](../editors/packages/bolt-intellij-0.10.5.zip) using **Settings → Plugins → ⚙ → Install Plugin from Disk** and restart IDEA. On the welcome screen choose **New Project**, or use **File → New → Project**. Choose **Bolt**, enter the name and location, then click **Create**. Open `src/Main.bolt` in the Project view and run its `Main` entry point. Set the compiler under **Settings → Tools → Bolt** if needed.
+Install the [Bolt plugin for IDEA 2026.2.3](../editors/packages/bolt-intellij-0.10.10.zip) using **Settings → Plugins → ⚙ → Install Plugin from Disk** and restart IDEA. On the welcome screen choose **New Project**, or use **File → New → Project**. Choose **Bolt**, enter the name and location, then click **Create**. Open `src/Main.bolt` in the Project view and run its `Main` entry point. Set the compiler under **Settings → Tools → Bolt** if needed.
 
 For another supported IDEA build, run `python tools/build-intellij.py --ide <IDE installation>` to build the ZIP against that installation. [IntelliJ plugin builder](../tools/build-intellij.py)
 

@@ -38,6 +38,27 @@ int main(){
     test("unicode-block-boundaries",[]{bolt::tests::verify_utf8_block_boundaries();});
     test("native-integer-hash", bolt::tests::verify_native_integer_hash);
     test("native-arena-owned-storage",[]{bolt::tests::verify_native_arena_ownership();});
+    test("native-ir-private-record-field-updates",[]{
+        auto widened=[](const std::string& declaration,const std::string& exposure) {
+            const auto code="import System\nstruct Pair { public: int X; int Y; "+declaration+R"( }
+                static class Program { public: int Main() {
+                    Pair[] data=new Pair[2]; int i=0, j=1, mask=7;
+                    data[j].X=12; data[j].Y=9; )"+exposure+R"(
+                    data[i]=data[j]; data[i].Y=mask ^ data[i].Y;
+                    return data[i].X+data[i].Y;
+                }})";
+            const auto module=ir::lower(compile_source(code),{.optimize_loops=true});
+            for (const auto& fn:module.functions) if (fn.display_name=="Program.Main")
+                for (const auto& block:fn.blocks) for (const auto& instruction:block.code)
+                    if (instruction.op==ir::Op::Xor && fn.registers.at(instruction.result)==ir::Type::I64)
+                        return true;
+            return false;
+        };
+        check(widened("",""),"a confined field update did not use the copied word");
+        check(!widened("","int* escaped=&data[j].X;"),"widened a field beside an exposed element address");
+        check(!widened("static int* Saved; Pair(){ Saved=&X; }",""),"widened a field of an element with an address-publishing constructor");
+        check(!widened("","Action capture=()=>{ data[1].X=9; };"),"widened a field of a captured array");
+    });
     test("native-ir-zero-uses-bolt-runtime",[]{
         ir::Module module;
         ir::Function fn;
@@ -546,8 +567,25 @@ public:
                 for(int i=0;i<10;i++) words[i]=i+10;
                 *((Block*)&words[1])=*((Block*)&words[0]);
                 Print(words[1]+","+words[2]+","+words[9]);
+                *((Block*)&words[0])=*((Block*)&words[1]);
+                Print(words[0]+","+words[7]+","+words[8]);
             }}
-        )")=="10,11,18\n","a partially overlapping record was treated as a whole array element");});
+        )")=="10,11,18\n10,17,18\n","a partially overlapping record was treated as a whole array element");});
+        test(prefix+"unaligned-record-copy", [&]{check(execute(R"(
+            struct Record { public: long A; long B; long C; long D; long E; long F;
+                long G; long H; long I; long J; long K; long L; }
+            static class Program { public: void Main() {
+                byte[] bytes=new byte[104]; int errors=0;
+                for(int i=0;i<104;i++) bytes[i]=(byte)i;
+                *((Record*)&bytes[3])=*((Record*)&bytes[1]);
+                for(int i=0;i<104;i++) if(bytes[i]!=(byte)(i>=3 && i<99 ? i-2 : i)) errors++;
+                for(int i=0;i<104;i++) bytes[i]=(byte)i;
+                *((Record*)&bytes[1])=*((Record*)&bytes[3]);
+                *((Record*)&bytes[1])=*((Record*)&bytes[1]);
+                for(int i=0;i<104;i++) if(bytes[i]!=(byte)(i>=1 && i<97 ? i+2 : i)) errors++;
+                Print(errors);
+            }}
+        )")=="0\n","unaligned overlapping record assignment changed source bytes or guards");});
         test(prefix+"short-circuit-in-versioned-array-filter",[&]{check(execute(R"(
             import System
             static class Program { public: void Main() {
@@ -641,6 +679,19 @@ public:
         });
         rejects("literal-pointer-null",R"(static class Program {public: void Main() { int* p=null; Print(p[1]); }})","null pointer dereference");
         rejects("literal-pointer-overflow",R"(static class Program {public: void Main() { int[] a={9}; int* p=&a[0]; Print(p[4611686018427387904ul]); }})","integer overflow in *");
+        rejects("signed-pointer-index-underflow",R"(static class Program {public: void Main() { int x=9; int* p=&x; long offset=long.MinValue; Print(p[offset]); }})","integer overflow in *");
+        test(prefix+"unaligned-indexed-pointer-access",[&]{check(execute(R"(
+            static class Program { public: void Main() {
+                byte[] storage=new byte[40];
+                int* p=(int*)&storage[1]; short index=2;
+                p[index]=(index=3);
+                int* middle=&p[index]; short before=-1;
+                ushort zero=0; long* wide=(long*)&storage[17];
+                wide[zero]=72623859790382856l;
+                Print(middle[before]); Print(p[index]);
+                Print(storage[17]); Print(storage[24]); Print(wide[zero]);
+            }}
+        )")=="3\n0\n8\n1\n72623859790382856\n","indexed addressing lost signedness, alignment or the evaluated index");});
         test(prefix+"small-optional-value-copy",[&]{
             check(execute(R"(
                 class Handle { public: ulong Id; }

@@ -1,0 +1,296 @@
+{
+  "platform": "Windows-11-10.0.26300-SP0",
+  "cpu": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+  "locals": 512,
+  "source_state": "unfinished edited statement",
+  "edit": "alternate Add(input) and Value",
+  "warmup": 2,
+  "samples_per_language": 10,
+  "method_color": "rgb(220, 220, 170)",
+  "field_color": "rgb(220, 220, 220)",
+  "adapter": "packaged Bolt extension",
+  "clients": {
+    "bolt_before": {
+      "server_sha256": "b1a30e938f9a467dd575c88de847c7efa8f733be4fdf6de796f2d2bab6b5be46",
+      "samples": [
+        {
+          "keyToColorMs": 511.5,
+          "textToColorMs": 506.79999999981374,
+          "keyToTextMs": 4.7000000001862645,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "classes": "mtk24",
+          "version": 5,
+          "verifiedSemanticKind": "field"
+        },
+        {
+          "keyToColorMs": 463.29999999981374,
+          "textToColorMs": 459.5,
+          "keyToTextMs": 3.7999999998137355,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "classes": "mtk15",
+          "version": 6,
+          "verifiedSemanticKind": "method"
+        },
+        {
+          "keyToColorMs": 519,
+          "textToColorMs": 514.3999999994412,
+          "keyToTextMs": 4.6000000005587935,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "classes": "mtk24",
+          "version": 7,
+          "verifiedSemanticKind": "field"
+        },
+        {
+          "keyToColorMs": 461.69999999925494,
+          "textToColorMs": 457.3999999994412,
+          "keyToTextMs": 4.2999999998137355,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "classes": "mtk15",
+          "version": 8,
+          "verifiedSemanticKind": "method"
+        },
+        {
+          "keyToColorMs": 519.2999999998137,
+          "textToColorMs": 514.9000000003725,
+          "keyToTextMs": 4.3999999994412065,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "classes": "mtk24",
+          "version": 9,
+          "verifiedSemanticKind": "field"
+        },
+        {
+          "keyToColorMs": 463.90000000037253,
+          "textToColorMs": 460.70000000018626,
+          "keyToTextMs": 3.2000000001862645,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "classes": "mtk15",
+          "version": 10,
+          "verifiedSemanticKind": "method"
+        },
+        {
+          "keyToColorMs": 532.5,
+          "textToColorMs": 528.0999999996275,
+          "keyToTextMs": 4.400000000372529,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "classes": "mtk24",
+          "version": 11,
+          "verifiedSemanticKind": "field"
+        },
+        {
+          "keyToColorMs": 464.40000000037253,
+          "textToColorMs": 461.40000000037253,
+          "keyToTextMs": 3,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "classes": "mtk15",
+          "version": 12,
+          "verifiedSemanticKind": "method"
+        },
+        {
+          "keyToColorMs": 513.5,
+          "textToColorMs": 510.29999999981374,
+          "keyToTextMs": 3.2000000001862645,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "classes": "mtk24",
+          "version": 13,
+          "verifiedSemanticKind": "field"
+        },
+        {
+          "keyToColorMs": 464.1000000005588,
+          "textToColorMs": 459.1000000005588,
+          "keyToTextMs": 5,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "classes": "mtk15",
+          "version": 14,
+          "verifiedSemanticKind": "method"
+        }
+      ],
+      "vsix_sha256": "7e10cc3082008ec8cb8775f2609a41c03922fec4ba63047ef5c5ecbc48c6e060",
+      "host": {
+        "language": "bolt",
+        "vscode": "1.148.0",
+        "extension": "ben-schneider.bolt-language",
+        "extensionVersion": "0.2.20",
+        "compiler": "bolt.exe",
+        "theme": "Bolt C# Dark",
+        "finished": true,
+        "checkedVersion": 14,
+        "finalKind": "method"
+      },
+      "keyToColorMs": {
+        "median": 487.95000000018626,
+        "p95": 532.5
+      },
+      "keyToTextMs": {
+        "median": 4.349999999627471,
+        "p95": 5
+      },
+      "textToColorMs": {
+        "median": 484.10000000009313,
+        "p95": 528.0999999996275
+      },
+      "semanticDisabled": {
+        "Add": {
+          "name": "Add",
+          "color": "rgb(212, 212, 212)",
+          "classes": "mtk1"
+        },
+        "Value": {
+          "name": "Value",
+          "color": "rgb(212, 212, 212)",
+          "classes": "mtk1"
+        }
+      }
+    },
+    "bolt": {
+      "server_sha256": "b1a30e938f9a467dd575c88de847c7efa8f733be4fdf6de796f2d2bab6b5be46",
+      "samples": [
+        {
+          "keyToColorMs": 80.80000000074506,
+          "textToColorMs": 76.90000000037253,
+          "keyToTextMs": 3.900000000372529,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "classes": "mtk24",
+          "version": 5,
+          "verifiedSemanticKind": "field"
+        },
+        {
+          "keyToColorMs": 74.40000000037253,
+          "textToColorMs": 69.29999999981374,
+          "keyToTextMs": 5.1000000005587935,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "classes": "mtk15",
+          "version": 6,
+          "verifiedSemanticKind": "method"
+        },
+        {
+          "keyToColorMs": 78.8999999994412,
+          "textToColorMs": 74.3999999994412,
+          "keyToTextMs": 4.5,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "classes": "mtk24",
+          "version": 7,
+          "verifiedSemanticKind": "field"
+        },
+        {
+          "keyToColorMs": 93.29999999981374,
+          "textToColorMs": 87.59999999962747,
+          "keyToTextMs": 5.7000000001862645,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "classes": "mtk15",
+          "version": 8,
+          "verifiedSemanticKind": "method"
+        },
+        {
+          "keyToColorMs": 87.59999999962747,
+          "textToColorMs": 83.20000000018626,
+          "keyToTextMs": 4.3999999994412065,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "classes": "mtk24",
+          "version": 9,
+          "verifiedSemanticKind": "field"
+        },
+        {
+          "keyToColorMs": 87.40000000037253,
+          "textToColorMs": 82.90000000037253,
+          "keyToTextMs": 4.5,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "classes": "mtk15",
+          "version": 10,
+          "verifiedSemanticKind": "method"
+        },
+        {
+          "keyToColorMs": 93.09999999962747,
+          "textToColorMs": 88.59999999962747,
+          "keyToTextMs": 4.5,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "classes": "mtk24",
+          "version": 11,
+          "verifiedSemanticKind": "field"
+        },
+        {
+          "keyToColorMs": 67.59999999962747,
+          "textToColorMs": 62.5,
+          "keyToTextMs": 5.099999999627471,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "classes": "mtk15",
+          "version": 12,
+          "verifiedSemanticKind": "method"
+        },
+        {
+          "keyToColorMs": 88.90000000037253,
+          "textToColorMs": 85.6000000005588,
+          "keyToTextMs": 3.2999999998137355,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "classes": "mtk24",
+          "version": 13,
+          "verifiedSemanticKind": "field"
+        },
+        {
+          "keyToColorMs": 68.59999999962747,
+          "textToColorMs": 62.299999999813735,
+          "keyToTextMs": 6.2999999998137355,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "classes": "mtk15",
+          "version": 14,
+          "verifiedSemanticKind": "method"
+        }
+      ],
+      "vsix_sha256": "1a5452b6ad2360c4c2f187027c6b85bdc195d470a413a748c2a2b3e49adb3f39",
+      "host": {
+        "language": "bolt",
+        "vscode": "1.148.0",
+        "extension": "ben-schneider.bolt-language",
+        "extensionVersion": "0.2.21",
+        "compiler": "bolt.exe",
+        "theme": "Bolt C# Dark",
+        "finished": true,
+        "checkedVersion": 14,
+        "finalKind": "method"
+      },
+      "keyToColorMs": {
+        "median": 84.1000000005588,
+        "p95": 93.29999999981374
+      },
+      "keyToTextMs": {
+        "median": 4.5,
+        "p95": 6.2999999998137355
+      },
+      "textToColorMs": {
+        "median": 79.90000000037253,
+        "p95": 88.59999999962747
+      },
+      "semanticDisabled": {
+        "Add": {
+          "name": "Add",
+          "color": "rgb(212, 212, 212)",
+          "classes": "mtk1"
+        },
+        "Value": {
+          "name": "Value",
+          "color": "rgb(212, 212, 212)",
+          "classes": "mtk1"
+        }
+      }
+    }
+  }
+}

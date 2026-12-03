@@ -9,9 +9,15 @@ public static class Json
 {
 public:
     string Serialize<T>(const T& obj)
-    { return string.FromUtf8(SerializeBytes<T>(obj)); }
+    {
+#ifdef BoltStandaloneCore
+        return ValueTree.EncodeString<T>(obj);
+#else
+        return string.FromUtf8(SerializeBytes<T>(obj));
+#endif
+    }
     byte[] SerializeBytes<T>(const T& obj)
-    { ValueTree tree = ValueTree.FromObject<T>(obj); return JsonText.Encode(tree); }
+    { return ValueTree.EncodeText<T>(obj); }
     byte[] SerializeBinary<T>(const T& obj)
     { ValueTree tree = ValueTree.FromObject<T>(obj); return JsonBinary.Encode(tree); }
     T Deserialize<T>(const string& json) { byte[] bytes = json.ToUtf8(); return Deserialize<T>(bytes); }

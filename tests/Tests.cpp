@@ -1,6 +1,8 @@
 #include <bolt/Bolt.hpp>
 #include <bolt/Native.hpp>
+#include <bolt/Path.hpp>
 #include <bolt/library/Exceptions.hpp>
+#include "../src/EditorBodyCheck.hpp"
 #include "../src/tooling/Json.hpp"
 #include "ArenaCppOwnership.hpp"
 #include "ArenaValueOwnership.hpp"
@@ -55,6 +57,138 @@ void rejects(const std::string& name, const std::string& source, const std::stri
 }
 } // namespace
 int main() {
+    test("editor-parse-retains-complete-raw-locals-and-physical-type-syntax", [] {
+        const auto path=std::filesystem::weakly_canonical(std::filesystem::absolute("RawPrefixEditorFixture.bolt"));
+        const auto file=bolt::path_to_utf8(path);
+        std::string source="namespace Model; class C { int Compute() {\r\n";
+        for(int i=0;i<96;++i)
+            source+="const Box<int> value"+std::to_string(i)+" = Make<int>("+std::to_string(1000+i)+");\r\n";
+        source+="return value95; } }";
+        bolt::ParseCache cache;
+        auto load=[&](const std::string& text) {
+            bolt::ParseCacheScope session(cache);
+            bolt::ProjectSyntax syntax;
+            (void)bolt::load_project(bolt::ProjectInputs{},path,{{file,text}},false,false,{},nullptr,&syntax);
+            check(syntax.files.size()==1,"missing physical parse tree");
+        };
+        auto same_token=[](const bolt::Token& a,const bolt::Token& b) {
+            return a.kind==b.kind && a.text==b.text && a.at.file==b.at.file && a.at.offset==b.at.offset &&
+                   a.at.line==b.at.line && a.at.column==b.at.column && a.at.length==b.at.length;
+        };
+        auto compare=[&](const std::string& text) {
+            auto clean=bolt::parse(text,file);
+            const auto& cached=*cache.syntax(file);
+            check(cached.sources.at(file)==text && cached.active_sources.at(file)==text,"masked physical source escaped");
+            check(cached.source_types.size()==clean.source_types.size(),"lost parser type annotations");
+            for(std::size_t i=0;i<clean.source_types.size();++i) {
+                const auto& a=clean.source_types[i];const auto& b=cached.source_types[i];
+                check(same_token(a.token,b.token) && a.name==b.name && a.owner==b.owner &&
+                      a.namespace_name==b.namespace_name && a.imports==b.imports && a.concept_name==b.concept_name,
+                      "type annotation order, scope or span changed");
+            }
+            const auto& old=clean.classes.front().methods.front().body->statements;
+            const auto& now=cached.classes.front().methods.front().body->statements;
+            check(old.size()==97 && now.size()==old.size(),"wrong number of complete statements");
+            for(std::size_t i=0;i+1<old.size();++i) {
+                const auto& a=*old[i];const auto& b=*now[i];
+                check(a.kind==b.kind && a.constant==b.constant && same_token(a.token,b.token) &&
+                      same_token(a.name_token,b.name_token) && a.type==b.type && a.name==b.name,"raw declaration changed");
+                const auto& x=*a.expression;const auto& y=*b.expression;
+                check(x.kind==y.kind && x.args.size()==y.args.size() && x.args.size()>=2 &&
+                      same_token(x.args.back()->token,y.args.back()->token),"raw initializer changed");
+            }
+        };
+        load(source);
+        auto changed=source;
+        changed.erase(changed.find("const Box<int> value90 "),6);
+        changed.replace(changed.find("1090"),4,"73165");
+        load(changed);compare(changed);
+        auto invalid=changed;
+        invalid.erase(invalid.find("73165)")+5,1);
+        auto diagnostic=[&](auto attempt) {
+            try {attempt();} catch(const bolt::Error& e){
+                return bolt::format_diagnostics_json({e.diagnostic})+e.diagnostic.source_line+std::to_string(e.diagnostic.location.offset);
+            }
+            throw std::runtime_error("expected a parse error");
+        };
+        check(diagnostic([&]{load(invalid);})==diagnostic([&]{(void)bolt::parse(invalid,file);}),"unfinished edit lost its diagnostic span");
+        compare(changed);
+        load(source);compare(source);
+    });
+    test("editor-rebinds-one-body-and-retains-fresh-cross-file-locations", [] {
+        const auto syntax=[](const std::string& expression,bool add_field=false) {
+            bolt::Program p;
+            bolt::append_memory_source(p,"namespace Model; public class Team { public: int Value; int Values; "
+                "int Pick(int x){return x+Value;} int Only(int n){return n;} } public class Cell<T>{public: T Item; T Current {get{return Item;}}}", "Team.bolt");
+            bolt::append_memory_source(p,std::string("import Model; public class Bench { public: ")+(add_field?"int Added; ":"")+
+                "int A(Team t,int x){\n#ifdef UNRELATED_BRANCH\n } not active { \n#endif\nint n=t.Pick(++x); int changed=(x+=n); return "+
+                expression+";}\n#ifdef EXTRA_FIELD\nint Extra;\n#endif\nint B(Team t,int x){return t.Pick(x)+Late;} int Late; "
+                "int Score {get;set;} int Total {get{return Late;}} int Read(Cell<int> c){return c.Current;} }", "Bench.bolt");
+            bolt::append_memory_source(p,"import Console; public class Other { public: void Log(){ Print(2); } "
+                "int Read(Bench b){return b.Late+b.Score+b.Total;} } public class NumberBox {public: implicit int(){return 7;} "
+                "static NumberBox Make(){NumberBox box;return box;} }", "Other.bolt");
+            return p;
+        };
+        auto prior=syntax("t.Pick(n)");
+        bolt::analyze(prior,false);
+        std::shared_ptr<bolt::editor_check::State> state;
+        auto rebind=[&](const bolt::Program& fresh){
+            std::deque<bolt::Program> files;
+            bolt::ProjectSyntax units;
+            for(const auto& file:{"Team.bolt","Bench.bolt","Other.bolt"}) {
+                files.push_back(bolt::parse(fresh.sources.at(file),file));
+                units.files.push_back(&files.back());
+            }
+            return bolt::editor_check::rebind(prior,fresh,units,state);
+        };
+        auto refs=[](const bolt::Program& p) {
+            std::vector<std::string> result;
+            for(const auto& ref:p.semantic_references)if(!ref.token.at.file.starts_with("<")) {
+                auto pos=[](const auto& loc){return loc.file+":"+std::to_string(loc.offset)+":"+
+                    std::to_string(loc.line)+":"+std::to_string(loc.column);};
+                result.push_back(pos(ref.token.at)+" "+ref.symbol+" "+pos(ref.declaration));
+            }
+            std::sort(result.begin(),result.end());return result;
+        };
+        auto* untouched=prior.find_class("Other")->methods.front().body.get();
+        for(const std::string expr:{"t.Value","t.\nValues","t.Pick(n)","changed+x"}) {
+            auto fresh=syntax(expr);
+            check(rebind(fresh),"ordinary body edit fell back for "+expr);
+            check(untouched==prior.find_class("Other")->methods.front().body.get(),"unmodified complex helper was rebound");
+            bolt::analyze(fresh,false);
+            check(refs(prior)==refs(fresh),"incremental reference locations differ after "+expr);
+            const auto& a=prior.find_class("Bench")->methods[1];const auto& b=fresh.find_class("Bench")->methods[1];
+            check(a.token.at.offset==b.token.at.offset && a.body->statements[0]->token.at.line==b.body->statements[0]->token.at.line,
+                  "following method body retained an old physical position");
+        }
+        check(rebind(syntax("changed+x")),"a batch restoring the checked text repeated the project check");
+        auto conditional=syntax("changed+x\n#define EXTRA_FIELD\n");
+        check(!rebind(conditional),"a directive changed a declaration outside the edited body");
+        auto contract=syntax("changed+x",true);
+        check(!rebind(contract),"reused a changed class contract");
+        auto conversion=syntax("NumberBox.Make()");
+        check(!rebind(conversion),"accepted an implicit conversion as an ordinary scalar return");
+        bolt::analyze(conversion,false); // The complete compiler binds the generated conversion call.
+        prior=syntax("t.Only(n)");
+        bolt::analyze(prior,false);
+        state.reset();
+        check(rebind(syntax("t.Only(changed)")),"an existing call in the edited suffix fell back");
+        check(!rebind(syntax("n")),"removing the only call retained obsolete reachability");
+    });
+    const std::string variant = "enum E { Empty, Value(int n), Pair(int a, int b) } ";
+    rejects("payload-enum-missing-case", variant + wrap("switch(E.Empty){case E.Empty:break;case E.Pair:break;}"), "missing case 'Value'");
+    rejects("payload-enum-duplicate-case", variant + wrap("switch(E.Empty){case E.Value:break;case E.Value(let n):break;default:break;}"), "duplicate case");
+    rejects("payload-enum-pattern-arity", variant + wrap("switch(E.Empty){case E.Pair(let n):break;default:break;}"), "expects 2 payload bindings");
+    rejects("payload-enum-wrong-owner", variant + "enum F { Empty, Value(int n) } " + wrap("switch(E.Empty){case F.Value(let n):break;default:break;}"), "does not belong");
+    rejects("payload-enum-unknown-case", variant + wrap("switch(E.Empty){case E.Other:break;default:break;}"), "unknown case");
+    rejects("payload-enum-binding-scope", variant + wrap("switch(E.Empty){case E.Value(let n):break;default:break;} Print(n);"), "unknown identifier");
+    rejects("payload-enum-duplicate-binding", variant + wrap("switch(E.Empty){case E.Pair(let n,let n):break;default:break;}"), "duplicate local");
+    rejects("payload-enum-shared-bindings", variant + wrap("switch(E.Empty){case E.Empty:case E.Value(let n):break;default:break;}"), "requires its own branch");
+    rejects("payload-enum-readonly-binding", variant + wrap("switch(E.Empty){case E.Value(let n):n++;break;default:break;}"), "const value");
+    rejects("payload-enum-reference", "enum E { A, B(int& borrowed) } " + wrap(""), "storable values");
+    rejects("payload-enum-no-unit-default", "enum E { A(string a), B(string b) } " + wrap("E empty;"), "construct an enum case explicitly");
+    rejects("payload-enum-duplicate-member", "enum E { A, A(int n) } " + wrap(""), "duplicate enum case");
+    rejects("payload-enum-explicit-tag", "enum E { A = 4, B(int n) } " + wrap(""), "cannot specify integer values");
     for(const auto& feature:iteration_cases) {
         if(*feature.error)rejects(feature.name,feature.source,feature.error);
         else if(!feature.interpret)test(feature.name,[&]{(void)bolt::compile_source(feature.source,"iteration.bolt");});
@@ -341,6 +475,34 @@ int main() {
         check(expression.kind == bolt::Expr::Kind::Binary && expression.text == ">", "greater-than parsed as generic arguments");
         check(expression.args[0]->kind == bolt::Expr::Kind::Binary && expression.args[0]->text == "<", "less-than parsed as generic arguments");
         check(expression.args[0]->args[0]->text == "a" && expression.args[0]->args[1]->text == "b" && expression.args[1]->text == "c", "relational operands changed");
+    });
+    test("nested-generic-equality-token", [] {
+        const auto source = wrap("Print(Value<Box<int>>==1);");
+        const std::string file = "nested-generic-equality-token.bolt";
+        auto program = bolt::parse(source,file);
+        const auto& call = *program.classes[0].methods[0].body->statements[0]->expression;
+        const auto& equality = *call.args.at(1);
+        check(equality.kind == bolt::Expr::Kind::Binary && equality.text == "==", "expected equality after nested type");
+        check(equality.args.at(0)->type_args == std::vector<std::string>{"Box<int>"}, "nested type argument changed");
+        const auto offset = source.find("==");
+        check(equality.token.at.file == file && equality.token.at.offset == offset && equality.token.at.length == 2 &&
+              equality.token.at.column == static_cast<int>(offset + 1), "wrong physical equality token span");
+    });
+    test("nested-interpolation-lexer-location", [] {
+        const std::string file = "nested-interpolation-lexer-location.bolt";
+        const auto source = wrap(R"(Print($"outer {$"inner {@}"}");)");
+        try {
+            (void)bolt::parse(source,file);
+        } catch(const bolt::Error& error) {
+            const auto offset=source.find('@');
+            check(error.diagnostic.code=="BLT1001" && error.location.file==file &&
+                  error.diagnostic.location.file==file && error.location.offset==offset &&
+                  error.location.column==static_cast<int>(offset+1) && error.diagnostic.source_line==source,
+                  "lexing error lost its physical location");
+            check(std::string(error.what()).starts_with(file+":"), "lexing error lost its filename");
+            return;
+        }
+        throw std::runtime_error("expected a lexical error in the inner interpolation");
     });
     test("json-roundtrip-nested", [] {
         using J=bolt::tooling::Json;

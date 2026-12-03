@@ -34,6 +34,7 @@ public:
 
 static class Program {
 public:
+    static void Add(Atomic<int> count, int amount) { count.Add(amount); }
     static async Task<int> Work(int n) {
         if (n < 0) throw NestedFailure(n);
         return n + 1;
@@ -78,6 +79,9 @@ public:
         }
         if (!mutex.TryLock()) return 9;
         mutex.Unlock();
+        Thread named = Thread.Start(Add, count, 3);
+        Thread closure = Thread.Start(() => { count.Add(2); });
+        if (!named.Join(3000) || !closure.Join(3000) || count.Load() != 53) return 15;
         return 0;
     }
 }

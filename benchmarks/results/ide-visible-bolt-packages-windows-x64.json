@@ -1,0 +1,230 @@
+{
+  "platform": "Windows-11-10.0.26300-SP0",
+  "cpu": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+  "locals": 512,
+  "source_state": "unfinished edited statement",
+  "edit": "alternate Add(input) and Value",
+  "warmup": 2,
+  "samples_per_language": 10,
+  "method_color": "rgb(220, 220, 170)",
+  "field_color": "rgb(220, 220, 220)",
+  "adapter": "packaged Bolt extension",
+  "clients": {
+    "bolt_before": {
+      "server_sha256": "4f7cd7eade6953197a4e5ae36a654aa19493e6e7bc8361d4c0c606d2d89203f2",
+      "samples": [
+        {
+          "keyToColorMs": 722.5,
+          "textToColorMs": 716.6999999992549,
+          "keyToTextMs": 5.800000000745058,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "version": 5
+        },
+        {
+          "keyToColorMs": 596.5,
+          "textToColorMs": 591.7000000001863,
+          "keyToTextMs": 4.7999999998137355,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "version": 6
+        },
+        {
+          "keyToColorMs": 714.3000000007451,
+          "textToColorMs": 708.7000000001863,
+          "keyToTextMs": 5.6000000005587935,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "version": 7
+        },
+        {
+          "keyToColorMs": 604.3000000007451,
+          "textToColorMs": 599,
+          "keyToTextMs": 5.300000000745058,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "version": 8
+        },
+        {
+          "keyToColorMs": 727.5999999996275,
+          "textToColorMs": 722.5,
+          "keyToTextMs": 5.099999999627471,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "version": 9
+        },
+        {
+          "keyToColorMs": 588.8999999994412,
+          "textToColorMs": 583.5999999996275,
+          "keyToTextMs": 5.2999999998137355,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "version": 10
+        },
+        {
+          "keyToColorMs": 700,
+          "textToColorMs": 694.9000000003725,
+          "keyToTextMs": 5.099999999627471,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "version": 11
+        },
+        {
+          "keyToColorMs": 595.4000000003725,
+          "textToColorMs": 590.1000000005588,
+          "keyToTextMs": 5.2999999998137355,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "version": 12
+        },
+        {
+          "keyToColorMs": 741.5,
+          "textToColorMs": 737.1000000005588,
+          "keyToTextMs": 4.3999999994412065,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "version": 13
+        },
+        {
+          "keyToColorMs": 582.0999999996275,
+          "textToColorMs": 577.5999999996275,
+          "keyToTextMs": 4.5,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "version": 14
+        }
+      ],
+      "vsix_sha256": "6edff9c67f2bf83d50f99c7ab27fcffefdf3028a29ad1512681393276dcce7e7",
+      "host": {
+        "language": "bolt",
+        "vscode": "1.148.0",
+        "extension": "ben-schneider.bolt-language",
+        "extensionVersion": "0.2.19",
+        "compiler": "bolt.exe",
+        "theme": "Dark Modern",
+        "finished": true,
+        "finalKind": "method"
+      },
+      "keyToColorMs": {
+        "median": 652.1500000003725,
+        "p95": 741.5
+      },
+      "keyToTextMs": {
+        "median": 5.199999999720603,
+        "p95": 5.800000000745058
+      },
+      "textToColorMs": {
+        "median": 646.9500000001863,
+        "p95": 737.1000000005588
+      }
+    },
+    "bolt": {
+      "server_sha256": "b1a30e938f9a467dd575c88de847c7efa8f733be4fdf6de796f2d2bab6b5be46",
+      "samples": [
+        {
+          "keyToColorMs": 533.7999999998137,
+          "textToColorMs": 528.7000000001863,
+          "keyToTextMs": 5.099999999627471,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "version": 5
+        },
+        {
+          "keyToColorMs": 485.09999999962747,
+          "textToColorMs": 479.79999999981374,
+          "keyToTextMs": 5.2999999998137355,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "version": 6
+        },
+        {
+          "keyToColorMs": 539.8999999994412,
+          "textToColorMs": 535.0999999996275,
+          "keyToTextMs": 4.7999999998137355,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "version": 7
+        },
+        {
+          "keyToColorMs": 477.5,
+          "textToColorMs": 471.29999999981374,
+          "keyToTextMs": 6.2000000001862645,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "version": 8
+        },
+        {
+          "keyToColorMs": 525.5,
+          "textToColorMs": 519.4000000003725,
+          "keyToTextMs": 6.099999999627471,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "version": 9
+        },
+        {
+          "keyToColorMs": 485.29999999981374,
+          "textToColorMs": 479.79999999981374,
+          "keyToTextMs": 5.5,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "version": 10
+        },
+        {
+          "keyToColorMs": 534.3000000007451,
+          "textToColorMs": 530.6000000005588,
+          "keyToTextMs": 3.7000000001862645,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "version": 11
+        },
+        {
+          "keyToColorMs": 491.29999999981374,
+          "textToColorMs": 486.3999999994412,
+          "keyToTextMs": 4.900000000372529,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "version": 12
+        },
+        {
+          "keyToColorMs": 533,
+          "textToColorMs": 528.1000000005588,
+          "keyToTextMs": 4.8999999994412065,
+          "name": "Value",
+          "color": "rgb(220, 220, 220)",
+          "version": 13
+        },
+        {
+          "keyToColorMs": 476.1000000005588,
+          "textToColorMs": 470.70000000018626,
+          "keyToTextMs": 5.400000000372529,
+          "name": "Add",
+          "color": "rgb(220, 220, 170)",
+          "version": 14
+        }
+      ],
+      "vsix_sha256": "7e10cc3082008ec8cb8775f2609a41c03922fec4ba63047ef5c5ecbc48c6e060",
+      "host": {
+        "language": "bolt",
+        "vscode": "1.148.0",
+        "extension": "ben-schneider.bolt-language",
+        "extensionVersion": "0.2.20",
+        "compiler": "bolt.exe",
+        "theme": "Dark Modern",
+        "finished": true,
+        "finalKind": "method"
+      },
+      "keyToColorMs": {
+        "median": 508.39999999990687,
+        "p95": 539.8999999994412
+      },
+      "keyToTextMs": {
+        "median": 5.199999999720603,
+        "p95": 6.2000000001862645
+      },
+      "textToColorMs": {
+        "median": 502.89999999990687,
+        "p95": 535.0999999996275
+      }
+    }
+  }
+}

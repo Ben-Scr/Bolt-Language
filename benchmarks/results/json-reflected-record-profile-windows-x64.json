@@ -1,0 +1,58 @@
+{
+  "logical_cpu": 10,
+  "units": "ns/document",
+  "samples": {
+    "full": [
+      3884.9475,
+      2501.185,
+      3056.3875,
+      4375.995,
+      3695.085,
+      4292.4275,
+      3950.295,
+      3997.1475
+    ],
+    "parts": [
+      1723.985,
+      1635.33,
+      947.0125,
+      1747.38,
+      1677.2525,
+      1734.9925,
+      1836.3475,
+      1707.7175
+    ],
+    "assembly": [
+      1609.245,
+      1344.2475,
+      1618.2875,
+      1582.1975,
+      1561.4825,
+      1577.42,
+      1982.5425,
+      1617.0775
+    ],
+    "finish": [
+      58.8525,
+      56.875,
+      51.37,
+      54.91,
+      52.165,
+      53.4825,
+      51.795,
+      49.4675
+    ]
+  },
+  "medians": {
+    "full": 3917.62125,
+    "parts": 1715.85125,
+    "assembly": 1595.72125,
+    "finish": 52.823750000000004
+  },
+  "baseline_executable_sha256": "2c647587b6a4cf4232a0b4973a12a074e2879bd5eb083a4b5b56d1e72cd4f32b",
+  "profile_executable_sha256": "ebd2014372cd9bf7a92278b1b32511e349c22eaedff2bfc96a2364ec79c700e3",
+  "iterations_per_sample": 40000,
+  "warmup_rounds": 1,
+  "measured_rounds": 8,
+  "description": "Independent loops over the same four-field fixture. Assembly reuses pre-encoded values. Finish reuses the 71-byte encoded document. Stage medians are not additive."
+}

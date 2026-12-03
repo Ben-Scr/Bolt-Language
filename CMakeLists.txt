@@ -33,7 +33,7 @@ option(BOLT_BUILD_EMBEDDING "Build the C++ embedding example" ON)
 set(BOLT_CORE_SOURCES
     src/Preprocessor.cpp src/Project.cpp src/Tooling.cpp src/Diagnostics.cpp src/Ast.cpp src/Lexer.cpp src/Parser.cpp src/ParseCache.cpp src/Semantic.cpp src/Value.cpp
     src/semantic/BuiltinCalls.cpp src/semantic/Calls.cpp src/semantic/Concepts.cpp src/semantic/Conversions.cpp
-    src/semantic/Declarations.cpp src/semantic/Delegates.cpp src/semantic/Expressions.cpp src/semantic/Flow.cpp
+    src/semantic/Declarations.cpp src/semantic/Delegates.cpp src/semantic/ThreadCalls.cpp src/semantic/Expressions.cpp src/semantic/Flow.cpp
     src/semantic/MemberBinding.cpp src/semantic/Navigation.cpp src/semantic/Overloads.cpp
     src/semantic/Statements.cpp src/semantic/Metadata.cpp src/semantic/Substitution.cpp src/semantic/TypeResolution.cpp
     src/Interpreter.cpp src/Emitter.cpp src/StandardLibrary.cpp
@@ -354,6 +354,10 @@ if(BOLT_BUILD_TESTS)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/lsp_protocol.py"
             --bolt "$<TARGET_FILE:Bolt>")
         set_tests_properties(Bolt.LanguageServer PROPERTIES TIMEOUT 120)
+        add_test(NAME Bolt.IncrementalSemanticColors
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/lsp_semantic_oracle.py"
+            --bolt "$<TARGET_FILE:Bolt>" --random-edits 8)
+        set_tests_properties(Bolt.IncrementalSemanticColors PROPERTIES TIMEOUT 300)
         add_test(NAME Bolt.LanguageServerWorkspaceEdits
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/lsp_workspace_edits.py"
             "$<TARGET_FILE:Bolt>")
@@ -541,6 +545,8 @@ if(BOLT_BUILD_TESTS AND Python3_Interpreter_FOUND)
     if(NOT BOLT_SANITIZE)
         add_test(NAME Bolt.Projects12 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/projects12.py" --bolt "$<TARGET_FILE:Bolt>" --cxx "${CMAKE_CXX_COMPILER}")
         set_tests_properties(Bolt.Projects12 PROPERTIES TIMEOUT 900)
+        add_test(NAME Bolt.GitDependencies COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/git_dependencies.py" --bolt "$<TARGET_FILE:Bolt>")
+        set_tests_properties(Bolt.GitDependencies PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
         add_test(NAME Bolt.NativeProjectLibraries COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_project_libraries.py" --bolt "$<TARGET_FILE:Bolt>")
         set_tests_properties(Bolt.NativeProjectLibraries PROPERTIES TIMEOUT 300)
     endif()

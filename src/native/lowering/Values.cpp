@@ -34,7 +34,13 @@ bool pure_scalar_value(const Expr& e) {
 // string operand. User accessors, overloaded indexing, callbacks and static
 // initializers still require the regular owning snapshot.
 bool cannot_change_string(const Expr& e) {
-    if (e.kind == K::Literal || (e.kind == K::Name && e.binding == B::Local) || pure_scalar_value(e)) return true;
+    if (e.kind == K::Literal || (e.kind == K::Name && e.binding == B::Local)) return true;
+    const auto scalar = [](const Expr& operand) { return is_numeric(operand.type) || operand.type == "bool"; };
+    if (e.kind == K::Binary && e.binding == B::None && scalar(e) && scalar(*e.args[0]) && scalar(*e.args[1]))
+        return cannot_change_string(*e.args[0]) && cannot_change_string(*e.args[1]);
+    if (e.kind == K::Conditional && e.type == "string" && e.args[1]->type == "string" &&
+        e.args[2]->type == "string")
+        return cannot_change_string(*e.args[0]) && cannot_change_string(*e.args[1]) && cannot_change_string(*e.args[2]);
     // Built-in numeric casts can fail, but cannot run a formatter or mutate
     // a previously evaluated string. Their input can still have side effects.
     if (e.kind == K::Call && e.binding == B::Cast && is_numeric(e.type) && e.args.size() == 2 &&
@@ -45,7 +51,7 @@ bool cannot_change_string(const Expr& e) {
     return read && std::all_of(e.args.begin(), e.args.end(), [](const auto& arg) { return cannot_change_string(*arg); });
 }
 
-Value Builder::from_memory(const std::string& t,Reg address){auto l=lower.layout(t);return {t,l.aggregate?address:load(l.ir,address)};}
+Value Builder::from_memory(const std::string& t,Reg address){const auto& l=lower.layout(t);return {t,l.aggregate?address:load(l.ir,address)};}
 Reg Builder::memory(Value v) {
     const auto& layout = lower.layout(v.type);
     if (layout.aggregate) return v.value;
@@ -71,7 +77,19 @@ void Builder::copy_value(const std::string& t,Reg destination,Reg source) {
             instruction(Op::CopyElement,Type::Void,{destination,source},layout.size);
             return;
         }
-        // Arbitrary references can partially overlap.
+        // References and pointer casts can partially overlap. The private
+        // snapshot makes both transfers disjoint and lets LLVM combine them
+        // into one fixed-size move or a group of vector loads and stores.
+        if (lower.options.optimize_loops && layout.size <= 128 && layout.plain_struct) {
+            if (layout.size % 16 == 0) {
+                const auto snapshot=alloc(layout.size,false);
+                instruction(Op::CopyElement,Type::Void,{snapshot,source},layout.size);
+                instruction(Op::CopyElement,Type::Void,{destination,snapshot},layout.size);
+            } else {
+                copy_small_value(layout,destination,source);
+            }
+            return;
+        }
         call("br_memory_move", Type::Void,
              {context, site(), destination, source, integer(Type::I64, layout.size)});
         return;
@@ -171,12 +189,15 @@ Value Builder::byte_length(Reg slot) {
 Reg Builder::literal_affix(Reg slot,const std::string& pattern,bool suffix) {
     const auto length = pattern.size();
     if (!length) return integer(Type::I8,1);
-    const auto header = text_header(load(Type::Ptr,slot));
-    const auto size = load(Type::I64,offset(header,offsetof(BrTextHeader,size)));
+    const auto header = load(Type::Ptr,slot);
     const auto required = integer(Type::I64,length);
     const auto result = alloc(1,false);
     store(result,integer(Type::I8,0));
-    const auto compare = block(), done = block();
+    // A null string is empty and cannot match a nonempty pattern.
+    const auto present = block(), compare = block(), done = block();
+    branch(cmp("ne",header,null()),present,done);
+    current = present;
+    const auto size = load(Type::I64,offset(header,offsetof(BrTextHeader,size)));
     branch(cmp("uge",size,required),compare,done);
     current = compare;
     auto data = load(Type::Ptr,offset(header,offsetof(BrTextHeader,data)));
@@ -194,62 +215,101 @@ Reg Builder::literal_affix(Reg slot,const std::string& pattern,bool suffix) {
     return load(Type::I8,result);
 }
 
+// Both byte ranges have the same valid extent. Compare whole blocks, then
+// cover a short remainder with two in-bounds loads that may overlap.
+Reg Builder::bytes_equal(Reg lhs,Reg rhs,Reg size) {
+    const auto position = alloc(8,false), result = alloc(1,false);
+    store(position,integer(Type::I64,0));
+    const auto check = block(), bulk = block(), advance = block(), tail = block();
+    const auto equal = block(), different = block(), done = block();
+    branch(cmp("eq",lhs,rhs),equal,check);
+    current = check;
+    const auto pos = load(Type::I64,position);
+    const auto remaining = instruction(Op::Sub,Type::I64,{size,pos});
+    const auto x = instruction(Op::Offset,Type::Ptr,{lhs,pos});
+    const auto y = instruction(Op::Offset,Type::Ptr,{rhs,pos});
+    branch(cmp("uge",remaining,integer(Type::I64,64)),bulk,tail);
+
+    auto difference = [&](Reg a,Reg b,unsigned bytes) {
+        const auto word = bytes >= 8 ? Type::I64 : bytes == 4 ? Type::I32 :
+                          bytes == 2 ? Type::I16 : Type::I8;
+        auto bits = instruction(Op::Xor,word,{load(word,a),load(word,b)});
+        for (unsigned i=8; i<bytes; i+=8) {
+            const auto part = instruction(Op::Xor,word,{load(word,offset(a,i)),load(word,offset(b,i))});
+            bits = instruction(Op::Or,word,{bits,part});
+        }
+        return bits;
+    };
+    current = bulk;
+    branch(cmp("eq",difference(x,y,64),integer(Type::I64,0)),advance,different);
+    current = advance;
+    store(position,instruction(Op::Add,Type::I64,{pos,integer(Type::I64,64)}));
+    jump(check);
+
+    current = tail;
+    for (unsigned width=32; width>=2; width/=2) {
+        const auto compare = block(), smaller = block();
+        const auto extent = integer(Type::I64,width);
+        branch(cmp("uge",remaining,extent),compare,smaller);
+        current = compare;
+        const auto last = instruction(Op::Sub,Type::I64,{remaining,extent});
+        const auto end_x = instruction(Op::Offset,Type::Ptr,{x,last});
+        const auto end_y = instruction(Op::Offset,Type::Ptr,{y,last});
+        const auto first = difference(x,y,width), end = difference(end_x,end_y,width);
+        const auto word = fn.registers.at(first);
+        const auto combined = instruction(Op::Or,word,{first,end});
+        branch(cmp("eq",combined,integer(word,0)),equal,different);
+        current = smaller;
+    }
+    const auto one = block();
+    branch(cmp("eq",remaining,integer(Type::I64,0)),equal,one);
+    current = one;
+    branch(cmp("eq",load(Type::I8,x),load(Type::I8,y)),equal,different);
+    current = equal;
+    store(result,integer(Type::I8,1));
+    jump(done);
+    current = different;
+    store(result,integer(Type::I8,0));
+    jump(done);
+    current = done;
+    return load(Type::I8,result);
+}
+
 Reg Builder::string_equal(Reg lhs, Reg rhs) {
-    const auto a = load(Type::Ptr, lhs), b = load(Type::Ptr, rhs);
-    const auto distinct = block(), one_null = block();
-    const auto sizes = block(), same_size = block(), classify = block(), words = block();
-    const auto pair = block(), four = block(), ordinary = block(), yes = block(), no = block(), done = block();
-    const auto result = temp("bool", false);
-    branch(cmp("eq", a, b), yes, distinct);
+    const auto a = load(Type::Ptr,lhs), b = load(Type::Ptr,rhs);
+    const auto distinct = block(), one_null = block(), sizes = block(), compare = block(), done = block();
+    const auto result = temp("bool",false);
+    store(result,integer(Type::I8,1));
+    branch(cmp("eq",a,b),done,distinct);
     current = distinct;
-    const auto a_null = cmp("eq", a, null());
-    branch(instruction(Op::Or,Type::I32,{a_null,cmp("eq",b,null())}), one_null, sizes);
+    const auto a_null = cmp("eq",a,null());
+    branch(instruction(Op::Or,Type::I32,{a_null,cmp("eq",b,null())}),one_null,sizes);
     current = one_null;
     const auto other = instruction(Op::Select,Type::Ptr,{a_null,b,a});
-    branch(cmp("eq",load(Type::I64,offset(other,offsetof(BrTextHeader,size))),integer(Type::I64,0)),yes,no);
+    const auto length = load(Type::I64,offset(other,offsetof(BrTextHeader,size)));
+    store(result,boolean(cmp("eq",length,integer(Type::I64,0))));
+    jump(done);
     current = sizes;
-    const auto n = load(Type::I64, offset(a, offsetof(BrTextHeader, size)));
-    const auto m = load(Type::I64, offset(b, offsetof(BrTextHeader, size)));
-    branch(cmp("eq", n, m), same_size, no);
-    current = same_size; branch(cmp("eq", n, integer(Type::I64, 0)), yes, classify);
-    current = classify;
-    const auto size_minus_8 = instruction(Op::Sub, Type::I64, {n, integer(Type::I64,8)});
-    const auto other_width = block(), long_words = block();
-    branch(cmp("ule", size_minus_8, integer(Type::I64,24)), words, other_width);
-    current = words;
-    const auto first_a = load(Type::Ptr, offset(a, offsetof(BrTextHeader, data)));
-    const auto first_b = load(Type::Ptr, offset(b, offsetof(BrTextHeader, data)));
-    const auto last_a = instruction(Op::Offset, Type::Ptr, {first_a, size_minus_8});
-    const auto last_b = instruction(Op::Offset, Type::Ptr, {first_b, size_minus_8});
-    auto word_diff = [&](Reg x, Reg y) {
-        return instruction(Op::Xor, Type::I64, {load(Type::I64,x), load(Type::I64,y)});
-    };
-    const auto outer = instruction(Op::Or, Type::I64, {word_diff(first_a,first_b),word_diff(last_a,last_b)});
-    branch(cmp("ule", n, integer(Type::I64,16)), pair, four);
-    current = pair; store(result,boolean(cmp("eq",outer,integer(Type::I64,0)))); jump(done);
-    current = four;
-    const auto size_minus_16 = instruction(Op::Sub, Type::I64, {n, integer(Type::I64,16)});
-    const auto inner_a = instruction(Op::Offset, Type::Ptr, {first_a,size_minus_16});
-    const auto inner_b = instruction(Op::Offset, Type::Ptr, {first_b,size_minus_16});
-    const auto inner = instruction(Op::Or, Type::I64, {word_diff(offset(first_a,8),offset(first_b,8)),word_diff(inner_a,inner_b)});
-    const auto all = instruction(Op::Or, Type::I64, {outer,inner});
-    store(result,boolean(cmp("eq",all,integer(Type::I64,0)))); jump(done);
-    current = other_width;
-    branch(cmp("ugt",n,integer(Type::I64,32)),long_words,ordinary);
-    current = long_words;
-    // Long strings with different ends need no call or scan of the middle.
-    const auto x = load(Type::Ptr, offset(a, offsetof(BrTextHeader,data)));
-    const auto y = load(Type::Ptr, offset(b, offsetof(BrTextHeader,data)));
-    const auto tail_x = instruction(Op::Offset,Type::Ptr,{x,size_minus_8});
-    const auto tail_y = instruction(Op::Offset,Type::Ptr,{y,size_minus_8});
-    const auto ends = instruction(Op::Or,Type::I64,{word_diff(x,y),word_diff(tail_x,tail_y)});
-    branch(cmp("eq",ends,integer(Type::I64,0)),ordinary,no);
-    current = ordinary;
-    const auto equal = call("br_compare",Type::I32,{context,site(),type("string"),lhs,rhs,integer(Type::I32,0)});
-    store(result,boolean(equal)); jump(done);
-    current = yes; store(result,integer(Type::I8,1)); jump(done);
-    current = no; store(result,integer(Type::I8,0)); jump(done);
-    current = done; return load(Type::I8,result);
+    const auto n = load(Type::I64,offset(a,offsetof(BrTextHeader,size)));
+    const auto m = load(Type::I64,offset(b,offsetof(BrTextHeader,size)));
+    store(result,integer(Type::I8,0));
+    branch(cmp("eq",n,m),compare,done);
+    current = compare;
+    const auto x = load(Type::Ptr,offset(a,offsetof(BrTextHeader,data)));
+    const auto y = load(Type::Ptr,offset(b,offsetof(BrTextHeader,data)));
+    // A long unequal suffix can be rejected without traversing the prefix.
+    const auto suffix = block(), scan = block();
+    branch(cmp("uge",n,integer(Type::I64,64)),suffix,scan);
+    current = suffix;
+    const auto last = instruction(Op::Sub,Type::I64,{n,integer(Type::I64,8)});
+    const auto xlast = load(Type::I64,instruction(Op::Offset,Type::Ptr,{x,last}));
+    const auto ylast = load(Type::I64,instruction(Op::Offset,Type::Ptr,{y,last}));
+    branch(cmp("eq",xlast,ylast),scan,done);
+    current = scan;
+    store(result,bytes_equal(x,y,n));
+    jump(done);
+    current = done;
+    return load(Type::I8,result);
 }
 
 bool Builder::fresh_handle(const Expr& e) {
@@ -370,7 +430,8 @@ Reg Builder::borrow(const std::string& source,const std::string& target,Reg addr
 
 Value Builder::converted(Value v,const std::string& t){
     if(v.type==t)return v;
-    auto src=lower.layout(v.type),dst=lower.layout(t);
+    const auto& src=lower.layout(v.type);
+    const auto& dst=lower.layout(t);
     if(is_optional(t)) {
         auto p=temp(t);const auto payload=element_type(t);
         if(v.type=="null")return {t,p};
@@ -523,8 +584,17 @@ Reg Builder::reference(const Expr& e){
             }
             auto index_type=is_unsigned(key.type)?"ulong":"long";
             key=converted(std::move(key),index_type);
-            auto bytes=arithmetic("*",key,{index_type,integer(Type::I64,stride)});
-            return instruction(Op::Offset,Type::Ptr,{container.value,bytes.value});
+            Reg bytes = key.value;
+            if (stride != 1) {
+                const auto scale = integer(Type::I64,stride);
+                // A w-bit index has 64-w spare bits after widening. Scaling
+                // by at most 2^(64-w) fits even for the minimum signed index.
+                const auto max_scale = std::uint64_t{1} << (64 - bits(index.type));
+                bytes = stride <= max_scale
+                    ? instruction(Op::Mul,Type::I64,{key.value,scale})
+                    : arithmetic("*",key,{index_type,scale}).value;
+            }
+            return instruction(Op::Offset,Type::Ptr,{container.value,bytes});
         }
         if(array_rank(e.owner)>1){std::vector<Value> keys;for(std::size_t d=1;d<e.args.size();++d)keys.push_back(expression(*e.args[d]));auto indices=alloc(keys.size()*8,false);for(std::size_t d=0;d<keys.size();++d){auto i=converted(std::move(keys[d]),"long");store(offset(indices,d*8),i.value);}at=e.token.at;return call("br_array_index",Type::Ptr,{context,site(),type(e.owner),container.value,indices,integer(Type::I64,e.args.size()-1)});}
         auto key=expression(*e.args[1]);at=e.token.at;
@@ -548,12 +618,26 @@ Reg Builder::reference(const Expr& e){
     if(e.lvalue){auto v=expression(e);return memory(v);}
     throw Error(e.token.at,"native backend: expression does not have an address","BLT4001");
 }
+// A literal right operand is already the last instruction emitted. Inspect its
+// register before promotions so no additional AST walk or operand evaluation is needed.
+static std::optional<std::uint64_t> trailing_integer_constant(const Builder& builder,const Value& operand) {
+    const auto& code=builder.fn.blocks[builder.current].code;
+    if (code.empty() || code.back().op!=Op::Constant || code.back().result!=operand.value ||
+        !is_integer(operand.type)) return {};
+    const auto bits=code.back().immediate;
+    if (is_unsigned(operand.type)) return bits;
+    const auto sign=std::uint64_t{1}<<(width(builder.fn.registers[operand.value])*8-1);
+    return (bits^sign)-sign;
+}
+
 Value Builder::arithmetic(const std::string& op,Value a,Value b,bool known_finite){
     if(op=="+"&&(a.type=="string"||b.type=="string")){
         auto as_text=[&](Value v){if(v.type=="string")return v;auto ptr=temp("string");call("br_text",Type::Void,{context,site(),ptr,type(v.type),memory(v)});return Value{"string",ptr};};
         a=as_text(std::move(a));b=as_text(std::move(b));auto p=temp("string");call("br_concat",Type::Void,{context,site(),p,a.value,b.value});return {"string",p};
     }
-    auto t=common_numeric(a.type,b.type);a=converted(std::move(a),t);b=converted(std::move(b),t);auto l=lower.layout(t);
+    const auto divisor=(op=="/" || op=="%") ? trailing_integer_constant(*this,b) : std::nullopt;
+    const auto original_divisor=b.value;
+    auto t=common_numeric(a.type,b.type);a=converted(std::move(a),t);b=converted(std::move(b),t);const auto& l=lower.layout(t);
     if(l.kind==native_abi::Float){
         if(op=="/")guard(cmp("oeq",b.value,integer(l.ir,0)),"division by zero");
         auto result=instruction(op=="+"?Op::FAdd:op=="-"?Op::FSub:op=="*"?Op::FMul:Op::FDiv,l.ir,{a.value,b.value});
@@ -565,20 +649,29 @@ Value Builder::arithmetic(const std::string& op,Value a,Value b,bool known_finit
         Instruction i;i.op=op=="+"?Op::CheckedAdd:op=="-"?Op::CheckedSub:Op::CheckedMul;i.result=reg(l.ir);i.overflow=reg(Type::I32);i.args={a.value,b.value};i.text=sign?"s":"u";auto result=i.result,flag=i.overflow;emit(i);
         guard(flag,!sign&&op=="-"?"unsigned underflow in -":"integer overflow in "+op);return {t,result};
     }
-    guard(cmp("eq",b.value,integer(l.ir,0)),op=="/"?"division by zero":"remainder by zero");
-    if(sign){auto min=integer(l.ir,std::uint64_t(1)<<(l.size*8-1));auto minusone=integer(l.ir,std::numeric_limits<std::uint64_t>::max());auto special=instruction(Op::And,Type::I32,{cmp("eq",a.value,min),cmp("eq",b.value,minusone)});
+    // Checked conversions have succeeded on this path and preserve the numeric
+    // value. Expose promoted constants at the operation's width to both encoders.
+    if (divisor && b.value!=original_divisor) b.value=integer(l.ir,*divisor);
+    if (!divisor || *divisor==0)
+        guard(cmp("eq",b.value,integer(l.ir,0)),op=="/"?"division by zero":"remainder by zero");
+    if(sign && (!divisor || *divisor==UINT64_MAX)){auto min=integer(l.ir,std::uint64_t(1)<<(l.size*8-1));auto minusone=integer(l.ir,std::numeric_limits<std::uint64_t>::max());auto special=instruction(Op::And,Type::I32,{cmp("eq",a.value,min),cmp("eq",b.value,minusone)});
         if(op=="/")guard(special,"integer overflow in /");
         else {auto slot=temp(t,false);auto special_block=block(),normal=block(),done=block();branch(special,special_block,normal);current=special_block;store(slot,integer(l.ir,0));jump(done);current=normal;store(slot,instruction(Op::SRem,l.ir,{a.value,b.value}));jump(done);current=done;return from_memory(t,slot);}}
     return {t,instruction(op=="/"?(sign?Op::SDiv:Op::UDiv):(sign?Op::SRem:Op::URem),l.ir,{a.value,b.value})};
 }
 
 Value Builder::bitwise(const std::string& op,Value a,Value b,const std::string& result){
-    a=converted(std::move(a),result);auto l=lower.layout(result);
-    if(op=="<<"||op==">>"){
-        auto count_layout=lower.layout(b.type);
+    const bool shifting=op=="<<" || op==">>";
+    const auto shift_count=shifting ? trailing_integer_constant(*this,b) : std::nullopt;
+    a=converted(std::move(a),result);const auto& l=lower.layout(result);
+    if(shifting){
+        const auto operation=op=="<<" ? Op::Shl : l.kind==native_abi::Signed ? Op::AShr : Op::LShr;
+        if (shift_count && *shift_count<l.size*8)
+            return {result,instruction(operation,l.ir,{a.value,integer(l.ir,*shift_count)})};
+        const auto& count_layout=lower.layout(b.type);
         if(count_layout.kind==native_abi::Signed)guard(cmp("slt",b.value,integer(count_layout.ir,0)),"negative shift count");
         auto count=cast(b.value,Type::I64,"zext");guard(cmp("uge",count,integer(Type::I64,l.size*8)),"shift count is outside the integer bit width");
-        auto shift=cast(count,l.ir,"trunc");return {result,instruction(op=="<<"?Op::Shl:l.kind==native_abi::Signed?Op::AShr:Op::LShr,l.ir,{a.value,shift})};
+        auto shift=cast(count,l.ir,"trunc");return {result,instruction(operation,l.ir,{a.value,shift})};
     }
     b=converted(std::move(b),result);return {result,instruction(op=="&"?Op::And:op=="|"?Op::Or:Op::Xor,l.ir,{a.value,b.value})};
 }

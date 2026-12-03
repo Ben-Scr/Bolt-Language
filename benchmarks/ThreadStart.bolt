@@ -1,0 +1,36 @@
+import System.Diagnostics
+import System.Threading
+
+class Job {
+public:
+    Atomic<int> Count;
+    Job(Atomic<int> count) : Count(count) {}
+    void Run() { Count.Add(1); }
+}
+
+static class Program {
+    static void Increment(Atomic<int> count) { count.Add(1); }
+    static long Measure(int form, int iterations) {
+        Atomic<int> count;
+        Stopwatch timer = Stopwatch.StartNew();
+        for (int i = 0; i < iterations; i++) {
+            if (form == 0) Thread.Start(Job(count)).Join();
+            else if (form == 1) Thread.Start(Increment, count).Join();
+            else Thread.Start(() => { count.Add(1); }).Join();
+        }
+        long ticks = timer.ElapsedTicks;
+        Assert.Equal(iterations, count.Load());
+        return ticks;
+    }
+public:
+    static void Main() {
+        for (int i = 0; i < 3; i++) Measure(i, 20);
+        // Rotate the order to spread warmup and scheduler effects over all forms.
+        for (int round = 0; round < 9; round++) {
+            for (int i = 0; i < 3; i++) {
+                int form = (round + i) % 3;
+                Print(form + " " + Measure(form, 200));
+            }
+        }
+    }
+}

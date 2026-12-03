@@ -61,6 +61,9 @@ public final class BoltSignatureHighlighting {
                 Token token = syntax.get(i);
                 if (token.identifier() && token.text.equals(symbolName)) {
                     if (category != null && !category.isEmpty()) token.kind = category;
+                    for (int j = i - 2; j >= 0 && is(syntax, j + 1, ".") && syntax.get(j).identifier(); j -= 2) {
+                        if (syntax.get(j).kind.equals("identifier")) syntax.get(j).kind = "namespace";
+                    }
                     break;
                 }
             }
@@ -95,6 +98,10 @@ public final class BoltSignatureHighlighting {
                 }
             }
             types(tokens, 0, i, generics, typeKind);
+            for (int j = i - 2; j >= 0 && is(tokens, j + 1, ".") && tokens.get(j).identifier(); j -= 2) {
+                if (tokens.get(j).kind.equals("identifier"))
+                    tokens.get(j).kind = j == i - 2 && !category.equals("constructor") ? "class" : "namespace";
+            }
             int afterParameters = parameters(tokens, next + 1, generics, typeKind);
             // Generic constraints are part of the signature too. Keep their type names
             // and generic arguments semantically colored instead of leaving them as

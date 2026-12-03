@@ -52,7 +52,13 @@ public:
     int Compare(const byte* a, const byte* b, ulong byteCount)
     {
         Check(a, b, byteCount);
-        for (ulong i = 0ul; i < byteCount; i++) { if (a[i] < b[i]) return -1; if (a[i] > b[i]) return 1; }
+        if (a == b) return 0;
+        ulong i = 0ul;
+        if (byteCount >= 8ul && ((Address(a) | Address(b)) & 7ul) == 0ul) {
+            // Skip equal words. The first differing byte determines the ordering.
+            while (byteCount - i >= 8ul && *((ulong*)&a[i]) == *((ulong*)&b[i])) i += 8ul;
+        }
+        for (; i < byteCount; i++) { if (a[i] < b[i]) return -1; if (a[i] > b[i]) return 1; }
         return 0;
     }
     bool IsAligned(const byte* pointer, ulong alignment)

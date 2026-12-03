@@ -17,7 +17,11 @@
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <crt_externs.h>
+#else
 extern char** environ;
+#endif
 #endif
 
 namespace bolt::cli_process {
@@ -109,7 +113,12 @@ inline Result run(const std::vector<std::string>& arguments,bool capture=false) 
         for(auto fd:{output->read,output->write,error->read,error->write})setup|=posix_spawn_file_actions_addclose(&actions,fd);
     }
     pid_t pid=0;
-    const int spawned=setup?setup:posix_spawnp(&pid,argv[0],&actions,nullptr,argv.data(),environ);
+#ifdef __APPLE__
+    char** environment = *_NSGetEnviron();
+#else
+    char** environment = environ;
+#endif
+    const int spawned=setup?setup:posix_spawnp(&pid,argv[0],&actions,nullptr,argv.data(),environment);
     posix_spawn_file_actions_destroy(&actions);
     if(spawned)throw std::runtime_error("could not start process '"+arguments[0]+"' (error "+std::to_string(spawned)+"). Check the executable path and permissions.");
     if(capture){output->close_writer();error->close_writer();}

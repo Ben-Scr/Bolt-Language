@@ -1,6 +1,8 @@
 #include "Analyzer.hpp"
 #include <bolt/Frontend.hpp>
 #include <bolt/Types.hpp>
+#include <bolt/Unicode.hpp>
+#include <bolt/library/detail/JsonValue.hpp>
 #include <algorithm>
 #include <map>
 
@@ -181,7 +183,7 @@ std::string codec(const Program& program,const std::string& t,bool writing) {
     if(is_array(t)&&array_rank(t)!=1)return "throw JsonException(\"Serialization requires a rank-one array.\");";
     if(is_array(t)||is_collection(t)) {
         const auto elem=is_array(t)?element_type(t):generic_args(t).at(0);
-        if(writing)return "int root=Array(); for(int i=0;i<value.Length;i++){int child="+encode(elem,"value[i]")+"; Add(root,child);} return root;";
+        if(writing)return "int root=Container(6,value.Length); for(int i=0;i<value.Length;i++){int child="+encode(elem,"value[i]")+"; Add(root,child);} return root;";
         return "Expect(node,6);int length=Count(node);Bolt.Runtime.Buffer<"+elem+"> items;items.Reserve(length);"+
             "for(int i=0;i<length;i++)items.Add("+decode(elem,"Child(node,i)") + ");"+
             (is_array(t)?"return items.ToArray();":"return items;");
@@ -228,9 +230,11 @@ std::string codec(const Program& program,const std::string& t,bool writing) {
     if(c&&c->is_reflected) {
         if(!writing && (c->is_interface || c->is_abstract))
             return "throw JsonException(\"Deserialization requires a concrete reflected type.\");";
-        std::string body=writing?"int root=Object();":"Expect(node,7);"+t+" result;";
+        const auto fields=members(program,*c);
+        const auto count=std::count_if(fields.begin(),fields.end(),[](const Member& f){return !f.ignore;});
+        std::string body=writing?"int root=Container(7,"+std::to_string(count)+");":"Expect(node,7);"+t+" result;";
         std::set<std::string> keys;
-        for(const auto& f:members(program,*c)) {
+        for(const auto& f:fields) {
             if(!writing&&!keys.insert(f.key).second)return "throw JsonException(\"Duplicate reflected JSON name.\");";
             if(f.ignore)continue;
             auto key=literal(f.key);
@@ -242,6 +246,77 @@ std::string codec(const Program& program,const std::string& t,bool writing) {
     }
     return "throw JsonException(\"Serialization requires a supported value/collection type or [Reflect] type.\");";
 }
+std::string leaf_text_codec(const std::string& type) {
+    if(is_array(type) && array_rank(type)==1 && is_integer(element_type(type)))
+        return "return JsonText.IntegerArray<"+element_type(type)+">(value);";
+    if(is_integer(type))return "return ((string)value).ToUtf8();";
+    if(type=="bool")return "return (value?\"true\":\"false\").ToUtf8();";
+    if(type=="string")return "Validate(value); return JsonText.StringBytes(value);";
+    return {};
+}
+
+// A short literal fits in one or two immediates. Long names remain a single
+// string literal so generated method size does not grow with each byte.
+std::string write_token(const std::string& token) {
+    if(token.size()>16)return "writer.Token("+literal(token)+");";
+    std::string body;
+    for(std::size_t start=0;start<token.size();start+=8) {
+        const auto count=std::min<std::size_t>(8,token.size()-start);
+        std::uint64_t word=0;
+        for(std::size_t i=0;i<count;++i)
+            word|=std::uint64_t(static_cast<unsigned char>(token[start+i]))<<(8*i);
+        body+="writer.TokenBytes("+std::to_string(word)+"ul,"+std::to_string(count)+");";
+    }
+    return body;
+}
+
+std::string text_codec(const Program& program,const std::string& type,const Class* c,bool string_result) {
+    if(string_result && type=="string")return "Validate(value); return JsonText.StringValue(value);";
+    if(string_result && is_array(type) && array_rank(type)==1 && is_integer(element_type(type)))
+        return "return JsonText.IntegerArrayString<"+element_type(type)+">(value);";
+    if(auto leaf=leaf_text_codec(type);!leaf.empty())return string_result?std::string{}:leaf;
+    if(!c || !c->is_reflected)return {};
+    for(const auto& a:c->attributes)
+        if(a.name=="SerializeValue" || a.name=="SerializeSequence" || a.name=="SerializeMap")return {};
+
+    const auto fields=members(program,*c);
+    std::map<std::string,std::size_t> wire_order;
+    for(const auto& f:fields) {
+        if(f.ignore)continue;
+        if(leaf_text_codec(f.type).empty() || !wire_order.emplace(f.key,wire_order.size()).second)return {};
+        // An invalid metadata key must still throw when the program reaches
+        // that field. Let the tree codec retain its normal evaluation order.
+        try { unicode::length(f.key); } catch(const std::invalid_argument&) { return {}; }
+    }
+    if(wire_order.empty())return string_result?"return \"{}\";":"return \"{}\".ToUtf8();";
+    const bool ordered=std::is_sorted(wire_order.begin(),wire_order.end(),
+        [](const auto& a,const auto& b){return a.second<b.second;});
+    if(string_result&&!ordered)return {};
+    std::string body="JsonInlineBytes scratch; JsonRecordWriter writer; writer.Start(scratch);\n";
+    for(const auto& f:fields) {
+        if(f.ignore)continue;
+        const auto field=wire_order.find(f.key);
+        const auto prefix=(field==wire_order.begin()?"{":",")+library::json_detail::Json(f.key).dump()+":";
+        if(!ordered)body+="int start"+std::to_string(field->second)+"=writer.Length;\n";
+        body+=write_token(prefix)+" {"+f.receiver(false,type);
+        const auto value="receiver."+f.name;
+        if(f.type=="string")body+="string text="+value+"; Validate(text); JsonText.WriteString(text,writer);";
+        else if(f.type=="bool")body+="if("+value+"){"+write_token("true")+"}else{"+write_token("false")+"}";
+        else if(is_integer(f.type))body+="writer.Integer<"+f.type+">("+value+");";
+        else body+="writer.Integers<"+element_type(f.type)+">("+value+");";
+        body+="}\n";
+    }
+    if(ordered)return body+(string_result?"return writer.FinishString();":"return writer.Finish();");
+    // Getters have already run exactly once in declaration order. Reorder
+    // their encoded byte ranges without rereading the application object.
+    body+="int start"+std::to_string(wire_order.size())+"=writer.Length;\n";
+    body+="byte[] result=writer.ResultStorage();int offset=0;\n";
+    for(const auto& field:wire_order)
+        body+="writer.CopyField(result,offset,start"+std::to_string(field.second)+",start"+
+              std::to_string(field.second+1)+");\n";
+    return body+"return result;";
+}
+
 // Preserve the exact method selected from metadata, including ref overloads and
 // compiler names that are not identifiers in source (operators and conversions).
 using CallMap=std::map<std::string,const Method*>;
@@ -265,14 +340,19 @@ bool Analyzer::generated_metadata(const Token& at) const {
 void Analyzer::specialize_metadata(Class& owner,Method& m) {
     if(!metadata_owner(owner)||m.specialization_types.empty())return;
     const bool reflection=owner.name=="System.Reflection.Reflection";
-    if(!reflection&&m.name!="Encode"&&m.name!="Decode")return;
+    const bool text=m.name=="EncodeText"||m.name=="EncodeString";
+    if(!reflection&&m.name!="Encode"&&m.name!="Decode"&&!text)return;
     const auto& type=m.specialization_types.at(m.name=="Invoke"?1:0);
     auto* target=find_class(referred(type));
     if(target)prepare(*target);
     for(size_t i=2;m.name=="Invoke"&&i<m.parameters.size();i++)m.parameters[i].name="argument"+std::to_string(i-2);
     CallMap calls;
-    std::string body=reflection?reflect(program,target,m,calls):
-        "if(depth>96)throw JsonException(\"JSON nesting exceeds 96 levels.\");\n"+codec(program,type,m.name=="Encode");
+    std::string body;
+    if(text) {
+        body=text_codec(program,type,target,m.name=="EncodeString");
+        if(body.empty())return;
+    }else if(reflection)body=reflect(program,target,m,calls);
+    else body="if(depth>96)throw JsonException(\"JSON nesting exceeds 96 levels.\");\n"+codec(program,type,m.name=="Encode");
     auto parsed=parse("class MetadataBody { void Body(){\n"+body+"\n} }",generated_file);
     m.body=std::move(parsed.classes.front().methods.front().body);
     if(!calls.empty())bind_targets(*m.body,calls);

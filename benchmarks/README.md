@@ -1,8 +1,20 @@
+# IDE performance
+
+The [viewport coloring benchmark](results/valid-viewport-windows-x64.md) compares Bolt before and after incremental method checking with C# in the same editor client. It includes valid files, unfinished files and visible colors in VS Code. The [earlier measurements](results/fresh-semantic-windows-x64.md) include the original 85 ms versus 7 ms comparison.
+
+The [Windows x64 editor measurements](results/ide-windows-x64.md) cover completion, semantic coloring, navigation, refactoring, diagnostics and typing in unfinished code. They include C# Roslyn and same-engine TextMate comparisons. [Benchmark commands](ide/README.md)
+
 # Standard library performance against C and C++20
 
 The [Windows x64 performance report](results/stdlib-wide-windows-x64.md) compares Bolt with optimized C11 across the regular workload suite. It also measures standalone and hosted library paths separately for text, collections and file I/O.
 
 The [standard-library comparison](stdlib-parity/README.md) measures native Bolt and optimized C++20 on file I/O, streams, printing, strings, collections, math, random generation, memory, clocks and atomics.
+
+# Thread startup and join
+
+Run `bolt run benchmarks/ThreadStart.bolt --release --require-native`. Each row contains the form (0 for a job, 1 for a named function, 2 for a capturing lambda) and elapsed 100 ns ticks for 200 sequential starts and joins. Each worker increments the same atomic counter. The benchmark warms up each form, rotates their order, and checks the final counts.
+
+On Windows x64 with an AMD Ryzen 9 7900X and LLVM 23.1.2, three runs gave 27 batches per form. Median time per start and join was **70.4 µs for a job, 69.6 µs for a named function, and 69.3 µs for a capturing lambda**. The batch ranges overlapped (64.1–85.3, 63.5–79.5, and 63.2–79.6 µs respectively). [Benchmark source](ThreadStart.bolt)
 
 # Arena allocation microbenchmark
 

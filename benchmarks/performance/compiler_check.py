@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare fresh Bolt front-end checks of a small program and a generated generic class."""
+"""Compare fresh Bolt front-end checks of small and generic-heavy programs."""
 import argparse
 from datetime import datetime, timezone
 import json
@@ -17,6 +17,13 @@ def generic_source():
     for i in range(64):
         members.append(f"int Method{i}(T value) {{\n  int total=Field{i};\n{updates}\n  return total;\n}}")
     return "class Accumulator<T> { public:\n" + "\n".join(members) + "\n}\nstatic class Program { public: void Main() {} }\n"
+
+
+def nested_generic_source():
+    fields = "\n".join(f"    Box<Box<int>> value{i};" for i in range(1600))
+    return ("class Box<T> { public: T Value; }\n"
+            f"class Fields {{ public:\n{fields}\n}}\n"
+            "static class Program { public: int Main() { return 0; } }\n")
 
 
 def measure_case(source, tools, args):
@@ -64,7 +71,9 @@ def main():
         shutil.copyfile(Path(__file__).parent / "cases" / arithmetic.name, arithmetic)
         generic = work / "Scope.bolt"
         generic.write_bytes(generic_source().encode("utf-8"))
-        for source in (arithmetic, generic):
+        nested = work / "Nested.bolt"
+        nested.write_bytes(nested_generic_source().encode("utf-8"))
+        for source in (arithmetic, generic, nested):
             result = measure_case(source, tools, args)
             report["cases"][source.name] = result
             print(source.name, *(f"{label} {result['summary'][label]['median_ms']} ms" for label in tools), flush=True)

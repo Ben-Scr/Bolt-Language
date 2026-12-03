@@ -18,6 +18,8 @@ public:
     RegionRoot* Roots;
     ulong Used, Capacity, Peak, Limit, Initial, Thread;
     bool Grow, Disposed, Clearing;
+    RegionBlock* SearchFrom;
+    ulong EarlierSpace;
 }
 
 static class NativeArena {
@@ -41,11 +43,18 @@ public:
         Validate(state);
         if(bytes==0ul)bytes=1ul;
         if(bytes>ulong.MaxValue-7ul)throw System.OutOfMemoryException("arena capacity exhausted");
-        RegionBlock* block=state->First;
+        // EarlierSpace bounds the space in every block before SearchFrom.
+        // Smaller requests can still fill those holes in first-fit order.
+        RegionBlock* block=bytes>state->EarlierSpace ? state->SearchFrom : state->First;
         ulong start=0ul;
         while(block!=null) {
             start=(block->Used+7ul)&(ulong.MaxValue-7ul);
             if(start<=block->Capacity && bytes<=block->Capacity-start)break;
+            if(block==state->SearchFrom){
+                ulong space=start<=block->Capacity ? block->Capacity-start : 0ul;
+                if(space>state->EarlierSpace)state->EarlierSpace=space;
+                state->SearchFrom=block->Next;
+            }
             block=block->Next;
         }
         if(block==null){
@@ -56,6 +65,7 @@ public:
             if(capacity>remaining)capacity=remaining;
             block=NewBlock(capacity);
             state->Last->Next=block;state->Last=block;state->Capacity+=capacity;
+            state->SearchFrom=block;
             start=0ul;
         }
         ulong end=start+bytes;
@@ -75,6 +85,7 @@ public:
         try { state->First=NewBlock(initial); }
         catch { StandaloneCore.Free((byte*)state);throw; }
         state->Last=state->First;state->Initial=initial;state->Capacity=initial;state->Limit=limit;
+        state->SearchFrom=state->First;
         state->Grow=grow!=0;state->Thread=ThreadKernel.Identity();
         return state;
     }
@@ -99,6 +110,7 @@ public:
             block=next;
         }
         if(dispose!=0){state->First=null;state->Last=null;state->Capacity=0ul;state->Disposed=true;}
+        state->SearchFrom=state->First;state->EarlierSpace=0ul;
         state->Used=0ul;state->Clearing=false;
     }
     static ulong Stat(Region* state,int property) {

@@ -30,6 +30,20 @@ public:
         return end;
     }
 #endif
+    // The caller supplies space for the digits (and optional sign) before end.
+    int WriteArray(byte[]& data, int end, ulong magnitude, bool negative) {
+#ifdef BoltStandaloneCore
+        return (int)Write(&data[0], (ulong)end, magnitude, negative);
+#else
+        while (true) {
+            data[--end] = (byte)(48ul + magnitude % 10ul);
+            magnitude /= 10ul;
+            if (magnitude == 0ul) break;
+        }
+        if (negative) data[--end] = 45;
+        return end;
+#endif
+    }
     int Count(ulong value) {
         int digits = 1;
         if (value >= 10000000000000000ul) { value /= 10000000000000000ul; digits += 16; }
@@ -59,12 +73,7 @@ private:
         int length = DecimalDigits.Count(magnitude) + (negative ? 1 : 0);
 
         byte[] digits = new byte[length];
-        int first = negative ? 1 : 0;
-        for (int i = length - 1; i >= first; i--) {
-            digits[i] = (byte)(48ul + magnitude % 10ul);
-            magnitude /= 10ul;
-        }
-        if (negative) digits[0] = 45;
+        DecimalDigits.WriteArray(digits, length, magnitude, negative);
         return string.FromUtf8(digits);
 #endif
     }

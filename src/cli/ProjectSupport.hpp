@@ -3,52 +3,16 @@
 #include "../project/BuildRoot.hpp"
 #include <bolt/Path.hpp>
 #include <bolt/native/IR.hpp>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <memory>
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#else
-#include <fcntl.h>
-#include <sys/file.h>
-#include <unistd.h>
-#endif
+#include "../project/FileLock.hpp"
 namespace bolt::project {
-// Held only while building. OS locks release on process death, unlike stale
-// directory locks. Never follow a user-provided symlink to an unrelated file.
-class BuildLock {
-#ifdef _WIN32
-    HANDLE handle=INVALID_HANDLE_VALUE;
-#else
-    int fd=-1;
-#endif
+class BuildLock : public FileLock {
 public:
-    BuildLock(const Model& m,const std::string& profile){
-        const auto root=build_paths::root_for(m.root);
-        auto dir=root/".bolt"/"locks";
-        for(auto p=dir;p!=root;p=p.parent_path())if(fs::is_symlink(p))throw Error({path_to_utf8(p),1,1},"build lock directory must not be a symlink","BLT4102");
-        fs::create_directories(dir);auto file=dir/(m.parallel?profile+".lock":"project.lock");
-        if(fs::is_symlink(file))throw Error({path_to_utf8(file),1,1},"build lock must not be a symlink","BLT4102");
-#ifdef _WIN32
-        handle=CreateFileW(file.c_str(),GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
-        if(handle==INVALID_HANDLE_VALUE)throw std::runtime_error("cannot open project build lock");
-        OVERLAPPED operation{};if(!LockFileEx(handle,LOCKFILE_EXCLUSIVE_LOCK,0,1,0,&operation)){CloseHandle(handle);handle=INVALID_HANDLE_VALUE;throw std::runtime_error("cannot acquire project build lock");}
-#else
-        fd=::open(file.c_str(),O_RDWR|O_CREAT|O_NOFOLLOW,0600);if(fd<0)throw std::runtime_error("cannot open project build lock");
-        while(flock(fd,LOCK_EX)<0){if(errno==EINTR)continue;close(fd);fd=-1;throw std::runtime_error("cannot acquire project build lock");}
-#endif
-    }
-    ~BuildLock(){
-#ifdef _WIN32
-        if(handle!=INVALID_HANDLE_VALUE)CloseHandle(handle);
-#else
-        if(fd>=0)close(fd);
-#endif
-    }
-    BuildLock(const BuildLock&)=delete;BuildLock& operator=(const BuildLock&)=delete;
+    BuildLock(const Model& m,const std::string& profile)
+        : FileLock(build_paths::root_for(m.root),m.parallel?profile+".lock":"project.lock") {}
 };
 struct WorkingDirectory {
     fs::path previous;
@@ -117,8 +81,9 @@ inline LibraryDeployments plan_libraries(const Graph& graph,const std::string& p
 
     return deployed;
 }
-inline void record_artifacts(const Model& m,const std::string& profile,const fs::path& target,const fs::path& scratch,std::vector<fs::path> candidates={}){
+inline void record_artifacts(const Graph& graph,const std::string& profile,const fs::path& target,const fs::path& scratch,std::vector<fs::path> candidates={}){
     using J=tooling::Json;using O=J::Object;
+    const auto& m=graph.main;
     auto marker=inventory_file(m,profile);O files,deployed;
     if(fs::is_regular_file(marker)&&!fs::is_symlink(marker))try{std::ifstream in(marker);auto j=J::parse(std::string((std::istreambuf_iterator<char>(in)),{}));if(j["product"].string()=="bolt-project-artifacts-v1"&&j["root"].string()==path_to_utf8(m.root)){files=j["files"].object();deployed=j["deployed"].object();}}catch(const std::exception&){}
     // Custom -o destinations need ownership checks on subsequent builds, but clean
@@ -128,10 +93,20 @@ inline void record_artifacts(const Model& m,const std::string& profile,const fs:
     auto import=target;import.replace_extension(".lib");candidates.push_back(import);auto exp=target;exp.replace_extension(".exp");candidates.push_back(exp);
     for(const auto& file:{"BoltRuntime.dll","libBoltRuntime.so","libBoltRuntime.dylib"})candidates.push_back(target.parent_path()/file);
     if(!scratch.empty())for(const auto& suffix:{".bolt.cpp",".bolt.o",".bolt.obj",".bolt.obj.def",".obj",".pdb"})candidates.push_back(scratch/path_from_utf8(path_to_utf8(target.filename())+suffix));
-    #ifdef _WIN32
-    if(auto graph=resolve(m.file))for(const auto& dep:graph->dependencies)if(dep.kind=="shared-library")candidates.push_back(target.parent_path()/path_from_utf8(dep.name+".dll"));
+#ifdef _WIN32
+    for(const auto& dep:graph.dependencies)if(dep.kind=="shared-library")candidates.push_back(target.parent_path()/path_from_utf8(dep.name+".dll"));
 #endif
-    for(const auto& file:candidates)if(generated_path(m,file)&&fs::is_regular_file(file))files[path_to_utf8(file.lexically_relative(build_paths::root_for(m.root)))]=cli_state::file_hash(file);
+    std::sort(candidates.begin(),candidates.end());
+    candidates.erase(std::unique(candidates.begin(),candidates.end()),candidates.end());
+    for(const auto& file:candidates){
+        // Most suffixes belong to other backends. Only inspect the ancestor
+        // directories for outputs that could actually enter the inventory.
+        std::error_code error;
+        const auto status=fs::status(file,error);
+        if(status.type()==fs::file_type::not_found||(!error&&!fs::is_regular_file(status)))continue;
+        if(generated_path(m,file)&&(!error||fs::is_regular_file(file)))
+            files[path_to_utf8(file.lexically_relative(build_paths::root_for(m.root)))]=cli_state::file_hash(file);
+    }
     fs::create_directories(marker.parent_path());if(!generated_path(m,marker))throw std::runtime_error("unsafe generated artifact inventory path");
     auto temp=marker;temp+=".tmp";if(fs::is_symlink(temp))throw std::runtime_error("unsafe artifact inventory staging path");
     {std::ofstream out(temp,std::ios::binary|std::ios::trunc);out<<J(O{{"product","bolt-project-artifacts-v1"},{"root",path_to_utf8(m.root)},{"files",files},{"deployed",deployed}}).dump();if(!out)throw std::runtime_error("cannot write artifact inventory");}
@@ -151,7 +126,7 @@ inline std::vector<fs::path> publish_project_artifacts(const Graph& graph,const 
         }
         deployed.push_back(library.destination);
     }
-    record_artifacts(graph.main,profile,target,scratch,deployed);
+    record_artifacts(graph,profile,target,scratch,deployed);
     return deployed;
 }
 inline int clean_owned(const Model& m){

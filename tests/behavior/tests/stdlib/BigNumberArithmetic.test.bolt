@@ -18,6 +18,19 @@ public:
         Assert.Equal(value, value / BigInteger.One);
         Assert.That((value % BigInteger.One).IsZero);
 
+        // The leading-limb estimate is two too high for this divisor.
+        BigInteger.DivRem(BigInteger.Parse("-455288789218468011426055398"),
+                          BigInteger(511979295807712221l), quotient, remainder);
+        Assert.Equal(BigInteger(-889271876l), quotient);
+        Assert.Equal(BigInteger(-362384829389258802l), remainder);
+
+        // A small leading divisor limb needs scaling. The quotient contains
+        // an interior zero limb and the final remainder must be unscaled.
+        BigInteger.DivRem(BigInteger.Parse("1000000007000000004000000020"),
+                          BigInteger(1000000007l), quotient, remainder);
+        Assert.Equal(BigInteger(1000000000000000003l), quotient);
+        Assert.Equal(BigInteger(999999999l), remainder);
+
         BigFloat rounded = BigFloat(BigInteger.Parse("-99999999999999999995"), 1);
         Assert.Equal(BigInteger(-1l), rounded.Mantissa);
         Assert.Equal(20l, rounded.Exponent);

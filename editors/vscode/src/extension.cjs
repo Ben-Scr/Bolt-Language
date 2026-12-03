@@ -6,8 +6,10 @@ const sdk = require('./sdk.cjs');
 const editing = require('./editing.cjs');
 const { intellijColors } = require('./intellij-colors.cjs');
 const { editorPalette } = require('./editor-palette.cjs');
+const { visibleColorRefresh } = require('./visible-color-refresh.cjs');
 const { registerGenericPairs } = require('./generics.cjs');
 const { batchDocumentChanges } = require('./document-sync.cjs');
+const { methodHovers } = require('./method-hover.cjs');
 const { memberPreview } = require('./member-preview.cjs');
 
 function activate(context) {
@@ -28,11 +30,15 @@ function activate(context) {
     const projectModels = new Map();
     let completionSettings = new WeakMap();
     const palette = editorPalette(vscode, owned);
+    const colorRefresh = visibleColorRefresh(vscode, owned,
+        doc => client?.getFeature('textDocument/semanticTokens')?.getProvider(doc), palette.refreshMode);
+    const provideMethodHover = methodHovers(vscode, owned, palette);
     const compiler = () => sdk.compiler(config().get('compilerPath', ''));
     function guard() {
         if (!workspace.isTrusted) throw new Error('Trust this workspace before starting the Bolt compiler.');
     }
     async function stop() {
+        colorRefresh.cancel();
         preview?.clear();
         preview = undefined;
         editSync?.flush();
@@ -93,7 +99,7 @@ function activate(context) {
                 const sync = editSync;
                 const members = memberPreview(vscode, exe, () => next.initializeResult?.serverInfo);
                 preview = members;
-                const colors = intellijColors(palette.setSemantic, conditionalSymbols, editSync.pendingWrite);
+                const colors = intellijColors(palette.setSemantic, conditionalSymbols, editSync.pendingColorWrite);
                 const next = new LanguageClient(
                     'bolt',
                     'Bolt Language Server',
@@ -101,6 +107,7 @@ function activate(context) {
                     {
                         documentSelector: localSelector,
                         middleware: { ...colors.middleware, sendNotification: editSync.sendNotification,
+                            provideHover: (doc, pos, token) => provideMethodHover(next, doc, pos, token),
                             async provideCompletionItem(doc, pos, context, token, provide) {
                                 const version = doc.version;
                                 const cached = sync.takeCompletion(doc.uri.toString(), version, pos);

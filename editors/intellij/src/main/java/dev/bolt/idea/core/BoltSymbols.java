@@ -19,6 +19,8 @@ public final class BoltSymbols {
     private final List<Hit> hits;
     private final Map<String,String> virtualDocuments;
     private final Map<String,String> typeKinds;
+    private final Map<String,List<?>> methodPages=new HashMap<>();
+    private final Map<String,Integer> activeOverloads=new HashMap<>();
     private final Map<String,List<Object>> alternatives=new HashMap<>();
     private final Map<String,List<Object>> overloadDefinitions=new HashMap<>();
     public record TypeDefinition(String name,String qualified,String category,Object definition) { }
@@ -31,6 +33,13 @@ public final class BoltSymbols {
         for(var entry:Json.map(Json.get(root,"symbols")).entrySet()) {
             var value=entry.getValue();if(!Json.list(Json.get(value,"definitions")).isEmpty())alternatives.put(Json.string(entry.getKey()),List.copyOf(Json.list(Json.get(value,"definitions"))));var hover=Json.get(value,"hover");var details=Json.get(hover,"bolt");
             String id=Json.string(entry.getKey());
+            var card=Json.get(details,"symbolCard");
+            var pages=card==null?Json.list(Json.get(details,"methodPages")):List.of(card);
+            if(!pages.isEmpty()){
+                methodPages.put(id,List.copyOf(pages));
+                if(Json.get(details,"activeOverload") instanceof Number n && n.intValue()>=0 && n.intValue()<pages.size())
+                    activeOverloads.put(id,n.intValue());
+            }
             var definitions=Json.list(Json.get(details,"overloadDefinitions"));
             if(!definitions.isEmpty())overloadDefinitions.put(id,List.copyOf(definitions));
             List<TypeDefinition> linkedTypes=new ArrayList<>();
@@ -138,6 +147,36 @@ public final class BoltSymbols {
     public Map<String,String> virtualDocuments(){return virtualDocuments;}
     public List<Hit> hits(){return hits;}
     public static String escape(String text){return text.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&#39;");}
+    public int activeOverload(Symbol symbol){
+        return activeOverloads.getOrDefault(symbol.id(),Math.max(0,symbol.overloads().indexOf(symbol.label())));
+    }
+    public String hoverDocumentation(Symbol symbol,int index,Object definition,Function<String,String> highlight){
+        var pages=methodPages.get(symbol.id());
+        if(pages==null)return documentation(symbol,index,definition,highlight);
+        int count=pages.size(),selected=Math.floorMod(index,count);
+        var page=pages.get(selected);
+        var icon=switch(Json.string(Json.get(page,"kind"))){
+            case "class","struct" -> "Class"; case "interface","concept" -> "Interface"; case "enum" -> "Enum";
+            case "field","enumMember" -> "Field"; case "namespace" -> "Package"; case "parameter" -> "Parameter";
+            case "variable" -> "Variable"; case "property" -> "Property"; default -> "";
+        };
+        var out=new StringBuilder("<html><body><div class='definition'>");
+        if(!icon.isEmpty())out.append("<icon src='AllIcons.Nodes.").append(icon).append("'> ");
+        out.append("<code>").append(highlight.apply(Json.string(Json.get(page,"signature")))).append("</code>");
+        var layout=Json.string(Json.get(page,"layout"));
+        if(!layout.isEmpty())out.append("<br>").append(escape(layout));
+        out.append("</div>");
+        appendOverloadNavigation(out,selected,count);
+        var comment=Json.string(Json.get(page,"comment"));
+        if(!comment.isEmpty())out.append("<div class='content'>").append(escape(comment).replace("\n","<br>")).append("</div>");
+        return out.append("</body></html>").toString();
+    }
+    private static void appendOverloadNavigation(StringBuilder out,int selected,int count) {
+        if(count<2)return;
+        out.append("<div><a title='Previous overload' href='psi_element://bolt-overload/").append((selected+count-1)%count)
+            .append("'>&nbsp;&#x276E;&nbsp;</a> <a title='Next overload' href='psi_element://bolt-overload/").append((selected+1)%count)
+            .append("'>&nbsp;&#x276F;&nbsp;</a> &nbsp; ").append(selected+1).append(" / ").append(count).append("</div>");
+    }
     public static String documentation(Symbol symbol,int index) {
         int count=Math.max(1,symbol.overloads().size()),original=symbol.overloads().isEmpty()?0:symbol.overloads().indexOf(symbol.label());
         return documentation(symbol,index,Math.floorMod(index,count)==original?symbol.definition():null);
@@ -149,7 +188,7 @@ public final class BoltSymbols {
     public static String documentation(Symbol symbol,int index,Object definition,Function<String,String> signatureHtml) {
         var overloads=symbol.overloads().isEmpty()?List.of(symbol.label()):symbol.overloads();int selected=Math.floorMod(index,overloads.size());
         StringBuilder out=new StringBuilder("<html><body><div class='definition'><pre>").append(signatureHtml.apply(overloads.get(selected))).append("</pre></div>");
-        if(overloads.size()>1)out.append("<div><a href='psi_element://bolt-overload/").append((selected+overloads.size()-1)%overloads.size()).append("'>&#9664;</a> ").append(selected+1).append(" / ").append(overloads.size()).append(" <a href='psi_element://bolt-overload/").append((selected+1)%overloads.size()).append("'>&#9654;</a></div>");
+        appendOverloadNavigation(out,selected,overloads.size());
         if(symbol.sizeBytes()!=null||!symbol.sizeNote().isEmpty()) {
             out.append("<div class='content'>Size: ");
             if(symbol.sizeBytes()!=null)out.append(symbol.sizeBytes()).append(symbol.sizeBytes()==1?" byte":" bytes");

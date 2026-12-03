@@ -1,5 +1,6 @@
 #include "Analyzer.hpp"
 #include "../ClosureConversion.hpp"
+#include "../PayloadEnums.hpp"
 #include <bolt/Value.hpp>
 #include <bolt/Types.hpp>
 #include <algorithm>
@@ -50,6 +51,44 @@ Value Analyzer::case_value(const Expr& e,unsigned depth) const {
     throw Error(e.token.at,"case label must be a compile-time constant","BLT2000");
 }
 
+ExprPtr Analyzer::payload_case_label(Stmt& label, Stmt& arm, const Class& type, std::unordered_set<std::string>& seen) {
+    auto& pattern=*label.expression;
+    if(pattern.kind!=Expr::Kind::Member||pattern.arrow||!pattern.type_args.empty())
+        throw Error(pattern.token.at,"expected a qualified case of '"+type.name+"'","BLT2000");
+    auto& owner=*pattern.args.front();
+    expression(owner);
+    if(owner.binding!=Expr::Binding::Class||owner.owner!=type.name)
+        throw Error(pattern.token.at,"case label does not belong to '"+type.name+"'","BLT2000");
+    const auto& cases=type.payload_cases;
+    const auto found=std::find_if(cases.begin(),cases.end(),[&](const auto& c){return c.name==pattern.text;});
+    if(found==cases.end())throw Error(pattern.token.at,"unknown case '"+type.name+"."+pattern.text+"'","BLT2000");
+    if(record_references) {
+        const auto* factory=find_method(type,found->name);
+        const auto symbol=factory?"method:"+type.name+":"+factory->id:"property:"+type.name+":"+found->name;
+        const auto& declaration=factory?factory->token:find_property(type,found->name)->token;
+        program.semantic_references.push_back({owner.token,"class:"+type.name,type.short_name,"enum",type.name,
+                                               type.namespace_name,type.token.at});
+        program.semantic_references.push_back({pattern.token,symbol,found->name,"enumMember",type.name,
+                                               type.name,declaration.at});
+    }
+    if(!seen.insert(found->name).second)throw Error(pattern.token.at,"duplicate case '"+found->name+"'","BLT2000");
+    if(label.name=="pattern") {
+        if(arm.pattern_arity!=found->slots.size())
+            throw Error(pattern.token.at,"case '"+found->name+"' expects "+std::to_string(found->slots.size())+" payload bindings","BLT2000");
+        for(std::size_t i=0;i<found->slots.size();++i) {
+            auto& binding=*arm.body->statements[i];
+            const auto& slot=found->slots[i];
+            auto value=payload_enum::member(binding.token,"@switch",slot.field);
+            if(slot.unwrap) {
+                auto unwrap=std::make_unique<Expr>(Expr::Kind::OptionalValue,binding.token,"Value");
+                unwrap->args.push_back(std::move(value));value=std::move(unwrap);
+            }
+            binding.expression=std::move(value);
+        }
+    }
+    return payload_enum::tag_literal(pattern.token,static_cast<std::size_t>(found-cases.begin()));
+}
+
 void Analyzer::switch_statement(Stmt& s) {
     using K=Stmt::Kind;
     scopes.emplace_back();
@@ -57,7 +96,15 @@ void Analyzer::switch_statement(Stmt& s) {
     selector->name="@switch";selector->name_token=s.token;selector->type="var";selector->constant=true;
     selector->expression=std::move(s.expression);statement(*selector);
     const auto type=selector->type;
-    if(!is_integer(type)&&type!="char"&&type!="bool"&&type!="string"&&!find_enum(type))
+    const auto* variant=find_class(type);
+    if(variant&&variant->payload_cases.empty())variant=nullptr;
+    // A local stays alive throughout dispatch. Bindings take their own values
+    // before user statements can reassign it, so inspecting the tag can borrow.
+    if(variant&&selector->expression->binding==Expr::Binding::Local&&selector->expression->lvalue) {
+        selector->type=type+"&";
+        scopes.back().at(selector->name).type=selector->type;
+    }
+    if(!variant&&!is_integer(type)&&type!="char"&&type!="bool"&&type!="string"&&!find_enum(type))
         throw Error(s.token.at,"switch requires an integer, char, bool, string or enum","BLT2000");
     std::unordered_set<std::string> values;
     auto dispatch=std::make_unique<Stmt>(K::Block,s.token);
@@ -67,16 +114,22 @@ void Analyzer::switch_statement(Stmt& s) {
     for(auto& arm:s.statements) {
         ExprPtr test;
         for(auto& label:arm->statements) {
-            auto& e=*label->expression;expression(e);
-            if(e.type!=type&&!(is_integer(type)&&is_integer(e.type)))
-                throw Error(e.token.at,"case label does not match switch type '"+type+"'","BLT2000");
-            try {
-                auto v=case_value(e);
-                if(is_integer(type))v=convert_value(type,v);
-                if(!values.insert(v.to_string()).second)throw Error(e.token.at,"duplicate case value","BLT2000");
-            }catch(const Error&){throw;}catch(const std::exception& ex){throw Error(e.token.at,ex.what(),"BLT2000");}
-            auto equal=std::make_unique<Expr>(Expr::Kind::Binary,e.token,"==");
-            equal->args.push_back(std::make_unique<Expr>(Expr::Kind::Name,e.token,"@switch"));
+            if(variant)label->expression=payload_case_label(*label,*arm,*variant,values);
+            else {
+                if(label->name=="pattern")throw Error(label->token.at,"payload bindings require a payload enum","BLT2000");
+                auto& e=*label->expression;expression(e);
+                if(e.type!=type&&!(is_integer(type)&&is_integer(e.type)))
+                    throw Error(e.token.at,"case label does not match switch type '"+type+"'","BLT2000");
+                try {
+                    auto v=case_value(e);
+                    if(is_integer(type))v=convert_value(type,v);
+                    if(!values.insert(v.to_string()).second)throw Error(e.token.at,"duplicate case value","BLT2000");
+                }catch(const Error&){throw;}catch(const std::exception& ex){throw Error(e.token.at,ex.what(),"BLT2000");}
+            }
+            const auto& token=label->token;
+            auto equal=std::make_unique<Expr>(Expr::Kind::Binary,token,"==");
+            equal->args.push_back(variant?payload_enum::member(token,"@switch",payload_enum::tag_field):
+                std::make_unique<Expr>(Expr::Kind::Name,token,"@switch"));
             equal->args.push_back(std::move(label->expression));
             if(test) {
                 auto either=std::make_unique<Expr>(Expr::Kind::Binary,arm->token,"||");
@@ -90,6 +143,13 @@ void Analyzer::switch_statement(Stmt& s) {
             branch->body->statements.push_back(std::make_unique<Stmt>(K::Break,arm->token));
             dispatch->statements.push_back(std::move(branch));
         }
+    }
+    if(variant&&!fallback) {
+        for(const auto& item:variant->payload_cases)if(!values.contains(item.name))
+            throw Error(s.token.at,"switch on '"+type+"' is missing case '"+item.name+"'","BLT2000");
+        // Earlier tests exclude every other case, so the final group is unconditional.
+        fallback=std::move(dispatch->statements.back()->body);
+        dispatch->statements.pop_back();
     }
     if(fallback)dispatch->statements.push_back(std::move(fallback));
     const auto entry_facts=flow.present;
@@ -283,7 +343,7 @@ bool Analyzer::has_switch_break(const Stmt& s) const {
     return false;
 }
 
-void Analyzer::analyze_method(Class& c,Method& m) {
+void Analyzer::analyze_method(Class& c,Method& m,std::size_t checked_prefix) {
     if(m.analyzed||m.analyzing||!m.generic_parameters.empty()||!m.pack_parameter.empty())return;
     if(m.is_abstract||m.is_extern){prepare_method(c,m);m.analyzed=true;return;}
     m.analyzing=true;
@@ -308,7 +368,11 @@ void Analyzer::analyze_method(Class& c,Method& m) {
     scopes.emplace_back();
     loops=0;
     for(auto& p:m.parameters)check_default(c,p);
-    for(auto& p:m.parameters){p.local_id=add_symbol(p.name,p.type,p.constant,p.token,true);if(is_reference(p.type)&&is_optional(referred(p.type)))flow.escaped.insert(p.local_id);}
+    for(auto& p:m.parameters){
+        if(checked_prefix)scopes.back().emplace(p.name,Symbol{p.type,p.constant,p.local_id,true});
+        else p.local_id=add_symbol(p.name,p.type,p.constant,p.token,true);
+        if(is_reference(p.type)&&is_optional(referred(p.type)))flow.escaped.insert(p.local_id);
+    }
     if(m.is_constructor) {
         std::unordered_set<std::string> initialized;
         for(auto& init:m.constructor_initializers) {
@@ -341,8 +405,20 @@ void Analyzer::analyze_method(Class& c,Method& m) {
             if(selected.second){m.base_constructor=selected.second->id;normalize_arguments(*selected.first,*selected.second,m.base_arguments,0);}
         }
     }
-    if(!m.name.starts_with("@lambda")&&ClosureConversion::contains_lambda(*m.body))ClosureConversion{}.run(m);
-    statement(*m.body);
+    if(!checked_prefix&&!m.name.starts_with("@lambda")&&ClosureConversion::contains_lambda(*m.body))ClosureConversion{}.run(m);
+    if(!checked_prefix)statement(*m.body);
+    else {
+        // The retained prefix contains only ordinary scalar declarations.
+        // Their checked types, IDs and constant initializers restore precisely
+        // the block scope that the newly parsed statements should see.
+        scopes.emplace_back();
+        for(std::size_t i=0;i<checked_prefix;++i){
+            const auto& s=*m.body->statements[i];
+            scopes.back().emplace(s.name,Symbol{s.type,s.constant,s.local_id,false,false,s.constant?s.expression.get():nullptr});
+        }
+        for(std::size_t i=checked_prefix;i<m.body->statements.size();++i)statement(*m.body->statements[i]);
+        scopes.pop_back();
+    }
     if(m.is_constant_template&&!constant_initializer(*m.body->statements[0]->expression))throw Error(m.token.at,"generic constant initializers must be side-effect-free literal, builtin cast, arithmetic, or array expressions", "BLT2000");
     if((m.is_async?generic_args(m.type).front():m.type)!="void"&&!returns(*m.body))throw Error(m.token.at,"not all paths explicitly return a value", "BLT2000");
     scopes.clear();

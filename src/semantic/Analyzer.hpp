@@ -18,7 +18,8 @@ public:
     explicit Analyzer(Program& p, std::vector<Diagnostic>* missing_overrides = nullptr);
     void recheck_all(const std::vector<Class*>& classes);
     void recheck(Class& c,Method& m);
-    void navigation_only();
+    void recheck_editor(Class&,Method&,std::size_t begin,std::size_t end,std::size_t checked_prefix,std::size_t& next_id);
+    void navigation_only(std::string_view file={});
     void run(bool require_entry,bool collect_references);
 
 private:
@@ -31,6 +32,7 @@ private:
         const Expr* constant_value=nullptr;
     };
     Program& program;
+    bool record_references=false;
     std::vector<Diagnostic>* missing_override_warnings;
     std::set<std::pair<std::string,std::size_t>> warned_override_locations;
     // Declarations keep their addresses in Program's deques. Index new
@@ -198,7 +200,9 @@ private:
     void bind_delegate(Expr& e,const std::string& action);
     bool lambda_matches(const Expr& e,const std::string& target);
     std::string infer_lambda(const Expr& e);
-    void bind_lambda(Expr& e,const std::string& target);
+    void bind_lambda(Expr& e,const std::string& target,bool thread_entry=false);
+    bool owns_thread_capture(const std::string& type);
+    bool bind_thread_job(Expr& call,const std::vector<std::string>& explicit_types);
     bool lambda_uses_receiver(const LambdaSyntax& lambda);
 
     // Expression analysis
@@ -224,13 +228,15 @@ private:
     void condition(Expr& e);
     Value case_value(const Expr& e,unsigned depth=0) const;
     void switch_statement(Stmt& s);
+    ExprPtr payload_case_label(Stmt& label, Stmt& arm, const Class& type, std::unordered_set<std::string>& seen);
     void statement(Stmt& s);
     bool returns(const Stmt& s) const;
     bool has_switch_break(const Stmt& s) const;
-    void analyze_method(Class& c,Method& m);
+    void analyze_method(Class& c,Method& m,std::size_t checked_prefix=0);
 
     // Source navigation
-    void navigation_bindings(bool collect_references=true);
+    void navigation_bindings(bool collect_references=true,std::string_view file={},
+                             std::size_t begin=0,std::size_t end=std::string_view::npos);
 };
 
 } // namespace bolt::semantic

@@ -3,6 +3,7 @@
 #include <bolt/Arena.hpp>
 #include <bolt/native/ABI.hpp>
 #include <atomic>
+#include <bit>
 #include <limits>
 #include <functional>
 #include <memory>
@@ -15,7 +16,7 @@ namespace bolt::native_abi {
 // Each Bolt string owns its bytes. This optional read accelerator belongs to
 // that same value, so moves transfer it, while String copies stay independent.
 class NativeText {
-    const BrTextHeader header_;
+    BrTextHeader header_;
     static constexpr std::size_t unknown = std::numeric_limits<std::size_t>::max();
     static constexpr std::size_t stride = 32;
     struct Index {
@@ -123,50 +124,68 @@ class NativeText {
     NativeText(bool arena_owned, std::string_view storage, std::size_t capacity) noexcept
         : header_{storage.data(),storage.size()}, arena_owned_(arena_owned), capacity_(capacity) {}
 
+    static NativeText* fill(void* allocation, bool arena_owned, std::size_t capacity, std::string_view a, std::string_view b, std::string_view c = {}) {
+        auto* data = reinterpret_cast<char*>(allocation) + sizeof(NativeText);
+        copy_piece(data, a);
+        copy_piece(data + a.size(), b);
+        copy_piece(data + a.size() + b.size(), c);
+        const auto size = a.size() + b.size() + c.size();
+        data[size] = 0;
+        return ::new(allocation) NativeText(arena_owned, {data, size}, capacity);
+    }
+
+    static void* allocate(memory::Arena* owner, std::size_t size, std::size_t& capacity) {
+        capacity = size;
+        if (!owner && size <= short_capacity) {
+            capacity = short_capacity;
+            static_assert(alignof(NativeText) <= alignof(std::max_align_t));
+            auto* cache = cache_closed_ ? nullptr : &heap_blocks();
+            return cache && cache->count ? cache->blocks[--cache->count] :
+                ::operator new(sizeof(NativeText) + short_capacity + 1);
+        }
+        if (!owner && !cache_closed_ && size >= reuse_min && size <= reuse_max) {
+            auto& cache = heap_blocks();
+            if (cache.large && cache.large_capacity >= size) {
+                capacity = cache.large_capacity;
+                return std::exchange(cache.large, nullptr);
+            }
+        }
+        return memory::allocate_bytes(owner, sizeof(NativeText) + size + 1, alignof(NativeText));
+    }
+
 public:
     std::string_view view() const noexcept { return {header_.data,header_.size}; }
 
     // The header and immutable UTF-8 payload share one allocation. Allocate
     // and fill it before dropping the destination, which may own either input.
-    static NativeText* create(memory::Arena* owner, std::string_view a, std::string_view b = {}, std::string_view c = {},
-                              bool growing = false) {
+    static NativeText* create(memory::Arena* owner, std::string_view a, std::string_view b = {}, std::string_view c = {}) {
         constexpr auto max_bytes = std::numeric_limits<std::size_t>::max() - sizeof(NativeText) - 1;
         if (a.size() > max_bytes || b.size() > max_bytes - a.size() || c.size() > max_bytes - a.size() - b.size())
             throw std::length_error("string is too long");
-        const auto size = a.size() + b.size() + c.size();
-        auto capacity = size;
-        void* allocation;
-        if (!owner && size <= short_capacity) {
-            capacity = short_capacity;
-            static_assert(alignof(NativeText) <= alignof(std::max_align_t));
-            auto* cache = cache_closed_ ? nullptr : &heap_blocks();
-            allocation = cache && cache->count ? cache->blocks[--cache->count] :
-                ::operator new(sizeof(NativeText) + short_capacity + 1);
-        } else if (!owner && growing && size > short_capacity && size <= max_bytes-size/2) {
-            // Repeated += operations reuse this space. A failed speculative
-            // reservation may still fit the exact result requested by the caller.
-            capacity = size+size/2;
-            try {
-                allocation = memory::allocate_bytes(nullptr,sizeof(NativeText)+capacity+1,alignof(NativeText));
-            } catch (const std::bad_alloc&) {
-                capacity = size;
-                allocation = memory::allocate_bytes(nullptr,sizeof(NativeText)+size+1,alignof(NativeText));
-            }
-        } else if (!owner && !cache_closed_ && size >= reuse_min && size <= reuse_max &&
-                   heap_blocks().large && heap_blocks().large_capacity >= size) {
-            auto& cache = heap_blocks();
-            allocation = std::exchange(cache.large, nullptr);
-            capacity = cache.large_capacity;
-        } else {
-            allocation = memory::allocate_bytes(owner, sizeof(NativeText) + size + 1, alignof(NativeText));
+        std::size_t capacity;
+        auto* allocation = allocate(owner,a.size()+b.size()+c.size(),capacity);
+        return fill(allocation,owner != nullptr,capacity,a,b,c);
+    }
+    static NativeText* join(memory::Arena* owner,const BrTextHeader* const* parts,std::size_t count) {
+        constexpr auto max_bytes = std::numeric_limits<std::size_t>::max() - sizeof(NativeText) - 1;
+        std::size_t size = 0;
+        for (std::size_t i = 0; i < count; ++i) {
+            if (!parts[i]) continue;
+            if (parts[i]->size > max_bytes - size) throw std::length_error("string is too long");
+            size += parts[i]->size;
         }
-        auto* block = static_cast<std::byte*>(allocation);
-        auto* data = reinterpret_cast<char*>(block + sizeof(NativeText));
-        copy_piece(data, a);
-        copy_piece(data + a.size(), b);
-        copy_piece(data + a.size() + b.size(), c);
-        data[size] = 0;
-        return ::new(block) NativeText(owner != nullptr, {data, size}, capacity);
+        std::size_t capacity;
+        auto* allocation = allocate(owner,size,capacity);
+        auto* data = static_cast<char*>(allocation) + sizeof(NativeText);
+        auto* cursor = data;
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto* part = parts[i];
+            if (!part || !part->size) continue;
+            copy_piece(cursor,{part->data,part->size});
+            cursor += part->size;
+        }
+        *cursor = 0;
+        return ::new(allocation) NativeText(owner != nullptr,{data,size},capacity);
     }
     NativeText* clone(memory::Arena* owner) const {
         const auto bytes = view();
@@ -206,22 +225,45 @@ public:
         }
         ::operator delete(value);
     }
-    // The caller has sole ownership of the destination and has excluded live
-    // iterators. Spare capacity belongs exclusively to this heap string.
-    bool append(std::string_view suffix) noexcept {
-        const auto size = header_.size;
-        if (arena_owned_ || owns_separate_bytes_ || suffix.size() > capacity_-size ||
-            exposed_.load(std::memory_order_acquire)) return false;
+    // The caller owns the destination and has excluded live iterators. Grow
+    // heap strings geometrically so a series of appends copies O(n) bytes.
+    std::size_t append_capacity() const noexcept {
+        if (arena_owned_ || owns_separate_bytes_ || exposed_.load(std::memory_order_acquire)) return 0;
+        return capacity_;
+    }
+    bool append_in_place(std::string_view suffix) noexcept {
+        const auto size = header_.size, capacity = append_capacity();
+        if (!capacity || suffix.size() > capacity - size) return false;
         if (!suffix.empty()) {
             auto* data = const_cast<char*>(header_.data);
             copy_piece(data+size, suffix);
-            const auto joined = size+suffix.size();
-            const auto capacity = capacity_;
-            data[joined] = 0;
-            this->~NativeText();
-            ::new(static_cast<void*>(this)) NativeText(false,{data,joined},capacity);
+            header_.size += suffix.size();
+            data[header_.size] = 0;
+            delete index_.load(std::memory_order_relaxed);
+            index_.store(nullptr, std::memory_order_relaxed);
+            visits_.store(0, std::memory_order_relaxed);
+            length_.store(unknown, std::memory_order_relaxed);
+            hash_.store(0, std::memory_order_relaxed);
+            search_text_.store(SearchText::first, std::memory_order_relaxed);
         }
         return true;
+    }
+
+    NativeText* grow_for_append(std::string_view suffix) const {
+        constexpr auto largest_power = std::size_t{1} << (std::numeric_limits<std::size_t>::digits - 1);
+        const auto size = header_.size;
+        if (arena_owned_ || exposed_.load(std::memory_order_acquire) || size > largest_power ||
+            suffix.size() > largest_power - size) return nullptr;
+        const auto joined = size + suffix.size();
+        const auto capacity = std::bit_ceil(joined);
+        if (capacity == joined) return nullptr;
+        void* allocation;
+        try {
+            allocation = memory::allocate_bytes(nullptr, sizeof(NativeText) + capacity + 1, alignof(NativeText));
+        } catch (const std::bad_alloc&) {
+            return nullptr; // The exact-size allocation can still succeed.
+        }
+        return fill(allocation, false, capacity, view(), suffix);
     }
 
     const char* expose() noexcept {

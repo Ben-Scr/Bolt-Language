@@ -5,7 +5,7 @@ const primitives = new Set('void bool char string float double byte short ushort
 const controls = new Set('if elif else while for return break continue try catch finally throw await switch case do'.split(' '));
 const refinedTypes = ['boltControlFlow', 'boltPrimitive', 'boltInactiveCode'];
 
-function intellijColors(onSemantic, conditionalSymbols, pendingWrite) {
+function intellijColors(onSemantic, conditionalSymbols, pendingColorWrite) {
     let types = [], tokenTypes = [], refined = new Map(), inactiveMask = 0;
     const feature = {
         fillClientCapabilities() {},
@@ -60,25 +60,30 @@ function intellijColors(onSemantic, conditionalSymbols, pendingWrite) {
         }
         return result;
     }
-    async function provide(doc, token, next) {
+    async function provide(doc, token, request, range) {
         const version = doc.version;
-        // Background highlighting can share the next edit batch. Recheck the
-        // document before asking the compiler to color an obsolete version.
-        const pending = pendingWrite?.();
+        const isCurrent = () => !token.isCancellationRequested && version === doc.version;
+        if (!isCurrent()) return undefined;
+        const pending = pendingColorWrite?.(isCurrent);
         if (pending) {
             await pending;
-            if (token.isCancellationRequested || version !== doc.version) return undefined;
+            if (!isCurrent()) return undefined;
         }
-        const result = await next(doc, token);
+        const result = await request();
         if (token.isCancellationRequested || version !== doc.version) return undefined;
         const classified = await classify(result, doc, version, token);
         if (token.isCancellationRequested || version !== doc.version) return undefined;
-        onSemantic?.(doc, classified?.data, tokenTypes);
+        if (!range || classified?.data) onSemantic?.(doc, classified?.data, tokenTypes, range);
         return classified;
     }
     return {
         feature,
-        middleware: { provideDocumentSemanticTokens: provide },
+        middleware: {
+            provideDocumentSemanticTokens: (doc, token, next) =>
+                provide(doc, token, () => next(doc, token)),
+            provideDocumentRangeSemanticTokens: (doc, range, token, next) =>
+                provide(doc, token, () => next(doc, range, token), range),
+        },
     };
 }
 

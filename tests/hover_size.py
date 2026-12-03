@@ -11,6 +11,7 @@ from lsp_protocol import Client, position
 SOURCE = '''enum Mode:ushort { Ready=1 }
 interface View { int Read(); }
 class Vec2 { public: float X; float Y; }
+/// Tagged value.
 struct Pair { public: byte Tag; long Value; }
 class Base { public: int Count; }
 class Derived:Base { public: byte Tag; long Value; }
@@ -124,6 +125,20 @@ def main():
                 print('PASS no fabricated size', word, flush=True)
 
             update(SOURCE)
+            for word, declaration, expected in [
+                ('int integer', 'struct System.Int32', 4), ('long signedLong', 'struct System.Int64', 8),
+                ('bool boolean', 'struct System.Boolean', 1), ('double real', 'struct System.Double', 8),
+                ('char character', 'struct System.Char', 4), ('string text', 'class System.String', 8),
+                ('Vec2 {', 'class Vec2', 16), ('Pair {', 'struct Pair', 16),
+                ('Mode:ushort', 'enum Mode', 2), ('View {', 'interface View', 16)
+            ]:
+                for hover in hovers(word):
+                    card = hover['bolt']['symbolCard']
+                    assert card['signature'] == declaration and hover['bolt']['sizeBytes'] == expected, (word, card)
+                    assert ''.join(text for text, _ in card['runs']) == declaration
+                    assert card['runs'][0] == [declaration.split()[0], 'keyword']
+                    if word == 'Pair {': assert card['comment'] == 'Tagged value.'
+            print('PASS compact declarations, primitive sizes and attached type comments')
             for word, expected in [
                 ('Vec2 {', 16), ('Vec2 vector', 16), ('vector;', 16), ('vector.X', 16),
                 ('X;', 4), ('Field;', 16), ('Property {', 16), ('Property;', 16), ('argument)', 16),
