@@ -53,7 +53,8 @@ test('packaged editor with the real Bolt SDK', { timeout: 30000 }, async t => {
     const project = path.join(root, 'Sample');
     execFileSync(bolt, ['init', project]);
     const file = path.join(project, 'src/Main.bolt'), uri = pathToFileURL(file).href;
-    const text = 'import Console\nstatic class Program {\npublic: void Test(System.Diagnostics.Stopwatch* timer) {}\n int Main() {\n int value = 7;\n Console.WriteLine(value);\n return 0;\n }\n}\n';
+    const text = 'import Console\nstatic class Program {\npublic: void Test(System.Diagnostics.Stopwatch* timer) {}\n int Main() {\n int value = 7;\n Console.WriteLine(value);\n return 0;\n }\n}\n' +
+        'class Writer { public: void Send(System.IO.Pipe pipe) { pipe.WriteText("test"); } }\n';
     await fs.writeFile(file, text);
     const { rpc, capabilities } = await session(t, bolt, project);
     assert.ok(capabilities.definitionProvider);
@@ -111,6 +112,13 @@ test('packaged editor with the real Bolt SDK', { timeout: 30000 }, async t => {
         assert.equal(run.light, '#000000');
     }
     assert.equal(signatureRuns.find(r => r.text === 'Stopwatch').dark, '#4EC9B0');
+    const pipe = await rpc.sendRequest('bolt/methodHover', { ...td, position: {
+        line: 9, character: text.split('\n')[9].indexOf('WriteText') } });
+    const pipeRuns = pipe.pages[pipe.active].runs;
+    assert.equal(pipeRuns.map(r => r.text).join(''), 'void System.IO.Pipe.WriteText(string text);');
+    for (const [word, color] of Object.entries({void:'#569CD6', System:'#DCDCDC', IO:'#DCDCDC',
+        Pipe:'#4EC9B0', WriteText:'#DCDCAA', string:'#569CD6', text:'#9CDCFE'}))
+        assert.equal(pipeRuns.find(r => r.text === word).dark, color);
     assert.ok((completions.items || completions).some(i => i.kind === 15 && i.label === 'main'));
     const signatures = await call('signatureHelp', { position: { line: 5, character: 19 } });
     assert.ok(signatures.signatures.length);

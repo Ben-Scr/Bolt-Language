@@ -88,9 +88,9 @@ public final class Features15Tests {
    "activeOverload",1,"methodPages",List.of(Json.object("signature","void Example.Foo();","comment",""),Json.object("signature","T Example.Foo<T>(T a);","comment","Use <a> & keep it.")),"sizeBytes",8,"sizeNote","reference")))),"occurrences",Json.get(snapshot,"occurrences"));
   symbols=new BoltSymbols(new BoltSession.Analysis(source,List.of(),List.of(),snapshot));
   var method=symbols.at(0).symbol();
-  String card=symbols.hoverDocumentation(method,symbols.activeOverload(method),secondDefinition,BoltSymbols::escape);
+  String card=symbols.hoverDocumentation(method,symbols.activeOverload(method),secondDefinition,(text,runs)->BoltSymbols.escape(text));
   check(card.contains("T Example.Foo&lt;T&gt;(T a);")&&card.contains("Use &lt;a&gt; &amp; keep it.")&&card.contains("2 / 2"),"method card pairs selected signature and escaped overload comment");
-  check(!symbols.hoverDocumentation(method,0,symbol.definition(),BoltSymbols::escape).contains("class='content'"),"undocumented overload has no empty comment section");
+  check(!symbols.hoverDocumentation(method,0,symbol.definition(),(text,runs)->BoltSymbols.escape(text)).contains("class='content'"),"undocumented overload has no empty comment section");
   var selected=symbols.selectOverload(symbols.at(0).symbol(),1);
   check(selected.label().equals("T Foo<T>(T a)")&&selected.definition().equals(secondDefinition),"hover selection retains the displayed overload's compiler source");
   check(selected.sizeBytes()==8&&selected.sizeNote().equals("reference")&&BoltSymbols.documentation(selected,1).contains("Size: 8 bytes (reference)"),"hover overload selection preserves compiler size metadata");

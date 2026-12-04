@@ -104,7 +104,16 @@ public final class BoltSession implements AutoCloseable {
                 int start=positions.offset(line,column),end=positions.offset(line,(int)(column+length));
                 if(start>=0&&end>start&&end<=text.length())spans.add(new Span(start,end,Json.string(Json.get(token,"kind"))));
             }
-            Analysis result=new Analysis(text,List.copyOf(spans),List.of(),Json.get(document,"symbolIndex"));
+            // Some compilers return only the embedded source here. The same
+            // document URI also supports the ordinary editor requests.
+            var params=Json.object("textDocument",Json.object("uri",virtualUri));
+            if(Json.get(document,"tokens")==null) {
+                var tokens=rpc.request("textDocument/semanticTokens/full",params,Duration.ofSeconds(20),cancellation);
+                spans=parseTokens(tokens,positions,text.length());
+            }
+            var index=Json.get(document,"symbolIndex");
+            if(index==null)index=rpc.request("textDocument/boltSymbolIndex",params,Duration.ofSeconds(10),cancellation);
+            Analysis result=new Analysis(text,List.copyOf(spans),List.of(),index);
             cache.put(cacheKey,result);return result;
         }finally {lock.unlock();}
     }

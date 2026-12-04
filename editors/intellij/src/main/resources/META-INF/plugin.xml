@@ -1,15 +1,15 @@
 <idea-plugin>
     <id>dev.bolt.intellij</id>
     <name>Bolt Language</name>
-    <version>0.10.10</version>
+    <version>0.10.11</version>
     <vendor>Ben Schneider / Bolt</vendor>
     <description><![CDATA[
         Bolt LLVM/LLDB debugging with breakpoints, stepping, variables and watches; .bolt syntax highlighting, C#-style colors, New Bolt Class creation, whole-file formatting, brace-block folding, member completion, and compiler diagnostics through bolt lsp.
         Install Bolt separately; configure its executable under Tools &gt; Bolt.
         Works without a commercial LSP plugin. Never executes or builds Bolt applications merely because a project is opened. Trusted projects query bolt project info for configuration.
     ]]></description>
-    <change-notes>Go to Declaration works on all 12 primitive keywords and their System type names when using the updated Bolt compiler.</change-notes>
-    <idea-version since-build="243"/>
+    <change-notes>Symbol hovers use the compiler's shared signature colors. Supports IntelliJ IDEA 2026.3.</change-notes>
+    <idea-version since-build="262.10968.63" until-build="263.*"/>
     <depends>com.intellij.modules.platform</depends>
     <extensions defaultExtensionNs="com.intellij">
         <programRunner implementation="dev.bolt.idea.BoltDebugRunner"/>

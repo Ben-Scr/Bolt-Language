@@ -47,7 +47,7 @@ public final class BoltDocumentationProvider extends AbstractDocumentationProvid
             declaration=BoltProjectService.getInstance(p.getProject()).symbols(Path.of(file.getVirtualFile().getPath()),file.getText());
         final var types=declaration;
         var ownerDefinition=snapshot.ownerDefinition(symbol);var ownerKind=snapshot.ownerKind(symbol);
-        return snapshot.hoverDocumentation(symbol,p.overload,definition,label->BoltDocumentationHtml.signature(label,symbol,
+        return snapshot.hoverDocumentation(symbol,p.overload,definition,(label,runs)->BoltDocumentationHtml.signature(label,runs,symbol,
             name->{String kind=types==null?"":types.typeKind(name);return kind.isEmpty()?snapshot.typeKind(name):kind;},
             name->snapshot.typeDefinition(symbol,name),ownerDefinition,ownerKind,scheme));
     }

@@ -119,10 +119,11 @@ def main():
             shutil.copytree(resources, classes, dirs_exist_ok=True)
             descriptor = classes/'META-INF/plugin.xml'
             tree = ET.parse(descriptor); compatibility = tree.getroot().find('idea-version')
-            # Compiling against the actual SDK is not evidence of compatibility with
-            # earlier/future SDKs. Rebuild the same sources after a major IDE update.
-            compatibility.set('since-build', build)
-            compatibility.set('until-build', build.split('.')[0]+'.*')
+            # The shipped JAR is compiled against the declared baseline and tested
+            # on its supported SDKs. Scope a custom SDK build to its own branch.
+            if build != compatibility.get('since-build'):
+                compatibility.set('since-build', build)
+                compatibility.set('until-build', build.split('.')[0]+'.*')
             tree.write(descriptor, encoding='utf-8', xml_declaration=True)
             details = {'pluginVersion':VERSION, 'ideBuild':build, 'javaTarget':21, 'platform':sys.platform,
                        'builtAtUtc':datetime.datetime.now(datetime.timezone.utc).isoformat(),

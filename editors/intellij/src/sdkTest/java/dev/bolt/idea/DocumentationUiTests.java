@@ -10,11 +10,14 @@ import com.intellij.psi.SingleRootFileViewProvider;
 import com.intellij.testFramework.LightVirtualFile;
 import com.intellij.util.ui.JBHtmlEditorKit;
 import dev.bolt.idea.core.BoltSignatures;
+import dev.bolt.idea.core.BoltSession;
 import dev.bolt.idea.core.BoltSymbols;
 import dev.bolt.idea.core.Json;
 import java.awt.Color;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.function.BiFunction;
 import javax.swing.JEditorPane;
@@ -110,6 +113,46 @@ public final class DocumentationUiTests {
             check(html.startsWith("<span style=\"color:"+(kind.equals("struct")?"#00ff00":"#00ffff")+";\">Vec2</span>"),"constructor hover uses its resolved "+kind+" color");
         }
     }
+
+    private static void compilerCards(Path compiler) throws Exception {
+        var root=Files.createTempDirectory("bolt-hover-ui-");
+        var file=root.resolve("Main.bolt");
+        String text="import System.IO\nstatic class Program { public: void Main() { Pipe pipe; pipe.WriteText(\"test\"); } }";
+        try(var session=new BoltSession()) {
+            Files.writeString(root.resolve("bolt.project"),"{}");
+            Files.writeString(file,text);
+            var docs=Map.of(file,text);
+            var symbols=new BoltSymbols(session.analyze(compiler,root,docs,file,0,()->{}));
+            var colors=Map.of(BoltColors.TYPE,Color.BLUE,BoltColors.NAMESPACE,Color.GRAY,
+                BoltColors.CLASS,Color.CYAN,BoltColors.METHOD,Color.YELLOW,BoltColors.PARAMETER,Color.MAGENTA,
+                BoltColors.VARIABLE,Color.RED);
+            var scheme=proxy(EditorColorsScheme.class,(method,args)->method.equals("getAttributes")?
+                new TextAttributes(colors.get(args[0]),null,null,null,0):null);
+            var method=symbols.at(text.indexOf("WriteText")).symbol();
+            String uri=Json.string(Json.get(method.definition(),"uri"));
+            String source=symbols.virtualDocuments().get(uri);
+            var embedded=new BoltSymbols(session.analyzeVirtual(compiler,root,docs,file,0,uri,source,()->{}));
+            for(var snapshot:List.of(symbols,embedded)) {
+                var symbol=snapshot==symbols?method:embedded.at(source.indexOf("void WriteText")+"void ".length()).symbol();
+                String html=snapshot.hoverDocumentation(symbol,0,symbol.definition(),(label,runs)->{
+                    check(label.equals("void System.IO.Pipe.WriteText(string text);"),"canonical method declaration");
+                    check(runs!=null,"method has compiler runs");
+                    return BoltDocumentationHtml.signature(label,runs,symbol,null,null,null,"",scheme);
+                });
+                for(var entry:Map.of("void","0000ff","System","808080","IO","808080","Pipe","00ffff",
+                    "WriteText","ffff00","string","0000ff","text","ff00ff").entrySet())
+                    check(html.contains("color:#"+entry.getValue()+";\">"+entry.getKey()+"</span>"),"compiler color for "+entry.getKey());
+            }
+            var local=symbols.at(text.indexOf("pipe;")).symbol();
+            String html=symbols.hoverDocumentation(local,0,local.definition(),(label,runs)->
+                BoltDocumentationHtml.signature(label,runs,local,null,null,null,"",scheme));
+            check(html.contains("color:#ff0000;\">pipe</span>")&&html.contains("bytes"),"variable card uses its own runs and layout");
+        } finally {
+            Files.deleteIfExists(file);
+            Files.deleteIfExists(root.resolve("bolt.project"));
+            Files.delete(root);
+        }
+    }
     private static void parameterRendering() {
         var descriptor=new BoltSignatures.Signature("T Pick<T>(T value, int count)",List.of());
         String label="string Pick<T>(string value, int count)";int start=label.indexOf("int count");
@@ -139,9 +182,7 @@ public final class DocumentationUiTests {
         var file=new LightVirtualFile("File.bolt",BoltFileType.INSTANCE,"public class File {}");
         file.setWritable(false);
         file.putUserData(BoltNavigation.VIRTUAL_SOURCE,new BoltNavigation.VirtualSource("bolt-stdlib:///System/IO/File.bolt",java.nio.file.Path.of("Main.bolt")));
-        // Constructor-only test: the explicit language avoids any manager query.
-        // Allocate a manager shell so the platform's nonnull/type checks hold,
-        // without starting an IDE application or bypassing provider construction.
+        // The provider requires a concrete PSI manager even in an SDK-only test.
         var unsafeClass=Class.forName("sun.misc.Unsafe");var field=unsafeClass.getDeclaredField("theUnsafe");field.setAccessible(true);
         var manager=(PsiManager)unsafeClass.getMethod("allocateInstance",Class.class).invoke(field.get(null),Class.forName("com.intellij.psi.impl.PsiManagerImpl"));
         var project=proxy(com.intellij.openapi.project.Project.class,(name,args)->null);
@@ -180,7 +221,17 @@ public final class DocumentationUiTests {
         }
     }
     public static void main(String[] args) throws Exception {
-        SwingUtilities.invokeAndWait(()->{try {links();overloads();parameterRendering();constructorColors();readonlyHighlightingEligibility();}catch(Exception e){throw new RuntimeException(e);}});
+        if(args.length!=0)compilerCards(Path.of(args[0]).toAbsolutePath());
+        SwingUtilities.invokeAndWait(()->{
+            var lifetime=com.intellij.openapi.util.Disposer.newDisposable();
+            try {
+                links();overloads();parameterRendering();constructorColors();
+                // IDEA 2026.3 initializes PSI versioning from the application.
+                com.intellij.mock.MockApplication.setUp(lifetime);
+                readonlyHighlightingEligibility();
+            } catch(Exception e){throw new RuntimeException(e);}
+            finally {com.intellij.openapi.util.Disposer.dispose(lifetime);}
+        });
         System.out.println("Documentation UI tests passed");
     }
 }

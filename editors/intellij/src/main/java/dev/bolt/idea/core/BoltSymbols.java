@@ -1,6 +1,7 @@
 package dev.bolt.idea.core;
 
 import java.util.*;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 /** Immutable compiler-resolved snapshot. Never infers a declaration from spelling. */
@@ -150,19 +151,21 @@ public final class BoltSymbols {
     public int activeOverload(Symbol symbol){
         return activeOverloads.getOrDefault(symbol.id(),Math.max(0,symbol.overloads().indexOf(symbol.label())));
     }
-    public String hoverDocumentation(Symbol symbol,int index,Object definition,Function<String,String> highlight){
+    public String hoverDocumentation(Symbol symbol,int index,Object definition,
+                                     BiFunction<String,List<BoltSignatureHighlighting.Span>,String> highlight){
         var pages=methodPages.get(symbol.id());
-        if(pages==null)return documentation(symbol,index,definition,highlight);
+        if(pages==null)return documentation(symbol,index,definition,label->highlight.apply(label,null));
         int count=pages.size(),selected=Math.floorMod(index,count);
         var page=pages.get(selected);
         var icon=switch(Json.string(Json.get(page,"kind"))){
             case "class","struct" -> "Class"; case "interface","concept" -> "Interface"; case "enum" -> "Enum";
-            case "field","enumMember" -> "Field"; case "namespace" -> "Package"; case "parameter" -> "Parameter";
+            case "field","enumMember","event" -> "Field"; case "namespace" -> "Package"; case "parameter","typeParameter" -> "Parameter";
             case "variable" -> "Variable"; case "property" -> "Property"; default -> "";
         };
         var out=new StringBuilder("<html><body><div class='definition'>");
         if(!icon.isEmpty())out.append("<icon src='AllIcons.Nodes.").append(icon).append("'> ");
-        out.append("<code>").append(highlight.apply(Json.string(Json.get(page,"signature")))).append("</code>");
+        var label=Json.string(Json.get(page,"signature"));
+        out.append("<code>").append(highlight.apply(label,BoltSignatureHighlighting.compilerSpans(label,Json.get(page,"runs")))).append("</code>");
         var layout=Json.string(Json.get(page,"layout"));
         if(!layout.isEmpty())out.append("<br>").append(escape(layout));
         out.append("</div>");

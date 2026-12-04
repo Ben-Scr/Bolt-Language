@@ -6,7 +6,7 @@ Bolt Language Tools unterstützt Visual Studio 2022 ab 17.14 und Visual Studio 2
 
 1. [Bolt.VisualStudio.vsix](../../build/visualstudio/Release/Bolt.VisualStudio.vsix) doppelklicken und im VSIX Installer die gewünschten Visual-Studio-Instanzen auswählen. Eine frühere Version von Bolt Language Tools wird über dieselbe Erweiterungs-ID aktualisiert.
 2. Visual Studio neu starten. Auf der Startseite **Neues Projekt erstellen** wählen, nach **Bolt** suchen und **Bolt Console Application** auswählen. Im geöffneten Visual Studio führt **Datei → Neu → Projekt** zum selben Dialog. Die Vorlage benötigt die C++-Projekttools aus der Workload **Desktopentwicklung mit C++**.
-3. Unter **Extras → Bolt → Select Compiler…** bei Bedarf den Compiler wählen. In diesem Quellbaum liegt er unter `bin\bolt.exe`. Die automatische Suche berücksichtigt `BOLT_COMPILER`, den Suchpfad und die üblichen Bolt-SDK-Installationsorte. **Show Toolchain Info** zeigt Pfad, Version, Profil und Farbauswahl im Ausgabefenster.
+3. Unter **Extras → Bolt → Select Compiler…** dieselbe `bin\bolt.exe` aus dem aktuellen Windows-SDK wie in IntelliJ IDEA und VS Code wählen. Die automatische Suche berücksichtigt `BOLT_COMPILER`, den Suchpfad und die üblichen Bolt-SDK-Installationsorte. **Show Toolchain Info** zeigt Pfad, Version, Profil und Farbauswahl im Ausgabefenster.
 
 ## Im Editor
 

@@ -10,6 +10,22 @@ import java.util.function.Function;
 public final class BoltSignatureHighlighting {
     public record Span(int start, int end, String kind) { }
 
+    /** Older compilers only supplied a label. Accept runs only for that exact label. */
+    public static List<Span> compilerSpans(String label, Object runs) {
+        if (!(runs instanceof List<?> parts) || parts.isEmpty()) return null;
+        var spans = new ArrayList<Span>();
+        int offset = 0;
+        for (var part : parts) {
+            if (!(part instanceof List<?> pair) || pair.size() != 2 ||
+                !(pair.get(0) instanceof String word) || !(pair.get(1) instanceof String kind) ||
+                !label.startsWith(word, offset)) return null;
+            int end = offset + word.length();
+            if (!kind.isEmpty()) spans.add(new Span(offset, end, kind));
+            offset = end;
+        }
+        return offset == label.length() ? spans : null;
+    }
+
     private static final class Token {
         final int start, end;
         final String text;

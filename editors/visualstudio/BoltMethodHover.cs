@@ -83,7 +83,7 @@ namespace Bolt.VisualStudio
                 "enumMember" => KnownMonikers.EnumerationItemPublic, "namespace" => KnownMonikers.Namespace,
                 "concept" => KnownMonikers.InterfacePublic, "field" => KnownMonikers.FieldPublic,
                 "property" => KnownMonikers.PropertyPublic, "event" => KnownMonikers.EventPublic,
-                "parameter" => KnownMonikers.Parameter, "variable" => KnownMonikers.LocalVariable, _ => null
+                "parameter" or "typeParameter" => KnownMonikers.Parameter, "variable" => KnownMonikers.LocalVariable, _ => null
             };
             if (icon.HasValue) header.Children.Add(new CrispImage { Moniker = icon.Value, Width = 16, Height = 16,
                 VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 5, 0) });

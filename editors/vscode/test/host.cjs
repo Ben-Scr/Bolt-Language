@@ -60,6 +60,20 @@ async function run() {
     const [methodHover] = await exec('vscode.executeHoverProvider', file, pos('Twice', 2, 1));
     const signature = methodHover.contents[0].value.replace(/<[^>]+>/g, '').replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)));
     assert.match(signature, /int Program\.Twice\(int n\);/);
+    const pipeSource = 'class Writer { public: void Send(System.IO.Pipe pipe) { pipe.WriteText("test"); } }';
+    const pipeDoc = await vscode.workspace.openTextDocument({ language: 'bolt', content: pipeSource });
+    const pipeHover = await until(async () => (await exec('vscode.executeHoverProvider', pipeDoc.uri,
+        pipeDoc.positionAt(pipeSource.indexOf('WriteText'))))?.[0], 'Pipe.WriteText hover');
+    const header = pipeHover.contents[0].value;
+    assert.match(header.replace(/<[^>]+>/g, '').replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))),
+        /void System\.IO\.Pipe\.WriteText\(string text\);/);
+    const theme = vscode.window.activeColorTheme.kind;
+    if ([vscode.ColorThemeKind.Dark, vscode.ColorThemeKind.Light].includes(theme)) {
+        const palette = require(path.join(ext.extensionPath, 'themes', theme === vscode.ColorThemeKind.Dark ? 'dark.json' : 'light.json')).semanticTokenColors;
+        for (const [word, kind] of Object.entries({void:'boltPrimitive', System:'namespace', IO:'namespace',
+            Pipe:'class', WriteText:'method', string:'boltPrimitive', text:'parameter'}))
+            assert.ok(header.includes('color:' + palette[kind + ':bolt'] + ';">' + word + '</span>'), word);
+    }
     assert.ok((await exec('vscode.executeReferenceProvider', file, pos('Twice'))).length >= 2);
     assert.ok((await exec('vscode.executeDocumentSymbolProvider', file)).length);
     assert.ok((await exec('vscode.provideDocumentSemanticTokens', file))?.data.length);

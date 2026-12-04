@@ -8,6 +8,7 @@ import dev.bolt.idea.core.Json;
 import java.awt.Font;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.Function;
@@ -23,19 +24,31 @@ final class BoltDocumentationHtml {
     static String signature(String label,BoltSymbols.Symbol symbol,Function<String,String> typeKind,
                             Function<String,Object> typeDefinition,Object ownerDefinition,String ownerKind,
                             EditorColorsScheme scheme) {
-        String shown=displayLabel(label,symbol,ownerKind);
+        return signature(label,null,symbol,typeKind,typeDefinition,ownerDefinition,ownerKind,scheme);
+    }
+
+    static String signature(String label,List<BoltSignatureHighlighting.Span> runs,BoltSymbols.Symbol symbol,
+                            Function<String,String> typeKind,Function<String,Object> typeDefinition,
+                            Object ownerDefinition,String ownerKind,EditorColorsScheme scheme) {
+        String shown=label;
         String owner=BoltSymbols.shortTypeName(symbol.owner());
-        Function<String,String> kinds=name->{
-            if(!ownerKind.isEmpty()&&(name.equals(owner)||name.equals(symbol.owner())))return ownerKind;
-            return typeKind==null?"":typeKind.apply(name);
-        };
+        boolean compilerColors=runs!=null;
+        if(!compilerColors) {
+            shown=displayLabel(label,symbol,ownerKind);
+            Function<String,String> kinds=name->{
+                if(!ownerKind.isEmpty()&&(name.equals(owner)||name.equals(symbol.owner())))return ownerKind;
+                return typeKind==null?"":typeKind.apply(name);
+            };
+            String category=symbol.category();
+            if("method".equals(category)&&symbol.name().equals(owner)&&Set.of("class","struct").contains(ownerKind))category="constructor";
+            runs=BoltSignatureHighlighting.spans(shown,symbol.name(),category,kinds);
+        }
         StringBuilder html=new StringBuilder();int end=0;
-        String category=symbol.category();
-        if("method".equals(category)&&symbol.name().equals(owner)&&Set.of("class","struct").contains(ownerKind))category="constructor";
-        for(var span:BoltSignatureHighlighting.spans(shown,symbol.name(),category,kinds)) {
+        for(var span:runs) {
             html.append(BoltSymbols.escape(shown.substring(end,span.start())));
             String word=shown.substring(span.start(),span.end());
-            var key=key(span.kind(),word);var attributes=key==null?null:scheme.getAttributes(key);
+            var key=compilerColors?compilerKey(span.kind()):key(span.kind(),word);
+            var attributes=key==null?null:scheme.getAttributes(key);
             StringBuilder style=new StringBuilder();
             if(attributes!=null) {
                 var color=attributes.getForegroundColor();
@@ -44,7 +57,12 @@ final class BoltDocumentationHtml {
                 if((attributes.getFontType()&Font.ITALIC)!=0)style.append("font-style:italic;");
             }
             Object definition=null;
-            if(linkable(span.kind(),symbol.category())) {
+            String linkKind=span.kind();
+            if(linkKind.equals("type")&&typeKind!=null) {
+                linkKind=typeKind.apply(qualifiedTypeAt(shown,span.start(),span.end()));
+                if(linkKind==null||linkKind.isEmpty())linkKind=typeKind.apply(word);
+            }
+            if(linkKind!=null&&linkable(linkKind,symbol.category())) {
                 if(LINKABLE_TYPES.contains(symbol.category())&&word.equals(symbol.name()))definition=symbol.definition();
                 else if(ownerDefinition!=null&&!ownerKind.isEmpty()&&word.equals(owner))definition=ownerDefinition;
                 else if(typeDefinition!=null) {
@@ -130,6 +148,14 @@ final class BoltDocumentationHtml {
     }
 
     private static boolean identifier(char c){return Character.isLetterOrDigit(c)||c=='_';}
+
+    private static TextAttributesKey compilerKey(String kind) {
+        return switch(kind) {
+            case "boltPrimitive" -> BoltColors.TYPE;
+            case "boltControlFlow" -> BoltColors.CONTROL;
+            default -> BoltColors.SEMANTIC.get(kind);
+        };
+    }
 
     private static TextAttributesKey key(String kind,String word) {
         return switch(kind) {

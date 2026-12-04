@@ -1,0 +1,57 @@
+import System.Threading
+import System.Diagnostics
+
+static class Program {
+    static uint[] data;
+
+    static uint Mix(uint x) {
+        x ^= x << 13;
+        x ^= x >> 17;
+        return x ^ (x << 5);
+    }
+
+    static void Work(int kind, int first, int end, Atomic<long> total, Atomic<int> counter) {
+        long sum = 0l;
+        if (kind == 0) {
+            for (int i = first; i < end; i++) {
+                uint x = (uint)(i + 1);
+                for (int j = 0; j < 4096; j++) x = Mix(x);
+                sum += (long)x;
+            }
+        } else if (kind == 1) {
+            uint* segment = &data[first];
+            for (int i = 0; i < end - first; i++) sum += (long)segment[i];
+        } else {
+            for (int i = first; i < end; i++) counter.Add(1);
+        }
+        total.Add(sum);
+    }
+
+    static void Measure(int kind, int workers, bool report) {
+        int size = kind == 0 ? 8192 : kind == 1 ? 33554432 : 1000000;
+        int chunk = size / workers;
+        Atomic<long> total;
+        Atomic<int> counter;
+        Thread[] threads = new Thread[workers];
+        Stopwatch timer = Stopwatch.StartNew();
+        for (int i = 0; i < workers; i++)
+            threads[i] = Thread.Start(Work, kind, i * chunk, (i + 1) * chunk, total, counter);
+        for (int i = 0; i < workers; i++) threads[i].Join();
+        long ticks = timer.ElapsedTicks;
+        long result = kind == 2 ? (long)counter.Load() : total.Load();
+        if (report) Print(kind + " " + workers + " " + ticks + " " + result);
+    }
+
+public:
+    static void Main(string[] args) {
+        data = new uint[33554432];
+        uint* values = &data[0];
+        for (int i = 0; i < 33554432; i++) values[i] = Mix((uint)(i + 1));
+        for (int pass = 0; pass < 2; pass++) {
+            for (int j = 0; j < 6; j++) {
+                int slot = args.Length == 0 ? j : 5 - j;
+                Measure(slot / 2, slot % 2 == 0 ? 1 : 8, pass == 1);
+            }
+        }
+    }
+}
