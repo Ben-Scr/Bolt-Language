@@ -213,7 +213,7 @@
   {
     "name": "filled-memory-transfer",
     "file": "tests/native/filled-memory-transfer.bolt",
-    "interpreter_unavailable": "native type Bolt.Runtime.MemoryOps",
+    "interpreter_unavailable": "raw pointer indexing or reinterpretation",
     "stdout": "filled memory transfers OK\n"
   },
   {
@@ -327,6 +327,12 @@
     "name": "stream-read-remaining",
     "interpreter_unavailable": "native type System.IO.Stream",
     "file": "tests/native/stream-read-remaining.bolt",
+    "stdout": ""
+  },
+  {
+    "name": "source-memory-ops",
+    "file": "tests/native/source-memory-ops.bolt",
+    "interpreter_unavailable": "raw pointer indexing or reinterpretation",
     "stdout": ""
   }
 ]
