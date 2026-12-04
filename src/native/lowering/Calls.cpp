@@ -156,7 +156,10 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
         }
         if(m.name=="ClearDisplay"&&lower.options.custom_output)return {"void",0};
     }
-    if(c.name == "Bolt.Runtime.MemoryOps" && native_abi::library_type_supported(c)) {
+    // Raw address extraction is a compiler primitive even when the remaining
+    // memory operations are implemented in Bolt rather than the hosted ABI.
+    if(c.name == "Bolt.Runtime.MemoryOps" && (native_abi::library_type_supported(c) ||
+       (c.token.at.file == "<bolt-stdlib>/System/PlatformMemoryOps.bolt" && m.name == "Address"))) {
         const char* symbol = nullptr;
         if(m.name == "Copy") symbol = "br_memory_copy";
         else if(m.name == "Move") symbol = "br_memory_move";
