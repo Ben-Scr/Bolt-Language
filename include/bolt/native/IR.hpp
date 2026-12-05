@@ -43,6 +43,8 @@ struct Block {
     bool cold = false;
 };
 struct Function {
+    enum class ByteTransfer { None, Copy, Move, Fill };
+    ByteTransfer byte_transfer = ByteTransfer::None;
     enum class CodecBlocks { None, Hex, Base64 };
     CodecBlocks codec_blocks = CodecBlocks::None;
     std::string name, display_name;

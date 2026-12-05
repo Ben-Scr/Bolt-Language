@@ -463,6 +463,8 @@ done:
     const bool direct_libc = triple.find("linux") != std::string::npos ||
                              triple.find("darwin") != std::string::npos ||
                              triple.find("apple") != std::string::npos;
+    const bool native_transfers = direct_libc || triple.find("freebsd") != std::string::npos ||
+        (triple.find("windows") != std::string::npos && !windows_freestanding);
     if (release && direct_libc) {
         const bool has_memcmp = std::any_of(m.externals.begin(), m.externals.end(),
             [](const External& e) { return e.name == "memcmp"; });
@@ -514,6 +516,15 @@ done:
             if(windows_x64_probe)o<<" \"probe-stack\"=\"bolt_stack_probe\"";
         }
         if(debug)o<<" !dbg !"<<scope;o<<" {\n";
+        if (f.byte_transfer != Function::ByteTransfer::None && release && !debug && !m.instrument_budget && native_transfers) {
+            const bool fill = f.byte_transfer == Function::ByteTransfer::Fill;
+            const std::string intrinsic = fill ? "@llvm.memset.p0.i64" :
+                f.byte_transfer == Function::ByteTransfer::Copy ? "@llvm.memcpy.p0.p0.i64" : "@llvm.memmove.p0.p0.i64";
+            const std::string second = fill ? "i8" : "ptr";
+            intrinsic_declarations.insert("declare void " + intrinsic + "(ptr, " + second + ", i64, i1 immarg)");
+            o << "  call void " << intrinsic << "(ptr %r2, " << second << " %r3, i64 %r4, i1 false)\n  ret void\n}\n";
+            continue;
+        }
         if (f.codec_blocks != Function::CodecBlocks::None && release && !debug && !m.instrument_budget &&
             (triple.starts_with("x86_64-") || triple.starts_with("aarch64-") || triple.starts_with("arm64-"))) {
             emit_codec_blocks(o, f.codec_blocks);

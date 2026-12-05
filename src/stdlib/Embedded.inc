@@ -6600,68 +6600,12 @@ private:
         for (int i = 0; i < count; i++) output[i] = source[i];
     }
 
-    ulong SkipEqualBlocks(byte*& left, byte*& right, ulong& count)
-    {
-        // Unaligned word loads stay within the string. Fold the changed bits of
-        // a 128-byte block so equal spans can advance together.
-        ulong firstByte = 0ul;
-        while (count >= 128ul)
-        {
-            ulong* a = (ulong*)left, b = (ulong*)right;
-            ulong differences =
-                (a[0] ^ b[0]) | (a[1] ^ b[1]) | (a[2] ^ b[2]) | (a[3] ^ b[3]) |
-                (a[4] ^ b[4]) | (a[5] ^ b[5]) | (a[6] ^ b[6]) | (a[7] ^ b[7]) |
-                (a[8] ^ b[8]) | (a[9] ^ b[9]) | (a[10] ^ b[10]) | (a[11] ^ b[11]) |
-                (a[12] ^ b[12]) | (a[13] ^ b[13]) | (a[14] ^ b[14]) | (a[15] ^ b[15]);
-            if (differences != 0ul)
-            {
-                // When these four bytes are clear in the mask, they match
-                // in every word, including the first unequal word below.
-                if (*((uint*)&differences) == 0u) firstByte = 4ul;
-                break;
-            }
-            left = &left[128];
-            right = &right[128];
-            count -= 128ul;
-        }
-        return firstByte;
-    }
-
-    int CompareBytes(byte* left, byte* right, ulong count)
-    {
-        if (left == right) return 0;
-        ulong firstByte = count >= 128ul ? SkipEqualBlocks(left, right, count) : 0ul;
-        while (count >= 32ul)
-        {
-            ulong* a = (ulong*)left, b = (ulong*)right;
-            ulong differences = (a[0] ^ b[0]) | (a[1] ^ b[1]) |
-                                (a[2] ^ b[2]) | (a[3] ^ b[3]);
-            if (differences != 0ul) break;
-            left = &left[32];
-            right = &right[32];
-            count -= 32ul;
-        }
-        while (count >= 8ul && *((ulong*)left) == *((ulong*)right))
-        {
-            left = &left[8];
-            right = &right[8];
-            count -= 8ul;
-        }
-        for (ulong i = firstByte; i < count; i++)
-        {
-            if (left[i] < right[i]) return -1;
-            if (left[i] > right[i]) return 1;
-        }
-        return 0;
-    }
-
     bool EqualBytes(byte* left, byte* right, ulong count)
     {
         if (left == right || count == 0ul) return true;
         // Equality can reject either end before scanning a long shared prefix.
-        if ()BOLT_LIB"
-R"BOLT_LIB(left[0] != right[0] || left[count - 1ul] != right[count - 1ul]) return false;
-        return CompareBytes(left, right, count) == 0;
+        if (left[0] != right[0] || left[count - 1ul] != right[count - 1ul]) return false;
+        return ByteComparison.Compare(left, right, count) == 0;
     }
 
     void InvalidUtf8(int reason)
@@ -6707,7 +6651,8 @@ R"BOLT_LIB(left[0] != right[0] || left[count - 1ul] != right[count - 1ul]) retur
                      first >= 240u && first <= 244u ? 3u : 0u;
         if (tails == 0u || length - at < (ulong)tails) InvalidUtf8(0);
         uint b1 = (uint)data[at++];
-        if ((b1 & 192u) != 128u) InvalidUtf8(1);
+        if ((b)BOLT_LIB"
+R"BOLT_LIB(1 & 192u) != 128u) InvalidUtf8(1);
         if (tails == 1u)
             return first == 194u && (b1 == 133u || b1 == 160u);
         uint b2 = (uint)data[at++];
@@ -6757,8 +6702,7 @@ R"BOLT_LIB(left[0] != right[0] || left[count - 1ul] != right[count - 1ul]) retur
             if (data[at] < 128 && length - at >= 8ul) {
                 ulong stop = AsciiEnd(data, length, at);
                 if (stop > at) {
-     )BOLT_LIB"
-R"BOLT_LIB(               if (left && end == 0ul) {
+                    if (left && end == 0ul) {
                         if (data[at] == 32) at = SkipSpaces(data, stop, at);
                         while (at < stop && AsciiWhite(data[at])) at++;
                         start = at;
@@ -6801,7 +6745,8 @@ R"BOLT_LIB(               if (left && end == 0ul) {
             ulong a = words[0] ^ repeated, b = words[1] ^ repeated;
             ulong c = words[2] ^ repeated, d = words[3] ^ repeated;
             ulong possible = (Bits.Add64(a, subtractOnes) & ~a) | (Bits.Add64(b, subtractOnes) & ~b) |
-                             (Bits.Add64(c, subtractOnes) & ~c) | (Bits.Add64(d, subtractOnes) & ~d);
+               )BOLT_LIB"
+R"BOLT_LIB(              (Bits.Add64(c, subtractOnes) & ~c) | (Bits.Add64(d, subtractOnes) & ~d);
             if ((possible & highBits) != 0ul) break;
             at += 32ul;
         }
@@ -6855,8 +6800,7 @@ R"BOLT_LIB(               if (left && end == 0ul) {
         ulong split = CriticalSplit(token, size, false, period);
         ulong other = CriticalSplit(token, size, true, otherPeriod);
         if (other > split) { split = other; period = otherPeriod; }
-        ulong overlap = 0u)BOLT_LIB"
-R"BOLT_LIB(l;
+        ulong overlap = 0ul;
         if (split == 0ul || (period <= size - split && EqualBytes(token, &token[period], split)))
             overlap = size - period;
         else
@@ -6908,7 +6852,8 @@ R"BOLT_LIB(l;
 
     bool ContainsBytes(byte* data, ulong length, byte* token, ulong size)
     {
-        if (size == 0ul) return true;
+        if (size == 0ul) re)BOLT_LIB"
+R"BOLT_LIB(turn true;
         if (size > length) return false;
         if (size == length) return EqualBytes(data, token, size);
         if (size == 1ul) return FindByte(data, length, token[0]) < length;
@@ -6951,8 +6896,7 @@ public:
         if (scalar < 128u) return FindByte(data, length, (byte)scalar) < length;
         // Every UTF-8 byte of a non-ASCII scalar has its high bit set.
         while (length >= 64ul)
-)BOLT_LIB"
-R"BOLT_LIB(        {
+        {
             ulong* words = (ulong*)data;
             ulong any = words[0] | words[1] | words[2] | words[3] |
                         words[4] | words[5] | words[6] | words[7];
@@ -7011,7 +6955,8 @@ public:
                 if (next != at) { at = next; continue; }
             }
             if (!NextIsWhite(data, length, at)) return false;
-            if (length - at >= 4ul && data[at] >= 128)
+            if (length - at >= 4ul && data[at] >)BOLT_LIB"
+R"BOLT_LIB(= 128)
                 at = SkipUnicodeWhitespace(data, length, at);
         }
         return true;
@@ -7040,7 +6985,7 @@ public:
     {
         ulong a = 0ul, b = 0ul;
         byte* x = ReadBytes(left, a), y = ReadBytes(right, b);
-        int order = CompareBytes(x, y, a < b ? a : b);
+        int order = ByteComparison.Compare(x, y, a < b ? a : b);
         if (order != 0) return order;
         return a < b ? -1 : (a > b ? 1 : 0);
     }
@@ -9700,6 +9645,67 @@ public:
 import System
 namespace Bolt.Runtime;
 
+// Ordinal ordering over raw bytes, including unaligned input and embedded zeroes.
+static class ByteComparison
+{
+private:
+    ulong SkipEqualBlocks(byte*& left, byte*& right, ulong& count)
+    {
+        // Unaligned word loads stay within the requested range. Fold the changed bits of
+        // a 128-byte block so equal spans can advance together.
+        ulong firstByte = 0ul;
+        while (count >= 128ul)
+        {
+            ulong* a = (ulong*)left, b = (ulong*)right;
+            ulong differences =
+                (a[0] ^ b[0]) | (a[1] ^ b[1]) | (a[2] ^ b[2]) | (a[3] ^ b[3]) |
+                (a[4] ^ b[4]) | (a[5] ^ b[5]) | (a[6] ^ b[6]) | (a[7] ^ b[7]) |
+                (a[8] ^ b[8]) | (a[9] ^ b[9]) | (a[10] ^ b[10]) | (a[11] ^ b[11]) |
+                (a[12] ^ b[12]) | (a[13] ^ b[13]) | (a[14] ^ b[14]) | (a[15] ^ b[15]);
+            if (differences != 0ul)
+            {
+                // When these four bytes are clear in the mask, they match
+                // in every word, including the first unequal word below.
+                if (*((uint*)&differences) == 0u) firstByte = 4ul;
+                break;
+            }
+            left = &left[128];
+            right = &right[128];
+            count -= 128ul;
+        }
+        return firstByte;
+    }
+
+public:
+    int Compare(byte* left, byte* right, ulong count)
+    {
+        if (left == right) return 0;
+        ulong firstByte = count >= 128ul ? SkipEqualBlocks(left, right, count) : 0ul;
+        while (count >= 32ul)
+        {
+            ulong* a = (ulong*)left, b = (ulong*)right;
+            ulong differences = (a[0] ^ b[0]) | (a[1] ^ b[1]) |
+                                (a[2] ^ b[2]) | (a[3] ^ b[3]);
+            if (differences != 0ul) break;
+            left = &left[32];
+            right = &right[32];
+            count -= 32ul;
+        }
+        while (count >= 8ul && *((ulong*)left) == *((ulong*)right))
+        {
+            left = &left[8];
+            right = &right[8];
+            count -= 8ul;
+        }
+        for (ulong i = firstByte; i < count; i++)
+        {
+            if (left[i] < right[i]) return -1;
+            if (left[i] > right[i]) return 1;
+        }
+        return 0;
+    }
+}
+
 // Standalone and hosted desktop native execution share the same Bolt bodies.
 // These targets have little-endian, 64-bit pointers; the compatibility and
 // other target paths retain their existing native bindings below.
@@ -9718,15 +9724,35 @@ public:
     void ValidateAlignment(ulong alignment)
     {
         if (alignment == 0ul || (alignment & (alignment - 1ul)) != 0ul)
-            throw ArgumentException("Alignment must be a nonzero power of two.");
+            InvalidAlignment();
     }
 private:
+    void InvalidAlignment() { throw ArgumentException("Alignment must be a nonzero power of two."); }
+    void NullRange() { throw ArgumentNullException("A nonempty memory range needs a non-null pointer."); }
+    void RangeOverflow() { throw OverflowException("Memory address range overflow."); }
+    void OverlappingCopy() { throw ArgumentException("Memory.Copy ranges overlap; use Memory.Move."); }
+
+    // These kernels receive validated ranges. Release LLVM can express the
+    // transfers directly while other targets execute the same Bolt loops.
+    void CopyPayload(byte* destination, const byte* source, ulong byteCount) {
+        for (ulong i = 0ul; i < byteCount; i++) destination[i] = source[i];
+    }
+    void MovePayload(byte* destination, const byte* source, ulong byteCount) {
+        if (Address(destination) > Address(source))
+            for (ulong i = byteCount; i > 0ul; i--) destination[i - 1ul] = source[i - 1ul];
+        else for (ulong i = 0ul; i < byteC)BOLT_LIB"
+R"BOLT_LIB(ount; i++) destination[i] = source[i];
+    }
+
+    void FillPayload(byte* destination, byte value, ulong byteCount) {
+        for (ulong i = 0ul; i < byteCount; i++) destination[i] = value;
+    }
     void Check(const byte* a, const byte* b, ulong count)
     {
         if (count == 0ul) return;
-        if (a == null || b == null) throw ArgumentNullException("A nonempty memory range needs a non-null pointer.");
+        if (a == null || b == null) NullRange();
         if (Address(a) > ulong.MaxValue - (count - 1ul) || Address(b) > ulong.MaxValue - (count - 1ul))
-            throw OverflowException("Memory address range overflow.");
+            RangeOverflow();
     }
 public:
     void Copy(byte* destination, const byte* source, ulong byteCount)
@@ -9734,33 +9760,24 @@ public:
         Check(destination, source, byteCount);
         if (byteCount == 0ul) return;
         ulong a = Address(destination), b = Address(source);
-        if ((a >= b ? a - b : b - a) < byteCount) throw ArgumentException("Memory.Copy ranges overlap; use Memory.Move.");
-        for (ulong i = 0ul; i < byteCount; i++) destination[i] = source[i];
+        if ((a >= b ? a - b : b - a) < byteCount) OverlappingCopy();
+        CopyPayload(destination, source, byteCount);
     }
     void Move(byte* destination, const byte* source, ulong byteCount)
     {
         Check(destination, source, byteCount);
         if (byteCount == 0ul || destination == source) return;
-        if (Address(destination) > Address(source))
-            for (ulong i = byteCount; i > 0ul; i--) destination[i - 1ul] = source[i - 1ul];
-        else for (ulong i = 0ul; i < byteCount; i++) destination[i] = source[i];
+        MovePayload(destination, source, byteCount);
     }
     void Set(byte* destination, byte value, ulong byteCount)
     {
         Check(destination, destination, byteCount);
-        for (ulong i = 0ul; i < byteCount; i++) destination[i] = value;
+        if (byteCount != 0ul) FillPayload(destination, value, byteCount);
     }
     int Compare(const byte* a, const byte* b, ulong byteCount)
     {
         Check(a, b, byteCount);
-        if (a == b) return 0;
-        ulong i = 0ul;
-        if (byteCount >= 8ul && ((Address(a) | Address(b)) & 7ul) == 0ul) {
-            // Skip equal words. The first differing byte determines the ordering.
-            while (byteCount - i >= 8ul && *((ulong*)&a[i]) == *((ulong*)&b[i])) i += 8ul;
-        }
-        for (; i < byteCount; i++) { if (a[i] < b[i]) return -1; if (a[i] > b[i]) return 1; }
-        return 0;
+        return ByteComparison.Compare((byte*)a, (byte*)b, byteCount);
     }
     bool IsAligned(const byte* pointer, ulong alignment)
     {

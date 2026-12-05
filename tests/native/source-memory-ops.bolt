@@ -2,6 +2,30 @@ import System
 import System.Memory
 
 static class Program {
+    static bool CheckUnalignedRanges() {
+        byte[] left = new byte[276], right = new byte[276];
+        byte* a = &left[3];
+        byte* b = &right[1];
+        int[] lengths = [7, 8, 9, 31, 32, 33, 127, 128, 129, 255, 256, 257];
+        for (int k = 0; k < lengths.Length; k++) {
+            int n = lengths[k];
+            Memory.Set(b, (byte)85, (ulong)n);
+            a[n] = 240;
+            Memory.Copy(a, b, (ulong)n);
+            if (a[n] != 240 || left[2] != 0 || Memory.Compare(a, b, (ulong)n) != 0) return false;
+            for (int i = 0; i < n; i++) {
+                b[i] = 86;
+                if (Memory.Compare(a, b, (ulong)n) != -1 || Memory.Compare(b, a, (ulong)n) != 1) return false;
+                b[i] = 85;
+            }
+            a[0] = 31;
+            Memory.Move(&a[1], a, (ulong)(n - 1));
+            if (a[1] != 31) return false;
+            Memory.Move(a, &a[1], (ulong)(n - 1));
+            if (a[0] != 31 || a[n] != 240 || left[2] != 0) return false;
+        }
+        return true;
+    }
 public:
     int Main() {
         byte[] left = new byte[40];
@@ -52,6 +76,7 @@ public:
         catch (OverflowException& error) { caught = true; }
         if (!caught) return 15;
         if (left[1] != (byte)255 || right[17] != (byte)174) return 16;
+        if (!CheckUnalignedRanges()) return 17;
         return 0;
     }
 }

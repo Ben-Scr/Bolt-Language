@@ -378,6 +378,15 @@ Reg Builder::scalar_math(const std::string& method,Reg value) {
 void Lower::method(const Class& c,const Method& m) {
     if(m.is_async){async_method(c,m);return;}
     Builder b(*this,method_symbol(c,m),result_type(m),parameters(m),m.token.at);b.fn.display_name=c.name+"."+m.name;b.return_type=m.type;b.owner=c.name;if(m.is_constructor)b.completes_type=c.name;
+    if (!module.instrument_budget && c.name == "Bolt.Runtime.MemoryOps" &&
+        c.token.at.file == "<bolt-stdlib>/System/PlatformMemoryOps.bolt" &&
+        m.is_static && !m.is_public && !m.is_protected && m.type == "void") {
+        if (m.name == "InvalidAlignment" || m.name == "NullRange" || m.name == "RangeOverflow" || m.name == "OverlappingCopy")
+            b.fn.cold = true;
+        if (m.id == "CopyPayload(byte*,const byte*,ulong,)") b.fn.byte_transfer = Function::ByteTransfer::Copy;
+        if (m.id == "MovePayload(byte*,const byte*,ulong,)") b.fn.byte_transfer = Function::ByteTransfer::Move;
+        if (m.id == "FillPayload(byte*,byte,ulong,)") b.fn.byte_transfer = Function::ByteTransfer::Fill;
+    }
     if (!module.instrument_budget && c.token.at.file == "<bolt-stdlib>/System/Text/Encoding.bolt" &&
         m.id == "EncodeBlocks(const byte&,byte&,ulong,bool,)" && m.type == "ulong" &&
         m.is_static && !m.is_public && !m.is_protected) {
