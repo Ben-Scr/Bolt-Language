@@ -21,6 +21,10 @@ def prepare_directory_entries(work):
     (tree/'ghost').symlink_to('missing2')
     (tree/'link-dir').symlink_to('子', target_is_directory=True)
     (tree/'link-file').symlink_to('file')
+    (work/'keep').mkdir()
+    (work/'keep'/'marker').touch()
+    (tree/'outside').symlink_to('../keep', target_is_directory=True)
+    (work/'outer-link').symlink_to('keep', target_is_directory=True)
     os.mkfifo(tree/'pipe')
 
 

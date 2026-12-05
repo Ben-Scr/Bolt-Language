@@ -4,13 +4,17 @@ static class Program {
 public:
     int Main() {
         string[] all = Directory.GetFileSystemEntries("tree");
-        if (all.Length != 7 || all[0] != "tree/dangling" || all[6] != "tree/子") return 1;
+        if (all.Length != 8 || all[0] != "tree/dangling" || all[7] != "tree/子") return 1;
         string[] files = Directory.GetFiles("tree", true);
         if (files.Length != 3 || files[0] != "tree/file" || files[1] != "tree/link-file" || files[2] != "tree/子/ä") return 2;
         string[] dirs = Directory.GetDirectories("tree", true);
-        if (dirs.Length != 2 || dirs[0] != "tree/link-dir" || dirs[1] != "tree/子") return 3;
+        if (dirs.Length != 3 || dirs[0] != "tree/link-dir" || dirs[1] != "tree/outside" || dirs[2] != "tree/子") return 3;
         try { Directory.GetFiles("tree/file"); return 4; } catch (DirectoryNotFoundException& error) {}
         try { Directory.GetFiles("missing"); return 5; } catch (FileNotFoundException& error) {}
+        Directory.Delete("outer-link/");
+        if (Directory.Exists("outer-link") || !File.Exists("keep/marker")) return 6;
+        Directory.Delete("tree");
+        if (Directory.Exists("tree") || !File.Exists("keep/marker")) return 7;
         return 0;
     }
 }

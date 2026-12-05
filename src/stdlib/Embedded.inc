@@ -116,22 +116,6 @@ extern "C" int Open(byte* path, int flags, uint permissions);
 extern "C" int Truncate(int fd, long length);
 #endif
 #if MacOS && X64
-[Header("dirent.h"), Native("opendir$INODE64")]
-#else
-[Header("dirent.h"), Native("opendir")]
-#endif
-extern "C" void* OpenDirectory(byte* path);
-#if MacOS && X64
-[Header("dirent.h"), Native("readdir$INODE64")]
-#else
-[Header("dirent.h"), Native("readdir")]
-#endif
-extern "C" byte* NextEntry(void* directory);
-[Header("dirent.h"), Native("closedir")]
-extern "C" int CloseDirectory(void* directory);
-[Header("dirent.h"), Native("dirfd")]
-extern "C" int DirectoryDescriptor(void* directory);
-#if MacOS && X64
 [Header("sys/stat.h"), Native("fstatat$INODE64")]
 #else
 [Header("sys/stat.h"), Native("fstatat")]
@@ -3294,29 +3278,7 @@ public:
 private static class BsdNativeDirectoryOps
 {
 public:
-    void RemoveTree(string path);
     void Move(string source, string destination);
-}
-
-// The libc-owned record remains valid until the next readdir on this stream.
-struct BsdDirectoryRecord
-{
-    ulong Inode, Offset;
-    ushort RecordLength;
-#ifdef MacOS
-public:
-    ushort NameLength;
-private:
-    byte Type;
-#else
-    byte Type, Padding;
-public:
-    ushort NameLength;
-private:
-    ushort Padding1;
-#endif
-public:
-    byte FirstNameByte;
 }
 
 static class BsdPath
@@ -3400,52 +3362,9 @@ public:
         byte[] name = BsdPath.Name(path);
         if (Bolt.Runtime.StandalonePosix.SetDirectory(&name[0]) != 0) BsdPath.Fail(path, "Change directory", BsdPath.Error());
     }
-    void RemoveTree(string path) { BsdNativeDirectoryOps.)BOLT_LIB"
-R"BOLT_LIB(RemoveTree(path); }
+    void RemoveTree(string path) { PosixDirectory.RemoveTree(path); }
     void Move(string source, string destination) { BsdNativeDirectoryOps.Move(source, destination); }
-    DirectoryEntry[] Entries(string path)
-    {
-        byte[] name = BsdPath.Name(path);
-        void* directory = Bolt.Runtime.BsdStreamApi.OpenDirectory(&name[0]);
-        if (directory == null) {
-            int error = BsdPath.Error();
-            if (error == 20) throw DirectoryNotFoundException("Not a directory: " + path);
-            BsdPath.Fail(path, "List directory", error);
-        }
-        List<DirectoryEntry> entries;
-        try {
-            int descriptor = Bolt.Runtime.BsdStreamApi.DirectoryDescriptor(directory);
-            if (descriptor < 0) BsdPath.Fail(path, "List directory", BsdPath.Error());
-            int* error = Bolt.Runtime.MacOS.ErrnoLocation();
-            while (true) {
-                *error = 0;
-                BsdDirectoryRecord* record = (BsdDirectoryRecord*)Bolt.Runtime.BsdStreamApi.NextEntry(directory);
-                if (record == null) {
-                    int code = *error;
-                    if (code == 4) continue;
-                    if (code != 0) BsdPath.Fail(path, "List directory", code);
-                    break;
-                }
-                byte* filename = &record->FirstNameByte;
-                ulong length = (ulong)record->NameLength;
-                if (filename[0] == 46 && (length == 1ul || (length == 2ul && filename[1] == 46))) continue;
-                DirectoryEntry entry;
-                entry.Path = Path.Combine(path, Bolt.Runtime.NativeString.FromUtf8(filename, length));
-                PosixFileStatus status;
-                int code = PosixFileStatus.ReadAt(descriptor, filename, false, status);
-                if (code != 0) BsdPath.Fail(entry.Path, "Inspect entry", code);
-                entry.IsLink = status.Kind == 40960u;
-                if (entry.IsLink) {
-                    code = PosixFileStatus.ReadAt(descriptor, filename, true, status);
-                    if (code != 0 && code != 2 && code != 20) BsdPath.Fail(entry.Path, "Inspect link", code);
-                }
-                entry.IsDirectory = code == 0 && status.Kind == 16384u;
-                entry.IsFile = code == 0 && status.Kind == 32768u;
-                entries.Add(entry);
-            }
-        } finally { Bolt.Runtime.BsdStreamApi.CloseDirectory(directory); }
-        return entries.ToArray();
-    }
+    DirectoryEntry[] Entries(string path) { return PosixDirectory.Entries(path); }
 }
 #endif
 )BOLT_LIB"},
@@ -4163,6 +4082,262 @@ public:
     string ReadAllText(int maximumBytes = 16777216) { return string.FromUtf8(ReadAllBytes(maximumBytes)); }
 }
 )BOLT_LIB"},
+{"<bolt-stdlib>/System/IO/PosixDirectory.bolt", R"BOLT_LIB(#if (Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64) && (BoltStandaloneCore || !BoltCppCompatibility)
+import System
+import System.IO
+import System.Collections.Generic
+import Bolt.Runtime
+namespace Bolt.Runtime.IO;
+
+// readdir owns this record until the next call on the same directory stream.
+struct PosixDirectoryRecord
+{
+    ulong Inode, Offset;
+    ushort RecordLength;
+#ifdef MacOS
+    ushort NameLength;
+    byte Type;
+#elif FreeBSD
+    byte Type, Padding;
+    ushort NameLength, Padding1;
+#else
+    byte Type;
+#endif
+public:
+    byte FirstNameByte;
+    ulong Length() {
+#ifdef Linux
+        // Linux dirent64 has no separate d_namlen field.
+        int limit = (int)RecordLength - 19, n = 0;
+        byte* name = &FirstNameByte;
+        while (n < limit && name[n] != 0) n++;
+        if (n >= limit) throw IOException("Invalid directory entry.");
+        return (ulong)n;
+#else
+        return (ulong)NameLength;
+#endif
+    }
+}
+
+static class PosixDirectory
+{
+private:
+    byte[] Name(const string& path) {
+#ifdef Linux
+        return LinuxPath.Name(path);
+#else
+        return BsdPath.Name(path);
+#endif
+    }
+    void Fail(const string& path, const string& operation, int code) {
+#ifdef Linux
+        LinuxPath.Fail(path, code);
+#else
+        BsdPath.Fail(path, operation, code);
+#endif
+    }
+    string Prefix(const string& path) {
+#ifdef Linux
+        // Match Path.Combine's generic Linux spelling once per directory.
+        string prefix = path;
+        while (prefix.Contains("//")) prefix = prefix.Replace("//", "/");
+#else
+        string prefix = path;
+#endif
+        return prefix.EndsWith("/") ? prefix : prefix + "/";
+    }
+    int Next(void* stream, byte*& name, ulong& length) {
+#ifdef Linux
+        int* error = Bolt.Runtime.Linux.ErrnoLocation();
+#else
+        int* error = Bolt.Runtime.MacOS.ErrnoLocation();
+#endif
+        name = null;
+        while (true) {
+            *error = 0;
+            PosixDirectoryRecord* record = (PosixDirectoryRecord*)Bolt.Runtime.PosixDirectoryApi.NextEntry(stream);
+            if (record == null) {
+                int code = *error;
+                if (code == 4) continue;
+                return code;
+            }
+            byte* bytes = &record->FirstNameByte;
+            length = record->Length();
+            if (bytes[0] == 46 && (length == 1ul || (length == 2ul && bytes[1] == 46))) continue;
+            name = bytes;
+            break;
+        }
+        return 0;
+    }
+    // fdopendir takes ownership of the descriptor on success. Keep the
+    // stream open until the parent has verified and removed this entry.
+    int OpenAt(int parent, byte* name, int& fd, void*& stream) {
+#ifdef Linux
+        fd = Bolt.Runtime.LinuxFile.OpenAt(parent, name, 720896, 0u);
+#elif MacOS
+        fd = Bolt.Runtime.PosixDirectoryApi.OpenDirectoryAt(parent, name, 16777216 | 1048576 | 256);
+#else
+        fd = Bolt.Runtime.PosixDirectoryApi.OpenDirectoryAt(parent, name, 1048576 | 131072 | 256);
+#endif
+        // The flags above are O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW.
+        if (fd < 0) return SystemCalls.Error();
+        stream = Bolt.Runtime.PosixDirectoryApi.FromDescriptor(fd);
+        if (stream != null) return 0;
+        int error = SystemCalls.Error();
+        Bolt.Runtime.PosixDirectoryApi.CloseDescriptor(fd);
+        return error;
+    }
+    void RemoveChecked(int parent, byte* name, const string& path, const PosixFileStatus& opened) {
+        PosixFileStatus current;
+        int error = PosixFileStatus.ReadAt(parent, name, false, current);
+        if (error != 0) Fail(path, "Inspect directory", error);
+        if (!opened.SameFile(current)) throw IOException("Directory entry changed during recursive deletion: " + path);
+#ifdef Linux
+        int removeDirectory = 512; // AT_REMOVEDIR
+#elif MacOS
+        int removeDirectory = 128;
+#else
+        int removeDirectory = 2048;
+#endif
+        if (Bolt.Runtime.PosixDirectoryApi.RemoveAt(parent, name, removeDirectory) != 0) Fail(path, "Remove directory", SystemCalls.Error());
+    }
+    void RemoveContents(int fd, void* directory, const string& path) {
+       )BOLT_LIB"
+R"BOLT_LIB( string prefix = Prefix(path);
+        while (true) {
+            byte* name = null;
+            ulong length = 0ul;
+            int error = Next(directory, name, length);
+            if (error != 0) Fail(path, "List directory", error);
+            if (name == null) break;
+            PosixFileStatus observed;
+            error = PosixFileStatus.ReadAt(fd, name, false, observed);
+            if (error == 0 && observed.Kind != 16384u) {
+                if (Bolt.Runtime.PosixDirectoryApi.RemoveAt(fd, name, 0) == 0) continue;
+                error = SystemCalls.Error();
+            }
+            string childPath = prefix + NativeString.FromUtf8(name, length);
+            if (error != 0) Fail(childPath, "Remove entry", error);
+            int child = -1;
+            void* stream = null;
+            error = OpenAt(fd, name, child, stream);
+            if (error != 0) Fail(childPath, "Open directory", error);
+            try {
+                PosixFileStatus opened;
+                error = PosixFileStatus.Read(child, opened);
+                if (error != 0) Fail(childPath, "Inspect directory", error);
+                if (!observed.SameFile(opened)) throw IOException("Directory entry changed during recursive deletion: " + childPath);
+                RemoveContents(child, stream, childPath);
+                RemoveChecked(fd, name, childPath, opened);
+            } finally { Bolt.Runtime.PosixDirectoryApi.CloseDirectory(stream); }
+        }
+    }
+public:
+    void RemoveTree(string path) {
+        byte[] name = Name(path);
+        // A trailing slash makes POSIX follow the last link before OpenAt can
+        // apply O_NOFOLLOW. Preserve a filesystem root when trimming it.
+        int end = name.Length - 1;
+        while (end > 1 && name[end - 1] == 47) end--;
+        name[end] = 0;
+        int parent = PosixFileStatus.CurrentDirectoryFd(), fd = -1;
+        void* stream = null;
+        int error = OpenAt(parent, &name[0], fd, stream);
+        if (error != 0) {
+#ifdef Linux
+            int loop = 40;
+#else
+            int loop = 62;
+#endif
+            if (error == loop || error == 20) {
+                if (Bolt.Runtime.PosixDirectoryApi.RemoveAt(parent, &name[0], 0) == 0) return;
+                error = SystemCalls.Error();
+            }
+            Fail(path, "Open directory", error);
+        }
+        try {
+            PosixFileStatus opened;
+            error = PosixFileStatus.Read(fd, opened);
+            if (error != 0) Fail(path, "Inspect directory", error);
+            RemoveContents(fd, stream, path);
+            RemoveChecked(parent, &name[0], path, opened);
+        } finally { Bolt.Runtime.PosixDirectoryApi.CloseDirectory(stream); }
+    }
+    DirectoryEntry[] Entries(string path) {
+        byte[] name = Name(path);
+        string prefix = Prefix(path);
+        void* directory = Bolt.Runtime.PosixDirectoryApi.OpenDirectory(&name[0]);
+        if (directory == null) {
+            int error = SystemCalls.Error();
+            if (error == 20) throw DirectoryNotFoundException("Not a directory: " + path);
+            Fail(path, "List directory", error);
+        }
+        List<DirectoryEntry> entries;
+        try {
+            int fd = Bolt.Runtime.PosixDirectoryApi.DirectoryDescriptor(directory);
+            if (fd < 0) Fail(path, "List directory", SystemCalls.Error());
+            while (true) {
+                byte* filename = null;
+                ulong length = 0ul;
+                int code = Next(directory, filename, length);
+                if (code != 0) Fail(path, "List directory", code);
+                if (filename == null) break;
+                DirectoryEntry entry;
+                entry.Path = prefix + NativeString.FromUtf8(filename, length);
+                PosixFileStatus status;
+                code = PosixFileStatus.ReadAt(fd, filename, false, status);
+                if (code != 0) Fail(entry.Path, "Inspect entry", code);
+                entry.IsLink = status.Kind == 40960u;
+                if (entry.IsLink) {
+                    code = PosixFileStatus.ReadAt(fd, filename, true, status);
+                    if )BOLT_LIB"
+R"BOLT_LIB((code != 0 && code != 2 && code != 20) Fail(entry.Path, "Inspect link", code);
+                }
+                entry.IsDirectory = code == 0 && status.Kind == 16384u;
+                entry.IsFile = code == 0 && status.Kind == 32768u;
+                entries.Add(entry);
+            }
+        } finally { Bolt.Runtime.PosixDirectoryApi.CloseDirectory(directory); }
+        return entries.ToArray();
+    }
+}
+#endif
+)BOLT_LIB"},
+{"<bolt-stdlib>/System/IO/PosixDirectoryApi.bolt", R"BOLT_LIB(#if (Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64) && (BoltStandaloneCore || !BoltCppCompatibility)
+namespace Bolt.Runtime.PosixDirectoryApi;
+#if MacOS && X64
+[Header("dirent.h"), Native("opendir$INODE64")]
+#else
+[Header("dirent.h"), Native("opendir")]
+#endif
+extern "C" void* OpenDirectory(byte* path);
+#if MacOS && X64
+[Header("dirent.h"), Native("readdir$INODE64")]
+#else
+[Header("dirent.h"), Native("readdir")]
+#endif
+extern "C" byte* NextEntry(void* directory);
+[Header("dirent.h"), Native("closedir")]
+extern "C" int CloseDirectory(void* directory);
+[Header("dirent.h"), Native("dirfd")]
+extern "C" int DirectoryDescriptor(void* directory);
+#if MacOS && X64
+[Header("dirent.h"), Native("fdopendir$INODE64")]
+#else
+[Header("dirent.h"), Native("fdopendir")]
+#endif
+extern "C" void* FromDescriptor(int fd);
+#ifndef Linux
+// No creation flags are passed. The openat mode variadic argument is absent.
+[Header("fcntl.h"), Native("openat")]
+extern "C" int OpenDirectoryAt(int fd, byte* name, int flags);
+#endif
+[Header("unistd.h"), Native("close")]
+extern "C" int CloseDescriptor(int fd);
+[Header("unistd.h"), Native("unlinkat")]
+extern "C" int RemoveAt(int fd, byte* name, int flags);
+#endif
+)BOLT_LIB"},
 {"<bolt-stdlib>/System/IO/PosixFileStatus.bolt", R"BOLT_LIB(#if (BoltStandaloneCore && (MacOS || FreeBSD)) || ((BoltStandaloneCore || !BoltCppCompatibility) && (Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 import System
 namespace Bolt.Runtime.IO;
@@ -4228,7 +4403,7 @@ private:
 public:
     uint Kind => (uint)Mode & 61440u;
     uint Permissions => (uint)Mode & 4095u;
-    bool SameFile(const PosixFileStatus& other) { return Device == other.Device && Inode == other.Inode; }
+    [ReadOnly] bool SameFile(const PosixFileStatus& other) { return Device == other.Device && Inode == other.Inode; }
     static int CurrentDirectoryFd() {
 #ifdef MacOS
         return -2; // AT_FDCWD
@@ -5662,54 +5837,6 @@ R"BOLT_LIB(tination, code);
 }
 public static class DirectoryOps
 {
-private:
-    void Changed(const string& path) { throw IOException("Directory entry changed during recursive deletion: " + path); }
-    void RemoveContents(int descriptor, const string& path)
-    {
-        int scan = Bolt.Runtime.LinuxFile.Duplicate(descriptor);
-        if (scan < 0) LinuxPath.Fail(path, LinuxPath.Error());
-        void* directory = Bolt.Runtime.LinuxFile.OpenDirectory(scan);
-        if (directory == null) {
-            int code = LinuxPath.Error(); Bolt.Runtime.LinuxFile.Close(scan); LinuxPath.Fail(path, code);
-        }
-        int* error = Bolt.Runtime.Linux.ErrnoLocation();
-        try {
-            while (true) {
-                *error = 0;
-                byte* record = Bolt.Runtime.LinuxFile.NextEntry(directory);
-                if (record == null) {
-                    if (*error != 0) LinuxPath.Fail(path, *error);
-                    break;
-                }
-                byte* name = &record[19];
-                string item = LinuxPath.CString(name);
-                if (item == "." || item == "..") continue;
-                string childPath = Path.Combine(path, item);
-                PosixFileStatus observed;
-                int code = PosixFileStatus.ReadAt(descriptor, name, false, observed);
-                if (code != 0) LinuxPath.Fail(childPath, code);
-                if (observed.Kind == 16384u) {
-                    int child = Bolt.Runtime.LinuxFile.OpenAt(descriptor, name, 720896, 0u);
-                    if (child < 0) LinuxPath.Fail(childPath, LinuxPath.Error());
-                    try {
-                        PosixFileStatus opened;
-                        code = PosixFileStatus.Read(child, opened);
-                        if (code != 0) LinuxPath.Fail(childPath, code);
-                        if (!observed.SameFile(opened)) Changed(childPath);
-                        RemoveContents(child, childPath);
-                        PosixFileStatus current;
-                        code = PosixFileStatus.ReadAt(descriptor, name, false, current);
-                        if (code != 0) LinuxPath.Fail(childPath, code);
-                        if (!opened.SameFile(current)) Changed(childPath);
-                        if (Bolt.Runtime.LinuxFile.UnlinkAt(descriptor, name, 512) != 0)
-                            LinuxPath.Fail(childPath, LinuxPath.Error());
-                    } finally { Bolt.Runtime.LinuxFile.Close(child); }
-                } else if (Bolt.Runtime.)BOLT_LIB"
-R"BOLT_LIB(LinuxFile.UnlinkAt(descriptor, name, 0) != 0)
-                    LinuxPath.Fail(childPath, LinuxPath.Error());
-            }
-        } finally { Bolt.Runtime.LinuxFile.CloseDirectory(directory); }
-    }
 public:
     bool IsDirectory(string path) { return LinuxPath.Exists(path, 16384u); }
     bool IsLink(string path)
@@ -5732,27 +5859,7 @@ public:
             ? Bolt.Runtime.LinuxFile.RemoveDirectory(&name[0]) : Bolt.Runtime.LinuxFile.Unlink(&name[0]);
         if (result != 0) LinuxPath.Fail(path, LinuxPath.Error());
     }
-    void RemoveTree(string path)
-    {
-        byte[] name = LinuxPath.Name(path);
-        int root = Bolt.Runtime.LinuxFile.OpenAt(-100, &name[0], 720896, 0u);
-        if (root < 0) {
-            int code = LinuxPath.Error();
-            if ((code == 40 || code == 20) && Bolt.Runtime.LinuxFile.UnlinkAt(-100, &name[0], 0) == 0) return;
-            LinuxPath.Fail(path, code);
-        }
-        try {
-            PosixFileStatus opened;
-            int code = PosixFileStatus.Read(root, opened);
-            if (code != 0) LinuxPath.Fail(path, code);
-            RemoveContents(root, path);
-            PosixFileStatus current;
-            code = PosixFileStatus.ReadAt(PosixFileStatus.CurrentDirectoryFd(), &name[0], false, current);
-            if (code != 0) LinuxPath.Fail(path, code);
-            if (!opened.SameFile(current)) Changed(path);
-            if (Bolt.Runtime.LinuxFile.UnlinkAt(-100, &name[0], 512) != 0) LinuxPath.Fail(path, LinuxPath.Error());
-        } finally { Bolt.Runtime.LinuxFile.Close(root); }
-    }
+    void RemoveTree(string path) { PosixDirectory.RemoveTree(path); }
     void Move(string source, string destination)
     {
         if (!IsDirectory(source)) throw DirectoryNotFoundException("Source directory not found.");
@@ -5765,43 +5872,7 @@ public:
         byte[] name = LinuxPath.Name(path);
         if (Bolt.Runtime.StandalonePosix.SetDirectory(&name[0]) != 0) LinuxPath.Fail(path, LinuxPath.Error());
     }
-    DirectoryEntry[] Entries(string path)
-    {
-        byte[] name = LinuxPath.Name(path);
-        void* directory = Bolt.Runtime.LinuxFile.OpenDirectory(&name[0]);
-        if (directory == null) {
-            int code = LinuxPath.Error();
-            if (code == 20) throw DirectoryNotFoundException("Not a directory: " + path);
-            LinuxPath.Fail(path, code);
-        }
-        List<DirectoryEntry> entries;
-        int* error = Bolt.Runtime.Linux.ErrnoLocation();
-        try {
-            while (true) {
-                *error = 0;
-                byte* record = Bolt.Runtime.LinuxFile.NextEntry(directory);
-                if (record == null) {
-                    if (*error != 0) LinuxPath.Fail(path, *error);
-                    break;
-                }
-                // LP64 Linux dirent: ino64, off64, reclen16, type8, name.
-                byte* start = &record[19];
-                string child = LinuxPath.CString(start);
-                if (child == "." || child == "..") continue;
-                DirectoryEntry entry;
-                entry.Path = Path.Combine(path, child);
-                byte[] childName = LinuxPath.Name(entry.Path);
-                uint kind = LinuxPath.Kind(&childName[0], false, true);
-                entry.IsLink = kind == 40960u;
-                if (entry.IsLink) kind = LinuxPath.Kind(&childName[0], true, true, true);
-                entry.IsFile = kind == 32768u;
-                entry.IsDirectory = )BOLT_LIB"
-R"BOLT_LIB(kind == 16384u;
-                entries.Add(entry);
-            }
-        } finally { Bolt.Runtime.LinuxFile.CloseDirectory(directory); }
-        return entries.ToArray();
-    }
+    DirectoryEntry[] Entries(string path) { return PosixDirectory.Entries(path); }
 }
 #endif
 )BOLT_LIB"},

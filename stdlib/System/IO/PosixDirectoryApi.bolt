@@ -1,0 +1,34 @@
+#if (Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64) && (BoltStandaloneCore || !BoltCppCompatibility)
+namespace Bolt.Runtime.PosixDirectoryApi;
+#if MacOS && X64
+[Header("dirent.h"), Native("opendir$INODE64")]
+#else
+[Header("dirent.h"), Native("opendir")]
+#endif
+extern "C" void* OpenDirectory(byte* path);
+#if MacOS && X64
+[Header("dirent.h"), Native("readdir$INODE64")]
+#else
+[Header("dirent.h"), Native("readdir")]
+#endif
+extern "C" byte* NextEntry(void* directory);
+[Header("dirent.h"), Native("closedir")]
+extern "C" int CloseDirectory(void* directory);
+[Header("dirent.h"), Native("dirfd")]
+extern "C" int DirectoryDescriptor(void* directory);
+#if MacOS && X64
+[Header("dirent.h"), Native("fdopendir$INODE64")]
+#else
+[Header("dirent.h"), Native("fdopendir")]
+#endif
+extern "C" void* FromDescriptor(int fd);
+#ifndef Linux
+// No creation flags are passed. The openat mode variadic argument is absent.
+[Header("fcntl.h"), Native("openat")]
+extern "C" int OpenDirectoryAt(int fd, byte* name, int flags);
+#endif
+[Header("unistd.h"), Native("close")]
+extern "C" int CloseDescriptor(int fd);
+[Header("unistd.h"), Native("unlinkat")]
+extern "C" int RemoveAt(int fd, byte* name, int flags);
+#endif

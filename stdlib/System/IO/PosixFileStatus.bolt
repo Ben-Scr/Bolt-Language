@@ -63,7 +63,7 @@ private:
 public:
     uint Kind => (uint)Mode & 61440u;
     uint Permissions => (uint)Mode & 4095u;
-    bool SameFile(const PosixFileStatus& other) { return Device == other.Device && Inode == other.Inode; }
+    [ReadOnly] bool SameFile(const PosixFileStatus& other) { return Device == other.Device && Inode == other.Inode; }
     static int CurrentDirectoryFd() {
 #ifdef MacOS
         return -2; // AT_FDCWD

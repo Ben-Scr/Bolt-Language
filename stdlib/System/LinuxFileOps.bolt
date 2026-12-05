@@ -127,53 +127,6 @@ public:
 }
 public static class DirectoryOps
 {
-private:
-    void Changed(const string& path) { throw IOException("Directory entry changed during recursive deletion: " + path); }
-    void RemoveContents(int descriptor, const string& path)
-    {
-        int scan = Bolt.Runtime.LinuxFile.Duplicate(descriptor);
-        if (scan < 0) LinuxPath.Fail(path, LinuxPath.Error());
-        void* directory = Bolt.Runtime.LinuxFile.OpenDirectory(scan);
-        if (directory == null) {
-            int code = LinuxPath.Error(); Bolt.Runtime.LinuxFile.Close(scan); LinuxPath.Fail(path, code);
-        }
-        int* error = Bolt.Runtime.Linux.ErrnoLocation();
-        try {
-            while (true) {
-                *error = 0;
-                byte* record = Bolt.Runtime.LinuxFile.NextEntry(directory);
-                if (record == null) {
-                    if (*error != 0) LinuxPath.Fail(path, *error);
-                    break;
-                }
-                byte* name = &record[19];
-                string item = LinuxPath.CString(name);
-                if (item == "." || item == "..") continue;
-                string childPath = Path.Combine(path, item);
-                PosixFileStatus observed;
-                int code = PosixFileStatus.ReadAt(descriptor, name, false, observed);
-                if (code != 0) LinuxPath.Fail(childPath, code);
-                if (observed.Kind == 16384u) {
-                    int child = Bolt.Runtime.LinuxFile.OpenAt(descriptor, name, 720896, 0u);
-                    if (child < 0) LinuxPath.Fail(childPath, LinuxPath.Error());
-                    try {
-                        PosixFileStatus opened;
-                        code = PosixFileStatus.Read(child, opened);
-                        if (code != 0) LinuxPath.Fail(childPath, code);
-                        if (!observed.SameFile(opened)) Changed(childPath);
-                        RemoveContents(child, childPath);
-                        PosixFileStatus current;
-                        code = PosixFileStatus.ReadAt(descriptor, name, false, current);
-                        if (code != 0) LinuxPath.Fail(childPath, code);
-                        if (!opened.SameFile(current)) Changed(childPath);
-                        if (Bolt.Runtime.LinuxFile.UnlinkAt(descriptor, name, 512) != 0)
-                            LinuxPath.Fail(childPath, LinuxPath.Error());
-                    } finally { Bolt.Runtime.LinuxFile.Close(child); }
-                } else if (Bolt.Runtime.LinuxFile.UnlinkAt(descriptor, name, 0) != 0)
-                    LinuxPath.Fail(childPath, LinuxPath.Error());
-            }
-        } finally { Bolt.Runtime.LinuxFile.CloseDirectory(directory); }
-    }
 public:
     bool IsDirectory(string path) { return LinuxPath.Exists(path, 16384u); }
     bool IsLink(string path)
@@ -196,27 +149,7 @@ public:
             ? Bolt.Runtime.LinuxFile.RemoveDirectory(&name[0]) : Bolt.Runtime.LinuxFile.Unlink(&name[0]);
         if (result != 0) LinuxPath.Fail(path, LinuxPath.Error());
     }
-    void RemoveTree(string path)
-    {
-        byte[] name = LinuxPath.Name(path);
-        int root = Bolt.Runtime.LinuxFile.OpenAt(-100, &name[0], 720896, 0u);
-        if (root < 0) {
-            int code = LinuxPath.Error();
-            if ((code == 40 || code == 20) && Bolt.Runtime.LinuxFile.UnlinkAt(-100, &name[0], 0) == 0) return;
-            LinuxPath.Fail(path, code);
-        }
-        try {
-            PosixFileStatus opened;
-            int code = PosixFileStatus.Read(root, opened);
-            if (code != 0) LinuxPath.Fail(path, code);
-            RemoveContents(root, path);
-            PosixFileStatus current;
-            code = PosixFileStatus.ReadAt(PosixFileStatus.CurrentDirectoryFd(), &name[0], false, current);
-            if (code != 0) LinuxPath.Fail(path, code);
-            if (!opened.SameFile(current)) Changed(path);
-            if (Bolt.Runtime.LinuxFile.UnlinkAt(-100, &name[0], 512) != 0) LinuxPath.Fail(path, LinuxPath.Error());
-        } finally { Bolt.Runtime.LinuxFile.Close(root); }
-    }
+    void RemoveTree(string path) { PosixDirectory.RemoveTree(path); }
     void Move(string source, string destination)
     {
         if (!IsDirectory(source)) throw DirectoryNotFoundException("Source directory not found.");
@@ -229,41 +162,6 @@ public:
         byte[] name = LinuxPath.Name(path);
         if (Bolt.Runtime.StandalonePosix.SetDirectory(&name[0]) != 0) LinuxPath.Fail(path, LinuxPath.Error());
     }
-    DirectoryEntry[] Entries(string path)
-    {
-        byte[] name = LinuxPath.Name(path);
-        void* directory = Bolt.Runtime.LinuxFile.OpenDirectory(&name[0]);
-        if (directory == null) {
-            int code = LinuxPath.Error();
-            if (code == 20) throw DirectoryNotFoundException("Not a directory: " + path);
-            LinuxPath.Fail(path, code);
-        }
-        List<DirectoryEntry> entries;
-        int* error = Bolt.Runtime.Linux.ErrnoLocation();
-        try {
-            while (true) {
-                *error = 0;
-                byte* record = Bolt.Runtime.LinuxFile.NextEntry(directory);
-                if (record == null) {
-                    if (*error != 0) LinuxPath.Fail(path, *error);
-                    break;
-                }
-                // LP64 Linux dirent: ino64, off64, reclen16, type8, name.
-                byte* start = &record[19];
-                string child = LinuxPath.CString(start);
-                if (child == "." || child == "..") continue;
-                DirectoryEntry entry;
-                entry.Path = Path.Combine(path, child);
-                byte[] childName = LinuxPath.Name(entry.Path);
-                uint kind = LinuxPath.Kind(&childName[0], false, true);
-                entry.IsLink = kind == 40960u;
-                if (entry.IsLink) kind = LinuxPath.Kind(&childName[0], true, true, true);
-                entry.IsFile = kind == 32768u;
-                entry.IsDirectory = kind == 16384u;
-                entries.Add(entry);
-            }
-        } finally { Bolt.Runtime.LinuxFile.CloseDirectory(directory); }
-        return entries.ToArray();
-    }
+    DirectoryEntry[] Entries(string path) { return PosixDirectory.Entries(path); }
 }
 #endif
