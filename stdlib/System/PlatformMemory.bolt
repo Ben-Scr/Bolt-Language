@@ -1,4 +1,4 @@
-#ifdef BoltStandaloneCore
+#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 import System
 import Bolt.Runtime
 namespace System.Memory;
@@ -36,7 +36,7 @@ public:
             if (!Live) return;
             Live = false;
             if (Base != null) {
-                StandaloneCore.Free(Base);
+                ThreadKernel.Free(Base);
                 Base = null; Pointer = null;
                 Ledger.Get().Bytes -= Bytes; Ledger.Get().Count--;
             }
@@ -86,7 +86,7 @@ public:
         try {
             if (bytes > state.Get().Limit - state.Get().Bytes || state.Get().Remaining == 0l)
                 throw OutOfMemoryException("Allocator budget or injected allocation failure.");
-            byte* raw = StandaloneCore.Allocate(size);
+            byte* raw = ThreadKernel.Allocate(size);
             if(raw==null) throw OutOfMemoryException("Allocation failed.");
             ulong address = MemoryOps.Address(raw);
             ulong padding = (alignment - (address & (alignment - 1ul))) & (alignment - 1ul);

@@ -37,6 +37,36 @@ class SharedPayload<T> {
     ~SharedPayload() { if(Pointer!=null)delete Pointer; }
 }
 
+#if (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
+public sealed class Shared<T> {
+private:
+    ICaptureCell<SharedPayload<T>>? cell;
+    T* pointer = null;
+    static Shared<T> Allocate() {
+        Shared<T> result;
+        SharedPayload<T> empty;
+        result.cell=ClosureStorage.Create<SharedPayload<T>>(empty);
+        result.pointer=new T();
+        result.cell.Value.Get().Pointer=result.pointer;
+        return result;
+    }
+public:
+    Shared() {}
+    Shared(T initial) {
+        Shared<T> result=Allocate();
+        cell=result.cell;
+        pointer=result.pointer;
+        *pointer=initial;
+    }
+    static Shared<T> Create() { return Allocate(); }
+    [ReadOnly] bool HasValue => pointer!=null;
+    [ReadOnly] T& Get() {
+        if(!HasValue)throw System.InvalidOperationException("The Shared is empty.");
+        return *pointer;
+    }
+    [ReadOnly] T* Borrow() { return pointer; }
+}
+#else
 public sealed class Shared<T> {
 private:
     ICaptureCell<SharedPayload<T>>? cell;
@@ -62,4 +92,5 @@ public:
     T& Get() { return *cell.Value.Get().Pointer; }
     T* Borrow() { if(cell==null)return null; return cell.Value.Get().Pointer; }
 }
+#endif
 #endif

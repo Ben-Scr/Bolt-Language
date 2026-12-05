@@ -8376,7 +8376,7 @@ public:
 }
 #endif
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/PlatformMemory.bolt", R"BOLT_LIB(#ifdef BoltStandaloneCore
+{"<bolt-stdlib>/System/PlatformMemory.bolt", R"BOLT_LIB(#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 import System
 import Bolt.Runtime
 namespace System.Memory;
@@ -8414,7 +8414,7 @@ public:
             if (!Live) return;
             Live = false;
             if (Base != null) {
-                StandaloneCore.Free(Base);
+                ThreadKernel.Free(Base);
                 Base = null; Pointer = null;
                 Ledger.Get().Bytes -= Bytes; Ledger.Get().Count--;
             }
@@ -8464,18 +8464,18 @@ public:
         try {
             if (bytes > state.Get().Limit - state.Get().Bytes || state.Get().Remaining == 0l)
                 throw OutOfMemoryException("Allocator budget or injected allocation failure.");
-            byte* raw = StandaloneCore.Allocate(size);
+            byte* raw = ThreadKernel.Allocate(size);
             if(raw==null) throw OutOfMemoryException("Allocation failed.");
             ulong address = MemoryOps.Address(raw);
             ulong padding = (alignment - (address & (alignment - 1ul))) & (alignment - 1ul);
             block.Get().Base = raw; block.Get().Pointer = &raw[padding];
             state.Get().Bytes += bytes; state.Get().Count++;
             if (state.Get().Remaining > 0l) state.Get().Remaining--;
-        } finally { state.Get().Unlock(); }
+        })BOLT_LIB"
+R"BOLT_LIB( finally { state.Get().Unlock(); }
         return MemoryBlock(block);
     }
-    void Free(M)BOLT_LIB"
-R"BOLT_LIB(emoryBlock& block)
+    void Free(MemoryBlock& block)
     {
         if (block.Origin != null && block.Origin != state.Borrow()) throw ArgumentException("Memory must be freed by its originating allocator.");
         block.Close();
@@ -8568,11 +8568,11 @@ private:
         if (padding > space || needed > space - padding) return null;
         byte* result = &data[block.Used + padding];
         block.Used += padding + bytes; state.Get().Used += padding + bytes;
-        return result;
+        re)BOLT_LIB"
+R"BOLT_LIB(turn result;
     }
 public:
-    ByteArena(ulong initial = 4096ul, ulong maximum = 1048576ul))BOLT_LIB"
-R"BOLT_LIB(
+    ByteArena(ulong initial = 4096ul, ulong maximum = 1048576ul)
     {
         if (initial == 0ul || initial > maximum) throw ArgumentOutOfRangeException("Invalid arena capacities.");
         state = Shared<ArenaState>.Create(); state.Get().Initial = initial; state.Get().Limit = maximum;
@@ -8658,9 +8658,9 @@ public sealed class ArenaSlice
 public:
     ArenaSlice();
     [NativeProperty("Data")] const byte* Data;
-    [NativeProperty("Length")] const ulong Length;
-    [NativeProperty("IsAlive")] const bool IsAliv)BOLT_LIB"
-R"BOLT_LIB(e;
+    [Nati)BOLT_LIB"
+R"BOLT_LIB(veProperty("Length")] const ulong Length;
+    [NativeProperty("IsAlive")] const bool IsAlive;
     byte Read(ulong index);
     void Write(ulong index, byte value);
 }
@@ -12853,6 +12853,36 @@ class SharedPayload<T> {
     ~SharedPayload() { if(Pointer!=null)delete Pointer; }
 }
 
+#if (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
+public sealed class Shared<T> {
+private:
+    ICaptureCell<SharedPayload<T>>? cell;
+    T* pointer = null;
+    static Shared<T> Allocate() {
+        Shared<T> result;
+        SharedPayload<T> empty;
+        result.cell=ClosureStorage.Create<SharedPayload<T>>(empty);
+        result.pointer=new T();
+        result.cell.Value.Get().Pointer=result.pointer;
+        return result;
+    }
+public:
+    Shared() {}
+    Shared(T initial) {
+        Shared<T> result=Allocate();
+        cell=result.cell;
+        pointer=result.pointer;
+        *pointer=initial;
+    }
+    static Shared<T> Create() { return Allocate(); }
+    [ReadOnly] bool HasValue => pointer!=null;
+    [ReadOnly] T& Get() {
+        if(!HasValue)throw System.InvalidOperationException("The Shared is empty.");
+        return *pointer;
+    }
+    [ReadOnly] T* Borrow() { return pointer; }
+}
+#else
 public sealed class Shared<T> {
 private:
     ICaptureCell<SharedPayload<T>>? cell;
@@ -12878,6 +12908,7 @@ public:
     T& Get() { return *cell.Value.Get().Pointer; }
     T* Borrow() { if(cell==null)return null; return cell.Value.Get().Pointer; }
 }
+#endif
 #endif
 )BOLT_LIB"},
 {"<bolt-stdlib>/System/Span.bolt", R"BOLT_LIB(import Bolt.Runtime
