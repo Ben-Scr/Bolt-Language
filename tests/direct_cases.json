@@ -186,6 +186,12 @@
     "stdout": ""
   },
   {
+    "name": "packed-pointer-index",
+    "file": "tests/native/packed-pointer-index.bolt",
+    "stdout": "",
+    "interpreter_unavailable": "raw pointer indexing or reinterpretation"
+  },
+  {
     "name": "private-array-ranges",
     "file": "tests/native/private-array-ranges.bolt",
     "stdout": ""
@@ -310,6 +316,12 @@
   {
     "name": "array-loop-versioning",
     "file": "tests/native/array-loop-versioning.bolt",
+    "stdout": ""
+  },
+  {
+    "name": "invalid-char-search",
+    "file": "tests/native/invalid-char-search.bolt",
+    "interpreter_unavailable": "raw pointer indexing or reinterpretation",
     "stdout": ""
   },
   {

@@ -1,13 +1,6 @@
 import Bolt.Runtime
 import System
 
-struct TripleByte {
-public:
-    byte A;
-    byte B;
-    byte C;
-}
-
 static class Program {
 public:
     int OverflowAtFill(int bias) {
@@ -35,18 +28,7 @@ public:
         return total;
     }
 
-    bool CheckPackedIndex(int index, long displacement) {
-        TripleByte[] values = new TripleByte[4];
-        TripleByte* middle = &values[2];
-        byte* bytes = (byte*)&values[0];
-        values[index].B = (byte)31;
-        middle[displacement].C = (byte)47;
-        return sizeof(TripleByte) == 3 && bytes[4] == (byte)31 && bytes[5] == (byte)47 &&
-               bytes[3] == (byte)0 && bytes[6] == (byte)0;
-    }
-
     int Main() {
-        if (!CheckPackedIndex(1, -1l)) return 9;
         int limit = 13;
         Buffer<int> sequence;
         for (int i = 0; i < limit; i++) sequence.Add((i ^ 5) & 31);

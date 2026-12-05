@@ -1,0 +1,16 @@
+import System
+
+static class Program {
+public:
+    int Main() {
+#if !BoltStandaloneCore && !BoltCppCompatibility
+        char invalidScalar = 'x';
+        *((uint*)&invalidScalar) = 55296u;
+        try { bool found = "".Contains(invalidScalar); return found ? 29 : 30; }
+        catch (ArgumentException& error) { return 31; }
+        catch (FormatException& error) { return 32; }
+        catch (Exception& error) { if (error.Message != "invalid Unicode scalar value") return 33; }
+#endif
+        return 0;
+    }
+}

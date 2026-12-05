@@ -43,12 +43,6 @@ public:
         string fragment = Bolt.Runtime.NativeString.FromUtf8(&raw[109], 3ul);
         if (!smaller.Contains(continuation) || !smaller.Contains(fragment) ||
             malformed.Contains(continuation) || !"😀".Contains(continuation) || !smaller.Contains('a') || smaller.Contains('é')) return 28;
-        char invalidScalar = 'x';
-        *((uint*)&invalidScalar) = 55296u;
-        try { bool found = "".Contains(invalidScalar); return found ? 29 : 30; }
-        catch (ArgumentException& error) { return 31; }
-        catch (FormatException& error) { return 32; }
-        catch (Exception& error) { if (error.Message != "invalid Unicode scalar value") return 33; }
 #endif
 
         // Whitespace testing stops at the first non-space. Trimming validates
@@ -84,7 +78,7 @@ public:
         string both = input.Trim(), start = input.TrimStart(), end = input.TrimEnd();
         ulong inputSize = 0ul;
         byte* mutableInput = Bolt.Runtime.NativeString.Bytes(input, inputSize);
-        mutableInput[0] = 120;
+        *mutableInput = 120;
         if (both != "abc" || start != "abc" || end != "abc" || input != "xbc") return 13;
 
         // An optional scalar index must still allow reads from the valid prefix.
