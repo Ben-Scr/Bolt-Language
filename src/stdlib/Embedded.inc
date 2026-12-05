@@ -4284,7 +4284,12 @@ private:
     // stream open until the parent has verified and removed this entry.
     int OpenAt(int parent, byte* name, int& fd, void*& stream) {
 #ifdef Linux
-        fd = Bolt.Runtime.LinuxFile.OpenAt(parent, name, 720896, 0u);
+#ifdef ARM64
+        int flags = 524288 | 16384 | 32768;
+#else
+        int flags = 524288 | 65536 | 131072;
+#endif
+        fd = Bolt.Runtime.LinuxFile.OpenAt(parent, name, flags, 0u);
 #elif MacOS
         fd = Bolt.Runtime.PosixDirectoryApi.OpenDirectoryAt(parent, name, 16777216 | 1048576 | 256);
 #else
@@ -4310,11 +4315,11 @@ private:
 #else
         int removeDirectory = 2048;
 #endif
-        if (Bolt.Runtime.PosixDirectoryApi.RemoveAt(parent, name, removeDirectory) != 0) Fail(path, "Remove directory", SystemCalls.Error());
+        if (Bolt.Runtime.PosixDirectoryApi.RemoveAt(parent, name, removeDirectory) != 0) Fail(path, "Remove direct)BOLT_LIB"
+R"BOLT_LIB(ory", SystemCalls.Error());
     }
     void RemoveContents(int fd, void* directory, const string& path) {
-        s)BOLT_LIB"
-R"BOLT_LIB(tring prefix = Prefix(path);
+        string prefix = Prefix(path);
         while (true) {
             byte* name = null;
             ulong length = 0ul;
@@ -4356,11 +4361,14 @@ public:
         int error = OpenAt(parent, &name[0], fd, stream);
         if (error != 0) {
 #ifdef Linux
-            int loop = 40;
+            bool refusedLink = error == 40; // ELOOP
+#elif FreeBSD
+            // openat(O_NOFOLLOW) reports EMLINK for a final symbolic link.
+            bool refusedLink = error == 31 || error == 62;
 #else
-            int loop = 62;
+            bool refusedLink = error == 62; // ELOOP
 #endif
-            if (error == loop || error == 20) {
+            if (refusedLink || error == 20) {
                 if (Bolt.Runtime.PosixDirectoryApi.RemoveAt(parent, &name[0], 0) == 0) return;
                 error = SystemCalls.Error();
             }
@@ -4396,13 +4404,13 @@ public:
                 DirectoryEntry entry;
                 entry.Path = prefix + NativeString.FromUtf8(filename, length);
                 PosixFileStatus status;
-                code = PosixFileStatus.ReadAt(fd, filename, false, status);
+                code = PosixF)BOLT_LIB"
+R"BOLT_LIB(ileStatus.ReadAt(fd, filename, false, status);
                 if (code != 0) Fail(entry.Path, "Inspect entry", code);
                 entry.IsLink = status.Kind == 40960u;
                 if (entry.IsLink) {
                     code = PosixFileStatus.ReadAt(fd, filename, true, status);
-                    if (c)BOLT_LIB"
-R"BOLT_LIB(ode != 0 && code != 2 && code != 20) Fail(entry.Path, "Inspect link", code);
+                    if (code != 0 && code != 2 && code != 20) Fail(entry.Path, "Inspect link", code);
                 }
                 entry.IsDirectory = code == 0 && status.Kind == 16384u;
                 entry.IsFile = code == 0 && status.Kind == 32768u;
