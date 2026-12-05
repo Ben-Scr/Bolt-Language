@@ -1,4 +1,4 @@
-#if Linux && (X64 || ARM64 || RISCV64) && BoltStandaloneCore
+#if Linux && (X64 || ARM64 || RISCV64) && (BoltStandaloneCore || !BoltCppCompatibility)
 import System
 import System.IO
 import System.Collections.Generic
@@ -12,6 +12,12 @@ public:
         if (path == "") throw ArgumentException("The path must not be empty.");
         if (path.Contains('\0')) throw ArgumentException("The path contains a NUL character.");
         return (path + "\0").ToUtf8();
+    }
+    // Copy an OS-provided NUL-terminated path without the standalone-only ABI.
+    string CString(byte* bytes) {
+        ulong length=0ul;
+        while(bytes[length]!=0)length++;
+        return Bolt.Runtime.NativeString.FromUtf8(bytes,length);
     }
     int Error() { return *Bolt.Runtime.Linux.ErrnoLocation(); }
     void Fail(const string& path, int code)
@@ -37,7 +43,7 @@ public:
         if (Bolt.Runtime.LinuxFile.StatusAt(-100, name, &status[0], follow ? 0 : 256) == 0)
             return Mode(&status[0]) & 61440u;
         int code = Error();
-        if (required && !(allowDangling && (code == 2 || code == 20))) Fail(Bolt.Runtime.NativeString.FromUtf8(name, Bolt.Runtime.StandaloneCore.CLength(name)), code);
+        if (required && !(allowDangling && (code == 2 || code == 20))) Fail(CString(name), code);
         return 0u;
     }
     void MoveExclusive(byte* sourceName, byte* destinationName, const string& source)
@@ -151,7 +157,7 @@ private:
                     break;
                 }
                 byte* name = &record[19];
-                string item = Bolt.Runtime.NativeString.FromUtf8(name, Bolt.Runtime.StandaloneCore.CLength(name));
+                string item = LinuxPath.CString(name);
                 if (item == "." || item == "..") continue;
                 string childPath = Path.Combine(path, item);
                 ulong[] observed = new ulong[32];
@@ -251,7 +257,7 @@ public:
                 }
                 // LP64 Linux dirent: ino64, off64, reclen16, type8, name.
                 byte* start = &record[19];
-                string child = Bolt.Runtime.NativeString.FromUtf8(start, Bolt.Runtime.StandaloneCore.CLength(start));
+                string child = LinuxPath.CString(start);
                 if (child == "." || child == "..") continue;
                 DirectoryEntry entry;
                 entry.Path = Path.Combine(path, child);

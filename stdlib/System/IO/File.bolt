@@ -82,7 +82,7 @@ public:
     void Move(string source, string destination, bool overwrite = false) { Bolt.Runtime.IO.FileOps.Move(source, destination, overwrite); }
     long GetLength(string path)
     {
-#if BoltStandaloneCore && (Windows || (Linux && (X64 || ARM64 || RISCV64)))
+#if (BoltStandaloneCore && (Windows || (Linux && (X64 || ARM64 || RISCV64)))) || (!BoltCppCompatibility && ((Windows && (X64 || ARM64)) || (Linux && (X64 || ARM64 || RISCV64))))
         FileHandle reader;
         reader.Open(path, FileMode.Open);
         try { return reader.Length(path); }

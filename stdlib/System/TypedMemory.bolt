@@ -6,14 +6,18 @@ private:
     // Lowering passes the existing read-only value slot to the copy operation.
     static byte* Address<T>(const T& value) { return null; }
 public:
-#ifdef BoltStandaloneCore
     // Borrow contiguous storage for a synchronous read. Array indexing checks the starting offset.
     byte* ArrayData(const byte[]& bytes, int offset) { return Address<byte>(bytes[offset]); }
     // Reading immutable text does not detach shared storage or invalidate its
     // cached hash. The empty string has no backing allocation.
     byte* TextData(const string& value, ulong& length) {
+#ifdef BoltStandaloneCore
         return StandaloneCore.br_string_data(Address<string>(value), &length);
+#else
+        return NativeString.Bytes(value, length);
+#endif
     }
+#ifdef BoltStandaloneCore
     bool ValidText(const string& value) {
         return StandaloneCore.ValidText(StandaloneCore.Ptr(Address<string>(value), 0ul));
     }

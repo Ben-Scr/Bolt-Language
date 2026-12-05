@@ -3495,7 +3495,7 @@ public:
     void Move(string source, string destination, bool overwrite = false) { Bolt.Runtime.IO.FileOps.Move(source, destination, overwrite); }
     long GetLength(string path)
     {
-#if BoltStandaloneCore && (Windows || (Linux && (X64 || ARM64 || RISCV64)))
+#if (BoltStandaloneCore && (Windows || (Linux && (X64 || ARM64 || RISCV64)))) || (!BoltCppCompatibility && ((Windows && (X64 || ARM64)) || (Linux && (X64 || ARM64 || RISCV64))))
         FileHandle reader;
         reader.Open(path, FileMode.Open);
         try { return reader.Length(path); }
@@ -3507,12 +3507,12 @@ public:
 #endif
     }
     byte[] ReadAllBytes(string path)
-    {
+   )BOLT_LIB"
+R"BOLT_LIB( {
 #ifdef BoltStandaloneCore
         byte[] bytes;
         ReadBytes(path, bytes);
-        return byte)BOLT_LIB"
-R"BOLT_LIB(s;
+        return bytes;
 #else
         FileHandle reader;
         reader.Open(path, FileMode.Open);
@@ -5196,7 +5196,7 @@ R"BOLT_LIB(    LocalTime(result, checked);
 }
 #endif
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/LinuxFileApi.bolt", R"BOLT_LIB(#if Linux && (X64 || ARM64 || RISCV64) && BoltStandaloneCore
+{"<bolt-stdlib>/System/LinuxFileApi.bolt", R"BOLT_LIB(#if Linux && (X64 || ARM64 || RISCV64) && (BoltStandaloneCore || !BoltCppCompatibility)
 namespace Bolt.Runtime.LinuxFile;
 [Header("sys/stat.h"), Native("fstatat")]
 extern "C" int StatusAt(int directory, byte* path, void* status, int flags);
@@ -5236,7 +5236,7 @@ extern "C" long RenameNoReplace(long number, int fromDirectory, byte* source, in
 
 #endif
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/LinuxFileOps.bolt", R"BOLT_LIB(#if Linux && (X64 || ARM64 || RISCV64) && BoltStandaloneCore
+{"<bolt-stdlib>/System/LinuxFileOps.bolt", R"BOLT_LIB(#if Linux && (X64 || ARM64 || RISCV64) && (BoltStandaloneCore || !BoltCppCompatibility)
 import System
 import System.IO
 import System.Collections.Generic
@@ -5250,6 +5250,12 @@ public:
         if (path == "") throw ArgumentException("The path must not be empty.");
         if (path.Contains('\0')) throw ArgumentException("The path contains a NUL character.");
         return (path + "\0").ToUtf8();
+    }
+    // Copy an OS-provided NUL-terminated path without the standalone-only ABI.
+    string CString(byte* bytes) {
+        ulong length=0ul;
+        while(bytes[length]!=0)length++;
+        return Bolt.Runtime.NativeString.FromUtf8(bytes,length);
     }
     int Error() { return *Bolt.Runtime.Linux.ErrnoLocation(); }
     void Fail(const string& path, int code)
@@ -5275,7 +5281,7 @@ public:
         if (Bolt.Runtime.LinuxFile.StatusAt(-100, name, &status[0], follow ? 0 : 256) == 0)
             return Mode(&status[0]) & 61440u;
         int code = Error();
-        if (required && !(allowDangling && (code == 2 || code == 20))) Fail(Bolt.Runtime.NativeString.FromUtf8(name, Bolt.Runtime.StandaloneCore.CLength(name)), code);
+        if (required && !(allowDangling && (code == 2 || code == 20))) Fail(CString(name), code);
         return 0u;
     }
     void MoveExclusive(byte* sourceName, byte* destinationName, const string& source)
@@ -5329,11 +5335,11 @@ public:
             uint mode = LinuxPath.Mode(&src[0]);
             if ((mode & 61440u) != 32768u) throw IOException("Source is not a regular file.");
             // Open without O_TRUNC. First reject non-files and same-inode aliases.
-            int flags = 526336 | 1 | 64;
+            int flags = 52633)BOLT_LIB"
+R"BOLT_LIB(6 | 1 | 64;
             if (!overwrite) flags |= 128;
             int output = Bolt.Runtime.LinuxFile.OpenAt(-100, &b[0], flags, mode & 511u);
-            if (output < 0) LinuxPath.Fail(destination, LinuxPath.)BOLT_LIB"
-R"BOLT_LIB(Error());
+            if (output < 0) LinuxPath.Fail(destination, LinuxPath.Error());
             try {
                 if (Bolt.Runtime.LinuxFile.Status(output, &dst[0]) != 0) LinuxPath.Fail(destination, LinuxPath.Error());
                 if ((LinuxPath.Mode(&dst[0]) & 61440u) != 32768u || (src[0] == dst[0] && src[1] == dst[1]))
@@ -5390,7 +5396,7 @@ private:
                     break;
                 }
                 byte* name = &record[19];
-                string item = Bolt.Runtime.NativeString.FromUtf8(name, Bolt.Runtime.StandaloneCore.CLength(name));
+                string item = LinuxPath.CString(name);
                 if (item == "." || item == "..") continue;
                 string childPath = Path.Combine(path, item);
                 ulong[] observed = new ulong[32];
@@ -5404,10 +5410,10 @@ private:
                         if (Bolt.Runtime.LinuxFile.Status(child, &opened[0]) != 0) LinuxPath.Fail(childPath, LinuxPath.Error());
                         if (!Same(observed, opened)) Changed(childPath);
                         RemoveContents(child, childPath);
-                        ulong[] current = new ulong[32];
+                        ulong[] )BOLT_LIB"
+R"BOLT_LIB(current = new ulong[32];
                         if (Bolt.Runtime.LinuxFile.StatusAt(descriptor, name, &current[0], 256) != 0)
-                      )BOLT_LIB"
-R"BOLT_LIB(      LinuxPath.Fail(childPath, LinuxPath.Error());
+                            LinuxPath.Fail(childPath, LinuxPath.Error());
                         if (!Same(opened, current)) Changed(childPath);
                         if (Bolt.Runtime.LinuxFile.UnlinkAt(descriptor, name, 512) != 0)
                             LinuxPath.Fail(childPath, LinuxPath.Error());
@@ -5491,10 +5497,10 @@ public:
                 }
                 // LP64 Linux dirent: ino64, off64, reclen16, type8, name.
                 byte* start = &record[19];
-                string child = Bolt.Runtime.NativeString.FromUtf8(start, Bolt.Runtime.StandaloneCore.CLength(start));
+                string child = LinuxPath.CS)BOLT_LIB"
+R"BOLT_LIB(tring(start);
                 if (child == "." || child == "..") continue;
-             )BOLT_LIB"
-R"BOLT_LIB(   DirectoryEntry entry;
+                DirectoryEntry entry;
                 entry.Path = Path.Combine(path, child);
                 byte[] childName = LinuxPath.Name(entry.Path);
                 uint kind = LinuxPath.Kind(&childName[0], false, true);
@@ -8054,7 +8060,7 @@ R"BOLT_LIB(s[first], length);
 {"<bolt-stdlib>/System/PlatformIO.bolt", R"BOLT_LIB(import System.IO
 import System
 namespace Bolt.Runtime.IO;
-#ifdef BoltStandaloneCore
+#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 // The caller owns one open handle from Open through Close, including on errors.
 struct FileHandle
 {
@@ -8158,10 +8164,10 @@ public:
         try {
             ushort permissions = (ushort)438; // 0666, subject to umask
             if (!reading && Bolt.Runtime.StandalonePosix.SetFileSecurity(security, 4, &permissions) != 0)
-                Fail(path, "Open", LastError());
+     )BOLT_LIB"
+R"BOLT_LIB(           Fail(path, "Open", LastError());
             int flags = 16777216; // O_CLOEXEC
-    )BOLT_LIB"
-R"BOLT_LIB(        if (!reading) flags |= 1 | 512 | (append ? 8 : 1024); // O_WRONLY | O_CREAT | (O_APPEND or O_TRUNC)
+            if (!reading) flags |= 1 | 512 | (append ? 8 : 1024); // O_WRONLY | O_CREAT | (O_APPEND or O_TRUNC)
             while (true) {
                 descriptor = Bolt.Runtime.StandalonePosix.OpenFile(&name[0], flags, security);
                 if (descriptor >= 0) break;
@@ -8257,11 +8263,11 @@ private:
                 Fail(path, "Write", code);
             }
 #endif
-            if (written == 0) throw IOException("Write made no progress for '" + path + "'.");
+            if (written == 0) throw IOException)BOLT_LIB"
+R"BOLT_LIB(("Write made no progress for '" + path + "'.");
             offset += (int)written;
         }
- )BOLT_LIB"
-R"BOLT_LIB(   }
+    }
 public:
     void WriteAll(const string& path, const byte[]& bytes)
     {
@@ -8312,7 +8318,7 @@ public:
     void Close(const string& path) { stream.Close(); }
 }
 #endif
-#if (Windows || (Linux && (X64 || ARM64 || RISCV64))) && BoltStandaloneCore
+#if ((Windows || (Linux && (X64 || ARM64 || RISCV64))) && BoltStandaloneCore) || (!BoltCppCompatibility && ((Windows && (X64 || ARM64)) || (Linux && (X64 || ARM64 || RISCV64))))
 public struct DirectoryEntry
 {
 public:
@@ -17928,14 +17934,18 @@ private:
     // Lowering passes the existing read-only value slot to the copy operation.
     static byte* Address<T>(const T& value) { return null; }
 public:
-#ifdef BoltStandaloneCore
     // Borrow contiguous storage for a synchronous read. Array indexing checks the starting offset.
     byte* ArrayData(const byte[]& bytes, int offset) { return Address<byte>(bytes[offset]); }
     // Reading immutable text does not detach shared storage or invalidate its
     // cached hash. The empty string has no backing allocation.
     byte* TextData(const string& value, ulong& length) {
+#ifdef BoltStandaloneCore
         return StandaloneCore.br_string_data(Address<string>(value), &length);
+#else
+        return NativeString.Bytes(value, length);
+#endif
     }
+#ifdef BoltStandaloneCore
     bool ValidText(const string& value) {
         return StandaloneCore.ValidText(StandaloneCore.Ptr(Address<string>(value), 0ul));
     }
@@ -18542,7 +18552,7 @@ R"BOLT_LIB(s.SystemTimeToFileTime(
 }
 #endif
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/WindowsFileOps.bolt", R"BOLT_LIB(#if Windows && BoltStandaloneCore
+{"<bolt-stdlib>/System/WindowsFileOps.bolt", R"BOLT_LIB(#if Windows && (BoltStandaloneCore || (!BoltCppCompatibility && (X64 || ARM64)))
 import System
 import System.IO
 import System.Collections.Generic
@@ -18630,8 +18640,8 @@ public:
         uint code = Bolt.Runtime.Windows.GetLastError();
         if (code != 2u && code != 3u) WindowsPath.Fail(code, "Delete", path);
     }
-    void Copy(string source, string destination, bo)BOLT_LIB"
-R"BOLT_LIB(ol overwrite)
+    )BOLT_LIB"
+R"BOLT_LIB(void Copy(string source, string destination, bool overwrite)
     {
         byte[] from = WindowsPath.Wide(source), to = WindowsPath.Wide(destination);
         if (Bolt.Runtime.StandaloneWindows.CopyFile((ushort*)&from[0], (ushort*)&to[0], overwrite ? 0 : 1) == 0)
@@ -18704,10 +18714,10 @@ private:
                 bool dot = units == 1 && name[0] == 46; bool dotdot = units == 2 && name[0] == 46 && name[1] == 46;
                 if (!dot && !dotdot) {
                     string childPath = Path.Combine(path, Bolt.Runtime.SystemCalls.FromWide(name, units));
-                    void* child = OpenRelative(directory, name, (ushort)bytes, childPath);
+                    void* child = OpenRelative(directory, name, (ushort))BOLT_LIB"
+R"BOLT_LIB(bytes, childPath);
                     try {
-  )BOLT_LIB"
-R"BOLT_LIB(                      uint attributes = Attributes(child, childPath);
+                        uint attributes = Attributes(child, childPath);
                         if ((attributes & 16u) != 0u && (attributes & 1024u) == 0u) RemoveContents(child, childPath);
                         DeleteHandle(child, childPath); removed = true;
                     } finally { Bolt.Runtime.StandaloneWindows.Close(child); }
@@ -18790,8 +18800,8 @@ private:
         byte[] wideRoot = WindowsPath.Wide(path);
         ushort* root = (ushort*)&wideRoot[0];
         uint attributes = Bolt.Runtime.StandaloneWindows.Attributes(root);
-        if (attributes == uint.MaxValue) WindowsPath.Fail(Bolt.Runtime.Windows.)BOLT_LIB"
-R"BOLT_LIB(GetLastError(), "List directory", path);
+        if (attributes == uint.M)BOLT_LIB"
+R"BOLT_LIB(axValue) WindowsPath.Fail(Bolt.Runtime.Windows.GetLastError(), "List directory", path);
         uint targetError = 0u;
         attributes = WindowsPath.TargetAttributes(root, attributes, targetError);
         if (targetError != 0u) WindowsPath.Fail(targetError, "List directory", path);

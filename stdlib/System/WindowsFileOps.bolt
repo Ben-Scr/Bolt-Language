@@ -1,4 +1,4 @@
-#if Windows && BoltStandaloneCore
+#if Windows && (BoltStandaloneCore || (!BoltCppCompatibility && (X64 || ARM64)))
 import System
 import System.IO
 import System.Collections.Generic

@@ -1,7 +1,7 @@
 import System.IO
 import System
 namespace Bolt.Runtime.IO;
-#ifdef BoltStandaloneCore
+#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 // The caller owns one open handle from Open through Close, including on errors.
 struct FileHandle
 {
@@ -257,7 +257,7 @@ public:
     void Close(const string& path) { stream.Close(); }
 }
 #endif
-#if (Windows || (Linux && (X64 || ARM64 || RISCV64))) && BoltStandaloneCore
+#if ((Windows || (Linux && (X64 || ARM64 || RISCV64))) && BoltStandaloneCore) || (!BoltCppCompatibility && ((Windows && (X64 || ARM64)) || (Linux && (X64 || ARM64 || RISCV64))))
 public struct DirectoryEntry
 {
 public:

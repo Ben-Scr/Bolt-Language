@@ -1,4 +1,4 @@
-#if Linux && (X64 || ARM64 || RISCV64) && BoltStandaloneCore
+#if Linux && (X64 || ARM64 || RISCV64) && (BoltStandaloneCore || !BoltCppCompatibility)
 namespace Bolt.Runtime.LinuxFile;
 [Header("sys/stat.h"), Native("fstatat")]
 extern "C" int StatusAt(int directory, byte* path, void* status, int flags);
