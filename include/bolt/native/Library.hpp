@@ -10,6 +10,7 @@ bool library_pair(const bolt::Class&);
 bool library_type_supported(const bolt::Class&);
 bool library_primitive_method(const bolt::Class&,const Method&);
 std::string library_method_key(const bolt::Class&,const Method&);
+std::string library_method_key(const Program&,const bolt::Class&,const Method&);
 std::string library_property_key(const bolt::Class&,const Field&);
 std::uint64_t library_schema() noexcept;
 int library_operation(const std::string& key);

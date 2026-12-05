@@ -329,7 +329,7 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
                 return {"byte[]",output};
             }
         }
-        return library_call(native_abi::library_method_key(c,m),m.is_constructor?c.name:m.type,object,args,m.is_constructor?object:0);
+        return library_call(native_abi::library_method_key(lower.program,c,m),m.is_constructor?c.name:m.type,object,args,m.is_constructor?object:0);
     }
 
     std::vector<Reg> passed{context};Reg output=0;
@@ -419,7 +419,7 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
     return {m.type,output?output:result};
 }
 Value Builder::invoke_operator(const Class& c,const Method& m,std::vector<Value> operands){
-    if(c.is_native){std::vector<std::pair<std::string,Reg>> args;for(std::size_t i=0;i<operands.size();++i){auto t=referred(m.parameters[i].type);args.emplace_back(t,memory(snapshot(converted(std::move(operands[i]),t))));}return library_call(native_abi::library_method_key(c,m),m.type,0,args);}
+    if(c.is_native){std::vector<std::pair<std::string,Reg>> args;for(std::size_t i=0;i<operands.size();++i){auto t=referred(m.parameters[i].type);args.emplace_back(t,memory(snapshot(converted(std::move(operands[i]),t))));}return library_call(native_abi::library_method_key(lower.program,c,m),m.type,0,args);}
 
     std::vector<Reg> args{context};Reg output=0;
     if(lower.layout(m.type).aggregate){output=temp(m.type);args.push_back(output);}

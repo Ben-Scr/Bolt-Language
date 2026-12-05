@@ -1,0 +1,46 @@
+import System
+import System.IO
+
+enum Code8 : byte { High=171 }
+enum Signed16 : short { Negative=-2 }
+enum Code16 : ushort { Value=4660 }
+enum Signed32 { Negative=-2147483647 }
+enum Code32 : uint { High=3735928559u }
+enum Signed64 : long { Negative=-4294967297l }
+enum Code64 : ulong { High=9223372036854775809ul }
+
+static class Program {
+public:
+    int Main() {
+        MemoryStream stream;
+        BinaryWriter writer=BinaryWriter(stream,true);
+        writer.Write<Code8>(Code8.High);
+        writer.Write<Signed16>(Signed16.Negative);
+        writer.Write(Code16.Value);
+        writer.Write<Signed32>(Signed32.Negative);
+        writer.Write<Code32>(Code32.High);
+        writer.Write<Signed64>(Signed64.Negative);
+        writer.Write<Code64>(Code64.High);
+        writer.Close();
+        byte[] wire=stream.ToArray();
+        byte[] expected={171,254,255,52,18,1,0,0,128,239,190,173,222,
+                         255,255,255,255,254,255,255,255,1,0,0,0,0,0,0,128};
+        if(wire.Length!=expected.Length)return 1;
+        for(int i=0;i<expected.Length;i++)if(wire[i]!=expected[i])return 2;
+        stream.Seek(0);
+        BinaryReader reader=BinaryReader(stream,true);
+        if(reader.Read<Code8>()!=Code8.High || reader.Read<Signed16>()!=Signed16.Negative ||
+           reader.Read<Code16>()!=Code16.Value || reader.Read<Signed32>()!=Signed32.Negative ||
+           reader.Read<Code32>()!=Code32.High || reader.Read<Signed64>()!=Signed64.Negative ||
+           reader.Read<Code64>()!=Code64.High)return 3;
+        stream.Seek(24);
+        try { reader.Read<Code64>();return 4; } catch(EndOfStreamException& e) {}
+        if(stream.Position!=expected.Length)return 5;
+        stream.Seek(0);stream.WriteByte(99);stream.Seek(0);
+        if((byte)reader.Read<Code8>()!=99)return 6;
+        reader.Close();
+        try { reader.Read<Code8>();return 7; } catch(ObjectDisposedException& e) {}
+        try { writer.Write<Code8>(Code8.High);return 8; } catch(ObjectDisposedException& e) {}
+        return 0;
+    }
+}

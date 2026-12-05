@@ -342,6 +342,12 @@
     "stdout": ""
   },
   {
+    "name": "binary-enum-wire",
+    "interpreter_unavailable": "native type System.IO.Stream",
+    "file": "tests/native/binary-enum-wire.bolt",
+    "stdout": ""
+  },
+  {
     "name": "stream-read-remaining",
     "interpreter_unavailable": "native type System.IO.Stream",
     "file": "tests/native/stream-read-remaining.bolt",

@@ -50,6 +50,21 @@ bool library_primitive_method(const bolt::Class& c,const Method& m){
     }
     return c.name=="Bolt.Runtime.Bits"&&c.native_cpp=="bolt::platform::Bits"&&(m.name=="Add64"||m.name=="Multiply64")&&m.type=="ulong"&&m.parameters.size()==2&&m.parameters[0].type=="ulong"&&m.parameters[1].type=="ulong";
 }
+std::string library_method_key(const Program& program,const bolt::Class& c,const Method& m){
+    // Enum reads and writes use precisely the declared integer representation.
+    // Keep the enum descriptor at the call site so all other Bolt type checks
+    // and the size check on the existing scalar bridge remain in effect.
+    if(c.token.at.file=="<bolt-stdlib>/System/IO.bolt" && m.specialization_types.size()==1){
+        if(const auto* e=program.find_enum(m.specialization_types.front())){
+            if(c.name=="System.IO.BinaryReader" && m.name=="Read" && m.parameters.empty() && m.type==e->name)
+                return c.native_cpp+"::Read()->"+e->underlying;
+            if(c.name=="System.IO.BinaryWriter" && m.name=="Write" && m.parameters.size()==1 &&
+               m.parameters[0].type==e->name && m.type=="void")
+                return c.native_cpp+"::Write("+e->underlying+")->void";
+        }
+    }
+    return library_method_key(c,m);
+}
 std::string library_method_key(const bolt::Class& c,const Method& m){
     std::string key=c.native_cpp+"::"+(m.is_constructor?"$new":m.native_name.empty()?m.name:m.native_name)+"(";
     bool first=true;for(const auto& p:m.parameters){if(!first)key+=",";first=false;key+=referred(p.type);}
@@ -140,7 +155,7 @@ std::string direct_requirement(const Program& p){
                 auto m=method_by_id(*c,e.resolved);
                 if(c->is_native){
                     if(!library_type_supported(*c))failure="native type "+c->name;
-                    else if(m&&!library_primitive_method(*c,*m)&&library_operation(library_method_key(*c,*m))<0)failure="native operation "+c->name+"."+m->name;
+                    else if(m&&!library_primitive_method(*c,*m)&&library_operation(library_method_key(p,*c,*m))<0)failure="native operation "+c->name+"."+m->name;
                 } else if(m&&m->is_extern){
                     if(auto reason=direct_extern_requirement(p,*m);!reason.empty())failure=reason;
                 }
