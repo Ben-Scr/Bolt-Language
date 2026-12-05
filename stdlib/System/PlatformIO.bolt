@@ -272,6 +272,7 @@ public:
     bool IsLink;
 }
 #else
+#if BoltCppCompatibility || !((MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 [Native("bolt::platform::FileOps")]
 public static class FileOps
 {
@@ -281,6 +282,7 @@ public:
     void Copy(string source, string destination, bool overwrite);
     void Move(string source, string destination, bool overwrite);
 }
+#endif
 
 [Native("bolt::platform::DirectoryEntry")]
 public class DirectoryEntry
@@ -291,6 +293,7 @@ public:
     [NativeProperty("IsFile")] const bool IsFile;
     [NativeProperty("IsLink")] const bool IsLink;
 }
+#if BoltCppCompatibility || !((MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 [Native("bolt::platform::DirectoryOps")]
 public static class DirectoryOps
 {
@@ -305,6 +308,7 @@ public:
     void Current(string path);
     DirectoryEntry[] Entries(string path);
 }
+#endif
 #endif
 #if !(BoltStandaloneCore && (Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64))))
 [Native("bolt::platform::WriterLease")]

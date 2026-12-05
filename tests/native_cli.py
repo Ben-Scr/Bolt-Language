@@ -99,6 +99,19 @@ def main():
                     cwd=minimal, input=b's'*24576+b'end', capture_output=True, timeout=90)
                 assert hosted.returncode == 0, (hosted.returncode, hosted.stdout, hosted.stderr)
                 passed('Hosted file reads handle empty, Unicode, non-seekable and large files')
+                metadata = tmp/'hosted-posix-metadata'
+                metadata.mkdir()
+                (metadata/'file').write_bytes(b'x')
+                (metadata/'dir').mkdir()
+                (metadata/'file-link').symlink_to('file')
+                (metadata/'dir-link').symlink_to('dir', target_is_directory=True)
+                (metadata/'dangling').symlink_to('missing')
+                os.mkfifo(metadata/'pipe')
+                hosted = subprocess.run([bolt, 'run', ROOT/'tests/native/posix-file-metadata.bolt',
+                                         '--jit', '--backend', backend], cwd=metadata, capture_output=True, timeout=90)
+                assert hosted.returncode == 0, (hosted.returncode, hosted.stdout, hosted.stderr)
+                assert not (metadata/'dangling').is_symlink()
+                passed('Hosted POSIX metadata handles links, special files, Unicode and typed errors')
             cases={'native/path-components':'','native/scalar-math':'','native/runtime-free-numeric-parsing':'','native/runtime-free-collection-values':'','native/runtime-free-values':'','native/runtime-free-systems':'',
                    'native/gcm-authentication':'',
                    'native/runtime-free-float-formatting':'','native/runtime-free-integer-formatting':'',

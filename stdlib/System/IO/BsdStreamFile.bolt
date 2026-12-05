@@ -23,6 +23,7 @@ struct BsdFileStatus
     long ChangeSeconds, ChangeNanos, BirthSeconds, BirthNanos;
 public:
     long Size;
+    uint Kind => (uint)Mode & 61440u;
 private:
     long Blocks;
     int BlockSize;

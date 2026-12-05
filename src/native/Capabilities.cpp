@@ -17,6 +17,9 @@ bool library_pair(const bolt::Class& c){return c.is_native&&c.token.at.file.star
 bool library_type_supported(const bolt::Class& c){
     if(library_pair(c))return true;
     if(!c.is_native||!c.token.at.file.starts_with("<bolt-stdlib>"))return false;
+    if(c.token.at.file=="<bolt-stdlib>/System/IO/BsdFileOps.bolt" &&
+       ((c.name=="Bolt.Runtime.IO.BsdNativeFileOps" && c.native_cpp=="bolt::platform::FileOps") ||
+        (c.name=="Bolt.Runtime.IO.BsdNativeDirectoryOps" && c.native_cpp=="bolt::platform::DirectoryOps"))) return true;
     if(c.name=="Bolt.Runtime.ExecutionMemory" && c.native_cpp=="bolt::platform::ExecutionMemory")return true;
     if(c.name=="Bolt.Runtime.AtomicOps" && c.native_cpp=="bolt::platform::AtomicOps")return true;
     if(c.name=="Bolt.Runtime.ThreadCallback"&&c.native_cpp=="bolt::platform::ThreadCallback")return true;
