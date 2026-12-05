@@ -451,8 +451,10 @@ Value Builder::string_call(const std::string& method,const std::string& result,s
     if(native && native->token.at.file=="<bolt-stdlib>/System/NativeString.bolt"){
         if(const auto* m=find_method(*native,method);m && m->is_public){
             std::vector<Reg> args{context};
+            if(lower.layout(result).aggregate && !output)output=temp(result);
+            if(output && method!="ToUtf8")args.push_back(output);
             for(const auto& value:values)args.push_back(value.value);
-            if(method=="ToUtf8"){if(!output)output=temp(result);args.push_back(output);}
+            if(method=="ToUtf8")args.push_back(output);
             const auto reg=call(method_symbol(*native,*m),lower.result_type(*m),std::move(args),true,false);
             return {result,output?output:reg};
         }

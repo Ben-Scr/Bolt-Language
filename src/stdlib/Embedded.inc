@@ -6406,19 +6406,142 @@ R"BOLT_LIB(left[0] != right[0] || left[count - 1ul] != right[count - 1ul]) retur
         return CompareBytes(left, right, count) == 0;
     }
 
+    void InvalidUtf8(int reason)
+    {
+#ifdef BoltStandaloneCore
+        throw System.FormatException("Invalid UTF-8 sequence.");
+#else
+        if (reason == 1) throw System.Exception("invalid UTF-8 continuation");
+        if (reason == 2) throw System.Exception("invalid UTF-8 scalar");
+        throw System.Exception("invalid UTF-8 text");
+#endif
+    }
+
+    bool NextIsWhite(byte* data, ulong length, ulong& at)
+    {
+        uint first = (uint)data[at++];
+        if (first < 128u) return first == 32u || (first >= 9u && first <= 13u);
+        uint tails = first >= 194u && first <= 223u ? 1u :
+                     first >= 224u && first <= 239u ? 2u :
+                     first >= 240u && first <= 244u ? 3u : 0u;
+        if (tails == 0u || length - at < (ulong)tails) InvalidUtf8(0);
+        uint b1 = (uint)data[at++];
+        if ((b1 & 192u) != 128u) InvalidUtf8(1);
+        if (tails == 1u)
+            return first == 194u && (b1 == 133u || b1 == 160u);
+        uint b2 = (uint)data[at++];
+        if ((b2 & 192u) != 128u) InvalidUtf8(1);
+        if (tails == 2u) {
+            uint scalar = ((first & 15u) << 12) | ((b1 & 63u) << 6) | (b2 & 63u);
+            if (scalar < 2048u || (scalar >= 55296u && scalar <= 57343u)) InvalidUtf8(2);
+            return System.Text.EncodingPrimitives.IsUnicodeWhitespace(scalar);
+        }
+        uint b3 = (uint)data[at++];
+        if ((b3 & 192u) != 128u) InvalidUtf8(1);
+        if ((first == 240u && b1 < 144u) || (first == 244u && b1 > 143u)) InvalidUtf8(2);
+        return false;
+    }
+
+    // Only complete ASCII words are read. Interior whitespace in a word
+    // bounded by non-whitespace bytes cannot affect either trim boundary.
+    ulong AsciiEnd(byte* data, ulong length, ulong at)
+    {
+        ulong words = (length - at) >> 3;
+        if (words == 0ul) return at;
+        ulong* input = (ulong*)&data[at];
+        ulong i = 0ul;
+        // 0x8080808080808080 marks the high bit of each byte.
+        while (i < words && (input[i] & 9259542123273814144ul) == 0ul) i++;
+        return at + (i << 3);
+    }
+
+    ulong SkipSpaces(byte* data, ulong length, ulong at)
+    {
+        ulong words = (length - at) >> 3;
+        if (words == 0ul) return at;
+        ulong* input = (ulong*)&data[at];
+        ulong i = 0ul;
+        // 0x2020202020202020 is eight space bytes.
+        while (i < words && input[i] == 2314885530818453536ul) i++;
+        return at + (i << 3);
+    }
+
+    bool AsciiWhite(byte value) { return value == 32 || (value >= 9 && value <= 13); }
+
+    string TrimSides(const string& value, bool left, bool right)
+    {
+        ulong length = 0ul, at = 0ul, start = 0ul, end = 0ul;
+        byte* data = ReadBytes(value, length);
+        while (at < length) {
+            if (data[at] < 128 && length - at >= 8ul) {
+                ulong stop = AsciiEnd(data, length, at);
+                if (stop > at) {
+                    if (left && end == 0ul) {
+                        if (data[at] == 32) at = SkipSpaces(data, stop, at);
+                        while (at < stop && AsciiWhite(data[at])) at++;
+                        start = at;
+                    }
+                    if (at < stop) {
+                        ulong tail = stop;
+                        if (right) while (tail > at && AsciiWhite(data[tail - 1ul])) tail--;
+                        if (tail > at) end = tail;
+                    }
+                    at = stop;
+                    continue;
+                }
+            }
+            if (NextIsWhite(data, length, at)) {
+                if (left && end == 0ul) start = at;
+            } else end = at;
+        }
+        if (!right) end = length;
+        if (end <= start) return "";
+        return NativeString.FromUtf8(&data[start], end - start);
+    }
+
 public:
     void ToUtf8(const string& value, byte[]& result)
     {
         ulong length = 0ul;
         byte* source = ReadBytes(value, length);
         int count = (int)length;
-        AllocateBytes(result, count);
+        AllocateBytes(resu)BOLT_LIB"
+R"BOLT_LIB(lt, count);
         if (count == 0) return;
         byte* output = &result[0];
         // ToUtf8 preserves the stored bytes, including NULs and malformed
         // input supplied by native code. Each call returns independent storage.
         CopyBytes(output, source, count);
     }
+
+    bool IsNullOrEmpty(const string& value)
+    {
+        ulong length = 0ul;
+        ReadBytes(value, length);
+#ifdef BoltStandaloneCore
+        return (int)length == 0;
+#else
+        return length == 0ul;
+#endif
+    }
+
+    bool IsNullOrWhiteSpace(const string& value)
+    {
+        ulong length = 0ul, at = 0ul;
+        byte* data = ReadBytes(value, length);
+        while (at < length) {
+            if (data[at] == 32 && length - at >= 8ul) {
+                ulong next = SkipSpaces(data, length, at);
+                if (next != at) { at = next; continue; }
+            }
+            if (!NextIsWhite(data, length, at)) return false;
+        }
+        return true;
+    }
+
+    string Trim(const string& value) { return TrimSides(value, true, true); }
+    string TrimStart(const string& value) { return TrimSides(value, true, false); }
+    string TrimEnd(const string& value) { return TrimSides(value, false, true); }
 
     bool StartsWith(const string& text, const string& pattern)
     {
@@ -15429,9 +15552,9 @@ R"BOLT_LIB(length) break;
     bool EndsWith(const string& text, const string& pattern) { return text.EndsWith(pattern); }
     int Compare(const string& a, const string& b) { return string.Compare(a, b); }
     bool Equals(const string& a, const string& b) { return string.Equals(a, b); }
-    bool IsNullOrEmpty(const string& text) { return ByteLength(text) == 0; }
-    bool White(uint c) { return (c >= 9u && c <= 13u) || c == 32u || c == 133u || c == 160u || c == 5760u || (c >= 8192u && c <= 8202u) || c == 8232u || c == 8233u || c == 8239u || c == 8287u || c == 12288u; }
-    bool IsNullOrWhiteSpace(const string& text) { ulong length = 0ul, at = 0ul; byte* data = NativeString.Bytes(text, length); while (at < length) if (!White(Decode(data, length, at))) return false; return true; }
+    bool IsNullOrEmpty(const string& text) { return string.IsNullOrEmpty(text); }
+    bool White(uint c) { return System.Text.EncodingPrimitives.IsUnicodeWhitespace(c); }
+    bool IsNullOrWhiteSpace(const string& text) { return string.IsNullOrWhiteSpace(text); }
     string Substring(const string& text, int start, int count) {
         if (count < -1) throw ArgumentOutOfRangeException("Count must be -1 or nonnegative.");
         ulong length = 0ul; byte* data = NativeString.Bytes(text, length); ulong from = Offset(data, length, start); byte* begin = from == length ? null : &data[from];
@@ -15441,11 +15564,11 @@ R"BOLT_LIB(length) break;
     string Substring(const string& text, int start) { return Substring(text, start, -1); }
     string Remove(const string& text, int start, int count) { if (count < -1) throw ArgumentOutOfRangeException("Count must be -1 or nonnegative."); string left = Substring(text, 0, start); string right = count == -1 ? "" : Substring(text, start + count); return left + right; }
     string Remove(const string& text, int start) { return Remove(text, start, -1); }
-    string Insert(const string& text, int start, const string& value) { return Substring(text, 0, start) + va)BOLT_LIB"
-R"BOLT_LIB(lue + Substring(text, start); }
+    string Insert(const string& text, int start, const string& value) { return Substring(text, 0, start) + value + Substring(text, start); }
     string Replace(const string& text, const string& oldValue, const string& newValue) {
         ulong length = 0ul, size = 0ul;
-        byte* data = NativeString.Bytes(text, length), token = NativeString.Bytes(oldValue, size);
+        byte* data = NativeString.Bytes(text, length), token = NativeString.B)BOLT_LIB"
+R"BOLT_LIB(ytes(oldValue, size);
         if (size == 0ul) throw ArgumentException("Replace needs a nonempty old value.");
         ulong at = 0ul, matches = 0ul, index = 0ul;
         while (FindNext<ulong>(data, length, token, size, at, index)) {
@@ -15482,14 +15605,16 @@ R"BOLT_LIB(lue + Substring(text, start); }
     }
     string Replace(const string& text, char oldValue, char newValue) { return Replace(text, (string)oldValue, (string)newValue); }
     string TrimSides(const string& text, bool left, bool right) {
-        ulong length = 0ul, at = 0ul, begin = 0ul, end = 0ul; byte* data = NativeString.Bytes(text, length); bool leading = true;
-        while (at < length) { ulong before = at; uint value = Decode(data, length, at); if (White(value)) { if (leading && left) begin = at; } else { leading = false; end = at; } }
-        if (!right) end = length; if (end < begin) end = begin;
-        return NativeString.FromUtf8(begin == length ? null : &data[begin], end - begin);
+        if (left) return right ? text.Trim() : text.TrimStart();
+        if (right) return text.TrimEnd();
+        ulong length = 0ul, at = 0ul;
+        byte* data = NativeString.Bytes(text, length);
+        while (at < length) Decode(data, length, at);
+        return NativeString.FromUtf8(data, length);
     }
-    string Trim(const string& text) { return TrimSides(text, true, true); }
-    string TrimStart(const string& text) { return TrimSides(text, true, false); }
-    string TrimEnd(const string& text) { return TrimSides(text, false, true); }
+    string Trim(const string& text) { return text.Trim(); }
+    string TrimStart(const string& text) { return text.TrimStart(); }
+    string TrimEnd(const string& text) { return text.TrimEnd(); }
 
     string[] Split(const string& text, const string& separator, bool removeEmpty)
     {
@@ -15518,8 +15643,7 @@ R"BOLT_LIB(lue + Substring(text, start); }
     }
     string[] Split(const string& text, const string& separator) { return Split(text,separator,false); }
     string[] Split(const string& text, char separator, bool removeEmpty) { return Split(text,(string)separator,removeEmpty); }
-    string[] Split(const string& text, char separator) { return Split(text,(string)separat)BOLT_LIB"
-R"BOLT_LIB(or,false); }
+    string[] Split(const string& text, char separator) { return Split(text,(string)separator,false); }
     string Join(const string& separator, const string[]& values) {
         if(values.Length==0)return "";
         ulong sep=0ul;byte* token=NativeString.Bytes(separator,sep);
@@ -15529,7 +15653,8 @@ R"BOLT_LIB(or,false); }
         }
         if(size==0ul)return "";
         byte[] result=new byte[(int)size];
-        byte* output=&result[0];ulong at=0ul;
+        by)BOLT_LIB"
+R"BOLT_LIB(te* output=&result[0];ulong at=0ul;
         for(int i=0;i<values.Length;i++){
             if(i>0 && sep>0ul){StandaloneCore.Bytes(&output[at],token,sep);at+=sep;}
             ulong n=0ul;byte* data=NativeString.Bytes(values[i],n);
@@ -16079,6 +16204,14 @@ public:
         return -1;
     }
 
+    bool IsUnicodeWhitespace(uint scalar)
+    {
+        return (scalar >= 9u && scalar <= 13u) || scalar == 32u ||
+               scalar == 133u || scalar == 160u || scalar == 5760u ||
+               (scalar >= 8192u && scalar <= 8202u) || scalar == 8232u ||
+               scalar == 8233u || scalar == 8239u || scalar == 8287u || scalar == 12288u;
+    }
+
     bool IsAsciiWhitespace(char value)
     {
         return value == ' ' || value == '\t' || value == '\r' || value == '\n';
@@ -16126,7 +16259,8 @@ public:
         byte* data = Bolt.Runtime.TypedMemory.ArrayData(bytes, 0);
         if (Bolt.Runtime.StandaloneCore.AsciiEnd(data, 0ul, length) != length)
             throw FormatException("Invalid ASCII byte.");
-        return Bolt.Runtime.NativeString.FromUtf8(data, length);
+        return Bolt.Runtime.NativeString.FromUtf8(data,)BOLT_LIB"
+R"BOLT_LIB( length);
 #else
         string text;
         if (TextDecoding.TryUtf8(bytes, text) && text.Length == bytes.Length) return text;
@@ -16140,8 +16274,7 @@ public static class Latin1Encoding
 #ifdef BoltStandaloneCore
 private:
     // The high bit of each byte contributes one to the word's byte sum.
-    ulong Hig)BOLT_LIB"
-R"BOLT_LIB(hByteCount(byte* data, ulong length)
+    ulong HighByteCount(byte* data, ulong length)
     {
         ulong i = 0ul, count = 0ul;
         while (length - i >= 8ul)
@@ -16239,7 +16372,8 @@ public:
             if (value < 128) utf8[at++] = (byte)value;
             else
             {
-                utf8[at++] = (byte)(192 | (value >> 6));
+                utf8[at++] = (byte)(1)BOLT_LIB"
+R"BOLT_LIB(92 | (value >> 6));
                 utf8[at++] = (byte)(128 | (value & 63));
             }
         }
@@ -16254,8 +16388,7 @@ public:
     byte[] GetBytes(const string& value)
     {
         // Length also validates strings supplied by native callers.
-        if (value.Length == 0) return new )BOLT_LIB"
-R"BOLT_LIB(byte[0];
+        if (value.Length == 0) return new byte[0];
         return value.ToUtf8();
     }
 
@@ -16356,7 +16489,8 @@ private:
         {
             scalar = unit;
         }
-        return scalar;
+      )BOLT_LIB"
+R"BOLT_LIB(  return scalar;
     }
 
     void WriteUnit(int value, byte[]& output, int offset, bool littleEndian)
@@ -16369,8 +16503,7 @@ private:
         else
         {
             output[offset] = (byte)((value >> 8) & 255);
-            )BOLT_LIB"
-R"BOLT_LIB(output[offset + 1] = (byte)(value & 255);
+            output[offset + 1] = (byte)(value & 255);
         }
     }
 
@@ -16476,7 +16609,8 @@ private:
         {
             output[offset] = (byte)(value & 255u);
             output[offset + 1] = (byte)((value >> 8) & 255u);
-            output[offset + 2] = (byte)((value >> 16) & 255u);
+            output[offset )BOLT_LIB"
+R"BOLT_LIB(+ 2] = (byte)((value >> 16) & 255u);
             output[offset + 3] = (byte)((value >> 24) & 255u);
         }
         else
@@ -16484,8 +16618,7 @@ private:
             output[offset] = (byte)((value >> 24) & 255u);
             output[offset + 1] = (byte)((value >> 16) & 255u);
             output[offset + 2] = (byte)((value >> 8) & 255u);
-            output[offset + 3] = (byte))BOLT_LIB"
-R"BOLT_LIB((value & 255u);
+            output[offset + 3] = (byte)(value & 255u);
         }
     }
 
@@ -16582,15 +16715,15 @@ public:
     string Encode(const byte[]& bytes, bool uppercase = true)
     {
         if (bytes.Length == 0) return "";
-        if (bytes.Length > int.MaxValue / 2) throw OverflowException("Hex output is too long.");
+        if (bytes.Length > int.MaxValue / 2) throw OverflowException("Hex output is to)BOLT_LIB"
+R"BOLT_LIB(o long.");
         byte[] result = new byte[bytes.Length * 2];
         int digitOffset = uppercase ? 0 : 16;
         ulong first = bytes.Length >= 16 ? EncodeBlocks(bytes[0], result[0], (ulong)(bytes.Length / 16), uppercase) * 16ul : 0ul;
         for (int i = (int)first; i < bytes.Length; i++)
         {
             int value = (int)bytes[i];
-            )BOLT_LIB"
-R"BOLT_LIB(result[i * 2] = Digits[digitOffset + (value >> 4)];
+            result[i * 2] = Digits[digitOffset + (value >> 4)];
             result[i * 2 + 1] = Digits[digitOffset + (value & 15)];
         }
         return string.FromUtf8(result);
@@ -16671,15 +16804,15 @@ public:
             int n = (int)input[p] << 16;
             if (remainder == 2) n |= (int)input[p + 1] << 8;
             dest[outIndex++] = Alphabet[alphabetOffset + (n >> 18)];
-            dest[outIndex++] = Alphabet[alphabetOffset + ((n >> 12) & 63)];
+       )BOLT_LIB"
+R"BOLT_LIB(     dest[outIndex++] = Alphabet[alphabetOffset + ((n >> 12) & 63)];
             if (remainder == 2) dest[outIndex++] = Alphabet[alphabetOffset + ((n >> 6) & 63)];
             elif (padding) dest[outIndex++] = (byte)'=';
             if (padding) dest[outIndex] = (byte)'=';
         }
 
 #ifdef BoltStandaloneCore
-        return Bolt.Runtime.NativeString.From)BOLT_LIB"
-R"BOLT_LIB(Utf8(&result[0], (ulong)size);
+        return Bolt.Runtime.NativeString.FromUtf8(&result[0], (ulong)size);
 #else
         return string.FromUtf8(result);
 #endif
@@ -16774,7 +16907,8 @@ public:
         if (compact[useful - 1] == '=') padding++;
         if (compact[useful - 2] == '=') padding++;
         int outputLength = (useful / 4) * 3 - padding;
-        byte[] result = new byte[outputLength];
+        byte[] result)BOLT_LIB"
+R"BOLT_LIB( = new byte[outputLength];
 
         int input = 0;
         int output = 0;
@@ -16785,8 +16919,7 @@ public:
             char c2 = compact[input + 2];
             char c3 = compact[input + 3];
             // The common case is a complete, unpadded quartet. Keep its
-   )BOLT_LIB"
-R"BOLT_LIB(         // bounds and alphabet checks together, including the final group.
+            // bounds and alphabet checks together, including the final group.
             if (c2 != '=' && c3 != '=') {
                 int a = Value(c0), b = Value(c1), c = Value(c2), d = Value(c3);
                 if ((a | b | c | d) < 0) throw FormatException("Invalid Base64 character.");
@@ -16877,7 +17010,8 @@ public:
             {
                 if (input.Length - i < 3) throw FormatException("Incomplete URL percent escape.");
                 if (EncodingPrimitives.HexValue((char)input[i + 1]) < 0 || EncodingPrimitives.HexValue((char)input[i + 2]) < 0)
-                    throw FormatException("Invalid URL percent escape.");
+                    throw FormatException("Invalid URL percent )BOLT_LIB"
+R"BOLT_LIB(escape.");
                 byteCount++;
                 i += 3;
             }
@@ -16894,8 +17028,7 @@ public:
         while (i < input.Length)
         {
             if (input[i] == (byte)'%')
-            )BOLT_LIB"
-R"BOLT_LIB({
+            {
                 int high = EncodingPrimitives.HexValue((char)input[i + 1]);
                 int low = EncodingPrimitives.HexValue((char)input[i + 2]);
                 bytes[p++] = (byte)((high << 4) | low);

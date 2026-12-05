@@ -46,6 +46,8 @@ int main(){
             public:
                 int Main(string[] args) {
                     string a = args[0], b = args[1];
+                    if (string.IsNullOrEmpty(a) || string.IsNullOrWhiteSpace(b)) return 1;
+                    if (a.Trim() == a.TrimStart() && b.TrimEnd() == a) return 2;
                     if (a.ToUtf8().Length == 0) return 0;
                     if (a.StartsWith(b) && a.EndsWith(b) && a.Equals(b)) return 0;
                     return string.Compare(a, b);
@@ -56,7 +58,8 @@ int main(){
         for (const auto& fn : module.functions) if (fn.display_name == "Program.Main")
             for (const auto& block : fn.blocks) for (const auto& op : block.code)
                 if (op.op == ir::Op::Call) calls.insert(op.text);
-        for (const auto* method : {"StartsWith", "EndsWith", "Equals", "Compare", "ToUtf8"}) {
+        for (const auto* method : {"StartsWith", "EndsWith", "Equals", "Compare", "ToUtf8",
+                                   "IsNullOrEmpty", "IsNullOrWhiteSpace", "Trim", "TrimStart", "TrimEnd"}) {
             const auto name = std::string("Bolt.Runtime.NativeStringMethods.") + method;
             const bool called = std::any_of(module.functions.begin(), module.functions.end(), [&](const auto& fn) {
                 return fn.display_name == name && calls.contains(fn.name);

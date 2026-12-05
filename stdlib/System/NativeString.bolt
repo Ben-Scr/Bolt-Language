@@ -112,6 +112,99 @@ private:
         return CompareBytes(left, right, count) == 0;
     }
 
+    void InvalidUtf8(int reason)
+    {
+#ifdef BoltStandaloneCore
+        throw System.FormatException("Invalid UTF-8 sequence.");
+#else
+        if (reason == 1) throw System.Exception("invalid UTF-8 continuation");
+        if (reason == 2) throw System.Exception("invalid UTF-8 scalar");
+        throw System.Exception("invalid UTF-8 text");
+#endif
+    }
+
+    bool NextIsWhite(byte* data, ulong length, ulong& at)
+    {
+        uint first = (uint)data[at++];
+        if (first < 128u) return first == 32u || (first >= 9u && first <= 13u);
+        uint tails = first >= 194u && first <= 223u ? 1u :
+                     first >= 224u && first <= 239u ? 2u :
+                     first >= 240u && first <= 244u ? 3u : 0u;
+        if (tails == 0u || length - at < (ulong)tails) InvalidUtf8(0);
+        uint b1 = (uint)data[at++];
+        if ((b1 & 192u) != 128u) InvalidUtf8(1);
+        if (tails == 1u)
+            return first == 194u && (b1 == 133u || b1 == 160u);
+        uint b2 = (uint)data[at++];
+        if ((b2 & 192u) != 128u) InvalidUtf8(1);
+        if (tails == 2u) {
+            uint scalar = ((first & 15u) << 12) | ((b1 & 63u) << 6) | (b2 & 63u);
+            if (scalar < 2048u || (scalar >= 55296u && scalar <= 57343u)) InvalidUtf8(2);
+            return System.Text.EncodingPrimitives.IsUnicodeWhitespace(scalar);
+        }
+        uint b3 = (uint)data[at++];
+        if ((b3 & 192u) != 128u) InvalidUtf8(1);
+        if ((first == 240u && b1 < 144u) || (first == 244u && b1 > 143u)) InvalidUtf8(2);
+        return false;
+    }
+
+    // Only complete ASCII words are read. Interior whitespace in a word
+    // bounded by non-whitespace bytes cannot affect either trim boundary.
+    ulong AsciiEnd(byte* data, ulong length, ulong at)
+    {
+        ulong words = (length - at) >> 3;
+        if (words == 0ul) return at;
+        ulong* input = (ulong*)&data[at];
+        ulong i = 0ul;
+        // 0x8080808080808080 marks the high bit of each byte.
+        while (i < words && (input[i] & 9259542123273814144ul) == 0ul) i++;
+        return at + (i << 3);
+    }
+
+    ulong SkipSpaces(byte* data, ulong length, ulong at)
+    {
+        ulong words = (length - at) >> 3;
+        if (words == 0ul) return at;
+        ulong* input = (ulong*)&data[at];
+        ulong i = 0ul;
+        // 0x2020202020202020 is eight space bytes.
+        while (i < words && input[i] == 2314885530818453536ul) i++;
+        return at + (i << 3);
+    }
+
+    bool AsciiWhite(byte value) { return value == 32 || (value >= 9 && value <= 13); }
+
+    string TrimSides(const string& value, bool left, bool right)
+    {
+        ulong length = 0ul, at = 0ul, start = 0ul, end = 0ul;
+        byte* data = ReadBytes(value, length);
+        while (at < length) {
+            if (data[at] < 128 && length - at >= 8ul) {
+                ulong stop = AsciiEnd(data, length, at);
+                if (stop > at) {
+                    if (left && end == 0ul) {
+                        if (data[at] == 32) at = SkipSpaces(data, stop, at);
+                        while (at < stop && AsciiWhite(data[at])) at++;
+                        start = at;
+                    }
+                    if (at < stop) {
+                        ulong tail = stop;
+                        if (right) while (tail > at && AsciiWhite(data[tail - 1ul])) tail--;
+                        if (tail > at) end = tail;
+                    }
+                    at = stop;
+                    continue;
+                }
+            }
+            if (NextIsWhite(data, length, at)) {
+                if (left && end == 0ul) start = at;
+            } else end = at;
+        }
+        if (!right) end = length;
+        if (end <= start) return "";
+        return NativeString.FromUtf8(&data[start], end - start);
+    }
+
 public:
     void ToUtf8(const string& value, byte[]& result)
     {
@@ -125,6 +218,35 @@ public:
         // input supplied by native code. Each call returns independent storage.
         CopyBytes(output, source, count);
     }
+
+    bool IsNullOrEmpty(const string& value)
+    {
+        ulong length = 0ul;
+        ReadBytes(value, length);
+#ifdef BoltStandaloneCore
+        return (int)length == 0;
+#else
+        return length == 0ul;
+#endif
+    }
+
+    bool IsNullOrWhiteSpace(const string& value)
+    {
+        ulong length = 0ul, at = 0ul;
+        byte* data = ReadBytes(value, length);
+        while (at < length) {
+            if (data[at] == 32 && length - at >= 8ul) {
+                ulong next = SkipSpaces(data, length, at);
+                if (next != at) { at = next; continue; }
+            }
+            if (!NextIsWhite(data, length, at)) return false;
+        }
+        return true;
+    }
+
+    string Trim(const string& value) { return TrimSides(value, true, true); }
+    string TrimStart(const string& value) { return TrimSides(value, true, false); }
+    string TrimEnd(const string& value) { return TrimSides(value, false, true); }
 
     bool StartsWith(const string& text, const string& pattern)
     {

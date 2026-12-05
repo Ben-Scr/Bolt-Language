@@ -195,9 +195,9 @@ public:
     bool EndsWith(const string& text, const string& pattern) { return text.EndsWith(pattern); }
     int Compare(const string& a, const string& b) { return string.Compare(a, b); }
     bool Equals(const string& a, const string& b) { return string.Equals(a, b); }
-    bool IsNullOrEmpty(const string& text) { return ByteLength(text) == 0; }
-    bool White(uint c) { return (c >= 9u && c <= 13u) || c == 32u || c == 133u || c == 160u || c == 5760u || (c >= 8192u && c <= 8202u) || c == 8232u || c == 8233u || c == 8239u || c == 8287u || c == 12288u; }
-    bool IsNullOrWhiteSpace(const string& text) { ulong length = 0ul, at = 0ul; byte* data = NativeString.Bytes(text, length); while (at < length) if (!White(Decode(data, length, at))) return false; return true; }
+    bool IsNullOrEmpty(const string& text) { return string.IsNullOrEmpty(text); }
+    bool White(uint c) { return System.Text.EncodingPrimitives.IsUnicodeWhitespace(c); }
+    bool IsNullOrWhiteSpace(const string& text) { return string.IsNullOrWhiteSpace(text); }
     string Substring(const string& text, int start, int count) {
         if (count < -1) throw ArgumentOutOfRangeException("Count must be -1 or nonnegative.");
         ulong length = 0ul; byte* data = NativeString.Bytes(text, length); ulong from = Offset(data, length, start); byte* begin = from == length ? null : &data[from];
@@ -247,14 +247,16 @@ public:
     }
     string Replace(const string& text, char oldValue, char newValue) { return Replace(text, (string)oldValue, (string)newValue); }
     string TrimSides(const string& text, bool left, bool right) {
-        ulong length = 0ul, at = 0ul, begin = 0ul, end = 0ul; byte* data = NativeString.Bytes(text, length); bool leading = true;
-        while (at < length) { ulong before = at; uint value = Decode(data, length, at); if (White(value)) { if (leading && left) begin = at; } else { leading = false; end = at; } }
-        if (!right) end = length; if (end < begin) end = begin;
-        return NativeString.FromUtf8(begin == length ? null : &data[begin], end - begin);
+        if (left) return right ? text.Trim() : text.TrimStart();
+        if (right) return text.TrimEnd();
+        ulong length = 0ul, at = 0ul;
+        byte* data = NativeString.Bytes(text, length);
+        while (at < length) Decode(data, length, at);
+        return NativeString.FromUtf8(data, length);
     }
-    string Trim(const string& text) { return TrimSides(text, true, true); }
-    string TrimStart(const string& text) { return TrimSides(text, true, false); }
-    string TrimEnd(const string& text) { return TrimSides(text, false, true); }
+    string Trim(const string& text) { return text.Trim(); }
+    string TrimStart(const string& text) { return text.TrimStart(); }
+    string TrimEnd(const string& text) { return text.TrimEnd(); }
 
     string[] Split(const string& text, const string& separator, bool removeEmpty)
     {

@@ -1,6 +1,23 @@
 import System
 
 static class Program {
+    static bool BadWhitespace(const string& value, int op, const string& diagnostic) {
+        try {
+            if (op == 0) string.IsNullOrWhiteSpace(value);
+            elif (op == 1) value.Trim();
+            elif (op == 2) value.TrimStart();
+            else value.TrimEnd();
+        }
+#ifdef BoltStandaloneCore
+        catch (FormatException& e) { return e.Message == "Invalid UTF-8 sequence."; }
+#elif BoltCppCompatibility
+        catch (ArgumentException& e) { return e.Message == diagnostic; }
+#else
+        catch (SystemException& e) { return false; }
+        catch (Exception& e) { return e.Message == diagnostic; }
+#endif
+        return false;
+    }
 public:
     int Main() {
         byte[] raw = new byte[128];
@@ -19,6 +36,30 @@ public:
         snapshot[110] = 65;
         if (malformed.ToUtf8()[110] != 255 || raw[110] != 128) return 6;
         if ("".ToUtf8().Length != 0 || "a\0😀".ToUtf8().Length != 6) return 7;
+
+        // Whitespace testing stops at the first non-space. Trimming validates
+        // the entire input, even when only leading whitespace is removed.
+        if (string.IsNullOrEmpty(malformed) || string.IsNullOrWhiteSpace(malformed)) return 8;
+        for (int op = 1; op <= 3; op++)
+            if (!BadWhitespace(malformed, op, "invalid UTF-8 text")) return 9;
+        byte[] invalid = [(byte)32, (byte)194, (byte)65];
+        string bad = Bolt.Runtime.NativeString.FromUtf8(&invalid[0], 3ul);
+        if (!BadWhitespace(bad, 0, "invalid UTF-8 continuation")) return 10;
+        invalid[0] = 224; invalid[1] = 128; invalid[2] = 128;
+        bad = Bolt.Runtime.NativeString.FromUtf8(&invalid[0], 3ul);
+        if (!BadWhitespace(bad, 0, "invalid UTF-8 scalar")) return 11;
+        bad = Bolt.Runtime.NativeString.FromUtf8(&invalid[0], 2ul);
+        if (!BadWhitespace(bad, 0, "invalid UTF-8 text")) return 12;
+
+        // Even when trimming removes nothing, later writes through an exported
+        // raw pointer to the input must not change the returned strings.
+        byte[] plain = [(byte)97, (byte)98, (byte)99];
+        string input = Bolt.Runtime.NativeString.FromUtf8(&plain[0], 3ul);
+        string both = input.Trim(), start = input.TrimStart(), end = input.TrimEnd();
+        ulong inputSize = 0ul;
+        byte* mutableInput = Bolt.Runtime.NativeString.Bytes(input, inputSize);
+        mutableInput[0] = 120;
+        if (both != "abc" || start != "abc" || end != "abc" || input != "xbc") return 13;
 
         // An optional scalar index must still allow reads from the valid prefix.
         int sum = 0;

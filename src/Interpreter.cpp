@@ -1420,6 +1420,11 @@ namespace bolt {
         }
         for(const auto& c:program.classes)if(c.is_native&&c.reachable&&c.name!="Bolt.Runtime.Values"&&c.name!="Bolt.Runtime.Bits"&&c.name!="Bolt.Runtime.Failure"&&c.name!="Bolt.Runtime.Clock"&&c.name!="Bolt.Runtime.TimeZone"&&c.name!="Bolt.Runtime.ThreadOps") {
             if(platform_console(c)||platform_datetime(c)||native_exception(c)||generic_base(c.name)=="System.Collections.Generic.KeyValuePair")continue;
+            // Native string built-ins can use NativeString while the interpreter
+            // handles their public operations directly. Explicit calls still
+            // put this type into the set of interpreted source dependencies.
+            if(c.name=="Bolt.Runtime.NativeString" && c.token.at.file=="<bolt-stdlib>/System/NativeString.bolt" &&
+               !used_types.contains(c.name))continue;
             if((console_fallback||datetime_fallback||crypto_fallback||scheduler_fallback)&&!used_types.contains(c.name)&&c.token.at.file.starts_with("<bolt-stdlib>")&&
                (c.name=="Bolt.Runtime.NativeString"||c.token.at.file.ends_with("/System/Exceptions.bolt")||platform_api_source(c.token.at.file)))continue;
             return "native type "+c.name;
