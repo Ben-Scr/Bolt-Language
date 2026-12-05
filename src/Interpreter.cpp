@@ -1387,6 +1387,7 @@ namespace bolt {
             for(const auto& c:program.classes) {
                 // The interpreter executes the string built-ins directly.
                 if(c.name=="Bolt.Runtime.NativeStringMethods" && c.token.at.file=="<bolt-stdlib>/System/NativeString.bolt")continue;
+                if(c.name=="Bolt.Runtime.IO.HostedBinaryReader" && c.token.at.file=="<bolt-stdlib>/System/IO/HostedBinaryReader.bolt")continue;
                 if(platform_console(c)||platform_datetime(c)||desktop_clock_or_thread_ops(c)||windows_counter_frequency(c)||random_word(c))continue;
                 // The standard library is embedded as one program. Imports on
                 // unused platform types do not belong to the interpreted code.

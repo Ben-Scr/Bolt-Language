@@ -402,16 +402,21 @@ void Lower::method(const Class& c,const Method& m) {
     // These private adapters borrow storage, allocate the return array or
     // perform one bulk transfer. They have the same call-depth and step cost
     // as the native operations they lower to.
-    if(c.name=="Bolt.Runtime.NativeStringMethods" && c.token.at.file=="<bolt-stdlib>/System/NativeString.bolt"){
+    const bool string_methods=c.name=="Bolt.Runtime.NativeStringMethods" && c.token.at.file=="<bolt-stdlib>/System/NativeString.bolt";
+    const bool binary_reader=c.name=="Bolt.Runtime.IO.HostedBinaryReader" && c.token.at.file=="<bolt-stdlib>/System/IO/HostedBinaryReader.bolt";
+    // The checked reads replace a single previously unmetered binary I/O call.
+    // Byte count controls I/O work but must not spend the caller's step or call budget.
+    if(binary_reader)b.unmetered=true;
+    if((string_methods || binary_reader) && m.name=="AllocateBytes"){
+        b.call("br_array",Type::Void,{b.context,b.site(),b.type("byte[]"),2,
+            b.cast(3,Type::I64,"zext"),b.integer(Type::I32,core()?0:BR_ARRAY_OVERWRITE_BYTES)});
+        b.finish();return;
+    }
+    if(string_methods){
         if(m.name=="ReadBytes"){
             const auto header=b.text_header(b.load(Type::Ptr,2));
             b.store(3,b.load(Type::I64,b.offset(header,offsetof(BrTextHeader,size))));
             b.store(b.return_slot,b.load(Type::Ptr,b.offset(header,offsetof(BrTextHeader,data))));
-            b.finish();return;
-        }
-        if(m.name=="AllocateBytes"){
-            b.call("br_array",Type::Void,{b.context,b.site(),b.type("byte[]"),2,
-                b.cast(3,Type::I64,"zext"),b.integer(Type::I32,core()?0:BR_ARRAY_OVERWRITE_BYTES)});
             b.finish();return;
         }
         if(m.name=="CopyBytes" && !core()){
@@ -420,7 +425,7 @@ void Lower::method(const Class& c,const Method& m) {
             b.finish();return;
         }
     }
-    if(module.instrument_budget && !b.kernel_body){b.entered_slot=b.alloc(4);auto entered=b.call("br_enter",Type::I32,{b.context,b.site()},false);b.store(b.entered_slot,entered);b.check();}
+    if(module.instrument_budget && !b.kernel_body && !b.unmetered){b.entered_slot=b.alloc(4);auto entered=b.call("br_enter",Type::I32,{b.context,b.site()},false);b.store(b.entered_slot,entered);b.check();}
     // Generic value cleanup is reachable even in a program that never opens a
     // socket. Only the owning socket type can acquire a Winsock reference.
     if(c.name=="Bolt.Runtime.SystemLifetime" && m.name=="CloseSystemSocket" && !layouts.contains("Bolt.Runtime.Net.SocketHandle")){

@@ -77,7 +77,7 @@ public:
     void try_statement(const Stmt&);
     struct Loop { Label done,again; std::size_t cleanup_start,action_depth; bool switch_scope=false; };
     std::vector<Loop> loops;
-    bool frames=true, kernel_body=false;
+    bool frames=true, kernel_body=false, unmetered=false;
     std::unordered_map<Reg,std::string> core_types;
     std::unordered_map<Reg,std::string> core_strings;
     Builder(Lower&,std::string,Type,std::vector<Type>,Location);

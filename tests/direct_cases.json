@@ -324,6 +324,12 @@
     "stdout": ""
   },
   {
+    "name": "binary-reader-bytes",
+    "interpreter_unavailable": "native type System.IO.Stream",
+    "file": "tests/native/binary-reader-bytes.bolt",
+    "stdout": ""
+  },
+  {
     "name": "stream-read-remaining",
     "interpreter_unavailable": "native type System.IO.Stream",
     "file": "tests/native/stream-read-remaining.bolt",

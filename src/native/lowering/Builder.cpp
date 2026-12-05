@@ -242,7 +242,7 @@ void Builder::guard(Reg invalid,const std::string& message){
         current=next;
     }
 }
-void Builder::tick(){if(lower.module.instrument_budget && !kernel_body)call("br_tick",Type::Void,{context,site()});}
+void Builder::tick(){if(lower.module.instrument_budget && !kernel_body && !unmetered)call("br_tick",Type::Void,{context,site()});}
 
 void Builder::finish(){
     if(!ended())jump(exit);

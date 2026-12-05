@@ -195,7 +195,7 @@ def main():
                    'native/string-equality-widths':'true\n','portable/exceptions':'portable-exceptions-ok\n'}
             if os.name == "nt" or platform.system() in ("Linux", "Darwin", "FreeBSD"):
                 cases.update(dict.fromkeys(('native/runtime-free-streams', 'native/stream-read-remaining',
-                                            'native/buffered-file-lines'), ''))
+                                            'native/binary-reader-bytes', 'native/buffered-file-lines'), ''))
             if platform.system() in ("Linux", "Darwin", "FreeBSD"):
                 cases.update(dict.fromkeys(('native/posix-directory-entries', 'native/posix-file-copy'), ''))
             if os.name == "nt" or platform.system() == "Linux":

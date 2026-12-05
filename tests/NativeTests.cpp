@@ -990,6 +990,19 @@ public:
             compare("ulong x=3ul;for(int i=0;i<21;i++) x=(x*33ul)&127ul;return (int)x;",30);
             compare("int x=1;try {for(int i=0;i<40;i++) x=x*2;} catch {return x/1073741824;} return 0;",50);
         });
+        test(prefix+"binary-read-byte-count-does-not-spend-steps",[&]{
+            auto opts=mode;opts.execution.max_steps=7;
+            const auto result=jit_program(R"(
+                import System.IO
+                static class Program { public: int Main() {
+                    byte[] source=new byte[131073];
+                    MemoryStream stream=MemoryStream(source);
+                    BinaryReader reader=BinaryReader(stream,true);
+                    return reader.ReadBytes(131073).Length==131073 ? 0 : 1;
+                } }
+            )",opts);
+            check(result==0,"binary block read exhausted the caller's budget or returned the wrong length");
+        });
         test(prefix+"step-budget",[&]{auto opts=mode;opts.execution.max_steps=100;try{jit_program(wrap("while(true){}"),opts);}catch(const Error& e){check(std::string(e.what()).find("budget")!=std::string::npos,"wrong budget error");return;}throw std::runtime_error("step budget was ignored");});
         test(prefix+"owner-failed-deep-copy",[&]{
             auto options=mode;
