@@ -148,7 +148,7 @@ void Analyzer::builtin_call(Expr& e,Expr& target) {
                 e.type=signature.result;e.type_args=signature.parameters;
                 program.require_cpp("Unicode string methods");
                 // These native helpers are called implicitly by string lowering.
-                if(auto* cls=find_class("Bolt.Runtime.OrdinalStrings");
+                if(auto* cls=find_class("Bolt.Runtime.NativeStringMethods");
                    cls && cls->token.at.file=="<bolt-stdlib>/System/NativeString.bolt") {
                     for(auto& method:cls->methods)if(method.is_public && method.name==e.text){
                         mark_type(cls->name);method.referenced=true;break;

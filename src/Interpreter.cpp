@@ -1386,7 +1386,7 @@ namespace bolt {
             auto headers=[&](const auto& attributes){for(const auto& attribute:attributes)if(attribute.name=="Header"&&!platform_api_source(attribute.token.at.file))needs_interop=true;};
             for(const auto& c:program.classes) {
                 // The interpreter executes the string built-ins directly.
-                if(c.name=="Bolt.Runtime.OrdinalStrings" && c.token.at.file=="<bolt-stdlib>/System/NativeString.bolt")continue;
+                if(c.name=="Bolt.Runtime.NativeStringMethods" && c.token.at.file=="<bolt-stdlib>/System/NativeString.bolt")continue;
                 if(platform_console(c)||platform_datetime(c)||desktop_clock_or_thread_ops(c)||windows_counter_frequency(c)||random_word(c))continue;
                 // The standard library is embedded as one program. Imports on
                 // unused platform types do not belong to the interpreted code.

@@ -309,12 +309,7 @@ public:
             throw FormatException("Invalid UTF-8 sequence.");
         return NativeString.FromUtf8(data,length);
     }
-    byte[] ToUtf8(const string& value) {
-        ulong n=0ul; byte* data=NativeString.Bytes(value,n);
-        byte[] bytes=new byte[(int)n];
-        if(n!=0ul)StandaloneCore.Bytes(&bytes[0],data,n);
-        return bytes;
-    }
+    byte[] ToUtf8(const string& value) { return value.ToUtf8(); }
 
     string Pad(const string& text,int width,char padding,bool left) {
         if(width<0)throw ArgumentOutOfRangeException("Width must be nonnegative.");

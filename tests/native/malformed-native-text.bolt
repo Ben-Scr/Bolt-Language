@@ -14,6 +14,12 @@ public:
         string smaller = Bolt.Runtime.NativeString.FromUtf8(&raw[0], 128ul);
         if (malformed.Equals(smaller) || string.Compare(malformed, smaller) != 1) return 4;
 
+        byte[] snapshot = malformed.ToUtf8();
+        if (snapshot.Length != 128 || snapshot[110] != 255) return 5;
+        snapshot[110] = 65;
+        if (malformed.ToUtf8()[110] != 255 || raw[110] != 128) return 6;
+        if ("".ToUtf8().Length != 0 || "a\0😀".ToUtf8().Length != 6) return 7;
+
         // An optional scalar index must still allow reads from the valid prefix.
         int sum = 0;
         for (int i = 0; i < 50; i++) sum += (int)malformed[i];

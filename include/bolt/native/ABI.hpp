@@ -173,6 +173,9 @@ BOLT_NATIVE_EXPORT std::int32_t br_count(BrContext*,const char* site,BrType*,con
 BOLT_NATIVE_EXPORT void br_cast(BrContext*,const char* site,BrType* target,void* dest,BrType* source,const void* value) noexcept;
 BOLT_NATIVE_EXPORT void br_parse(BrContext*,const char* site,BrType* target,void* dest,const void* text) noexcept;
 BOLT_NATIVE_EXPORT std::int32_t br_try_parse(BrContext*,const char* site,BrType* target,void* dest,const void* text) noexcept;
+// A fresh byte snapshot overwrites every element before publishing its result.
+// Older runtimes may zero this allocation without changing the result.
+inline constexpr std::int32_t BR_ARRAY_OVERWRITE_BYTES = 2;
 BOLT_NATIVE_EXPORT void br_array(BrContext*,const char* site,BrType*,void* dest,std::uint64_t size,std::int32_t initialize) noexcept;
 BOLT_NATIVE_EXPORT void br_array_shape(BrContext*,const char* site,BrType*,void* dest,const std::uint64_t* dimensions,std::uint64_t rank,std::int32_t initialize) noexcept;
 BOLT_NATIVE_EXPORT std::int32_t br_array_length(BrContext*,const char* site,BrType*,const void* container,std::int64_t dimension) noexcept;

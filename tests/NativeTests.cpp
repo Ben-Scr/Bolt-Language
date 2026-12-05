@@ -40,12 +40,13 @@ int main(){
     test("unicode-block-boundaries",[]{bolt::tests::verify_utf8_block_boundaries();});
     test("native-integer-hash", bolt::tests::verify_native_integer_hash);
     test("native-arena-owned-storage",[]{bolt::tests::verify_native_arena_ownership();});
-    test("hosted-ordinal-string-calls",[]{
+    test("hosted-native-string-calls",[]{
         const auto program = compile_source(R"(
             static class Program {
             public:
                 int Main(string[] args) {
                     string a = args[0], b = args[1];
+                    if (a.ToUtf8().Length == 0) return 0;
                     if (a.StartsWith(b) && a.EndsWith(b) && a.Equals(b)) return 0;
                     return string.Compare(a, b);
                 }
@@ -55,8 +56,8 @@ int main(){
         for (const auto& fn : module.functions) if (fn.display_name == "Program.Main")
             for (const auto& block : fn.blocks) for (const auto& op : block.code)
                 if (op.op == ir::Op::Call) calls.insert(op.text);
-        for (const auto* method : {"StartsWith", "EndsWith", "Equals", "Compare"}) {
-            const auto name = std::string("Bolt.Runtime.OrdinalStrings.") + method;
+        for (const auto* method : {"StartsWith", "EndsWith", "Equals", "Compare", "ToUtf8"}) {
+            const auto name = std::string("Bolt.Runtime.NativeStringMethods.") + method;
             const bool called = std::any_of(module.functions.begin(), module.functions.end(), [&](const auto& fn) {
                 return fn.display_name == name && calls.contains(fn.name);
             });

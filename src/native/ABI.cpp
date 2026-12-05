@@ -1517,9 +1517,11 @@ void br_array(BrContext* c,const char* site,BrType* t,void* dest,std::uint64_t n
         auto* owner=bolt::memory::owner_of(dest);
         bolt::memory::Unique<Sequence> a(bolt::memory::make<Sequence>(owner,t->key,owner));
         const auto count=bolt::native::cast<std::size_t>(n);
-        a->reserve_fresh(impl(c),count,64*1024,Sequence::Spare::Zero);
+        const bool overwrite = init == BR_ARRAY_OVERWRITE_BYTES && t->key->name == "byte";
+        a->reserve_fresh(impl(c),count,overwrite ? 4096 : 64*1024,
+                         overwrite ? Sequence::Spare::Overwritten : Sequence::Spare::Zero);
         a->count=count;
-        if(init && t->key->initialize)
+        if(init && !overwrite && t->key->initialize)
             for(std::size_t i=0;i<count&&!c->failed;++i)initialize(c,t->key,a->at(i));
         if(c->failed)return;
         drop(t,dest);

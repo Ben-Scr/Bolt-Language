@@ -6081,12 +6081,21 @@ public:
 #endif
 
 #if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
-private static class OrdinalStrings
+private static class NativeStringMethods
 {
 private:
     // The compiler borrows the immutable UTF-8 payload for this synchronous read.
     // A public NativeString.Bytes call exposes writable storage and invalidates caches.
     byte* ReadBytes(const string& value, ulong& length) { return null; }
+
+    // Native lowering allocates directly into the byte-array return slot.
+    void AllocateBytes(byte[]& output, int count) { output = new byte[count]; }
+
+    // The source and result are distinct owned values. Hosted native lowering
+    // can use its ordinary disjoint bulk-copy instruction for this loop.
+    void CopyBytes(byte* output, byte* source, int count) {
+        for (int i = 0; i < count; i++) output[i] = source[i];
+    }
 
     int CompareBytes(byte* left, byte* right, ulong count)
     {
@@ -6126,6 +6135,19 @@ private:
     }
 
 public:
+    void ToUtf8(const string& value, byte[]& result)
+    {
+        ulong length = 0ul;
+        byte* source = ReadBytes(value, length);
+        int count = (int)length;
+        AllocateBytes(result, count);
+        if (count == 0) return;
+        byte* output = &result[0];
+        // ToUtf8 preserves the stored bytes, including NULs and malformed
+        // input supplied by native code. Each call returns independent storage.
+        CopyBytes(output, source, count);
+    }
+
     bool StartsWith(const string& text, const string& pattern)
     {
         ulong length = 0ul, size = 0ul;
@@ -6137,7 +6159,8 @@ public:
     {
         ulong length = 0ul, size = 0ul;
         byte* data = ReadBytes(text, length), token = ReadBytes(pattern, size);
-        if (size == 0ul) return true;
+        i)BOLT_LIB"
+R"BOLT_LIB(f (size == 0ul) return true;
         return size <= length && EqualBytes(&data[length - size], token, size);
     }
 
@@ -15229,12 +15252,7 @@ R"BOLT_LIB(or,false); }
             throw FormatException("Invalid UTF-8 sequence.");
         return NativeString.FromUtf8(data,length);
     }
-    byte[] ToUtf8(const string& value) {
-        ulong n=0ul; byte* data=NativeString.Bytes(value,n);
-        byte[] bytes=new byte[(int)n];
-        if(n!=0ul)StandaloneCore.Bytes(&bytes[0],data,n);
-        return bytes;
-    }
+    byte[] ToUtf8(const string& value) { return value.ToUtf8(); }
 
     string Pad(const string& text,int width,char padding,bool left) {
         if(width<0)throw ArgumentOutOfRangeException("Width must be nonnegative.");
@@ -15282,8 +15300,7 @@ R"BOLT_LIB(or,false); }
                     uint mapped=record==null ? scalar : *((uint*)&record[8ul+(ulong)i*4ul]);
                     n+=StandaloneCore.EncodeScalar(mapped,output==null ? null : &output[n]);
                 }
-          )BOLT_LIB"
-R"BOLT_LIB(  }
+            }
             if(!changed)return text;
         }
         return NativeString.FromUtf8(&bytes[0],n);

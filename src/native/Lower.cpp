@@ -399,16 +399,31 @@ void Lower::method(const Class& c,const Method& m) {
     if(!m.is_static)b.self=next++;
     if(b.fn.result!=Type::Void)b.return_slot=b.alloc(width(b.fn.result));
     for(const auto& p:m.parameters){auto reg=next++;if(is_reference(p.type))b.locals[p.local_id]=reg;else if(layout(p.type).aggregate)b.locals[p.local_id]=reg;else{auto slot=b.temp(p.type,false);b.store(slot,reg);b.locals[p.local_id]=slot;}}
+    // These private adapters borrow storage, allocate the return array or
+    // perform one bulk transfer. They have the same call-depth and step cost
+    // as the native operations they lower to.
+    if(c.name=="Bolt.Runtime.NativeStringMethods" && c.token.at.file=="<bolt-stdlib>/System/NativeString.bolt"){
+        if(m.name=="ReadBytes"){
+            const auto header=b.text_header(b.load(Type::Ptr,2));
+            b.store(3,b.load(Type::I64,b.offset(header,offsetof(BrTextHeader,size))));
+            b.store(b.return_slot,b.load(Type::Ptr,b.offset(header,offsetof(BrTextHeader,data))));
+            b.finish();return;
+        }
+        if(m.name=="AllocateBytes"){
+            b.call("br_array",Type::Void,{b.context,b.site(),b.type("byte[]"),2,
+                b.cast(3,Type::I64,"zext"),b.integer(Type::I32,core()?0:BR_ARRAY_OVERWRITE_BYTES)});
+            b.finish();return;
+        }
+        if(m.name=="CopyBytes" && !core()){
+            b.call("br_memory_move",Type::Void,{b.context,b.site(),2,3,b.cast(4,Type::I64,"zext")},false);
+            b.fn.blocks[b.current].code.back().disjoint_copy=true;
+            b.finish();return;
+        }
+    }
     if(module.instrument_budget && !b.kernel_body){b.entered_slot=b.alloc(4);auto entered=b.call("br_enter",Type::I32,{b.context,b.site()},false);b.store(b.entered_slot,entered);b.check();}
     // Generic value cleanup is reachable even in a program that never opens a
     // socket. Only the owning socket type can acquire a Winsock reference.
     if(c.name=="Bolt.Runtime.SystemLifetime" && m.name=="CloseSystemSocket" && !layouts.contains("Bolt.Runtime.Net.SocketHandle")){
-        b.finish();return;
-    }
-    if(c.name=="Bolt.Runtime.OrdinalStrings" && c.token.at.file=="<bolt-stdlib>/System/NativeString.bolt" && m.name=="ReadBytes"){
-        const auto header=b.text_header(b.load(Type::Ptr,2));
-        b.store(3,b.load(Type::I64,b.offset(header,offsetof(BrTextHeader,size))));
-        b.store(b.return_slot,b.load(Type::Ptr,b.offset(header,offsetof(BrTextHeader,data))));
         b.finish();return;
     }
     if(c.name=="Bolt.Runtime.TypedMemory" && c.token.at.file=="<bolt-stdlib>/System/TypedMemory.bolt" && m.name=="Address"){

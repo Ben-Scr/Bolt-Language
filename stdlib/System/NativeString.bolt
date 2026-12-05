@@ -33,12 +33,21 @@ public:
 #endif
 
 #if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
-private static class OrdinalStrings
+private static class NativeStringMethods
 {
 private:
     // The compiler borrows the immutable UTF-8 payload for this synchronous read.
     // A public NativeString.Bytes call exposes writable storage and invalidates caches.
     byte* ReadBytes(const string& value, ulong& length) { return null; }
+
+    // Native lowering allocates directly into the byte-array return slot.
+    void AllocateBytes(byte[]& output, int count) { output = new byte[count]; }
+
+    // The source and result are distinct owned values. Hosted native lowering
+    // can use its ordinary disjoint bulk-copy instruction for this loop.
+    void CopyBytes(byte* output, byte* source, int count) {
+        for (int i = 0; i < count; i++) output[i] = source[i];
+    }
 
     int CompareBytes(byte* left, byte* right, ulong count)
     {
@@ -78,6 +87,19 @@ private:
     }
 
 public:
+    void ToUtf8(const string& value, byte[]& result)
+    {
+        ulong length = 0ul;
+        byte* source = ReadBytes(value, length);
+        int count = (int)length;
+        AllocateBytes(result, count);
+        if (count == 0) return;
+        byte* output = &result[0];
+        // ToUtf8 preserves the stored bytes, including NULs and malformed
+        // input supplied by native code. Each call returns independent storage.
+        CopyBytes(output, source, count);
+    }
+
     bool StartsWith(const string& text, const string& pattern)
     {
         ulong length = 0ul, size = 0ul;
