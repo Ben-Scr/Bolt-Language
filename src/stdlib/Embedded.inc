@@ -6331,11 +6331,37 @@ private:
         for (int i = 0; i < count; i++) output[i] = source[i];
     }
 
+    ulong SkipEqualBlocks(byte*& left, byte*& right, ulong& count)
+    {
+        // Unaligned word loads stay within the string. Fold the changed bits of
+        // a 128-byte block so equal spans can advance together.
+        ulong firstByte = 0ul;
+        while (count >= 128ul)
+        {
+            ulong* a = (ulong*)left, b = (ulong*)right;
+            ulong differences =
+                (a[0] ^ b[0]) | (a[1] ^ b[1]) | (a[2] ^ b[2]) | (a[3] ^ b[3]) |
+                (a[4] ^ b[4]) | (a[5] ^ b[5]) | (a[6] ^ b[6]) | (a[7] ^ b[7]) |
+                (a[8] ^ b[8]) | (a[9] ^ b[9]) | (a[10] ^ b[10]) | (a[11] ^ b[11]) |
+                (a[12] ^ b[12]) | (a[13] ^ b[13]) | (a[14] ^ b[14]) | (a[15] ^ b[15]);
+            if (differences != 0ul)
+            {
+                // When these four bytes are clear in the mask, they match
+                // in every word, including the first unequal word below.
+                if (*((uint*)&differences) == 0u) firstByte = 4ul;
+                break;
+            }
+            left = &left[128];
+            right = &right[128];
+            count -= 128ul;
+        }
+        return firstByte;
+    }
+
     int CompareBytes(byte* left, byte* right, ulong count)
     {
         if (left == right) return 0;
-        // Native targets allow unaligned loads. Consume four complete words
-        // per iteration and inspect individual bytes in the first unequal word.
+        ulong firstByte = count >= 128ul ? SkipEqualBlocks(left, right, count) : 0ul;
         while (count >= 32ul)
         {
             ulong* a = (ulong*)left, b = (ulong*)right;
@@ -6352,7 +6378,7 @@ private:
             right = &right[8];
             count -= 8ul;
         }
-        for (ulong i = 0ul; i < count; i++)
+        for (ulong i = firstByte; i < count; i++)
         {
             if (left[i] < right[i]) return -1;
             if (left[i] > right[i]) return 1;
@@ -6364,7 +6390,8 @@ private:
     {
         if (left == right || count == 0ul) return true;
         // Equality can reject either end before scanning a long shared prefix.
-        if (left[0] != right[0] || left[count - 1ul] != right[count - 1ul]) return false;
+        if ()BOLT_LIB"
+R"BOLT_LIB(left[0] != right[0] || left[count - 1ul] != right[count - 1ul]) return false;
         return CompareBytes(left, right, count) == 0;
     }
 
@@ -6393,8 +6420,7 @@ public:
     {
         ulong length = 0ul, size = 0ul;
         byte* data = ReadBytes(text, length), token = ReadBytes(pattern, size);
-        i)BOLT_LIB"
-R"BOLT_LIB(f (size == 0ul) return true;
+        if (size == 0ul) return true;
         return size <= length && EqualBytes(&data[length - size], token, size);
     }
 
