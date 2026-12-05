@@ -76,8 +76,13 @@ std::uint64_t library_schema() noexcept {
     // compiler's operation names and lookup tables out of that runtime path.
     constexpr auto schema = [] {
         std::uint64_t hash = 14695981039346656037ull;
-        for (const auto op : operations) {
-            for (const unsigned char ch : op) {
+        // A new trailing operation is checked by br_library when invoked.
+        // Keep the fingerprint of the original dispatch contract so older
+        // executables can continue to run against an extended runtime.
+        constexpr std::size_t base_count=392;
+        static_assert(std::size(operations)>=base_count);
+        for (std::size_t i=0;i<base_count;++i) {
+            for (const unsigned char ch : operations[i]) {
                 hash ^= ch;
                 hash *= 1099511628211ull;
             }

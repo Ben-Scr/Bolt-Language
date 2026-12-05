@@ -1566,5 +1566,9 @@
   {
     "id": 391,
     "signature": "bolt::platform::WriterLease::WriteRaw(System.IO.Stream,string)->void"
+  },
+  {
+    "id": 392,
+    "signature": "bolt::library::BinaryWriter::Write(byte[])->void"
   }
 ]

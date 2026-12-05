@@ -2316,6 +2316,15 @@ static void library_op_391(BridgeCall& call) {
     auto a1=BridgeCodec<std::string_view>::get(call.types[1],call.args[1]);
     bolt::platform::WriterLease::WriteRaw(a0,a1);
 }
+static void library_op_392(BridgeCall& call) {
+    if(call.count!=1)throw std::runtime_error("binary writer argument count mismatch");
+    auto* type=call.types[0];
+    if(!type||type->kind!=Array||type->rank!=1||!type->key||type->key->kind!=Unsigned||type->key->size!=1||!call.args[0])
+        throw std::runtime_error("binary writer requires byte[] storage");
+    const auto* bytes=read_sequence(call.args[0]);
+    const auto count=bytes?bolt::native::cast<std::int32_t>(bytes->count):0;
+    library_object<bolt::library::BinaryWriter>(call.self).WriteBytes(count?reinterpret_cast<const std::uint8_t*>(bytes->data):nullptr,static_cast<std::size_t>(count));
+}
 using BridgeFunction=void(*)(BridgeCall&);
 static const BridgeFunction library_operations[] = {
     &library_op_0,
@@ -2710,4 +2719,5 @@ static const BridgeFunction library_operations[] = {
     &library_op_389,
     &library_op_390,
     &library_op_391,
+    &library_op_392,
 };

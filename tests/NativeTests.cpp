@@ -1,6 +1,7 @@
 #include <bolt/Bolt.hpp>
 #include <bolt/native/Jit.hpp>
 #include <bolt/native/IR.hpp>
+#include <bolt/native/Library.hpp>
 #include "ArenaNativeOwnership.hpp"
 #include "NativeIntegerHash.hpp"
 #include "NativeStorageShift.hpp"
@@ -37,6 +38,12 @@ int main(){
     // Keep the last completed case visible if native generated code crashes.
     std::cout.setf(std::ios::unitbuf);
     using namespace bolt;
+    test("binary-writer-extension-preserves-library-schema",[]{
+        check(native_abi::library_schema()==0xdfea8f549e9aa4fcull,"old hosted executables would reject the extended runtime");
+        check(native_abi::library_operation("bolt::platform::WriterLease::WriteRaw(System.IO.Stream,string)->void")==391 &&
+              native_abi::library_operation("bolt::library::BinaryWriter::Write(byte[])->void")==392,
+              "the binary writer must append an operation without renumbering older operations");
+    });
     test("unicode-block-boundaries",[]{bolt::tests::verify_utf8_block_boundaries();});
     test("native-integer-hash", bolt::tests::verify_native_integer_hash);
     test("native-arena-owned-storage",[]{bolt::tests::verify_native_arena_ownership();});

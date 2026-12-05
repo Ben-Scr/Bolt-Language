@@ -108,6 +108,9 @@ def main():
             if available:
                 r=run('run',ROOT/'tests/native/hosted-owner.bolt','--jit','--backend',engine)
                 assert r.returncode==0 and r.stdout=='owner payload retired\n', (engine,r.stdout,r.stderr)
+                writer=ROOT/'tests/native/binary-writer-bytes.bolt'
+                r=run('run',writer,'--jit','--backend',engine,'--',writer)
+                assert r.returncode==0, (engine,r.stdout,r.stderr)
                 for fixture in ('partial-struct-array','runtime-free-memory-ecs'):
                     r=run('run',ROOT/'tests/native'/f'{fixture}.bolt','--jit','--backend',engine)
                     assert r.returncode==0, (engine,fixture,r.stdout,r.stderr)

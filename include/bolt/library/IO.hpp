@@ -1125,6 +1125,10 @@ namespace bolt::library {
         public:
         explicit BinaryWriter(Stream& stream,bool leaveOpen=false):stream_(stream.CloneHandle()),leaveOpen_(leaveOpen) {
         }
+        void WriteBytes(const std::uint8_t* data,std::size_t length) {
+            check();
+            stream_->WriteRaw(data,length);
+        }
         template<class T> void Write(T value) {
             check();
             if constexpr(std::is_same_v<T,bool>) {
@@ -1139,7 +1143,8 @@ namespace bolt::library {
                 Write(native::cast<std::uint32_t>(value.size()));
                 stream_->WriteRaw(reinterpret_cast<const std::uint8_t*>(value.data()),value.size());
             }else if constexpr(std::is_same_v<T,native::Array<std::uint8_t>>) {
-                stream_->Write(value);
+                const auto count=value.Count();
+                WriteBytes(count?&value.At(0):nullptr,static_cast<std::size_t>(count));
             }else static_assert(std::is_arithmetic_v<T>,"Unsupported binary value type.");
         }
         void Flush() {
