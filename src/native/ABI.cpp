@@ -264,6 +264,7 @@ void failure(BrContext* c,const char* site,const std::string& s)noexcept{
         else if(s.find("index")!=s.npos||s.find("bounds")!=s.npos)state.error_type="System.IndexOutOfRangeException";
         else if(s.find("null pointer")!=s.npos)state.error_type="System.NullReferenceException";
         else if(s.find("optional value is empty")!=s.npos)state.error_type="System.InvalidOperationException";
+        else if(s=="arena capacity exhausted")state.error_type="System.OutOfMemoryException";
     }catch(...){}
     try{std::string source;auto at=location(site,&source);auto diagnostic=bolt::runtime_diagnostic(std::move(at),s);diagnostic.source_line=std::move(source);impl(c).error=std::move(diagnostic);}catch(...){}
 }
@@ -1130,6 +1131,29 @@ std::string formatted_text(BrContext* c,BrType* t,const void* p){
 __attribute__((no_sanitize("function")))
 #endif
 void initialize(BrContext* c,BrType* t,void* p){if(t->initialize)t->initialize(c,p);else std::memset(p,0,t->size);}
+void initialize_array(BrContext* c,Sequence& sequence,std::size_t count,bool initialize_elements) {
+    auto* element=sequence.element;
+    if(!initialize_elements || !element->initialize){
+        sequence.count=count;
+        return;
+    }
+    while(sequence.count<count){
+        auto* slot=sequence.at(sequence.count);
+        initialize(c,element,slot);
+        if(c->failed){
+            // The failed element is outside the live prefix. Its fields or a
+            // completed base still own resources, but its own destructor must
+            // never observe a partially constructed struct.
+            if(element->kind==Struct){
+                for(auto field=element->fields.rbegin();field!=element->fields.rend();++field)
+                    drop(field->second,static_cast<std::byte*>(slot)+field->first);
+            }else drop(element,slot);
+            return;
+        }
+        ++sequence.count;
+    }
+}
+
 std::size_t index(std::int64_t i,std::size_t length,bool end=false){if(i<0||static_cast<std::uint64_t>(i)>length||(!end&&static_cast<std::uint64_t>(i)==length))throw std::runtime_error("index out of range");return static_cast<std::size_t>(i);}
 #ifdef BOLT_WINDOWS_AOT_RUNTIME
 // The wide CRT and CommandLineToArgvW agree on whole, optionally quoted
@@ -1623,9 +1647,7 @@ void br_array(BrContext* c,const char* site,BrType* t,void* dest,std::uint64_t n
         const bool overwrite = init == BR_ARRAY_OVERWRITE_BYTES && t->key->name == "byte";
         a->reserve_fresh(impl(c),count,overwrite ? 4096 : 64*1024,
                          overwrite ? Sequence::Spare::Overwritten : Sequence::Spare::Zero);
-        a->count=count;
-        if(init && !overwrite && t->key->initialize)
-            for(std::size_t i=0;i<count&&!c->failed;++i)initialize(c,t->key,a->at(i));
+        initialize_array(c,*a,count,init && !overwrite);
         if(c->failed)return;
         drop(t,dest);
         write_sequence(dest,a.release());
@@ -1646,8 +1668,8 @@ void br_array_shape(BrContext* c,const char* site,BrType* t,void* dest,const std
         count *= length;
     }
     if(t->key->size&&count>static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max())/t->key->size)throw std::runtime_error("array size is too large");
-    a->reserve_fresh(impl(c),count,64*1024,Sequence::Spare::Zero);a->count=count;
-    if(init && t->key->initialize)for(std::size_t i=0;i<count&&!c->failed;++i)initialize(c,t->key,a->at(i));
+    a->reserve_fresh(impl(c),count,64*1024,Sequence::Spare::Zero);
+    initialize_array(c,*a,count,init!=0);
     if(c->failed)return;
     drop(t,dest);write_sequence(dest,a.release());
 });}

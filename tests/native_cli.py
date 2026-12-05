@@ -61,7 +61,11 @@ def main():
             if available:
                 r=run('run',ROOT/'tests/native/hosted-owner.bolt','--jit','--backend',engine)
                 assert r.returncode==0 and r.stdout=='owner payload retired\n', (engine,r.stdout,r.stderr)
+                for fixture in ('partial-struct-array','runtime-free-memory-ecs'):
+                    r=run('run',ROOT/'tests/native'/f'{fixture}.bolt','--jit','--backend',engine)
+                    assert r.returncode==0, (engine,fixture,r.stdout,r.stderr)
         passed('Hosted owners deep-copy, release, roll back failed assignments and reclaim remaining payloads')
+        passed('Hosted arrays unwind partial constructors and arena growth raises OutOfMemoryException')
         if llvm:
             ecs=tmp/('ecs.exe' if os.name=='nt' else 'ecs')
             r=run('run',ROOT/'tests/native/runtime-free-memory-ecs.bolt','--release','--require-native','-o',ecs)
@@ -69,6 +73,9 @@ def main():
             r=run('run',ROOT/'tests/native/runtime-free-memory-ecs.bolt','--release','--no-compile','--no-runtime','-o',ecs)
             assert r.returncode==0,r.stdout+r.stderr
             passed('Native selection builds the source ECS and ownership implementations together')
+            r=run('run',ROOT/'tests/native/partial-struct-array.bolt','--release','--no-runtime','-o',tmp/'partial-array')
+            assert r.returncode==0,r.stdout+r.stderr
+            passed('Standalone arrays unwind completed elements in reverse construction order')
             hosted_ecs=tmp/'HostedEcs.bolt'
             hosted_ecs.write_text('import Ecs\nstatic class Program { public: int Main() { Registry world; world.Create(); '
                                   'int n=Runtime.ExecuteProgram("static class Program {public:int Main(){return 7;}}"); '

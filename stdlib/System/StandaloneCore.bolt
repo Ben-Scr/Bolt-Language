@@ -765,7 +765,7 @@ public:
             if(h!=null){
                 byte* element=Ptr(type,16ul),data=Ptr(h,0ul);ulong stride=Word(element,8ul);
                 if(!BitwiseElement(element))
-                    for(ulong i=0ul;i<Word(h,8ul);i++)br_drop(element,&data[i*stride]);
+                    for(ulong i=Word(h,8ul);i>0ul;i--)br_drop(element,&data[(i-1ul)*stride]);
                 if(k==8ul && Word(type,40ul)==1ul && data==&h[40ul])
                     Free(ExchangeSnapshot(ExecutionMemory.Context(),h));
                 else FreeStorage(h);

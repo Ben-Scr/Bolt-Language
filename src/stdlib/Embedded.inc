@@ -14441,7 +14441,7 @@ R"BOLT_LIB((type,40ul),tail=48ul+16ul*fields;
             if(h!=null){
                 byte* element=Ptr(type,16ul),data=Ptr(h,0ul);ulong stride=Word(element,8ul);
                 if(!BitwiseElement(element))
-                    for(ulong i=0ul;i<Word(h,8ul);i++)br_drop(element,&data[i*stride]);
+                    for(ulong i=Word(h,8ul);i>0ul;i--)br_drop(element,&data[(i-1ul)*stride]);
                 if(k==8ul && Word(type,40ul)==1ul && data==&h[40ul])
                     Free(ExchangeSnapshot(ExecutionMemory.Context(),h));
                 else FreeStorage(h);
@@ -14468,8 +14468,8 @@ R"BOLT_LIB((type,40ul),tail=48ul+16ul*fields;
         ArrayInto(ctx,site,type,dest,dims,rank,RegionOf(ctx,dest));
     }
     void ArrayInto(byte* ctx,byte* site,byte* type,byte* dest,ulong* dims,ulong rank,Region* region,bool snapshot=false,bool reservePlain=false) {
-        byte* element=Ptr(type,16ul);ulong stride=Word(element,)BOLT_LIB"
-R"BOLT_LIB(8ul),count=1ul;
+        byte* element=Ptr(type,16ul);ulong stride=Word(el)BOLT_LIB"
+R"BOLT_LIB(ement,8ul),count=1ul;
         for(ulong i=0ul;i<rank;i++)if(dims[i]==0ul)count=0ul;
         if(count!=0ul)for(ulong i=0ul;i<rank;i++){
             if(count>9223372036854775807ul/dims[i]){Error(ctx,site,Ptr(ctx,72ul),null);return;}
@@ -14548,8 +14548,8 @@ R"BOLT_LIB(8ul),count=1ul;
         if(k==13ul){BoxInto(ctx,site,type,dest,type,source,region);return;}
         if(k==23ul){
             ThreadResource* p=(ThreadResource*)Ptr(source,0ul);
-            ThreadKernel.Ret)BOLT_LIB"
-R"BOLT_LIB(ain(p);ThreadKernel.Release((ThreadResource*)Ptr(dest,0ul));
+            ThreadKern)BOLT_LIB"
+R"BOLT_LIB(el.Retain(p);ThreadKernel.Release((ThreadResource*)Ptr(dest,0ul));
             Put(dest,0ul,(byte*)p);return;
         }
         if(k==15ul){CopyException(ctx,site,type,dest,source);return;}
@@ -14635,8 +14635,8 @@ R"BOLT_LIB(ain(p);ThreadKernel.Release((ThreadResource*)Ptr(dest,0ul));
         if(count==0ul)return;
         ulong stride=Word(Ptr(type,16ul),8ul);byte* data=Ptr(h,0ul);
         // Standalone pointer loads are emitted with byte alignment.
-        if(stride=)BOLT_LIB"
-R"BOLT_LIB(=1ul){*((int*)output)=FindIntegerWidth<byte>(data,count,key);return;}
+        if(s)BOLT_LIB"
+R"BOLT_LIB(tride==1ul){*((int*)output)=FindIntegerWidth<byte>(data,count,key);return;}
         if(stride==2ul){*((int*)output)=FindIntegerWidth<ushort>(data,count,key);return;}
         if(stride==4ul){*((int*)output)=FindIntegerWidth<uint>(data,count,key);return;}
         if(stride==8ul){*((int*)output)=FindIntegerWidth<ulong>(data,count,key);return;}
@@ -14714,8 +14714,8 @@ R"BOLT_LIB(=1ul){*((int*)output)=FindIntegerWidth<byte>(data,count,key);return;}
             byte* name=Ptr(actual,32ul);
             ulong length=CLength(name),start=0ul;
             for(ulong i=0ul;i<length;i++)if(name[i]==46)start=i+1ul;
-            ulong prefix=HashBytes(14695981039346656037ul,&name[start],length-st)BOLT_LIB"
-R"BOLT_LIB(art);
+            ulong prefix=HashBytes(14695981039346656037ul,&name[start],len)BOLT_LIB"
+R"BOLT_LIB(gth-start);
             ulong count=0ul;byte* message=br_string_data(&value[8ul],&count);
             return HashBytes(prefix,message,count);
         }
@@ -14789,8 +14789,8 @@ R"BOLT_LIB(art);
         byte* data=Ptr(h,0ul);
         for(ulong i=count;i>at;i--)Bytes(&data[(i-1ul+length)*stride],&data[(i-1ul)*stride],stride);
         Bytes(&data[at*stride],values,length*stride);
-        WordSet(h,8ul,count+length);Mutat)BOLT_LIB"
-R"BOLT_LIB(ed(ctx,slot);Free(staged);
+        WordSet(h,8ul,count+length))BOLT_LIB"
+R"BOLT_LIB(;Mutated(ctx,slot);Free(staged);
     }
     void br_buffer_append(byte* ctx,byte* site,byte* type,byte* slot,byte* source,int offset,int length) {
         byte* h=Ptr(source,0ul);ulong count=Count(h);
@@ -14865,8 +14865,8 @@ R"BOLT_LIB(ed(ctx,slot);Free(staged);
         if(r==null){OutOfMemory(ctx,site);return;}
         EndRange(Ptr(output,0ul));
         byte* head=Ptr(ctx,160ul);
-        Put(r,)BOLT_LIB"
-R"BOLT_LIB(8ul,head);if(head!=null)Put(head,0ul,r);Put(ctx,160ul,r);
+        )BOLT_LIB"
+R"BOLT_LIB(Put(r,8ul,head);if(head!=null)Put(head,0ul,r);Put(ctx,160ul,r);
         Put(r,16ul,ctx);Put(r,24ul,source);Put(r,32ul,Ptr(source,0ul));Put(r,56ul,type);
         WordSet(ctx,32ul,Word(ctx,32ul)+1ul);Put(output,0ul,r);
     }
@@ -14952,8 +14952,8 @@ R"BOLT_LIB(8ul,head);if(head!=null)Put(head,0ul,r);Put(ctx,160ul,r);
     }
     void br_frame(byte* ctx,byte* site,byte* method) {
         byte* e=Ptr(ctx,40ul);if(*((int*)ctx)==0 || e==null)return;
-        byte* stack=&ErrorVa)BOLT_LIB"
-R"BOLT_LIB(lue(e)[24ul];
+        byte* stack=&E)BOLT_LIB"
+R"BOLT_LIB(rrorValue(e)[24ul];
         ulong previous=0ul,n=CLength(method);byte* text=br_string_data(stack,&previous);
         ulong file=0ul,length=0ul,line=0ul,extra=0ul;
         if(site!=null){
