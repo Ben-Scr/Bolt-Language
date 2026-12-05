@@ -54,10 +54,13 @@ void Analyzer::run(bool require_entry,bool collect_references) {
     for (std::size_t i = 0; i < program.classes.size(); ++i) prepare(program.classes[i]);
     layouts();
 
+    // Standalone lowering introduces calls to these helpers after semantic analysis.
+    // Hosted code reaches MemoryOps through ordinary calls.
+    const bool standalone = program.preprocessor.defines.contains("BoltStandaloneCore");
     for (auto& c : program.classes)
         if (c.token.at.file=="<bolt-stdlib>/System/StandaloneCore.bolt" ||
             c.token.at.file=="<bolt-stdlib>/System/StandaloneStrings.bolt" ||
-            (!c.is_native && c.token.at.file=="<bolt-stdlib>/System/PlatformMemoryOps.bolt")) {
+            (standalone && !c.is_native && c.token.at.file=="<bolt-stdlib>/System/PlatformMemoryOps.bolt")) {
             mark_type(c.name);
             for(auto& m:c.methods)m.referenced=true;
         }
