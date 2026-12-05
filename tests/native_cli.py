@@ -11,6 +11,31 @@ import subprocess
 import tempfile
 
 ROOT=Path(__file__).resolve().parents[1]
+COPY_BYTES = (bytes(range(256)) * 513)[:131113]
+
+
+def prepare_file_copy(work):
+    source = work/'source'
+    source.write_bytes(COPY_BYTES)
+    source.chmod(0o751)
+    os.link(source, work/'hard')
+    (work/'linked').symlink_to('source')
+    (work/'dir').mkdir()
+    os.mkfifo(work/'pipe')
+    (work/'empty').touch()
+    (work/'other').write_bytes(b'old')
+    (work/'existing').write_bytes(COPY_BYTES + b'old tail')
+
+
+def check_file_copy(work):
+    for name in ('source', 'hard', 'via', 'dest', 'existing'):
+        copied = work/name
+        assert copied.read_bytes() == COPY_BYTES, name
+        assert copied.stat().st_mode & 0o7777 == 0o751, name
+    assert (work/'other').stat().st_size == 0
+    assert not (work/'unused').exists()
+
+
 def prepare_directory_entries(work):
     tree = work/'tree'
     tree.mkdir()
@@ -146,6 +171,14 @@ def main():
                                          '--jit', '--backend', backend], cwd=metadata, capture_output=True, timeout=90)
                 assert hosted.returncode == 0, (hosted.returncode, hosted.stdout, hosted.stderr)
                 passed('Hosted POSIX enumeration classifies symlinks without recursing through them')
+                copying = tmp/'hosted-posix-copy'
+                copying.mkdir()
+                prepare_file_copy(copying)
+                hosted = subprocess.run([bolt, 'run', ROOT/'tests/native/posix-file-copy.bolt',
+                                         '--jit', '--backend', backend], cwd=copying, capture_output=True, timeout=90)
+                assert hosted.returncode == 0, (hosted.returncode, hosted.stdout, hosted.stderr)
+                check_file_copy(copying)
+                passed('Hosted POSIX copies preserve contents and permissions across multiple blocks')
             cases={'native/path-components':'','native/scalar-math':'','native/runtime-free-numeric-parsing':'','native/runtime-free-collection-values':'','native/runtime-free-values':'','native/runtime-free-systems':'',
                    'native/gcm-authentication':'',
                    'native/runtime-free-float-formatting':'','native/runtime-free-integer-formatting':'',
@@ -164,7 +197,7 @@ def main():
                 cases.update(dict.fromkeys(('native/runtime-free-streams', 'native/stream-read-remaining',
                                             'native/buffered-file-lines'), ''))
             if platform.system() in ("Linux", "Darwin", "FreeBSD"):
-                cases['native/posix-directory-entries'] = ''
+                cases.update(dict.fromkeys(('native/posix-directory-entries', 'native/posix-file-copy'), ''))
             if os.name == "nt" or platform.system() == "Linux":
                 cases.update(dict.fromkeys(('native/runtime-free-filesystem', 'native/runtime-free-file-async'), ''))
             if os.name == 'nt' or platform.system() == 'Linux':
@@ -194,9 +227,11 @@ def main():
                     pipe_input='s'*24576+'end' if fixture=='native/runtime-free-file-read' and os.name!='nt' else None
                     work=minimal
                     if fixture in ('native/runtime-free-file-write','native/runtime-free-file-lines','native/runtime-free-filesystem',
-                                   'native/runtime-free-streams','native/runtime-free-file-async','native/posix-directory-entries','native/buffered-file-lines'):
+                                   'native/runtime-free-streams','native/runtime-free-file-async','native/posix-directory-entries','native/posix-file-copy','native/buffered-file-lines'):
                         work=tmp/(Path(fixture).name+profile)
                         work.mkdir()
+                    if fixture == 'native/posix-file-copy':
+                        prepare_file_copy(work)
                     if fixture == 'native/posix-directory-entries':
                         prepare_directory_entries(work)
                     if fixture == 'native/runtime-free-file-async' and platform.system() == 'Linux':
@@ -216,6 +251,8 @@ def main():
                                              encoding='utf-8' if fixture=='systems14/Diagnostics' else None,timeout=20)
                     assert execution.returncode==0 and execution.stdout==expected, (
                         f'{fixture} {profile} returned {execution.returncode}\n'+execution.stdout+execution.stderr)
+                    if fixture == 'native/posix-file-copy':
+                        check_file_copy(work)
                     if fixture=='systems14/Diagnostics':
                         assert execution.stderr=='TRACE14:real-stderr\nTRACE14:Grüße\x00😀\n42\n',repr(execution.stderr)
                     if fixture=='native/runtime-free-streams':

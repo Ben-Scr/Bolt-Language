@@ -1,5 +1,7 @@
 #ifndef Windows
 namespace Bolt.Runtime.StandalonePosix;
+[Header("unistd.h"), Native("close")]
+extern "C" int CloseDescriptor(int fd);
 [Header("stdlib.h"), Native("calloc")]
 extern "C" byte* AllocateZeroed(ulong count, ulong bytes);
 [Header("unistd.h"), Native("getcwd")]

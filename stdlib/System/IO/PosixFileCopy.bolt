@@ -1,0 +1,117 @@
+#if (Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64) && (BoltStandaloneCore || !BoltCppCompatibility)
+import System
+import Bolt.Runtime
+namespace Bolt.Runtime.IO;
+
+static class PosixFileCopy
+{
+private:
+    void Fail(const string& path, int error) {
+#ifdef Linux
+        LinuxPath.Fail(path, error);
+#else
+        BsdPath.Fail(path, "Copy", error);
+#endif
+    }
+    byte[] Name(const string& path) {
+#ifdef Linux
+        return LinuxPath.Name(path);
+#else
+        return BsdPath.Name(path);
+#endif
+    }
+    int Open(const string& path, byte* name, bool destination, bool overwrite, uint mode) {
+        // Do not block on a FIFO. Open a destination without O_TRUNC until
+        // fstat has ruled out special files and aliases of the same inode.
+#ifdef Linux
+        int flags = 524288 | 2048; // O_CLOEXEC | O_NONBLOCK
+        if (destination) {
+            flags |= 1 | 64; // O_WRONLY | O_CREAT
+            if (!overwrite) flags |= 128; // O_EXCL
+        }
+        int fd = -1;
+        while (fd < 0) {
+            fd = Bolt.Runtime.LinuxFile.OpenAt(-100, name, flags, mode);
+            if (fd < 0) {
+                int error = SystemCalls.Error();
+                if (error != 4) Fail(path, error);
+            }
+        }
+        return fd;
+#else
+#ifdef MacOS
+        int flags = 16777216 | 4; // O_CLOEXEC | O_NONBLOCK
+#else
+        int flags = 1048576 | 4;
+#endif
+        if (destination) {
+            flags |= 1 | 512; // O_WRONLY | O_CREAT
+            if (!overwrite) flags |= 2048; // O_EXCL
+        }
+        return BsdStreamFile.OpenDescriptor(path, name, flags, mode);
+#endif
+    }
+    void Transfer(int input, int output, const string& source, const string& destination) {
+        byte[] chunk = new byte[65536];
+        while (true) {
+#ifdef Linux
+            long count = Bolt.Runtime.Linux.Read(input, &chunk[0], 65536ul);
+#else
+            long count = Bolt.Runtime.MacOS.Read(input, &chunk[0], 65536ul);
+#endif
+            if (count == 0l) break;
+            if (count < 0l) {
+                int error = SystemCalls.Error();
+                if (error == 4) continue;
+                Fail(source, error);
+            }
+            int offset = 0;
+            while (offset < count) {
+#ifdef Linux
+                long n = Bolt.Runtime.Linux.Write(output, &chunk[offset], (ulong)(count - offset));
+#else
+                long n = Bolt.Runtime.MacOS.Write(output, &chunk[offset], (ulong)(count - offset));
+#endif
+                if (n < 0l) {
+                    int error = SystemCalls.Error();
+                    if (error == 4) continue;
+                    Fail(destination, error);
+                }
+                if (n == 0l) throw IOException("Write made no progress.");
+                offset += (int)n;
+            }
+        }
+    }
+public:
+    void Copy(const string& source, const string& destination, bool overwrite) {
+        byte[] from = Name(source), to = Name(destination);
+        int input = Open(source, &from[0], false, false, 0u);
+        try {
+            PosixFileStatus src, dst;
+            int code = PosixFileStatus.Read(input, src);
+            if (code != 0) Fail(source, code);
+            if (src.Kind != 32768u) throw IOException("Source is not a regular file.");
+            int output = Open(destination, &to[0], true, overwrite, src.Permissions & 511u);
+            try {
+                code = PosixFileStatus.Read(output, dst);
+                if (code != 0) Fail(destination, code);
+                if (dst.Kind != 32768u || src.SameFile(dst)) throw IOException("Invalid copy destination.");
+#ifdef Linux
+                if (Bolt.Runtime.LinuxFile.Truncate(output, 0l) != 0) Fail(destination, SystemCalls.Error());
+#else
+                if (Bolt.Runtime.BsdStreamApi.Truncate(output, 0l) != 0) Fail(destination, SystemCalls.Error());
+#endif
+                Transfer(input, output, source, destination);
+#ifdef Linux
+                if (Bolt.Runtime.LinuxFile.Permissions(output, src.Permissions) != 0) Fail(destination, SystemCalls.Error());
+#else
+                if (Bolt.Runtime.BsdStreamApi.SetPermissions(output, (ushort)src.Permissions) != 0)
+                    Fail(destination, SystemCalls.Error());
+#endif
+            } finally {
+                if (Bolt.Runtime.StandalonePosix.CloseDescriptor(output) != 0) Fail(destination, SystemCalls.Error());
+            }
+        } finally { Bolt.Runtime.StandalonePosix.CloseDescriptor(input); }
+    }
+}
+#endif

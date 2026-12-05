@@ -8,7 +8,6 @@ namespace Bolt.Runtime.IO;
 private static class BsdNativeFileOps
 {
 public:
-    void Copy(string source, string destination, bool overwrite);
     void Move(string source, string destination, bool overwrite);
 }
 
@@ -65,7 +64,7 @@ public:
         error = BsdPath.Error();
         if (error != 2) BsdPath.Fail(path, "Delete", error);
     }
-    void Copy(string source, string destination, bool overwrite) { BsdNativeFileOps.Copy(source, destination, overwrite); }
+    void Copy(string source, string destination, bool overwrite) { PosixFileCopy.Copy(source, destination, overwrite); }
     void Move(string source, string destination, bool overwrite) { BsdNativeFileOps.Move(source, destination, overwrite); }
 }
 

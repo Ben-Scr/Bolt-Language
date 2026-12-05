@@ -1,11 +1,13 @@
 #if (MacOS || FreeBSD) && (BoltStandaloneCore || (!BoltCppCompatibility && (X64 || ARM64 || RISCV64)))
 namespace Bolt.Runtime.BsdStreamApi;
-#ifdef BoltStandaloneCore
+#if FreeBSD || BoltStandaloneCore
 [Header("fcntl.h"), Native("open")]
 extern "C" int Open(byte* path, int flags, uint permissions);
+#endif
 [Header("unistd.h"), Native("ftruncate")]
 extern "C" int Truncate(int fd, long length);
-#endif
+[Header("sys/stat.h"), Native("fchmod")]
+extern "C" int SetPermissions(int fd, ushort mode);
 #if MacOS && X64
 [Header("sys/stat.h"), Native("fstatat$INODE64")]
 #else

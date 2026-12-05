@@ -100,7 +100,7 @@ private:
         stream = Bolt.Runtime.PosixDirectoryApi.FromDescriptor(fd);
         if (stream != null) return 0;
         int error = SystemCalls.Error();
-        Bolt.Runtime.PosixDirectoryApi.CloseDescriptor(fd);
+        Bolt.Runtime.StandalonePosix.CloseDescriptor(fd);
         return error;
     }
     void RemoveChecked(int parent, byte* name, const string& path, const PosixFileStatus& opened) {

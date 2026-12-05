@@ -95,28 +95,9 @@ public:
         if (path.Contains('\0')) throw ArgumentException("The path contains a NUL character.");
         byte[] name = (path + "\0").ToUtf8();
 #ifdef MacOS
-        // openx_np has a fixed C ABI, including on Darwin arm64. Set the
-        // creation mode explicitly and request O_CLOEXEC in the same open.
-        void* security = null;
-        if (!reading) {
-            security = Bolt.Runtime.StandalonePosix.NewFileSecurity();
-            if (security == null) Fail(path, "Open", LastError());
-        }
-        try {
-            ushort permissions = (ushort)438; // 0666, subject to umask
-            if (!reading && Bolt.Runtime.StandalonePosix.SetFileSecurity(security, 4, &permissions) != 0)
-                Fail(path, "Open", LastError());
-            int flags = 16777216; // O_CLOEXEC
-            if (!reading) flags |= 1 | 512 | (append ? 8 : 1024); // O_WRONLY | O_CREAT | (O_APPEND or O_TRUNC)
-            while (true) {
-                descriptor = Bolt.Runtime.StandalonePosix.OpenFile(&name[0], flags, security);
-                if (descriptor >= 0) break;
-                int code = LastError();
-                if (code != 4) Fail(path, "Open", code);
-            }
-        } finally {
-            if (security != null) Bolt.Runtime.StandalonePosix.FreeFileSecurity(security);
-        }
+        int flags = 16777216; // O_CLOEXEC
+        if (!reading) flags |= 1 | 512 | (append ? 8 : 1024);
+        descriptor = BsdStreamFile.OpenDescriptor(path, &name[0], flags, 438u);
 #else
         // 'w' truncates and 'a' requests O_APPEND. Both create subject to umask.
         // 'e' requests close-on-exec at open time. All data I/O uses the fd.

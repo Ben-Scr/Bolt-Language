@@ -74,56 +74,7 @@ public:
         }
         LinuxPath.MoveExclusive(&a[0], &b[0], source);
     }
-    void Copy(string source, string destination, bool overwrite)
-    {
-        byte[] a = LinuxPath.Name(source), b = LinuxPath.Name(destination);
-        // O_CLOEXEC | O_NONBLOCK avoids blocking on a named pipe before fstat.
-        int input = Bolt.Runtime.LinuxFile.OpenAt(-100, &a[0], 526336, 0u);
-        if (input < 0) LinuxPath.Fail(source, LinuxPath.Error());
-        try {
-            PosixFileStatus src, dst;
-            int code = PosixFileStatus.Read(input, src);
-            if (code != 0) LinuxPath.Fail(source, code);
-            uint mode = src.Permissions;
-            if (src.Kind != 32768u) throw IOException("Source is not a regular file.");
-            // Open without O_TRUNC. First reject non-files and same-inode aliases.
-            int flags = 526336 | 1 | 64;
-            if (!overwrite) flags |= 128;
-            int output = Bolt.Runtime.LinuxFile.OpenAt(-100, &b[0], flags, mode & 511u);
-            if (output < 0) LinuxPath.Fail(destination, LinuxPath.Error());
-            try {
-                code = PosixFileStatus.Read(output, dst);
-                if (code != 0) LinuxPath.Fail(destination, code);
-                if (dst.Kind != 32768u || src.SameFile(dst))
-                    throw IOException("Invalid copy destination.");
-                if (Bolt.Runtime.LinuxFile.Truncate(output, 0l) != 0) LinuxPath.Fail(destination, LinuxPath.Error());
-                byte[] chunk = new byte[65536];
-                while (true) {
-                    long count = Bolt.Runtime.Linux.Read(input, &chunk[0], 65536ul);
-                    if (count == 0l) break;
-                    if (count < 0l) {
-                        int code = LinuxPath.Error();
-                        if (code == 4) continue;
-                        LinuxPath.Fail(source, code);
-                    }
-                    int offset = 0;
-                    while (offset < count) {
-                        long n = Bolt.Runtime.Linux.Write(output, &chunk[offset], (ulong)(count - offset));
-                        if (n < 0l) {
-                            int code = LinuxPath.Error();
-                            if (code == 4) continue;
-                            LinuxPath.Fail(destination, code);
-                        }
-                        if (n == 0l) throw IOException("Write made no progress.");
-                        offset += (int)n;
-                    }
-                }
-                if (Bolt.Runtime.LinuxFile.Permissions(output, mode & 4095u) != 0) LinuxPath.Fail(destination, LinuxPath.Error());
-            } finally {
-                if (Bolt.Runtime.LinuxFile.Close(output) != 0) LinuxPath.Fail(destination, LinuxPath.Error());
-            }
-        } finally { Bolt.Runtime.LinuxFile.Close(input); }
-    }
+    void Copy(string source, string destination, bool overwrite) { PosixFileCopy.Copy(source, destination, overwrite); }
 }
 public static class DirectoryOps
 {

@@ -109,12 +109,14 @@ public:
 )BOLT_LIB"},
 {"<bolt-stdlib>/System/BsdStreamApi.bolt", R"BOLT_LIB(#if (MacOS || FreeBSD) && (BoltStandaloneCore || (!BoltCppCompatibility && (X64 || ARM64 || RISCV64)))
 namespace Bolt.Runtime.BsdStreamApi;
-#ifdef BoltStandaloneCore
+#if FreeBSD || BoltStandaloneCore
 [Header("fcntl.h"), Native("open")]
 extern "C" int Open(byte* path, int flags, uint permissions);
+#endif
 [Header("unistd.h"), Native("ftruncate")]
 extern "C" int Truncate(int fd, long length);
-#endif
+[Header("sys/stat.h"), Native("fchmod")]
+extern "C" int SetPermissions(int fd, ushort mode);
 #if MacOS && X64
 [Header("sys/stat.h"), Native("fstatat$INODE64")]
 #else
@@ -3270,7 +3272,6 @@ namespace Bolt.Runtime.IO;
 private static class BsdNativeFileOps
 {
 public:
-    void Copy(string source, string destination, bool overwrite);
     void Move(string source, string destination, bool overwrite);
 }
 
@@ -3327,7 +3328,7 @@ public:
         error = BsdPath.Error();
         if (error != 2) BsdPath.Fail(path, "Delete", error);
     }
-    void Copy(string source, string destination, bool overwrite) { BsdNativeFileOps.Copy(source, destination, overwrite); }
+    void Copy(string source, string destination, bool overwrite) { PosixFileCopy.Copy(source, destination, overwrite); }
     void Move(string source, string destination, bool overwrite) { BsdNativeFileOps.Move(source, destination, overwrite); }
 }
 
@@ -3368,14 +3369,55 @@ public:
 }
 #endif
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/IO/BsdStreamFile.bolt", R"BOLT_LIB(#if BoltStandaloneCore && (MacOS || FreeBSD)
+{"<bolt-stdlib>/System/IO/BsdStreamFile.bolt", R"BOLT_LIB(#if (MacOS || FreeBSD) && (BoltStandaloneCore || (!BoltCppCompatibility && (X64 || ARM64 || RISCV64)))
 import System
 import System.IO
 namespace Bolt.Runtime.IO;
 
 static class BsdStreamFile
 {
+private:
+    void FailOpen(const string& path, int code) {
+        string message = "Open '" + path + "': OS error " + (string)code;
+        if (code == 2) throw FileNotFoundException(message);
+        if (code == 13 || code == 1) throw UnauthorizedAccessException(message);
+        throw IOException(message);
+    }
 public:
+    int OpenDescriptor(const string& path, byte* name, int flags, uint mode) {
+        int fd = -1;
+#ifdef MacOS
+        // Darwin arm64 passes variadic arguments on the stack. openx_np has a
+        // fixed ABI, and an explicit mode preserves the process umask.
+        void* security = null;
+        if ((flags & 512) != 0) {
+            security = Bolt.Runtime.StandalonePosix.NewFileSecurity();
+            if (security == null) FailOpen(path, *Bolt.Runtime.MacOS.ErrnoLocation());
+        }
+        try {
+            ushort permissions = (ushort)mode;
+            if (security != null && Bolt.Runtime.StandalonePosix.SetFileSecurity(security, 4, &permissions) != 0)
+                FailOpen(path, *Bolt.Runtime.MacOS.ErrnoLocation());
+            while (fd < 0) {
+                fd = Bolt.Runtime.StandalonePosix.OpenFile(name, flags, security);
+                if (fd < 0) {
+                    int error = *Bolt.Runtime.MacOS.ErrnoLocation();
+                    if (error != 4) FailOpen(path, error);
+                }
+            }
+        } finally { if (security != null) Bolt.Runtime.StandalonePosix.FreeFileSecurity(security); }
+#else
+        while (fd < 0) {
+            fd = Bolt.Runtime.BsdStreamApi.Open(name, flags, mode);
+            if (fd < 0) {
+                int error = *Bolt.Runtime.MacOS.ErrnoLocation();
+                if (error != 4) FailOpen(path, error);
+            }
+        }
+#endif
+        return fd;
+    }
+#ifdef BoltStandaloneCore
     int Open(const string& path, FileMode mode, FileAccess access)
     {
         if (path == "" || path.Contains('\0')) throw ArgumentException("Invalid file path.");
@@ -3393,19 +3435,9 @@ public:
         if (mode == FileMode.CreateNew) flags |= 2048; // O_EXCL
         if (mode == FileMode.Create || mode == FileMode.Truncate) flags |= 1024; // O_TRUNC
         if (mode == FileMode.Append) flags |= 8; // O_APPEND
-        int fd = -1;
-        while (fd < 0) {
-            fd = Bolt.Runtime.BsdStreamApi.Open(&name[0], flags, 438u); // 0666, subject to umask
-            if (fd >= 0) break;
-            int code = *Bolt.Runtime.MacOS.ErrnoLocation();
-            if (code == 4) continue;
-            string message = "'" + path + "': OS error " + (string)code;
-            if (code == 2) throw FileNotFoundException(message);
-            if (code == 13 || code == 1) throw UnauthorizedAccessException(message);
-            throw IOException(message);
-        }
-        return fd;
+        return OpenDescriptor(path, &name[0], flags, 438u); // 0666, subject to umask
     }
+#endif
 }
 #endif
 )BOLT_LIB"},
@@ -4184,7 +4216,7 @@ private:
         stream = Bolt.Runtime.PosixDirectoryApi.FromDescriptor(fd);
         if (stream != null) return 0;
         int error = SystemCalls.Error();
-        Bolt.Runtime.PosixDirectoryApi.CloseDescriptor(fd);
+        Bolt.Runtime.StandalonePosix.CloseDescriptor(fd);
         return error;
     }
     void RemoveChecked(int parent, byte* name, const string& path, const PosixFileStatus& opened) {
@@ -4202,8 +4234,8 @@ private:
         if (Bolt.Runtime.PosixDirectoryApi.RemoveAt(parent, name, removeDirectory) != 0) Fail(path, "Remove directory", SystemCalls.Error());
     }
     void RemoveContents(int fd, void* directory, const string& path) {
-       )BOLT_LIB"
-R"BOLT_LIB( string prefix = Prefix(path);
+        s)BOLT_LIB"
+R"BOLT_LIB(tring prefix = Prefix(path);
         while (true) {
             byte* name = null;
             ulong length = 0ul;
@@ -4290,8 +4322,8 @@ public:
                 entry.IsLink = status.Kind == 40960u;
                 if (entry.IsLink) {
                     code = PosixFileStatus.ReadAt(fd, filename, true, status);
-                    if )BOLT_LIB"
-R"BOLT_LIB((code != 0 && code != 2 && code != 20) Fail(entry.Path, "Inspect link", code);
+                    if (c)BOLT_LIB"
+R"BOLT_LIB(ode != 0 && code != 2 && code != 20) Fail(entry.Path, "Inspect link", code);
                 }
                 entry.IsDirectory = code == 0 && status.Kind == 16384u;
                 entry.IsFile = code == 0 && status.Kind == 32768u;
@@ -4332,10 +4364,127 @@ extern "C" void* FromDescriptor(int fd);
 [Header("fcntl.h"), Native("openat")]
 extern "C" int OpenDirectoryAt(int fd, byte* name, int flags);
 #endif
-[Header("unistd.h"), Native("close")]
-extern "C" int CloseDescriptor(int fd);
 [Header("unistd.h"), Native("unlinkat")]
 extern "C" int RemoveAt(int fd, byte* name, int flags);
+#endif
+)BOLT_LIB"},
+{"<bolt-stdlib>/System/IO/PosixFileCopy.bolt", R"BOLT_LIB(#if (Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64) && (BoltStandaloneCore || !BoltCppCompatibility)
+import System
+import Bolt.Runtime
+namespace Bolt.Runtime.IO;
+
+static class PosixFileCopy
+{
+private:
+    void Fail(const string& path, int error) {
+#ifdef Linux
+        LinuxPath.Fail(path, error);
+#else
+        BsdPath.Fail(path, "Copy", error);
+#endif
+    }
+    byte[] Name(const string& path) {
+#ifdef Linux
+        return LinuxPath.Name(path);
+#else
+        return BsdPath.Name(path);
+#endif
+    }
+    int Open(const string& path, byte* name, bool destination, bool overwrite, uint mode) {
+        // Do not block on a FIFO. Open a destination without O_TRUNC until
+        // fstat has ruled out special files and aliases of the same inode.
+#ifdef Linux
+        int flags = 524288 | 2048; // O_CLOEXEC | O_NONBLOCK
+        if (destination) {
+            flags |= 1 | 64; // O_WRONLY | O_CREAT
+            if (!overwrite) flags |= 128; // O_EXCL
+        }
+        int fd = -1;
+        while (fd < 0) {
+            fd = Bolt.Runtime.LinuxFile.OpenAt(-100, name, flags, mode);
+            if (fd < 0) {
+                int error = SystemCalls.Error();
+                if (error != 4) Fail(path, error);
+            }
+        }
+        return fd;
+#else
+#ifdef MacOS
+        int flags = 16777216 | 4; // O_CLOEXEC | O_NONBLOCK
+#else
+        int flags = 1048576 | 4;
+#endif
+        if (destination) {
+            flags |= 1 | 512; // O_WRONLY | O_CREAT
+            if (!overwrite) flags |= 2048; // O_EXCL
+        }
+        return BsdStreamFile.OpenDescriptor(path, name, flags, mode);
+#endif
+    }
+    void Transfer(int input, int output, const string& source, const string& destination) {
+        byte[] chunk = new byte[65536];
+        while (true) {
+#ifdef Linux
+            long count = Bolt.Runtime.Linux.Read(input, &chunk[0], 65536ul);
+#else
+            long count = Bolt.Runtime.MacOS.Read(input, &chunk[0], 65536ul);
+#endif
+            if (count == 0l) break;
+            if (count < 0l) {
+                int error = SystemCalls.Error();
+                if (error == 4) continue;
+                Fail(source, error);
+            }
+            int offset = 0;
+            while (offset < count) {
+#ifdef Linux
+                long n = Bolt.Runtime.Linux.Write(output, &chunk[offset], (ulong)(count - offset));
+#else
+                long n = Bolt.Runtime.MacOS.Write(output, &chunk[offset], (ulong)(count - offset));
+#endif
+                if (n < 0l) {
+                    int error = SystemCalls.Error();
+                    if (error == 4) continue;
+                    Fail(destination, error);
+                }
+                if (n == 0l) throw IOException("Write made no progress.");
+                offset += (int)n;
+            }
+        }
+    }
+public:
+    void Copy(const string& source, const string& destination, bool overwrite) {
+        byte[] from = Name(source), to = Name(destination);
+        int input = Open(source, &from[0], false, false, 0u);
+        try {
+            PosixFileStatus src, dst;
+            int code = PosixFileStatus.Read(input, src);
+            if (code != 0) Fail(source, code);
+            if (src.Kind != 32768u) throw IOException("Source is not a regular file.");
+            int output = Open(destination, &to[0], true, overwrite, src.Permissions & 511u);
+            try {
+                code = PosixFileStatus.Read(output, dst);
+                if (code != 0) Fail(destination, code);
+                if (dst.Kind != 32768u || src.SameFile(dst)) throw IOException("Invalid copy destination.");
+#ifdef Linux
+                if (Bolt.Runtime.LinuxFile.Truncate(output, 0l) != 0) Fail(destination, SystemCalls.Error());
+#else
+                if (Bolt.Runtime.BsdStreamApi.Truncate(output, 0l) != 0) Fail(destination, SystemCalls.Error());
+#endif
+                Transfer(input, output, source, destination);
+#ifdef Linux
+                if (Bolt.Runtime.LinuxFile.Permissions(output, src.Permissions) != 0) Fail(destination, SystemCalls.Error());
+#else
+                if (Bolt.Runtime.BsdStreamApi.SetPermissions(output, (ushort)s)BOLT_LIB"
+R"BOLT_LIB(rc.Permissions) != 0)
+                    Fail(destination, SystemCalls.Error());
+#endif
+            } finally {
+                if (Bolt.Runtime.StandalonePosix.CloseDescriptor(output) != 0) Fail(destination, SystemCalls.Error());
+            }
+        } finally { Bolt.Runtime.StandalonePosix.CloseDescriptor(input); }
+    }
+}
 #endif
 )BOLT_LIB"},
 {"<bolt-stdlib>/System/IO/PosixFileStatus.bolt", R"BOLT_LIB(#if (BoltStandaloneCore && (MacOS || FreeBSD)) || ((BoltStandaloneCore || !BoltCppCompatibility) && (Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
@@ -5783,57 +5932,7 @@ public:
         }
         LinuxPath.MoveExclusive(&a[0], &b[0], source);
     }
-    void Copy(string source, string destination, bool overwrite)
-    {
-        byte[] a = LinuxPath.Name(source), b = LinuxPath.Name(destination);
-        // O_CLOEXEC | O_NONBLOCK avoids blocking on a named pipe before fstat.
-        int input = Bolt.Runtime.LinuxFile.OpenAt(-100, &a[0], 526336, 0u);
-        if (input < 0) LinuxPath.Fail(source, LinuxPath.Error());
-        try {
-            PosixFileStatus src, dst;
-            int code = PosixFileStatus.Read(input, src);
-            if (code != 0) LinuxPath.Fail(source, code);
-            uint mode = src.Permissions;
-            if (src.Kind != 32768u) throw IOException("Source is not a regular file.");
-            // Open without O_TRUNC. First reject non-files and same-inode aliases.
-            int flags = 526336 | 1 | 64;
-            if (!overwrite) flags |= 128;
-            int output = Bolt.Runtime.LinuxFile.OpenAt(-100, &b[0], flags, mode & 511u);
-            if (output < 0) LinuxPath.Fail(destination, LinuxPath.Error());
-            try {
-                code = PosixFileStatus.Read(output, dst);
-                if (code != 0) LinuxPath.Fail(des)BOLT_LIB"
-R"BOLT_LIB(tination, code);
-                if (dst.Kind != 32768u || src.SameFile(dst))
-                    throw IOException("Invalid copy destination.");
-                if (Bolt.Runtime.LinuxFile.Truncate(output, 0l) != 0) LinuxPath.Fail(destination, LinuxPath.Error());
-                byte[] chunk = new byte[65536];
-                while (true) {
-                    long count = Bolt.Runtime.Linux.Read(input, &chunk[0], 65536ul);
-                    if (count == 0l) break;
-                    if (count < 0l) {
-                        int code = LinuxPath.Error();
-                        if (code == 4) continue;
-                        LinuxPath.Fail(source, code);
-                    }
-                    int offset = 0;
-                    while (offset < count) {
-                        long n = Bolt.Runtime.Linux.Write(output, &chunk[offset], (ulong)(count - offset));
-                        if (n < 0l) {
-                            int code = LinuxPath.Error();
-                            if (code == 4) continue;
-                            LinuxPath.Fail(destination, code);
-                        }
-                        if (n == 0l) throw IOException("Write made no progress.");
-                        offset += (int)n;
-                    }
-                }
-                if (Bolt.Runtime.LinuxFile.Permissions(output, mode & 4095u) != 0) LinuxPath.Fail(destination, LinuxPath.Error());
-            } finally {
-                if (Bolt.Runtime.LinuxFile.Close(output) != 0) LinuxPath.Fail(destination, LinuxPath.Error());
-            }
-        } finally { Bolt.Runtime.LinuxFile.Close(input); }
-    }
+    void Copy(string source, string destination, bool overwrite) { PosixFileCopy.Copy(source, destination, overwrite); }
 }
 public static class DirectoryOps
 {
@@ -5860,7 +5959,8 @@ public:
         if (result != 0) LinuxPath.Fail(path, LinuxPath.Error());
     }
     void RemoveTree(string path) { PosixDirectory.RemoveTree(path); }
-    void Move(string source, string destination)
+    void Move(string source, string )BOLT_LIB"
+R"BOLT_LIB(destination)
     {
         if (!IsDirectory(source)) throw DirectoryNotFoundException("Source directory not found.");
         byte[] a = LinuxPath.Name(source), b = LinuxPath.Name(destination);
@@ -8785,36 +8885,17 @@ public:
         if (path.Contains('\0')) throw ArgumentException("The path contains a NUL character.");
         byte[] name = (path + "\0").ToUtf8();
 #ifdef MacOS
-        // openx_np has a fixed C ABI, including on Darwin arm64. Set the
-        // creation mode explicitly and request O_CLOEXEC in the same open.
-        void* security = null;
-        if (!reading) {
-            security = Bolt.Runtime.StandalonePosix.NewFileSecurity();
-            if (security == null) Fail(path, "Open", LastError());
-        }
-        try {
-            ushort permissions = (ushort)438; // 0666, subject to umask
-            if (!reading && Bolt.Runtime.StandalonePosix.SetFileSecurity(security, 4, &permissions) != 0)
-     )BOLT_LIB"
-R"BOLT_LIB(           Fail(path, "Open", LastError());
-            int flags = 16777216; // O_CLOEXEC
-            if (!reading) flags |= 1 | 512 | (append ? 8 : 1024); // O_WRONLY | O_CREAT | (O_APPEND or O_TRUNC)
-            while (true) {
-                descriptor = Bolt.Runtime.StandalonePosix.OpenFile(&name[0], flags, security);
-                if (descriptor >= 0) break;
-                int code = LastError();
-                if (code != 4) Fail(path, "Open", code);
-            }
-        } finally {
-            if (security != null) Bolt.Runtime.StandalonePosix.FreeFileSecurity(security);
-        }
+        int flags = 16777216; // O_CLOEXEC
+        if (!reading) flags |= 1 | 512 | (append ? 8 : 1024);
+        descriptor = BsdStreamFile.OpenDescriptor(path, &name[0], flags, 438u);
 #else
         // 'w' truncates and 'a' requests O_APPEND. Both create subject to umask.
         // 'e' requests close-on-exec at open time. All data I/O uses the fd.
         byte[] flags = (reading ? "rbe\0" : (append ? "abe\0" : "wbe\0")).ToUtf8();
         while (true) {
             file = Bolt.Runtime.StandalonePosix.OpenFile(&name[0], &flags[0]);
-            if (file != null) break;
+            i)BOLT_LIB"
+R"BOLT_LIB(f (file != null) break;
             int code = LastError();
             if (code != 4) Fail(path, "Open", code);
         }
@@ -8895,8 +8976,7 @@ private:
             }
 #endif
             if (written == 0) throw IOException("Write made no progress for '" + path + "'.");
-            offset += ()BOLT_LIB"
-R"BOLT_LIB(int)written;
+            offset += (int)written;
         }
     }
 public:
@@ -8930,7 +9010,8 @@ struct FileHandle
 private:
     FileStream stream;
 public:
-    void Open(const string& path, FileMode mode)
+  )BOLT_LIB"
+R"BOLT_LIB(  void Open(const string& path, FileMode mode)
     {
         stream = FileStream(path, mode, mode == FileMode.Open ? FileAccess.Read : FileAccess.Write);
     }
@@ -13769,6 +13850,8 @@ R"BOLT_LIB(s).Slice(start); }
 )BOLT_LIB"},
 {"<bolt-stdlib>/System/StandaloneApi.bolt", R"BOLT_LIB(#ifndef Windows
 namespace Bolt.Runtime.StandalonePosix;
+[Header("unistd.h"), Native("close")]
+extern "C" int CloseDescriptor(int fd);
 [Header("stdlib.h"), Native("calloc")]
 extern "C" byte* AllocateZeroed(ulong count, ulong bytes);
 [Header("unistd.h"), Native("getcwd")]
@@ -13850,8 +13933,8 @@ public struct ObjectAttributes {}
 [Native("IO_STATUS_BLOCK")]
 public struct IoStatusBlock {}
 [Header("winternl.h"), Native("NtCreateFile")]
-extern "C" int OpenRelative(void** handle, uint access, ObjectAttributes* attributes, IoStatusBlock* status, Bolt.Runtime.Windows.LargeInteger* allocat)BOLT_LIB"
-R"BOLT_LIB(ion, uint fileAttributes, uint sharing, uint disposition, uint options, void* extendedAttributes, uint extendedLength);
+extern "C" int OpenRelative(void** handle, uint access, ObjectAttributes*)BOLT_LIB"
+R"BOLT_LIB( attributes, IoStatusBlock* status, Bolt.Runtime.Windows.LargeInteger* allocation, uint fileAttributes, uint sharing, uint disposition, uint options, void* extendedAttributes, uint extendedLength);
 [Header("winternl.h"), Native("RtlNtStatusToDosError")]
 extern "C" uint StatusError(int status);
 [Header("windows.h"), Native("SetFilePointerEx")]
