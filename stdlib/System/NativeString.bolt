@@ -123,6 +123,29 @@ private:
 #endif
     }
 
+    // A run of non-ASCII whitespace contains only two- and three-byte UTF-8
+    // scalars. Stop before any other byte sequence. The ordinary decoder then
+    // distinguishes visible text from invalid input at the same byte offset.
+    ulong SkipUnicodeWhitespace(byte* data, ulong length, ulong at)
+    {
+        while (at < length) {
+            uint lead = (uint)data[at];
+            ulong remaining = length - at;
+            if (lead == 194u && remaining >= 2ul) {
+                uint tail = (uint)data[at + 1ul];
+                if (tail != 133u && tail != 160u) break;
+                at += 2ul;
+            } elif (lead >= 225u && lead <= 227u && remaining >= 3ul) {
+                uint b = (uint)data[at + 1ul], c = (uint)data[at + 2ul];
+                if (((b ^ 128u) | (c ^ 128u)) >= 64u) break;
+                uint scalar = ((lead & 15u) << 12) | ((b & 63u) << 6) | (c & 63u);
+                if (!System.Text.EncodingPrimitives.IsUnicodeWhitespace(scalar)) break;
+                at += 3ul;
+            } else break;
+        }
+        return at;
+    }
+
     bool NextIsWhite(byte* data, ulong length, ulong& at)
     {
         uint first = (uint)data[at++];
@@ -196,7 +219,12 @@ private:
                     continue;
                 }
             }
+            // Start a run after two consecutive whitespace scalars. Isolated
+            // padding between visible scalars stays on the ordinary decoder.
+            bool previousWhite = end < at;
             if (NextIsWhite(data, length, at)) {
+                if (previousWhite && length - at >= 4ul && data[at] >= 128)
+                    at = SkipUnicodeWhitespace(data, length, at);
                 if (left && end == 0ul) start = at;
             } else end = at;
         }
@@ -428,6 +456,8 @@ public:
                 if (next != at) { at = next; continue; }
             }
             if (!NextIsWhite(data, length, at)) return false;
+            if (length - at >= 4ul && data[at] >= 128)
+                at = SkipUnicodeWhitespace(data, length, at);
         }
         return true;
     }

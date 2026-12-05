@@ -65,6 +65,18 @@ public:
         bad = Bolt.Runtime.NativeString.FromUtf8(&invalid[0], 2ul);
         if (!BadWhitespace(bad, 0, "invalid UTF-8 text")) return 12;
 
+        byte[] run = new byte[32];
+        for (int i = 0; i < 24; i += 2) { run[i] = 194; run[i + 1] = 160; }
+        run[24] = 226; run[25] = 128; run[26] = 137; // U+2009 THIN SPACE
+        run[27] = 226; run[28] = 64; run[29] = 128;
+        bad = Bolt.Runtime.NativeString.FromUtf8(&run[0], 30ul);
+        if (!BadWhitespace(bad, 0, "invalid UTF-8 continuation")) return 14;
+        bad = Bolt.Runtime.NativeString.FromUtf8(&run[0], 29ul);
+        if (!BadWhitespace(bad, 0, "invalid UTF-8 text")) return 15;
+        run[26] = 139; // U+200B ZERO WIDTH SPACE is visible to this predicate.
+        bad = Bolt.Runtime.NativeString.FromUtf8(&run[0], 30ul);
+        if (string.IsNullOrWhiteSpace(bad) || !BadWhitespace(bad, 1, "invalid UTF-8 continuation")) return 16;
+
         // Even when trimming removes nothing, later writes through an exported
         // raw pointer to the input must not change the returned strings.
         byte[] plain = [(byte)97, (byte)98, (byte)99];

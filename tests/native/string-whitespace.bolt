@@ -30,6 +30,14 @@ public:
             blanks += n % 3 == 0 ? "\t" : " ";
             word += "x";
         }
+        // Vary the order and width of Unicode whitespace across a long run.
+        string mixed = "";
+        uint sequence = 31u;
+        for (int i = 0; i < 96; i++) {
+            sequence = (sequence * 7u + 11u) % 1009u;
+            mixed += (string)(char)white[6 + (int)(sequence % 19u)];
+        }
+        if (!string.IsNullOrWhiteSpace(mixed) || (mixed + "…" + mixed).Trim() != "…") return 9;
         return 0;
     }
 }

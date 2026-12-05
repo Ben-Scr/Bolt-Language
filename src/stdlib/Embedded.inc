@@ -6588,6 +6588,29 @@ R"BOLT_LIB(left[0] != right[0] || left[count - 1ul] != right[count - 1ul]) retur
 #endif
     }
 
+    // A run of non-ASCII whitespace contains only two- and three-byte UTF-8
+    // scalars. Stop before any other byte sequence. The ordinary decoder then
+    // distinguishes visible text from invalid input at the same byte offset.
+    ulong SkipUnicodeWhitespace(byte* data, ulong length, ulong at)
+    {
+        while (at < length) {
+            uint lead = (uint)data[at];
+            ulong remaining = length - at;
+            if (lead == 194u && remaining >= 2ul) {
+                uint tail = (uint)data[at + 1ul];
+                if (tail != 133u && tail != 160u) break;
+                at += 2ul;
+            } elif (lead >= 225u && lead <= 227u && remaining >= 3ul) {
+                uint b = (uint)data[at + 1ul], c = (uint)data[at + 2ul];
+                if (((b ^ 128u) | (c ^ 128u)) >= 64u) break;
+                uint scalar = ((lead & 15u) << 12) | ((b & 63u) << 6) | (c & 63u);
+                if (!System.Text.EncodingPrimitives.IsUnicodeWhitespace(scalar)) break;
+                at += 3ul;
+            } else break;
+        }
+        return at;
+    }
+
     bool NextIsWhite(byte* data, ulong length, ulong& at)
     {
         uint first = (uint)data[at++];
@@ -6647,7 +6670,8 @@ R"BOLT_LIB(left[0] != right[0] || left[count - 1ul] != right[count - 1ul]) retur
             if (data[at] < 128 && length - at >= 8ul) {
                 ulong stop = AsciiEnd(data, length, at);
                 if (stop > at) {
-                    if (left && end == 0ul) {
+     )BOLT_LIB"
+R"BOLT_LIB(               if (left && end == 0ul) {
                         if (data[at] == 32) at = SkipSpaces(data, stop, at);
                         while (at < stop && AsciiWhite(data[at])) at++;
                         start = at;
@@ -6661,7 +6685,12 @@ R"BOLT_LIB(left[0] != right[0] || left[count - 1ul] != right[count - 1ul]) retur
                     continue;
                 }
             }
+            // Start a run after two consecutive whitespace scalars. Isolated
+            // padding between visible scalars stays on the ordinary decoder.
+            bool previousWhite = end < at;
             if (NextIsWhite(data, length, at)) {
+                if (previousWhite && length - at >= 4ul && data[at] >= 128)
+                    at = SkipUnicodeWhitespace(data, length, at);
                 if (left && end == 0ul) start = at;
             } else end = at;
         }
@@ -6673,8 +6702,7 @@ R"BOLT_LIB(left[0] != right[0] || left[count - 1ul] != right[count - 1ul]) retur
 #ifndef BoltStandaloneCore
     // Subtract one in each byte lane using wrapping arithmetic. A high bit in
     // (word - ones) & ~word identifies a word containing at least one zero.
-    // Refine its po)BOLT_LIB"
-R"BOLT_LIB(sition bytewise, so borrows between lanes are harmless.
+    // Refine its position bytewise, so borrows between lanes are harmless.
     ulong FindByte(byte* data, ulong count, byte value)
     {
         ulong repeated = (ulong)value * 72340172838076673ul;
@@ -6740,7 +6768,8 @@ R"BOLT_LIB(sition bytewise, so borrows between lanes are harmless.
         ulong split = CriticalSplit(token, size, false, period);
         ulong other = CriticalSplit(token, size, true, otherPeriod);
         if (other > split) { split = other; period = otherPeriod; }
-        ulong overlap = 0ul;
+        ulong overlap = 0u)BOLT_LIB"
+R"BOLT_LIB(l;
         if (split == 0ul || (period <= size - split && EqualBytes(token, &token[period], split)))
             overlap = size - period;
         else
@@ -6776,8 +6805,7 @@ R"BOLT_LIB(sition bytewise, so borrows between lanes are harmless.
             if (candidates - at >= 8ul)
             {
                 stop = at + 8ul;
-                ul)BOLT_LIB"
-R"BOLT_LIB(ong a = *((ulong*)&data[at]) ^ first, b = *((ulong*)&data[at + tail]) ^ last;
+                ulong a = *((ulong*)&data[at]) ^ first, b = *((ulong*)&data[at + tail]) ^ last;
                 ulong miss = ((a & lowBits) + lowBits) | a | ((b & lowBits) + lowBits) | b;
                 if ((miss & highBits) == highBits) { at = stop; continue; }
             }
@@ -6836,7 +6864,8 @@ public:
         if (scalar < 128u) return FindByte(data, length, (byte)scalar) < length;
         // Every UTF-8 byte of a non-ASCII scalar has its high bit set.
         while (length >= 64ul)
-        {
+)BOLT_LIB"
+R"BOLT_LIB(        {
             ulong* words = (ulong*)data;
             ulong any = words[0] | words[1] | words[2] | words[3] |
                         words[4] | words[5] | words[6] | words[7];
@@ -6875,8 +6904,7 @@ public:
     }
 
     bool IsNullOrEmpty(const string& value)
-    )BOLT_LIB"
-R"BOLT_LIB({
+    {
         ulong length = 0ul;
         ReadBytes(value, length);
 #ifdef BoltStandaloneCore
@@ -6896,6 +6924,8 @@ R"BOLT_LIB({
                 if (next != at) { at = next; continue; }
             }
             if (!NextIsWhite(data, length, at)) return false;
+            if (length - at >= 4ul && data[at] >= 128)
+                at = SkipUnicodeWhitespace(data, length, at);
         }
         return true;
     }
