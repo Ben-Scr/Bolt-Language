@@ -107,12 +107,14 @@ public:
     Attribute() {}
 }
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/BsdStreamApi.bolt", R"BOLT_LIB(#if BoltStandaloneCore && (MacOS || FreeBSD)
+{"<bolt-stdlib>/System/BsdStreamApi.bolt", R"BOLT_LIB(#if (MacOS || FreeBSD) && (BoltStandaloneCore || (!BoltCppCompatibility && (X64 || ARM64 || RISCV64)))
 namespace Bolt.Runtime.BsdStreamApi;
+#ifdef BoltStandaloneCore
 [Header("fcntl.h"), Native("open")]
 extern "C" int Open(byte* path, int flags, uint permissions);
 [Header("unistd.h"), Native("ftruncate")]
 extern "C" int Truncate(int fd, long length);
+#endif
 #if MacOS && X64
 [Header("sys/stat.h"), Native("fstat64")]
 #else
@@ -3246,14 +3248,49 @@ public:
 }
 #endif
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/IO/BsdStreamFile.bolt", R"BOLT_LIB(#if BoltStandaloneCore && (MacOS || FreeBSD)
+{"<bolt-stdlib>/System/IO/BsdStreamFile.bolt", R"BOLT_LIB(#if (MacOS || FreeBSD) && (BoltStandaloneCore || (!BoltCppCompatibility && (X64 || ARM64 || RISCV64)))
 import System
 import System.IO
 namespace Bolt.Runtime.IO;
 
+// The LP64 libc writes the complete struct stat, even though only st_size is read.
+// Darwin uses the 64-bit-inode layout; FreeBSD uses the FreeBSD 12+ layout.
+struct BsdFileStatus
+{
+#ifdef MacOS
+    int Device;
+    ushort Mode, Links;
+    ulong Inode;
+    uint User, Group;
+    int SpecialDevice;
+#else
+    ulong Device, Inode, Links;
+    ushort Mode, Padding0;
+    uint User, Group, Padding1;
+    ulong SpecialDevice;
+#endif
+    long AccessSeconds, AccessNanos, ModifySeconds, ModifyNanos;
+    long ChangeSeconds, ChangeNanos, BirthSeconds, BirthNanos;
+public:
+    long Size;
+private:
+    long Blocks;
+    int BlockSize;
+    uint Flags;
+#ifdef MacOS
+    uint Generation, Spare;
+    long Reserved0, Reserved1;
+#else
+    ulong Generation;
+    ulong Reserved0, Reserved1, Reserved2, Reserved3, Reserved4;
+    ulong Reserved5, Reserved6, Reserved7, Reserved8, Reserved9;
+#endif
+}
+
 static class BsdStreamFile
 {
 public:
+#ifdef BoltStandaloneCore
     int Open(const string& path, FileMode mode, FileAccess access)
     {
         if (path == "" || path.Contains('\0')) throw ArgumentException("Invalid file path.");
@@ -3286,13 +3323,20 @@ public:
     }
     long Length(int fd)
     {
-        ulong[] status = new ulong[32];
-        if (Bolt.Runtime.BsdStreamApi.Status(fd, &status[0]) != 0) throw IOException("Cannot read file length.");
-#ifdef MacOS
-        return ((long*)&status[0])[12]; // Darwin LP64 struct stat with 64-bit inodes
-#else
-        return ((long*)&status[0])[14]; // FreeBSD 12+ LP64 struct stat
+        long size = 0l;
+        if (ReadLength(fd, size) != 0) throw IOException("Cannot read file length.");
+        return size;
+    }
 #endif
+    int ReadLength(int fd, long& size)
+    {
+        BsdFileStatus status;
+        while (Bolt.Runtime.BsdStreamApi.Status(fd, &status) != 0) {
+            int code = *Bolt.Runtime.MacOS.ErrnoLocation();
+            if (code != 4) return code; // Retry EINTR.
+        }
+        size = status.Size;
+        return 0;
     }
 }
 #endif
@@ -3495,7 +3539,7 @@ public:
     void Move(string source, string destination, bool overwrite = false) { Bolt.Runtime.IO.FileOps.Move(source, destination, overwrite); }
     long GetLength(string path)
     {
-#if (BoltStandaloneCore && (Windows || (Linux && (X64 || ARM64 || RISCV64)))) || (!BoltCppCompatibility && ((Windows && (X64 || ARM64)) || (Linux && (X64 || ARM64 || RISCV64))))
+#if (BoltStandaloneCore || !BoltCppCompatibility) && ((Windows && (BoltStandaloneCore || X64 || ARM64)) || ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)))
         FileHandle reader;
         reader.Open(path, FileMode.Open);
         try { return reader.Length(path); }
@@ -3507,9 +3551,9 @@ public:
 #endif
     }
     byte[] ReadAllBytes(string path)
-   )BOLT_LIB"
-R"BOLT_LIB( {
-#ifdef BoltStandaloneCore
+    {
+#ifdef B)BOLT_LIB"
+R"BOLT_LIB(oltStandaloneCore
         byte[] bytes;
         ReadBytes(path, bytes);
         return bytes;
@@ -8270,13 +8314,18 @@ R"BOLT_LIB(           Fail(path, "Open", LastError());
 #endif
 #endif
     }
-#if Windows || (Linux && (X64 || ARM64 || RISCV64))
+#if Windows || ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
     long Length(const string& path)
     {
 #ifdef Windows
         long size = 0l;
         if (Bolt.Runtime.StandaloneWindows.FileSize(handle, (Bolt.Runtime.Windows.LargeInteger*)&size) == 0)
             Fail(path, "Read length", (int)Bolt.Runtime.Windows.GetLastError());
+        return size;
+#elif MacOS || FreeBSD
+        long size = 0l;
+        int error = BsdStreamFile.ReadLength(descriptor, size);
+        if (error != 0) Fail(path, "Read length", error);
         return size;
 #else
         ulong[] status = new ulong[32];
@@ -8336,14 +8385,14 @@ private:
             }
 #else
             long written = Bolt.Runtime.StandalonePosix.WriteBytes(descriptor, data[offset], (ulong)remaining);
-            if (written < 0l) {
+            if (writt)BOLT_LIB"
+R"BOLT_LIB(en < 0l) {
                 int code = LastError();
                 if (code == 4) continue; // EINTR
                 Fail(path, "Write", code);
             }
 #endif
-            if (written == 0) throw IOException)BOLT_LIB"
-R"BOLT_LIB(("Write made no progress for '" + path + "'.");
+            if (written == 0) throw IOException("Write made no progress for '" + path + "'.");
             offset += (int)written;
         }
     }

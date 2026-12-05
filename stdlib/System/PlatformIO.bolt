@@ -131,13 +131,18 @@ public:
 #endif
 #endif
     }
-#if Windows || (Linux && (X64 || ARM64 || RISCV64))
+#if Windows || ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
     long Length(const string& path)
     {
 #ifdef Windows
         long size = 0l;
         if (Bolt.Runtime.StandaloneWindows.FileSize(handle, (Bolt.Runtime.Windows.LargeInteger*)&size) == 0)
             Fail(path, "Read length", (int)Bolt.Runtime.Windows.GetLastError());
+        return size;
+#elif MacOS || FreeBSD
+        long size = 0l;
+        int error = BsdStreamFile.ReadLength(descriptor, size);
+        if (error != 0) Fail(path, "Read length", error);
         return size;
 #else
         ulong[] status = new ulong[32];

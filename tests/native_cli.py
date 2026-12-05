@@ -94,6 +94,11 @@ def main():
             (minimal/'binary').write_bytes(bytes(range(256))*96)
             if os.name!='nt':
                 with (minimal/'too-large').open('wb') as sparse:sparse.truncate(1<<31)
+                hosted = subprocess.run(
+                    [bolt, 'run', ROOT/'tests/native/runtime-free-file-read.bolt', '--jit', '--backend', backend],
+                    cwd=minimal, input=b's'*24576+b'end', capture_output=True, timeout=90)
+                assert hosted.returncode == 0, (hosted.returncode, hosted.stdout, hosted.stderr)
+                passed('Hosted file reads handle empty, Unicode, non-seekable and large files')
             cases={'native/path-components':'','native/scalar-math':'','native/runtime-free-numeric-parsing':'','native/runtime-free-collection-values':'','native/runtime-free-values':'','native/runtime-free-systems':'',
                    'native/gcm-authentication':'',
                    'native/runtime-free-float-formatting':'','native/runtime-free-integer-formatting':'',

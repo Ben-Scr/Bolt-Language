@@ -1,11 +1,46 @@
-#if BoltStandaloneCore && (MacOS || FreeBSD)
+#if (MacOS || FreeBSD) && (BoltStandaloneCore || (!BoltCppCompatibility && (X64 || ARM64 || RISCV64)))
 import System
 import System.IO
 namespace Bolt.Runtime.IO;
 
+// The LP64 libc writes the complete struct stat, even though only st_size is read.
+// Darwin uses the 64-bit-inode layout; FreeBSD uses the FreeBSD 12+ layout.
+struct BsdFileStatus
+{
+#ifdef MacOS
+    int Device;
+    ushort Mode, Links;
+    ulong Inode;
+    uint User, Group;
+    int SpecialDevice;
+#else
+    ulong Device, Inode, Links;
+    ushort Mode, Padding0;
+    uint User, Group, Padding1;
+    ulong SpecialDevice;
+#endif
+    long AccessSeconds, AccessNanos, ModifySeconds, ModifyNanos;
+    long ChangeSeconds, ChangeNanos, BirthSeconds, BirthNanos;
+public:
+    long Size;
+private:
+    long Blocks;
+    int BlockSize;
+    uint Flags;
+#ifdef MacOS
+    uint Generation, Spare;
+    long Reserved0, Reserved1;
+#else
+    ulong Generation;
+    ulong Reserved0, Reserved1, Reserved2, Reserved3, Reserved4;
+    ulong Reserved5, Reserved6, Reserved7, Reserved8, Reserved9;
+#endif
+}
+
 static class BsdStreamFile
 {
 public:
+#ifdef BoltStandaloneCore
     int Open(const string& path, FileMode mode, FileAccess access)
     {
         if (path == "" || path.Contains('\0')) throw ArgumentException("Invalid file path.");
@@ -38,13 +73,20 @@ public:
     }
     long Length(int fd)
     {
-        ulong[] status = new ulong[32];
-        if (Bolt.Runtime.BsdStreamApi.Status(fd, &status[0]) != 0) throw IOException("Cannot read file length.");
-#ifdef MacOS
-        return ((long*)&status[0])[12]; // Darwin LP64 struct stat with 64-bit inodes
-#else
-        return ((long*)&status[0])[14]; // FreeBSD 12+ LP64 struct stat
+        long size = 0l;
+        if (ReadLength(fd, size) != 0) throw IOException("Cannot read file length.");
+        return size;
+    }
 #endif
+    int ReadLength(int fd, long& size)
+    {
+        BsdFileStatus status;
+        while (Bolt.Runtime.BsdStreamApi.Status(fd, &status) != 0) {
+            int code = *Bolt.Runtime.MacOS.ErrnoLocation();
+            if (code != 4) return code; // Retry EINTR.
+        }
+        size = status.Size;
+        return 0;
     }
 }
 #endif
