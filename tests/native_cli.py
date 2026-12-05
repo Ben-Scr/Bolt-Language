@@ -36,6 +36,24 @@ def check_file_copy(work):
     assert not (work/'unused').exists()
 
 
+def prepare_file_move(work):
+    for name in ('src', 'existing', 'target'):
+        (work/name).write_text(name)
+    (work/'link').symlink_to('target')
+    (work/'dangling').symlink_to('missing')
+    (work/'adir').mkdir()
+    (work/'adir'/'marker').touch()
+    (work/'targetdir').mkdir()
+
+
+def check_file_move(work, moved_directory):
+    assert (work/'existing').read_text() == 'src'
+    assert (work/'moved-link').is_symlink() and (work/'moved-link').read_text() == 'target'
+    assert (work/'dangling').is_symlink() and not (work/'link').is_symlink()
+    if moved_directory:
+        assert (work/'moved-dir'/'marker').is_file()
+
+
 def prepare_directory_entries(work):
     tree = work/'tree'
     tree.mkdir()
@@ -179,6 +197,14 @@ def main():
                 assert hosted.returncode == 0, (hosted.returncode, hosted.stdout, hosted.stderr)
                 check_file_copy(copying)
                 passed('Hosted POSIX copies preserve contents and permissions across multiple blocks')
+                moving = tmp/'hosted-posix-move'
+                moving.mkdir()
+                prepare_file_move(moving)
+                hosted = subprocess.run([bolt, 'run', ROOT/'tests/native/posix-file-move.bolt',
+                                         '--jit', '--backend', backend], cwd=moving, capture_output=True, timeout=90)
+                assert hosted.returncode == 0, (hosted.returncode, hosted.stdout, hosted.stderr)
+                check_file_move(moving, True)
+                passed('Hosted POSIX moves preserve links and refuse existing destinations')
             cases={'native/path-components':'','native/scalar-math':'','native/runtime-free-numeric-parsing':'','native/runtime-free-collection-values':'','native/runtime-free-values':'','native/runtime-free-systems':'',
                    'native/gcm-authentication':'',
                    'native/runtime-free-float-formatting':'','native/runtime-free-integer-formatting':'',
@@ -197,7 +223,9 @@ def main():
                 cases.update(dict.fromkeys(('native/runtime-free-streams', 'native/stream-read-remaining',
                                             'native/binary-reader-bytes', 'native/buffered-file-lines'), ''))
             if platform.system() in ("Linux", "Darwin", "FreeBSD"):
-                cases.update(dict.fromkeys(('native/posix-directory-entries', 'native/posix-file-copy'), ''))
+                cases.update(dict.fromkeys(('native/posix-directory-entries', 'native/posix-file-copy', 'native/posix-file-move'), ''))
+            if platform.system() == "Darwin":
+                cases['native/runtime-free-filesystem'] = ''
             if os.name == "nt" or platform.system() == "Linux":
                 cases.update(dict.fromkeys(('native/runtime-free-filesystem', 'native/runtime-free-file-async'), ''))
             if os.name == 'nt' or platform.system() == 'Linux':
@@ -227,9 +255,11 @@ def main():
                     pipe_input='s'*24576+'end' if fixture=='native/runtime-free-file-read' and os.name!='nt' else None
                     work=minimal
                     if fixture in ('native/runtime-free-file-write','native/runtime-free-file-lines','native/runtime-free-filesystem',
-                                   'native/runtime-free-streams','native/runtime-free-file-async','native/posix-directory-entries','native/posix-file-copy','native/buffered-file-lines'):
+                                   'native/runtime-free-streams','native/runtime-free-file-async','native/posix-directory-entries','native/posix-file-copy','native/posix-file-move','native/buffered-file-lines'):
                         work=tmp/(Path(fixture).name+profile)
                         work.mkdir()
+                    if fixture == 'native/posix-file-move':
+                        prepare_file_move(work)
                     if fixture == 'native/posix-file-copy':
                         prepare_file_copy(work)
                     if fixture == 'native/posix-directory-entries':
@@ -251,6 +281,8 @@ def main():
                                              encoding='utf-8' if fixture=='systems14/Diagnostics' else None,timeout=20)
                     assert execution.returncode==0 and execution.stdout==expected, (
                         f'{fixture} {profile} returned {execution.returncode}\n'+execution.stdout+execution.stderr)
+                    if fixture == 'native/posix-file-move':
+                        check_file_move(work, platform.system() != 'FreeBSD')
                     if fixture == 'native/posix-file-copy':
                         check_file_copy(work)
                     if fixture=='systems14/Diagnostics':

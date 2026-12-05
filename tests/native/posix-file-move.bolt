@@ -1,0 +1,21 @@
+import System
+import System.IO
+static class Program {
+public:
+    int Main() {
+        try { File.Move("src","existing"); return 1; } catch (IOException& error) {}
+        try { File.Move("src","dangling"); return 2; } catch (IOException& error) {}
+        if (!File.Exists("src")) return 3;
+        File.Move("src","moved");
+        File.Move("moved","existing",true);
+        File.Move("link","moved-link");
+        try { File.Move("adir","bad"); return 4; } catch (FileNotFoundException& error) {}
+        try { File.Move("missing","where"); return 5; } catch (FileNotFoundException& error) {}
+#if !FreeBSD || !BoltStandaloneCore
+        try { Directory.Move("adir","targetdir"); return 6; } catch (IOException& error) {}
+        try { Directory.Move("missing","new"); return 7; } catch (DirectoryNotFoundException& error) {}
+        Directory.Move("adir","moved-dir");
+#endif
+        return File.Exists("moved-link") && !File.Exists("src") && !File.Exists("moved") && File.Exists("existing") ? 0 : 8;
+    }
+}
