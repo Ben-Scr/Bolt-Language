@@ -36,6 +36,11 @@
     "stdout": ""
   },
   {
+    "name": "contains-strings",
+    "file": "tests/native/contains-strings.bolt",
+    "stdout": ""
+  },
+  {
     "name": "ordinal-strings",
     "file": "tests/native/ordinal-strings.bolt",
     "stdout": ""

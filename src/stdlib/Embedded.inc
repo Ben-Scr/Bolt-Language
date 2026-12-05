@@ -6670,14 +6670,203 @@ R"BOLT_LIB(left[0] != right[0] || left[count - 1ul] != right[count - 1ul]) retur
         return NativeString.FromUtf8(&data[start], end - start);
     }
 
+#ifndef BoltStandaloneCore
+    // Subtract one in each byte lane using wrapping arithmetic. A high bit in
+    // (word - ones) & ~word identifies a word containing at least one zero.
+    // Refine its po)BOLT_LIB"
+R"BOLT_LIB(sition bytewise, so borrows between lanes are harmless.
+    ulong FindByte(byte* data, ulong count, byte value)
+    {
+        ulong repeated = (ulong)value * 72340172838076673ul;
+        ulong highBits = 9259542123273814144ul, at = 0ul;
+        ulong subtractOnes = ~72340172838076673ul + 1ul;
+        while (count - at >= 32ul)
+        {
+            ulong* words = (ulong*)&data[at];
+            ulong a = words[0] ^ repeated, b = words[1] ^ repeated;
+            ulong c = words[2] ^ repeated, d = words[3] ^ repeated;
+            ulong possible = (Bits.Add64(a, subtractOnes) & ~a) | (Bits.Add64(b, subtractOnes) & ~b) |
+                             (Bits.Add64(c, subtractOnes) & ~c) | (Bits.Add64(d, subtractOnes) & ~d);
+            if ((possible & highBits) != 0ul) break;
+            at += 32ul;
+        }
+        while (count - at >= 8ul)
+        {
+            ulong word = *((ulong*)&data[at]) ^ repeated;
+            if ((Bits.Add64(word, subtractOnes) & ~word & highBits) != 0ul) break;
+            at += 8ul;
+        }
+        while (at < count && data[at] != value) at++;
+        return at;
+    }
+
+    // Find the maximal suffix in one byte order and its period. Store the
+    // suffix's start offset, avoiding a signed -1 sentinel before byte zero.
+    ulong CriticalSplit(byte* token, ulong size, bool reverse, ulong& period)
+    {
+        ulong split = 0ul, next = 0ul, offset = 1ul;
+        period = 1ul;
+        while (offset < size - next)
+        {
+            byte a = token[next + offset], b = token[split + (offset - 1ul)];
+            if (a == b)
+            {
+                if (offset == period) { next += period; offset = 1ul; }
+                else offset++;
+            }
+            else if (reverse ? a > b : a < b)
+            {
+                next += offset;
+                offset = 1ul;
+                period = next + 1ul - split;
+            }
+            else
+            {
+                split = next + 1ul;
+                next = split;
+                offset = 1ul;
+                period = 1ul;
+            }
+        }
+        return split;
+    }
+
+    // Two-Way substring search. The critical split supplies a safe shift on
+    // mismatch. For a periodic needle, retain the prefix proved by the last
+    // shift, keeping the total comparisons linear even for repetitive text.
+    bool FindLongPattern(byte* data, ulong length, byte* token, ulong size)
+    {
+        ulong period = 0ul, otherPeriod = 0ul;
+        ulong split = CriticalSplit(token, size, false, period);
+        ulong other = CriticalSplit(token, size, true, otherPeriod);
+        if (other > split) { split = other; period = otherPeriod; }
+        ulong overlap = 0ul;
+        if (split == 0ul || (period <= size - split && EqualBytes(token, &token[period], split)))
+            overlap = size - period;
+        else
+        {
+            ulong right = size - split;
+            period = split > right ? split : right + 1ul;
+        }
+
+        ulong limit = length - size, at = 0ul, known = 0ul;
+        while (at <= limit)
+        {
+            ulong i = split > known ? split : known;
+            while (i < size && token[i] == data[at + i]) i++;
+            if (i < size) { at += i - split + 1ul; known = 0ul; continue; }
+            i = split;
+            while (i > known && token[i - 1ul] == data[at + (i - 1ul)]) i--;
+            if (i <= known) return true;
+            at += period;
+            known = overlap;
+        }
+        return false;
+    }
+
+    // Screen eight candidate positions at once. A set high bit in either
+    // endpoint marks a mismatch, including on unaligned or malformed text.
+    bool FindShortPattern(byte* data, ulong candidates, byte* token, ulong tail)
+    {
+        ulong ones = 72340172838076673ul, lowBits = 9187201950435737471ul, highBits = 9259542123273814144ul;
+        ulong first = (ulong)token[0] * ones, last = (ulong)token[tail] * ones, at = 0ul;
+        while (at < candidates)
+        {
+            ulong stop = candidates;
+            if (candidates - at >= 8ul)
+            {
+                stop = at + 8ul;
+                ul)BOLT_LIB"
+R"BOLT_LIB(ong a = *((ulong*)&data[at]) ^ first, b = *((ulong*)&data[at + tail]) ^ last;
+                ulong miss = ((a & lowBits) + lowBits) | a | ((b & lowBits) + lowBits) | b;
+                if ((miss & highBits) == highBits) { at = stop; continue; }
+            }
+            while (at < stop)
+            {
+                if (data[at] == token[0] && data[at + tail] == token[tail] &&
+                    EqualBytes(&data[at], token, tail + 1ul)) return true;
+                at++;
+            }
+        }
+        return false;
+    }
+
+    bool ContainsBytes(byte* data, ulong length, byte* token, ulong size)
+    {
+        if (size == 0ul) return true;
+        if (size > length) return false;
+        if (size == length) return EqualBytes(data, token, size);
+        if (size == 1ul) return FindByte(data, length, token[0]) < length;
+        ulong tail = size - 1ul, candidates = length - tail;
+        ulong at = FindByte(&data[tail], candidates, token[tail]);
+        if (at == candidates) return false;
+        if (EqualBytes(&data[at], token, size)) return true;
+        if (candidates - at == 1ul) return false;
+        // The candidate matched the tail. Its first mismatching byte is often
+        // more selective, for example a single different byte inside a run.
+        ulong anchor = 0ul;
+        while (data[at + anchor] == token[anchor]) anchor++;
+        at++;
+        at += FindByte(&data[at + anchor], candidates - at, token[anchor]);
+        if (at == candidates) return false;
+        if (EqualBytes(&data[at], token, size)) return true;
+        at++;
+        if (at == candidates) return false;
+        // Bound verification to 16 bytes for small patterns. The Two-Way
+        // fallback bounds the total work for larger, repetitive ones.
+        if (size > 16ul) return FindLongPattern(&data[at], length - at, token, size);
+        return FindShortPattern(&data[at], candidates - at, token, tail);
+    }
+
+public:
+    bool Contains(const string& text, const string& pattern)
+    {
+        ulong length = 0ul, size = 0ul;
+        byte* data = ReadBytes(text, length), token = ReadBytes(pattern, size);
+        return ContainsBytes(data, length, token, size);
+    }
+
+    bool ContainsChar(const string& text, char pattern)
+    {
+        uint scalar = (uint)pattern;
+        if (scalar > 1114111u || (scalar >= 55296u && scalar <= 57343u))
+            throw System.Exception("invalid Unicode scalar value");
+        ulong length = 0ul;
+        byte* data = ReadBytes(text, length);
+        if (scalar < 128u) return FindByte(data, length, (byte)scalar) < length;
+        // Every UTF-8 byte of a non-ASCII scalar has its high bit set.
+        while (length >= 64ul)
+        {
+            ulong* words = (ulong*)data;
+            ulong any = words[0] | words[1] | words[2] | words[3] |
+                        words[4] | words[5] | words[6] | words[7];
+            if ((any & 9259542123273814144ul) != 0ul) break;
+            data = &data[64];
+            length -= 64ul;
+        }
+        if (length == 0ul) return false;
+        // Encode the scalar into four bytes of stack storage.
+        uint storage = 0u;
+        byte* token = (byte*)&storage;
+        ulong size = scalar <= 2047u ? 2ul : (scalar <= 65535u ? 3ul : 4ul);
+        for (ulong i = size - 1ul; i > 0ul; i--)
+        {
+            token[i] = (byte)(128u | (scalar & 63u));
+            scalar = scalar >> 6;
+        }
+        token[0] = (byte)(scalar | (size == 2ul ? 192u : (size == 3ul ? 224u : 240u)));
+        return ContainsBytes(data, length, token, size);
+    }
+
+#endif
+
 public:
     void ToUtf8(const string& value, byte[]& result)
     {
         ulong length = 0ul;
         byte* source = ReadBytes(value, length);
         int count = (int)length;
-        AllocateBytes(resu)BOLT_LIB"
-R"BOLT_LIB(lt, count);
+        AllocateBytes(result, count);
         if (count == 0) return;
         byte* output = &result[0];
         // ToUtf8 preserves the stored bytes, including NULs and malformed
@@ -6686,7 +6875,8 @@ R"BOLT_LIB(lt, count);
     }
 
     bool IsNullOrEmpty(const string& value)
-    {
+    )BOLT_LIB"
+R"BOLT_LIB({
         ulong length = 0ul;
         ReadBytes(value, length);
 #ifdef BoltStandaloneCore

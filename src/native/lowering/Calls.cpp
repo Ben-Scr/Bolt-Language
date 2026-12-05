@@ -731,7 +731,7 @@ Value Builder::call_expr(const Expr& e){
                     string("IndexOfString"),result,values[1].value,values.size() == 3 ? memory(values[2]) : null()});
                 return {"int",load(Type::I32,result)};
             }
-            return string_call(e.text,e.type,std::move(values));
+            return string_call(e.resolved.empty() ? e.text : e.resolved,e.type,std::move(values));
         }
         if(e.owner=="Array"&&e.text=="GetLength"){
             auto object=receiver(target);auto dimension=converted(expression(*e.args[1]),"long");at=e.token.at;

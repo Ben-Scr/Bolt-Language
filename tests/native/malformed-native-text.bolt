@@ -37,6 +37,20 @@ public:
         if (malformed.ToUtf8()[110] != 255 || raw[110] != 128) return 6;
         if ("".ToUtf8().Length != 0 || "a\0😀".ToUtf8().Length != 6) return 7;
 
+#if !BoltStandaloneCore && !BoltCppCompatibility
+        // Hosted Contains searches raw payload bytes, even across malformed UTF-8.
+        string continuation = Bolt.Runtime.NativeString.FromUtf8(&raw[110], 1ul);
+        string fragment = Bolt.Runtime.NativeString.FromUtf8(&raw[109], 3ul);
+        if (!smaller.Contains(continuation) || !smaller.Contains(fragment) ||
+            malformed.Contains(continuation) || !"😀".Contains(continuation) || !smaller.Contains('a') || smaller.Contains('é')) return 28;
+        char invalidScalar = 'x';
+        *((uint*)&invalidScalar) = 55296u;
+        try { bool found = "".Contains(invalidScalar); return found ? 29 : 30; }
+        catch (ArgumentException& error) { return 31; }
+        catch (FormatException& error) { return 32; }
+        catch (Exception& error) { if (error.Message != "invalid Unicode scalar value") return 33; }
+#endif
+
         // Whitespace testing stops at the first non-space. Trimming validates
         // the entire input, even when only leading whitespace is removed.
         if (string.IsNullOrEmpty(malformed) || string.IsNullOrWhiteSpace(malformed)) return 8;
