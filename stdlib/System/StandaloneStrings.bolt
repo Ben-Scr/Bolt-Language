@@ -191,10 +191,10 @@ public:
     int LastIndexOf(const string& text, char pattern) { return LastIndexOf(text, (string)pattern); }
     bool Contains(const string& text, const string& pattern) { return IndexOf(text, pattern) >= 0; }
     bool Contains(const string& text, char pattern) { return IndexOf(text, pattern) >= 0; }
-    bool StartsWith(const string& text, const string& pattern) { ulong length = 0ul, size = 0ul; byte* data = NativeString.Bytes(text, length), token = NativeString.Bytes(pattern, size); return Match(data, length, 0ul, token, size); }
-    bool EndsWith(const string& text, const string& pattern) { ulong length = 0ul, size = 0ul; byte* data = NativeString.Bytes(text, length), token = NativeString.Bytes(pattern, size); return size <= length && Match(data, length, length - size, token, size); }
-    int Compare(const string& a, const string& b) { ulong n = 0ul, m = 0ul; byte* x = NativeString.Bytes(a,n), y = NativeString.Bytes(b,m); for (ulong i=0ul;i<n && i<m;i++) { if (x[i]<y[i]) return -1; if (x[i]>y[i]) return 1; } return n<m ? -1 : (n>m ? 1 : 0); }
-    bool Equals(const string& a, const string& b) { return Compare(a, b) == 0; }
+    bool StartsWith(const string& text, const string& pattern) { return text.StartsWith(pattern); }
+    bool EndsWith(const string& text, const string& pattern) { return text.EndsWith(pattern); }
+    int Compare(const string& a, const string& b) { return string.Compare(a, b); }
+    bool Equals(const string& a, const string& b) { return string.Equals(a, b); }
     bool IsNullOrEmpty(const string& text) { return ByteLength(text) == 0; }
     bool White(uint c) { return (c >= 9u && c <= 13u) || c == 32u || c == 133u || c == 160u || c == 5760u || (c >= 8192u && c <= 8202u) || c == 8232u || c == 8233u || c == 8239u || c == 8287u || c == 12288u; }
     bool IsNullOrWhiteSpace(const string& text) { ulong length = 0ul, at = 0ul; byte* data = NativeString.Bytes(text, length); while (at < length) if (!White(Decode(data, length, at))) return false; return true; }

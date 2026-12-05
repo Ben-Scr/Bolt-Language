@@ -7,6 +7,12 @@ public:
         for (int i = 0; i < raw.Length; i++) raw[i] = 97;
         raw[110] = 255;
         string malformed = Bolt.Runtime.NativeString.FromUtf8(&raw[0], 128ul);
+        string suffix = Bolt.Runtime.NativeString.FromUtf8(&raw[110], 18ul);
+        string prefix = Bolt.Runtime.NativeString.FromUtf8(&raw[0], 111ul);
+        if (!malformed.StartsWith(prefix) || !malformed.EndsWith(suffix)) return 3;
+        raw[110] = 128;
+        string smaller = Bolt.Runtime.NativeString.FromUtf8(&raw[0], 128ul);
+        if (malformed.Equals(smaller) || string.Compare(malformed, smaller) != 1) return 4;
 
         // An optional scalar index must still allow reads from the valid prefix.
         int sum = 0;

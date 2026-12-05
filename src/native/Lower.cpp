@@ -405,6 +405,12 @@ void Lower::method(const Class& c,const Method& m) {
     if(c.name=="Bolt.Runtime.SystemLifetime" && m.name=="CloseSystemSocket" && !layouts.contains("Bolt.Runtime.Net.SocketHandle")){
         b.finish();return;
     }
+    if(c.name=="Bolt.Runtime.OrdinalStrings" && c.token.at.file=="<bolt-stdlib>/System/NativeString.bolt" && m.name=="ReadBytes"){
+        const auto header=b.text_header(b.load(Type::Ptr,2));
+        b.store(3,b.load(Type::I64,b.offset(header,offsetof(BrTextHeader,size))));
+        b.store(b.return_slot,b.load(Type::Ptr,b.offset(header,offsetof(BrTextHeader,data))));
+        b.finish();return;
+    }
     if(c.name=="Bolt.Runtime.TypedMemory" && c.token.at.file=="<bolt-stdlib>/System/TypedMemory.bolt" && m.name=="Address"){
         b.store(b.return_slot,2);b.finish();return;
     }

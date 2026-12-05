@@ -6035,6 +6035,85 @@ public:
     }
 }
 #endif
+
+#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
+private static class OrdinalStrings
+{
+private:
+    // The compiler borrows the immutable UTF-8 payload for this synchronous read.
+    // A public NativeString.Bytes call exposes writable storage and invalidates caches.
+    byte* ReadBytes(const string& value, ulong& length) { return null; }
+
+    int CompareBytes(byte* left, byte* right, ulong count)
+    {
+        if (left == right) return 0;
+        // Native targets allow unaligned loads. Consume four complete words
+        // per iteration and inspect individual bytes in the first unequal word.
+        while (count >= 32ul)
+        {
+            ulong* a = (ulong*)left, b = (ulong*)right;
+            ulong differences = (a[0] ^ b[0]) | (a[1] ^ b[1]) |
+                                (a[2] ^ b[2]) | (a[3] ^ b[3]);
+            if (differences != 0ul) break;
+            left = &left[32];
+            right = &right[32];
+            count -= 32ul;
+        }
+        while (count >= 8ul && *((ulong*)left) == *((ulong*)right))
+        {
+            left = &left[8];
+            right = &right[8];
+            count -= 8ul;
+        }
+        for (ulong i = 0ul; i < count; i++)
+        {
+            if (left[i] < right[i]) return -1;
+            if (left[i] > right[i]) return 1;
+        }
+        return 0;
+    }
+
+    bool EqualBytes(byte* left, byte* right, ulong count)
+    {
+        if (left == right || count == 0ul) return true;
+        // Equality can reject either end before scanning a long shared prefix.
+        if (left[0] != right[0] || left[count - 1ul] != right[count - 1ul]) return false;
+        return CompareBytes(left, right, count) == 0;
+    }
+
+public:
+    bool StartsWith(const string& text, const string& pattern)
+    {
+        ulong length = 0ul, size = 0ul;
+        byte* data = ReadBytes(text, length), token = ReadBytes(pattern, size);
+        return size <= length && EqualBytes(data, token, size);
+    }
+
+    bool EndsWith(const string& text, const string& pattern)
+    {
+        ulong length = 0ul, size = 0ul;
+        byte* data = ReadBytes(text, length), token = ReadBytes(pattern, size);
+        if (size == 0ul) return true;
+        return size <= length && EqualBytes(&data[length - size], token, size);
+    }
+
+    int Compare(const string& left, const string& right)
+    {
+        ulong a = 0ul, b = 0ul;
+        byte* x = ReadBytes(left, a), y = ReadBytes(right, b);
+        int order = CompareBytes(x, y, a < b ? a : b);
+        if (order != 0) return order;
+        return a < b ? -1 : (a > b ? 1 : 0);
+    }
+
+    bool Equals(const string& left, const string& right)
+    {
+        ulong a = 0ul, b = 0ul;
+        byte* x = ReadBytes(left, a), y = ReadBytes(right, b);
+        return a == b && EqualBytes(x, y, a);
+    }
+}
+#endif
 )BOLT_LIB"},
 {"<bolt-stdlib>/System/Net/Dns.bolt", R"BOLT_LIB(import Bolt.Runtime.Net
 namespace System.Net;
@@ -14981,10 +15060,10 @@ R"BOLT_LIB(length) break;
     int LastIndexOf(const string& text, char pattern) { return LastIndexOf(text, (string)pattern); }
     bool Contains(const string& text, const string& pattern) { return IndexOf(text, pattern) >= 0; }
     bool Contains(const string& text, char pattern) { return IndexOf(text, pattern) >= 0; }
-    bool StartsWith(const string& text, const string& pattern) { ulong length = 0ul, size = 0ul; byte* data = NativeString.Bytes(text, length), token = NativeString.Bytes(pattern, size); return Match(data, length, 0ul, token, size); }
-    bool EndsWith(const string& text, const string& pattern) { ulong length = 0ul, size = 0ul; byte* data = NativeString.Bytes(text, length), token = NativeString.Bytes(pattern, size); return size <= length && Match(data, length, length - size, token, size); }
-    int Compare(const string& a, const string& b) { ulong n = 0ul, m = 0ul; byte* x = NativeString.Bytes(a,n), y = NativeString.Bytes(b,m); for (ulong i=0ul;i<n && i<m;i++) { if (x[i]<y[i]) return -1; if (x[i]>y[i]) return 1; } return n<m ? -1 : (n>m ? 1 : 0); }
-    bool Equals(const string& a, const string& b) { return Compare(a, b) == 0; }
+    bool StartsWith(const string& text, const string& pattern) { return text.StartsWith(pattern); }
+    bool EndsWith(const string& text, const string& pattern) { return text.EndsWith(pattern); }
+    int Compare(const string& a, const string& b) { return string.Compare(a, b); }
+    bool Equals(const string& a, const string& b) { return string.Equals(a, b); }
     bool IsNullOrEmpty(const string& text) { return ByteLength(text) == 0; }
     bool White(uint c) { return (c >= 9u && c <= 13u) || c == 32u || c == 133u || c == 160u || c == 5760u || (c >= 8192u && c <= 8202u) || c == 8232u || c == 8233u || c == 8239u || c == 8287u || c == 12288u; }
     bool IsNullOrWhiteSpace(const string& text) { ulong length = 0ul, at = 0ul; byte* data = NativeString.Bytes(text, length); while (at < length) if (!White(Decode(data, length, at))) return false; return true; }
@@ -14994,11 +15073,11 @@ R"BOLT_LIB(length) break;
         ulong size = count == -1 ? length - from : Offset(begin, length - from, count);
         return NativeString.FromUtf8(begin, size);
     }
-    string Substring(const string& text, int start) { return Substring(text, start, -)BOLT_LIB"
-R"BOLT_LIB(1); }
+    string Substring(const string& text, int start) { return Substring(text, start, -1); }
     string Remove(const string& text, int start, int count) { if (count < -1) throw ArgumentOutOfRangeException("Count must be -1 or nonnegative."); string left = Substring(text, 0, start); string right = count == -1 ? "" : Substring(text, start + count); return left + right; }
     string Remove(const string& text, int start) { return Remove(text, start, -1); }
-    string Insert(const string& text, int start, const string& value) { return Substring(text, 0, start) + value + Substring(text, start); }
+    string Insert(const string& text, int start, const string& value) { return Substring(text, 0, start) + va)BOLT_LIB"
+R"BOLT_LIB(lue + Substring(text, start); }
     string Replace(const string& text, const string& oldValue, const string& newValue) {
         ulong length = 0ul, size = 0ul;
         byte* data = NativeString.Bytes(text, length), token = NativeString.Bytes(oldValue, size);
@@ -15065,8 +15144,7 @@ R"BOLT_LIB(1); }
                         count++;
                     }
                     if(at==length) break;
-  )BOLT_LIB"
-R"BOLT_LIB(                  at+=size;
+                    at+=size;
                     begin=at;
                 } else Decode(data,length,at);
             }
@@ -15075,7 +15153,8 @@ R"BOLT_LIB(                  at+=size;
     }
     string[] Split(const string& text, const string& separator) { return Split(text,separator,false); }
     string[] Split(const string& text, char separator, bool removeEmpty) { return Split(text,(string)separator,removeEmpty); }
-    string[] Split(const string& text, char separator) { return Split(text,(string)separator,false); }
+    string[] Split(const string& text, char separator) { return Split(text,(string)separat)BOLT_LIB"
+R"BOLT_LIB(or,false); }
     string Join(const string& separator, const string[]& values) {
         if(values.Length==0)return "";
         ulong sep=0ul;byte* token=NativeString.Bytes(separator,sep);
@@ -15146,8 +15225,7 @@ R"BOLT_LIB(                  at+=size;
             byte* output=null;
             if(pass==1){bytes=new byte[(int)n];output=&bytes[0];}
             n=0ul;ulong cursor=0ul;bool changed=false;
-            while(cursor<len)BOLT_LIB"
-R"BOLT_LIB(gth){
+            while(cursor<length){
                 uint scalar=Decode(data,length,cursor);byte* record=CaseRecord(scalar,table,count);
                 uint size=record==null ? 1u : *((uint*)&record[4ul]);
                 if(record!=null)changed=true;
@@ -15155,7 +15233,8 @@ R"BOLT_LIB(gth){
                     uint mapped=record==null ? scalar : *((uint*)&record[8ul+(ulong)i*4ul]);
                     n+=StandaloneCore.EncodeScalar(mapped,output==null ? null : &output[n]);
                 }
-            }
+          )BOLT_LIB"
+R"BOLT_LIB(  }
             if(!changed)return text;
         }
         return NativeString.FromUtf8(&bytes[0],n);

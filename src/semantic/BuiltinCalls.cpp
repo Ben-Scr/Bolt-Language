@@ -144,7 +144,18 @@ void Analyzer::builtin_call(Expr& e,Expr& target) {
         for(const auto& signature:signatures) {
             if(signature.parameters.size()!=n)continue;bool matches=true;
             for(std::size_t i=0;i<n;++i)matches&=can_convert(signature.parameters[i],*e.args[i+1]);
-            if(matches){e.type=signature.result;e.type_args=signature.parameters;program.require_cpp("Unicode string methods");return;}
+            if(matches){
+                e.type=signature.result;e.type_args=signature.parameters;
+                program.require_cpp("Unicode string methods");
+                // These native helpers are called implicitly by string lowering.
+                if(auto* cls=find_class("Bolt.Runtime.OrdinalStrings");
+                   cls && cls->token.at.file=="<bolt-stdlib>/System/NativeString.bolt") {
+                    for(auto& method:cls->methods)if(method.is_public && method.name==e.text){
+                        mark_type(cls->name);method.referenced=true;break;
+                    }
+                }
+                return;
+            }
         }
         if(!target.is_static&&target.kind==Expr::Kind::Member&&!extension_methods(target.text,target.token).empty()) {lower_extension_call(e,{});return;}
         throw Error(e.token.at,"no matching "+std::string(e.is_static?"static ":"")+"string method '"+e.text+"' for the supplied argument types","BLT2006");

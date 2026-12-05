@@ -440,6 +440,14 @@ Value Builder::library_call(const std::string& key,const std::string& result,Reg
     return result=="void"?Value{"void",0}:from_memory(result,output);
 }
 Value Builder::string_call(const std::string& method,const std::string& result,std::vector<Value> values,Reg output){
+    if(values.size()==2 && values[0].type=="string" && values[1].type=="string") {
+        const auto* cls=lower.program.find_class("Bolt.Runtime.OrdinalStrings");
+        if(cls && cls->token.at.file=="<bolt-stdlib>/System/NativeString.bolt") {
+            if(const auto* m=find_method(*cls,method);m && m->is_public)
+                return {result,call(method_symbol(*cls,*m),lower.result_type(*m),
+                                    {context,values[0].value,values[1].value},true,false)};
+        }
+    }
     if(lower.core()) {
         const auto* cls=lower.program.find_class("Bolt.Runtime.StandaloneStrings");
         if(cls && (method=="ToUpper" || method=="ToLower")) {
