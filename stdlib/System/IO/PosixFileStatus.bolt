@@ -1,0 +1,104 @@
+#if (BoltStandaloneCore && (MacOS || FreeBSD)) || ((BoltStandaloneCore || !BoltCppCompatibility) && (Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
+import System
+namespace Bolt.Runtime.IO;
+
+// libc writes the whole LP64 struct stat. The four layouts also differ in
+// the width and order of st_mode, st_nlink and the reserved fields.
+struct PosixFileStatus
+{
+#ifdef Linux
+    ulong Device, Inode;
+#ifdef X64
+    ulong Links;
+    uint Mode, User, Group, Padding;
+    ulong SpecialDevice;
+#else
+    uint Mode, Links, User, Group;
+    ulong SpecialDevice, Padding;
+#endif
+public:
+    long Size;
+private:
+#ifdef X64
+    long BlockSize;
+#else
+    int BlockSize, BlockPadding;
+#endif
+    long Blocks, AccessSeconds, AccessNanos, ModifySeconds, ModifyNanos, ChangeSeconds, ChangeNanos;
+#ifdef X64
+    long Reserved0, Reserved1, Reserved2;
+#else
+    uint Reserved0, Reserved1;
+#endif
+#else
+#ifdef MacOS
+    int Device;
+    ushort Mode, Links;
+    ulong Inode;
+    uint User, Group;
+    int SpecialDevice;
+#else
+    ulong Device, Inode, Links;
+    ushort Mode, Padding0;
+    uint User, Group, Padding1;
+    ulong SpecialDevice;
+#endif
+    long AccessSeconds, AccessNanos, ModifySeconds, ModifyNanos;
+    long ChangeSeconds, ChangeNanos, BirthSeconds, BirthNanos;
+public:
+    long Size;
+private:
+    long Blocks;
+    int BlockSize;
+    uint Flags;
+#ifdef MacOS
+    uint Generation, Spare;
+    long Reserved0, Reserved1;
+#else
+    ulong Generation;
+    ulong Reserved0, Reserved1, Reserved2, Reserved3, Reserved4;
+    ulong Reserved5, Reserved6, Reserved7, Reserved8, Reserved9;
+#endif
+#endif
+public:
+    uint Kind => (uint)Mode & 61440u;
+    uint Permissions => (uint)Mode & 4095u;
+    bool SameFile(const PosixFileStatus& other) { return Device == other.Device && Inode == other.Inode; }
+    static int CurrentDirectoryFd() {
+#ifdef MacOS
+        return -2; // AT_FDCWD
+#else
+        return -100;
+#endif
+    }
+    static int Read(int fd, PosixFileStatus& status) {
+#ifdef Linux
+        while (Bolt.Runtime.LinuxFile.Status(fd, &status) != 0) {
+#else
+        while (Bolt.Runtime.BsdStreamApi.Status(fd, &status) != 0) {
+#endif
+            int error = Bolt.Runtime.SystemCalls.Error();
+            if (error != 4) return error;
+        }
+        return 0;
+    }
+    static int ReadAt(int fd, byte* name, bool follow, PosixFileStatus& status) {
+#ifdef MacOS
+        int noFollow = 32; // AT_SYMLINK_NOFOLLOW
+#elif FreeBSD
+        int noFollow = 512;
+#else
+        int noFollow = 256;
+#endif
+#ifdef Linux
+        while (Bolt.Runtime.LinuxFile.StatusAt(fd, name, &status, follow ? 0 : noFollow) != 0) {
+#else
+        while (Bolt.Runtime.BsdStreamApi.StatusAt(fd, name, &status, follow ? 0 : noFollow) != 0) {
+#endif
+            int error = Bolt.Runtime.SystemCalls.Error();
+            if (error != 4) return error;
+        }
+        return 0;
+    }
+}
+#endif

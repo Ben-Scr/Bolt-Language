@@ -101,12 +101,10 @@ private:
         if (Bolt.Runtime.StandaloneWindows.FileSize(resource.State->Handle, (Bolt.Runtime.Windows.LargeInteger*)&length) == 0)
             throw IOException("Cannot read file length.");
         return length;
-#elif MacOS || FreeBSD
-        return BsdStreamFile.Length(resource.State->Descriptor);
 #else
-        ulong[] status = new ulong[32];
-        if (Bolt.Runtime.LinuxFile.Status(resource.State->Descriptor, &status[0]) != 0) throw IOException("Cannot read file length.");
-        return ((long*)&status[0])[6];
+        PosixFileStatus status;
+        if (PosixFileStatus.Read(resource.State->Descriptor, status) != 0) throw IOException("Cannot read file length.");
+        return status.Size;
 #endif
     }
 #ifndef Windows

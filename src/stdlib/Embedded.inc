@@ -144,18 +144,6 @@ extern "C" int Remove(byte* path);
 [Header("sys/stat.h"), Native("mkdir")]
 extern "C" int MakeDirectory(byte* path, ushort permissions);
 #if MacOS && X64
-[Header("sys/stat.h"), Native("stat64")]
-#else
-[Header("sys/stat.h"), Native("stat")]
-#endif
-extern "C" int PathStatus(byte* path, void* status);
-#if MacOS && X64
-[Header("sys/stat.h"), Native("lstat64")]
-#else
-[Header("sys/stat.h"), Native("lstat")]
-#endif
-extern "C" int LinkStatus(byte* path, void* status);
-#if MacOS && X64
 [Header("sys/stat.h"), Native("fstat64")]
 #else
 [Header("sys/stat.h"), Native("fstat")]
@@ -3350,29 +3338,9 @@ public:
     }
     uint Kind(byte* name, bool follow, int& error)
     {
-        BsdFileStatus status;
-        while (true) {
-            int result = follow ? Bolt.Runtime.BsdStreamApi.PathStatus(name, &status)
-                                : Bolt.Runtime.BsdStreamApi.LinkStatus(name, &status);
-            if (result == 0) break;
-            error = Error();
-            if (error != 4) return 0u; // Retry EINTR.
-        }
-        error = 0;
-        return status.Kind;
-    }
-    int ReadAt(int descriptor, byte* name, bool follow, BsdFileStatus& status)
-    {
-#ifdef MacOS
-        int noFollow = 32; // AT_SYMLINK_NOFOLLOW
-#else
-        int noFollow = 512;
-#endif
-        while (Bolt.Runtime.BsdStreamApi.StatusAt(descriptor, name, &status, follow ? 0 : noFollow) != 0) {
-            int error = Error();
-            if (error != 4) return error;
-        }
-        return 0;
+        PosixFileStatus status;
+        error = PosixFileStatus.ReadAt(PosixFileStatus.CurrentDirectoryFd(), name, follow, status);
+        return error == 0 ? status.Kind : 0u;
     }
     bool Exists(const string& path, uint kind)
     {
@@ -3418,8 +3386,7 @@ public:
         byte[] name = BsdPath.Name(path);
         if (Bolt.Runtime.BsdStreamApi.MakeDirectory(&name[0], (ushort)511) == 0) return;
         int error = BsdPath.Error();
-        if (er)BOLT_LIB"
-R"BOLT_LIB(ror == 17 && IsDirectory(path)) return;
+        if (error == 17 && IsDirectory(path)) return;
         BsdPath.Fail(path, "Create directory", error);
     }
     void RemoveOne(string path)
@@ -3433,7 +3400,8 @@ R"BOLT_LIB(ror == 17 && IsDirectory(path)) return;
         byte[] name = BsdPath.Name(path);
         if (Bolt.Runtime.StandalonePosix.SetDirectory(&name[0]) != 0) BsdPath.Fail(path, "Change directory", BsdPath.Error());
     }
-    void RemoveTree(string path) { BsdNativeDirectoryOps.RemoveTree(path); }
+    void RemoveTree(string path) { BsdNativeDirectoryOps.)BOLT_LIB"
+R"BOLT_LIB(RemoveTree(path); }
     void Move(string source, string destination) { BsdNativeDirectoryOps.Move(source, destination); }
     DirectoryEntry[] Entries(string path)
     {
@@ -3463,12 +3431,12 @@ R"BOLT_LIB(ror == 17 && IsDirectory(path)) return;
                 if (filename[0] == 46 && (length == 1ul || (length == 2ul && filename[1] == 46))) continue;
                 DirectoryEntry entry;
                 entry.Path = Path.Combine(path, Bolt.Runtime.NativeString.FromUtf8(filename, length));
-                BsdFileStatus status;
-                int code = BsdPath.ReadAt(descriptor, filename, false, status);
+                PosixFileStatus status;
+                int code = PosixFileStatus.ReadAt(descriptor, filename, false, status);
                 if (code != 0) BsdPath.Fail(entry.Path, "Inspect entry", code);
                 entry.IsLink = status.Kind == 40960u;
                 if (entry.IsLink) {
-                    code = BsdPath.ReadAt(descriptor, filename, true, status);
+                    code = PosixFileStatus.ReadAt(descriptor, filename, true, status);
                     if (code != 0 && code != 2 && code != 20) BsdPath.Fail(entry.Path, "Inspect link", code);
                 }
                 entry.IsDirectory = code == 0 && status.Kind == 16384u;
@@ -3481,50 +3449,14 @@ R"BOLT_LIB(ror == 17 && IsDirectory(path)) return;
 }
 #endif
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/IO/BsdStreamFile.bolt", R"BOLT_LIB(#if (MacOS || FreeBSD) && (BoltStandaloneCore || (!BoltCppCompatibility && (X64 || ARM64 || RISCV64)))
+{"<bolt-stdlib>/System/IO/BsdStreamFile.bolt", R"BOLT_LIB(#if BoltStandaloneCore && (MacOS || FreeBSD)
 import System
 import System.IO
 namespace Bolt.Runtime.IO;
 
-// The LP64 libc writes the complete struct stat, even though only st_size is read.
-// Darwin uses the 64-bit-inode layout; FreeBSD uses the FreeBSD 12+ layout.
-struct BsdFileStatus
-{
-#ifdef MacOS
-    int Device;
-    ushort Mode, Links;
-    ulong Inode;
-    uint User, Group;
-    int SpecialDevice;
-#else
-    ulong Device, Inode, Links;
-    ushort Mode, Padding0;
-    uint User, Group, Padding1;
-    ulong SpecialDevice;
-#endif
-    long AccessSeconds, AccessNanos, ModifySeconds, ModifyNanos;
-    long ChangeSeconds, ChangeNanos, BirthSeconds, BirthNanos;
-public:
-    long Size;
-    uint Kind => (uint)Mode & 61440u;
-private:
-    long Blocks;
-    int BlockSize;
-    uint Flags;
-#ifdef MacOS
-    uint Generation, Spare;
-    long Reserved0, Reserved1;
-#else
-    ulong Generation;
-    ulong Reserved0, Reserved1, Reserved2, Reserved3, Reserved4;
-    ulong Reserved5, Reserved6, Reserved7, Reserved8, Reserved9;
-#endif
-}
-
 static class BsdStreamFile
 {
 public:
-#ifdef BoltStandaloneCore
     int Open(const string& path, FileMode mode, FileAccess access)
     {
         if (path == "" || path.Contains('\0')) throw ArgumentException("Invalid file path.");
@@ -3554,23 +3486,6 @@ public:
             throw IOException(message);
         }
         return fd;
-    }
-    long Length(int fd)
-    {
-        long size = 0l;
-        if (ReadLength(fd, size) != 0) throw IOException("Cannot read file length.");
-        return size;
-    }
-#endif
-    int ReadLength(int fd, long& size)
-    {
-        BsdFileStatus status;
-        while (Bolt.Runtime.BsdStreamApi.Status(fd, &status) != 0) {
-            int code = *Bolt.Runtime.MacOS.ErrnoLocation();
-            if (code != 4) return code; // Retry EINTR.
-        }
-        size = status.Size;
-        return 0;
     }
 }
 #endif
@@ -4248,6 +4163,111 @@ public:
     string ReadAllText(int maximumBytes = 16777216) { return string.FromUtf8(ReadAllBytes(maximumBytes)); }
 }
 )BOLT_LIB"},
+{"<bolt-stdlib>/System/IO/PosixFileStatus.bolt", R"BOLT_LIB(#if (BoltStandaloneCore && (MacOS || FreeBSD)) || ((BoltStandaloneCore || !BoltCppCompatibility) && (Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
+import System
+namespace Bolt.Runtime.IO;
+
+// libc writes the whole LP64 struct stat. The four layouts also differ in
+// the width and order of st_mode, st_nlink and the reserved fields.
+struct PosixFileStatus
+{
+#ifdef Linux
+    ulong Device, Inode;
+#ifdef X64
+    ulong Links;
+    uint Mode, User, Group, Padding;
+    ulong SpecialDevice;
+#else
+    uint Mode, Links, User, Group;
+    ulong SpecialDevice, Padding;
+#endif
+public:
+    long Size;
+private:
+#ifdef X64
+    long BlockSize;
+#else
+    int BlockSize, BlockPadding;
+#endif
+    long Blocks, AccessSeconds, AccessNanos, ModifySeconds, ModifyNanos, ChangeSeconds, ChangeNanos;
+#ifdef X64
+    long Reserved0, Reserved1, Reserved2;
+#else
+    uint Reserved0, Reserved1;
+#endif
+#else
+#ifdef MacOS
+    int Device;
+    ushort Mode, Links;
+    ulong Inode;
+    uint User, Group;
+    int SpecialDevice;
+#else
+    ulong Device, Inode, Links;
+    ushort Mode, Padding0;
+    uint User, Group, Padding1;
+    ulong SpecialDevice;
+#endif
+    long AccessSeconds, AccessNanos, ModifySeconds, ModifyNanos;
+    long ChangeSeconds, ChangeNanos, BirthSeconds, BirthNanos;
+public:
+    long Size;
+private:
+    long Blocks;
+    int BlockSize;
+    uint Flags;
+#ifdef MacOS
+    uint Generation, Spare;
+    long Reserved0, Reserved1;
+#else
+    ulong Generation;
+    ulong Reserved0, Reserved1, Reserved2, Reserved3, Reserved4;
+    ulong Reserved5, Reserved6, Reserved7, Reserved8, Reserved9;
+#endif
+#endif
+public:
+    uint Kind => (uint)Mode & 61440u;
+    uint Permissions => (uint)Mode & 4095u;
+    bool SameFile(const PosixFileStatus& other) { return Device == other.Device && Inode == other.Inode; }
+    static int CurrentDirectoryFd() {
+#ifdef MacOS
+        return -2; // AT_FDCWD
+#else
+        return -100;
+#endif
+    }
+    static int Read(int fd, PosixFileStatus& status) {
+#ifdef Linux
+        while (Bolt.Runtime.LinuxFile.Status(fd, &status) != 0) {
+#else
+        while (Bolt.Runtime.BsdStreamApi.Status(fd, &status) != 0) {
+#endif
+            int error = Bolt.Runtime.SystemCalls.Error();
+            if (error != 4) return error;
+        }
+        return 0;
+    }
+    static int ReadAt(int fd, byte* name, bool follow, PosixFileStatus& status) {
+#ifdef MacOS
+        int noFollow = 32; // AT_SYMLINK_NOFOLLOW
+#elif FreeBSD
+        int noFollow = 512;
+#else
+        int noFollow = 256;
+#endif
+#ifdef Linux
+        while (Bolt.Runtime.LinuxFile.StatusAt(fd, name, &status, follow ? 0 : noFollow) != 0) {
+#else
+        while (Bolt.Runtime.BsdStreamApi.StatusAt(fd, name, &status, follow ? 0 : noFollow) != 0) {
+#endif
+            int error = Bolt.Runtime.SystemCalls.Error();
+            if (error != 4) return error;
+        }
+        return 0;
+    }
+}
+#endif
+)BOLT_LIB"},
 {"<bolt-stdlib>/System/IO/StandaloneReaders.bolt", R"BOLT_LIB(#if BoltStandaloneCore && (Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64)))
 import Type
 import System
@@ -4568,12 +4588,10 @@ private:
 R"BOLT_LIB(andle, (Bolt.Runtime.Windows.LargeInteger*)&length) == 0)
             throw IOException("Cannot read file length.");
         return length;
-#elif MacOS || FreeBSD
-        return BsdStreamFile.Length(resource.State->Descriptor);
 #else
-        ulong[] status = new ulong[32];
-        if (Bolt.Runtime.LinuxFile.Status(resource.State->Descriptor, &status[0]) != 0) throw IOException("Cannot read file length.");
-        return ((long*)&status[0])[6];
+        PosixFileStatus status;
+        if (PosixFileStatus.Read(resource.State->Descriptor, status) != 0) throw IOException("Cannot read file length.");
+        return status.Size;
 #endif
     }
 #ifndef Windows
@@ -4667,10 +4685,10 @@ public:
     int Read(byte[]& buffer, int offset = 0, int count = -1)
     {
         count = Count(buffer.Length, offset, count);
-        return ReadRaw()BOLT_LIB"
-R"BOLT_LIB(count == 0 ? null : &buffer[offset], count);
+        return ReadRaw(count == 0 ? null : &buffer[offset], count);
     }
-    int ReadByte() { byte value = 0; return ReadRaw(&value, 1) == 0 ? -1 : (int)value; }
+    int ReadByte() { byte value = 0; return ReadRaw(&value, 1) == 0 ?)BOLT_LIB"
+R"BOLT_LIB( -1 : (int)value; }
     byte[] ReadAllBytes()
     {
         RequireOpen();
@@ -4762,15 +4780,15 @@ R"BOLT_LIB(count == 0 ? null : &buffer[offset], count);
 #endif
         }
     }
-    void Dis)BOLT_LIB"
-R"BOLT_LIB(pose() { Close(); }
+    void Dispose() { Close(); }
 }
 
 public sealed class MemoryStream : Stream
 {
 public:
     MemoryStream() { OpenMemory(0); }
-    MemoryStream(int capacity) { OpenMemory(capacity); }
+    Mem)BOLT_LIB"
+R"BOLT_LIB(oryStream(int capacity) { OpenMemory(capacity); }
     MemoryStream(const byte[]& bytes) { OpenMemory(bytes.Length); Write(bytes); Seek(0l); }
     byte[] ToArray() { return Snapshot(); }
 }
@@ -5543,22 +5561,11 @@ public:
         if (code == 13 || code == 1) throw UnauthorizedAccessException(message);
         throw IOException(message);
     }
-    // Linux LP64 struct stat begins with st_dev and st_ino. x86-64 puts
-    // st_nlink before st_mode; arm64 and riscv64 put it after st_mode.
-    uint Mode(ulong* status)
-    {
-#ifdef X64
-        return ((uint*)status)[6];
-#else
-        return ((uint*)status)[4];
-#endif
-    }
     uint Kind(byte* name, bool follow, bool required, bool allowDangling = false)
     {
-        ulong[] status = new ulong[32];
-        if (Bolt.Runtime.LinuxFile.StatusAt(-100, name, &status[0], follow ? 0 : 256) == 0)
-            return Mode(&status[0]) & 61440u;
-        int code = Error();
+        PosixFileStatus status;
+        int code = PosixFileStatus.ReadAt(PosixFileStatus.CurrentDirectoryFd(), name, follow, status);
+        if (code == 0) return status.Kind;
         if (required && !(allowDangling && (code == 2 || code == 20))) Fail(CString(name), code);
         return 0u;
     }
@@ -5608,19 +5615,21 @@ public:
         int input = Bolt.Runtime.LinuxFile.OpenAt(-100, &a[0], 526336, 0u);
         if (input < 0) LinuxPath.Fail(source, LinuxPath.Error());
         try {
-            ulong[] src = new ulong[32], dst = new ulong[32];
-            if (Bolt.Runtime.LinuxFile.Status(input, &src[0]) != 0) LinuxPath.Fail(source, LinuxPath.Error());
-            uint mode = LinuxPath.Mode(&src[0]);
-            if ((mode & 61440u) != 32768u) throw IOException("Source is not a regular file.");
+            PosixFileStatus src, dst;
+            int code = PosixFileStatus.Read(input, src);
+            if (code != 0) LinuxPath.Fail(source, code);
+            uint mode = src.Permissions;
+            if (src.Kind != 32768u) throw IOException("Source is not a regular file.");
             // Open without O_TRUNC. First reject non-files and same-inode aliases.
-            int flags = 52633)BOLT_LIB"
-R"BOLT_LIB(6 | 1 | 64;
+            int flags = 526336 | 1 | 64;
             if (!overwrite) flags |= 128;
             int output = Bolt.Runtime.LinuxFile.OpenAt(-100, &b[0], flags, mode & 511u);
             if (output < 0) LinuxPath.Fail(destination, LinuxPath.Error());
             try {
-                if (Bolt.Runtime.LinuxFile.Status(output, &dst[0]) != 0) LinuxPath.Fail(destination, LinuxPath.Error());
-                if ((LinuxPath.Mode(&dst[0]) & 61440u) != 32768u || (src[0] == dst[0] && src[1] == dst[1]))
+                code = PosixFileStatus.Read(output, dst);
+                if (code != 0) LinuxPath.Fail(des)BOLT_LIB"
+R"BOLT_LIB(tination, code);
+                if (dst.Kind != 32768u || src.SameFile(dst))
                     throw IOException("Invalid copy destination.");
                 if (Bolt.Runtime.LinuxFile.Truncate(output, 0l) != 0) LinuxPath.Fail(destination, LinuxPath.Error());
                 byte[] chunk = new byte[65536];
@@ -5654,7 +5663,6 @@ R"BOLT_LIB(6 | 1 | 64;
 public static class DirectoryOps
 {
 private:
-    bool Same(ulong[]& left, ulong[]& right) { return left[0] == right[0] && left[1] == right[1]; }
     void Changed(const string& path) { throw IOException("Directory entry changed during recursive deletion: " + path); }
     void RemoveContents(int descriptor, const string& path)
     {
@@ -5677,26 +5685,27 @@ private:
                 string item = LinuxPath.CString(name);
                 if (item == "." || item == "..") continue;
                 string childPath = Path.Combine(path, item);
-                ulong[] observed = new ulong[32];
-                if (Bolt.Runtime.LinuxFile.StatusAt(descriptor, name, &observed[0], 256) != 0)
-                    LinuxPath.Fail(childPath, LinuxPath.Error());
-                if ((LinuxPath.Mode(&observed[0]) & 61440u) == 16384u) {
+                PosixFileStatus observed;
+                int code = PosixFileStatus.ReadAt(descriptor, name, false, observed);
+                if (code != 0) LinuxPath.Fail(childPath, code);
+                if (observed.Kind == 16384u) {
                     int child = Bolt.Runtime.LinuxFile.OpenAt(descriptor, name, 720896, 0u);
                     if (child < 0) LinuxPath.Fail(childPath, LinuxPath.Error());
                     try {
-                        ulong[] opened = new ulong[32];
-                        if (Bolt.Runtime.LinuxFile.Status(child, &opened[0]) != 0) LinuxPath.Fail(childPath, LinuxPath.Error());
-                        if (!Same(observed, opened)) Changed(childPath);
+                        PosixFileStatus opened;
+                        code = PosixFileStatus.Read(child, opened);
+                        if (code != 0) LinuxPath.Fail(childPath, code);
+                        if (!observed.SameFile(opened)) Changed(childPath);
                         RemoveContents(child, childPath);
-                        ulong[] )BOLT_LIB"
-R"BOLT_LIB(current = new ulong[32];
-                        if (Bolt.Runtime.LinuxFile.StatusAt(descriptor, name, &current[0], 256) != 0)
-                            LinuxPath.Fail(childPath, LinuxPath.Error());
-                        if (!Same(opened, current)) Changed(childPath);
+                        PosixFileStatus current;
+                        code = PosixFileStatus.ReadAt(descriptor, name, false, current);
+                        if (code != 0) LinuxPath.Fail(childPath, code);
+                        if (!opened.SameFile(current)) Changed(childPath);
                         if (Bolt.Runtime.LinuxFile.UnlinkAt(descriptor, name, 512) != 0)
                             LinuxPath.Fail(childPath, LinuxPath.Error());
                     } finally { Bolt.Runtime.LinuxFile.Close(child); }
-                } else if (Bolt.Runtime.LinuxFile.UnlinkAt(descriptor, name, 0) != 0)
+                } else if (Bolt.Runtime.)BOLT_LIB"
+R"BOLT_LIB(LinuxFile.UnlinkAt(descriptor, name, 0) != 0)
                     LinuxPath.Fail(childPath, LinuxPath.Error());
             }
         } finally { Bolt.Runtime.LinuxFile.CloseDirectory(directory); }
@@ -5733,12 +5742,14 @@ public:
             LinuxPath.Fail(path, code);
         }
         try {
-            ulong[] opened = new ulong[32];
-            if (Bolt.Runtime.LinuxFile.Status(root, &opened[0]) != 0) LinuxPath.Fail(path, LinuxPath.Error());
+            PosixFileStatus opened;
+            int code = PosixFileStatus.Read(root, opened);
+            if (code != 0) LinuxPath.Fail(path, code);
             RemoveContents(root, path);
-            ulong[] current = new ulong[32];
-            if (Bolt.Runtime.LinuxFile.StatusAt(-100, &name[0], &current[0], 256) != 0) LinuxPath.Fail(path, LinuxPath.Error());
-            if (!Same(opened, current)) Changed(path);
+            PosixFileStatus current;
+            code = PosixFileStatus.ReadAt(PosixFileStatus.CurrentDirectoryFd(), &name[0], false, current);
+            if (code != 0) LinuxPath.Fail(path, code);
+            if (!opened.SameFile(current)) Changed(path);
             if (Bolt.Runtime.LinuxFile.UnlinkAt(-100, &name[0], 512) != 0) LinuxPath.Fail(path, LinuxPath.Error());
         } finally { Bolt.Runtime.LinuxFile.Close(root); }
     }
@@ -5775,8 +5786,7 @@ public:
                 }
                 // LP64 Linux dirent: ino64, off64, reclen16, type8, name.
                 byte* start = &record[19];
-                string child = LinuxPath.CS)BOLT_LIB"
-R"BOLT_LIB(tring(start);
+                string child = LinuxPath.CString(start);
                 if (child == "." || child == "..") continue;
                 DirectoryEntry entry;
                 entry.Path = Path.Combine(path, child);
@@ -5785,7 +5795,8 @@ R"BOLT_LIB(tring(start);
                 entry.IsLink = kind == 40960u;
                 if (entry.IsLink) kind = LinuxPath.Kind(&childName[0], true, true, true);
                 entry.IsFile = kind == 32768u;
-                entry.IsDirectory = kind == 16384u;
+                entry.IsDirectory = )BOLT_LIB"
+R"BOLT_LIB(kind == 16384u;
                 entries.Add(entry);
             }
         } finally { Bolt.Runtime.LinuxFile.CloseDirectory(directory); }
@@ -8625,16 +8636,11 @@ R"BOLT_LIB(           Fail(path, "Open", LastError());
         if (Bolt.Runtime.StandaloneWindows.FileSize(handle, (Bolt.Runtime.Windows.LargeInteger*)&size) == 0)
             Fail(path, "Read length", (int)Bolt.Runtime.Windows.GetLastError());
         return size;
-#elif MacOS || FreeBSD
-        long size = 0l;
-        int error = BsdStreamFile.ReadLength(descriptor, size);
-        if (error != 0) Fail(path, "Read length", error);
-        return size;
 #else
-        ulong[] status = new ulong[32];
-        if (Bolt.Runtime.LinuxFile.Status(descriptor, &status[0]) != 0) Fail(path, "Read length", LastError());
-        // st_size is a signed 64-bit off_t at offset 48 on all three Linux ABIs.
-        return ((long*)&status[0])[6];
+        PosixFileStatus status;
+        int error = PosixFileStatus.Read(descriptor, status);
+        if (error != 0) Fail(path, "Read length", error);
+        return status.Size;
 #endif
     }
 #endif
@@ -8688,15 +8694,15 @@ private:
             }
 #else
             long written = Bolt.Runtime.StandalonePosix.WriteBytes(descriptor, data[offset], (ulong)remaining);
-            if (writt)BOLT_LIB"
-R"BOLT_LIB(en < 0l) {
+            if (written < 0l) {
                 int code = LastError();
                 if (code == 4) continue; // EINTR
                 Fail(path, "Write", code);
             }
 #endif
             if (written == 0) throw IOException("Write made no progress for '" + path + "'.");
-            offset += (int)written;
+            offset += ()BOLT_LIB"
+R"BOLT_LIB(int)written;
         }
     }
 public:

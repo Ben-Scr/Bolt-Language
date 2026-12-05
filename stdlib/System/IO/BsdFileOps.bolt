@@ -60,29 +60,9 @@ public:
     }
     uint Kind(byte* name, bool follow, int& error)
     {
-        BsdFileStatus status;
-        while (true) {
-            int result = follow ? Bolt.Runtime.BsdStreamApi.PathStatus(name, &status)
-                                : Bolt.Runtime.BsdStreamApi.LinkStatus(name, &status);
-            if (result == 0) break;
-            error = Error();
-            if (error != 4) return 0u; // Retry EINTR.
-        }
-        error = 0;
-        return status.Kind;
-    }
-    int ReadAt(int descriptor, byte* name, bool follow, BsdFileStatus& status)
-    {
-#ifdef MacOS
-        int noFollow = 32; // AT_SYMLINK_NOFOLLOW
-#else
-        int noFollow = 512;
-#endif
-        while (Bolt.Runtime.BsdStreamApi.StatusAt(descriptor, name, &status, follow ? 0 : noFollow) != 0) {
-            int error = Error();
-            if (error != 4) return error;
-        }
-        return 0;
+        PosixFileStatus status;
+        error = PosixFileStatus.ReadAt(PosixFileStatus.CurrentDirectoryFd(), name, follow, status);
+        return error == 0 ? status.Kind : 0u;
     }
     bool Exists(const string& path, uint kind)
     {
@@ -172,12 +152,12 @@ public:
                 if (filename[0] == 46 && (length == 1ul || (length == 2ul && filename[1] == 46))) continue;
                 DirectoryEntry entry;
                 entry.Path = Path.Combine(path, Bolt.Runtime.NativeString.FromUtf8(filename, length));
-                BsdFileStatus status;
-                int code = BsdPath.ReadAt(descriptor, filename, false, status);
+                PosixFileStatus status;
+                int code = PosixFileStatus.ReadAt(descriptor, filename, false, status);
                 if (code != 0) BsdPath.Fail(entry.Path, "Inspect entry", code);
                 entry.IsLink = status.Kind == 40960u;
                 if (entry.IsLink) {
-                    code = BsdPath.ReadAt(descriptor, filename, true, status);
+                    code = PosixFileStatus.ReadAt(descriptor, filename, true, status);
                     if (code != 0 && code != 2 && code != 20) BsdPath.Fail(entry.Path, "Inspect link", code);
                 }
                 entry.IsDirectory = code == 0 && status.Kind == 16384u;

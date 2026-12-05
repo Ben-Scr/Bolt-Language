@@ -139,16 +139,11 @@ public:
         if (Bolt.Runtime.StandaloneWindows.FileSize(handle, (Bolt.Runtime.Windows.LargeInteger*)&size) == 0)
             Fail(path, "Read length", (int)Bolt.Runtime.Windows.GetLastError());
         return size;
-#elif MacOS || FreeBSD
-        long size = 0l;
-        int error = BsdStreamFile.ReadLength(descriptor, size);
-        if (error != 0) Fail(path, "Read length", error);
-        return size;
 #else
-        ulong[] status = new ulong[32];
-        if (Bolt.Runtime.LinuxFile.Status(descriptor, &status[0]) != 0) Fail(path, "Read length", LastError());
-        // st_size is a signed 64-bit off_t at offset 48 on all three Linux ABIs.
-        return ((long*)&status[0])[6];
+        PosixFileStatus status;
+        int error = PosixFileStatus.Read(descriptor, status);
+        if (error != 0) Fail(path, "Read length", error);
+        return status.Size;
 #endif
     }
 #endif

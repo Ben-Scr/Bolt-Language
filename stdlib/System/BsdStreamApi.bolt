@@ -35,18 +35,6 @@ extern "C" int Remove(byte* path);
 [Header("sys/stat.h"), Native("mkdir")]
 extern "C" int MakeDirectory(byte* path, ushort permissions);
 #if MacOS && X64
-[Header("sys/stat.h"), Native("stat64")]
-#else
-[Header("sys/stat.h"), Native("stat")]
-#endif
-extern "C" int PathStatus(byte* path, void* status);
-#if MacOS && X64
-[Header("sys/stat.h"), Native("lstat64")]
-#else
-[Header("sys/stat.h"), Native("lstat")]
-#endif
-extern "C" int LinkStatus(byte* path, void* status);
-#if MacOS && X64
 [Header("sys/stat.h"), Native("fstat64")]
 #else
 [Header("sys/stat.h"), Native("fstat")]

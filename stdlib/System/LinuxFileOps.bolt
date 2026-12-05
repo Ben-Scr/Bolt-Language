@@ -27,22 +27,11 @@ public:
         if (code == 13 || code == 1) throw UnauthorizedAccessException(message);
         throw IOException(message);
     }
-    // Linux LP64 struct stat begins with st_dev and st_ino. x86-64 puts
-    // st_nlink before st_mode; arm64 and riscv64 put it after st_mode.
-    uint Mode(ulong* status)
-    {
-#ifdef X64
-        return ((uint*)status)[6];
-#else
-        return ((uint*)status)[4];
-#endif
-    }
     uint Kind(byte* name, bool follow, bool required, bool allowDangling = false)
     {
-        ulong[] status = new ulong[32];
-        if (Bolt.Runtime.LinuxFile.StatusAt(-100, name, &status[0], follow ? 0 : 256) == 0)
-            return Mode(&status[0]) & 61440u;
-        int code = Error();
+        PosixFileStatus status;
+        int code = PosixFileStatus.ReadAt(PosixFileStatus.CurrentDirectoryFd(), name, follow, status);
+        if (code == 0) return status.Kind;
         if (required && !(allowDangling && (code == 2 || code == 20))) Fail(CString(name), code);
         return 0u;
     }
@@ -92,18 +81,20 @@ public:
         int input = Bolt.Runtime.LinuxFile.OpenAt(-100, &a[0], 526336, 0u);
         if (input < 0) LinuxPath.Fail(source, LinuxPath.Error());
         try {
-            ulong[] src = new ulong[32], dst = new ulong[32];
-            if (Bolt.Runtime.LinuxFile.Status(input, &src[0]) != 0) LinuxPath.Fail(source, LinuxPath.Error());
-            uint mode = LinuxPath.Mode(&src[0]);
-            if ((mode & 61440u) != 32768u) throw IOException("Source is not a regular file.");
+            PosixFileStatus src, dst;
+            int code = PosixFileStatus.Read(input, src);
+            if (code != 0) LinuxPath.Fail(source, code);
+            uint mode = src.Permissions;
+            if (src.Kind != 32768u) throw IOException("Source is not a regular file.");
             // Open without O_TRUNC. First reject non-files and same-inode aliases.
             int flags = 526336 | 1 | 64;
             if (!overwrite) flags |= 128;
             int output = Bolt.Runtime.LinuxFile.OpenAt(-100, &b[0], flags, mode & 511u);
             if (output < 0) LinuxPath.Fail(destination, LinuxPath.Error());
             try {
-                if (Bolt.Runtime.LinuxFile.Status(output, &dst[0]) != 0) LinuxPath.Fail(destination, LinuxPath.Error());
-                if ((LinuxPath.Mode(&dst[0]) & 61440u) != 32768u || (src[0] == dst[0] && src[1] == dst[1]))
+                code = PosixFileStatus.Read(output, dst);
+                if (code != 0) LinuxPath.Fail(destination, code);
+                if (dst.Kind != 32768u || src.SameFile(dst))
                     throw IOException("Invalid copy destination.");
                 if (Bolt.Runtime.LinuxFile.Truncate(output, 0l) != 0) LinuxPath.Fail(destination, LinuxPath.Error());
                 byte[] chunk = new byte[65536];
@@ -137,7 +128,6 @@ public:
 public static class DirectoryOps
 {
 private:
-    bool Same(ulong[]& left, ulong[]& right) { return left[0] == right[0] && left[1] == right[1]; }
     void Changed(const string& path) { throw IOException("Directory entry changed during recursive deletion: " + path); }
     void RemoveContents(int descriptor, const string& path)
     {
@@ -160,21 +150,22 @@ private:
                 string item = LinuxPath.CString(name);
                 if (item == "." || item == "..") continue;
                 string childPath = Path.Combine(path, item);
-                ulong[] observed = new ulong[32];
-                if (Bolt.Runtime.LinuxFile.StatusAt(descriptor, name, &observed[0], 256) != 0)
-                    LinuxPath.Fail(childPath, LinuxPath.Error());
-                if ((LinuxPath.Mode(&observed[0]) & 61440u) == 16384u) {
+                PosixFileStatus observed;
+                int code = PosixFileStatus.ReadAt(descriptor, name, false, observed);
+                if (code != 0) LinuxPath.Fail(childPath, code);
+                if (observed.Kind == 16384u) {
                     int child = Bolt.Runtime.LinuxFile.OpenAt(descriptor, name, 720896, 0u);
                     if (child < 0) LinuxPath.Fail(childPath, LinuxPath.Error());
                     try {
-                        ulong[] opened = new ulong[32];
-                        if (Bolt.Runtime.LinuxFile.Status(child, &opened[0]) != 0) LinuxPath.Fail(childPath, LinuxPath.Error());
-                        if (!Same(observed, opened)) Changed(childPath);
+                        PosixFileStatus opened;
+                        code = PosixFileStatus.Read(child, opened);
+                        if (code != 0) LinuxPath.Fail(childPath, code);
+                        if (!observed.SameFile(opened)) Changed(childPath);
                         RemoveContents(child, childPath);
-                        ulong[] current = new ulong[32];
-                        if (Bolt.Runtime.LinuxFile.StatusAt(descriptor, name, &current[0], 256) != 0)
-                            LinuxPath.Fail(childPath, LinuxPath.Error());
-                        if (!Same(opened, current)) Changed(childPath);
+                        PosixFileStatus current;
+                        code = PosixFileStatus.ReadAt(descriptor, name, false, current);
+                        if (code != 0) LinuxPath.Fail(childPath, code);
+                        if (!opened.SameFile(current)) Changed(childPath);
                         if (Bolt.Runtime.LinuxFile.UnlinkAt(descriptor, name, 512) != 0)
                             LinuxPath.Fail(childPath, LinuxPath.Error());
                     } finally { Bolt.Runtime.LinuxFile.Close(child); }
@@ -215,12 +206,14 @@ public:
             LinuxPath.Fail(path, code);
         }
         try {
-            ulong[] opened = new ulong[32];
-            if (Bolt.Runtime.LinuxFile.Status(root, &opened[0]) != 0) LinuxPath.Fail(path, LinuxPath.Error());
+            PosixFileStatus opened;
+            int code = PosixFileStatus.Read(root, opened);
+            if (code != 0) LinuxPath.Fail(path, code);
             RemoveContents(root, path);
-            ulong[] current = new ulong[32];
-            if (Bolt.Runtime.LinuxFile.StatusAt(-100, &name[0], &current[0], 256) != 0) LinuxPath.Fail(path, LinuxPath.Error());
-            if (!Same(opened, current)) Changed(path);
+            PosixFileStatus current;
+            code = PosixFileStatus.ReadAt(PosixFileStatus.CurrentDirectoryFd(), &name[0], false, current);
+            if (code != 0) LinuxPath.Fail(path, code);
+            if (!opened.SameFile(current)) Changed(path);
             if (Bolt.Runtime.LinuxFile.UnlinkAt(-100, &name[0], 512) != 0) LinuxPath.Fail(path, LinuxPath.Error());
         } finally { Bolt.Runtime.LinuxFile.Close(root); }
     }
