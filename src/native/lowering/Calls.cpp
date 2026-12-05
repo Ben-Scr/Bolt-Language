@@ -206,6 +206,10 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
                 if(m.name=="Descriptor")return {m.type,type(m.specialization_types.at(0))};
                 std::vector<Reg> values;
                 for(const auto& arg:args)values.push_back(load(Type::Ptr,arg.second));
+                if(m.name=="Claim" || m.name=="Relinquish"){
+                    call("br_allocation_owner",Type::Void,{context,site(),values.at(0),integer(Type::I32,m.name=="Claim")});
+                    return {"void",0};
+                }
                 if(m.name=="RunEntry"){
                     auto result=lower.program.preprocessor.platform=="Windows"?Type::I32:Type::Ptr;
                     call(lower.thread_entry(),result,std::move(values),false,false);
@@ -222,8 +226,11 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
                 }
                 if(m.name=="Copy" || m.name=="Allocate")values.insert(values.begin()+1,site());
                 auto result=lower.result_type(m);
+                // The thread kernel explicitly inspects its target context. Ordinary
+                // typed allocation/copy must enter the caller's catch/cleanup path.
+                const bool checked=m.name=="Allocate" || (m.name=="Copy" && !kernel_body);
                 return {m.type,lower.core()?lower.core_call(*this,target,result,std::move(values),false):
-                    call(target,result,std::move(values),false)};
+                    call(target,result,std::move(values),checked)};
             }
             if(c.native_cpp=="bolt::platform::AtomicOps"){
                 std::vector<Reg> operands{args[0].second};

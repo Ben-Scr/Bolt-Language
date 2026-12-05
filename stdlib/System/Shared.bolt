@@ -34,7 +34,13 @@ namespace System.Memory;
 
 class SharedPayload<T> {
     public T* Pointer;
-    ~SharedPayload() { if(Pointer!=null)delete Pointer; }
+    ~SharedPayload() {
+        if(Pointer==null)return;
+#if !BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)
+        ExecutionMemory.Relinquish((byte*)Pointer);
+#endif
+        delete Pointer;
+    }
 }
 
 #if (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
@@ -47,6 +53,7 @@ private:
         SharedPayload<T> empty;
         result.cell=ClosureStorage.Create<SharedPayload<T>>(empty);
         result.pointer=new T();
+        ExecutionMemory.Claim((byte*)result.pointer);
         result.cell.Value.Get().Pointer=result.pointer;
         return result;
     }

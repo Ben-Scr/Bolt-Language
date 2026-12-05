@@ -1,0 +1,93 @@
+import System
+import System.Collections.Generic
+import System.Memory
+import System.Threading
+
+class Derived : Owner<int> {
+public:
+    string Tail;
+    Derived() : base(3) {}
+}
+struct Cell { public: string Text; }
+class Container { public: Owner<Cell> Item; }
+class Marker {
+public:
+    bool Announce;
+    ~Marker() { if (Announce) Print("owner payload retired"); }
+}
+class Loop { public: Shared<Loop> Self; }
+class Job {
+public:
+    Owner<int> Value;
+    Shared<int> Result;
+    Job(const Owner<int>& value, Shared<int> result) { Value = value; Result = result; }
+    void Run() { Value.Get()++; Result.Get() = Value.Get(); }
+}
+
+static class Program {
+    static int Values() {
+        Owner<string> original("one"), copy = original;
+        if (copy.Borrow() == original.Borrow() || copy.Get() != "one") return 1;
+        original.Get() = "changed";
+        original.Reset(original.Get());
+        if (original.Get() != "changed" || copy.Get() != "one") return 2;
+        string* released = copy.Release();
+        if (copy.HasValue || copy.Borrow() != null || *released != "one") return 3;
+        delete released;
+        try { delete released; return 4; } catch (InvalidOperationException& e) {}
+        try { delete original.Borrow(); return 5; } catch (InvalidOperationException& e) {}
+        if (original.Get() != "changed") return 6;
+
+        Derived first, second = first;
+        second.Get() = 10;
+        if (first.Get() != 3 || second.Get() != 10) return 7;
+        Container a;
+        Cell seed; seed.Text = "old";
+        a.Item.Reset(seed);
+        Container b = a;
+        a.Item.Get().Text = "new";
+        if (b.Item.Get().Text != "old") return 8;
+        List<Owner<string>> list;
+        list.Add(original);
+        original.Reset();
+        if (original.HasValue || list[0].Get() != "changed") return 9;
+        try { original.Get(); return 10; } catch (InvalidOperationException& e) {}
+
+        Owner<int> input(8);
+        Shared<int> result(0);
+        Thread worker = Thread.Start(Job(input, result));
+        if (!worker.Join(5000) || result.Get() != 9 || input.Get() != 8) return 11;
+        return 0;
+    }
+    static int FailedCopy() {
+        // Cloning the base Owner succeeds before the large derived field exhausts the arena.
+        Arena arena = Arena.Fixed(1024);
+        Derived* destination = new(arena) Derived();
+        int* before = destination->Borrow();
+        Derived source; source.Reset(9); source.Tail = "x";
+        for (int i = 0; i < 13; i++) source.Tail += source.Tail;
+        try { *destination = source; return 12; } catch (Exception& e) {}
+        if (destination->Borrow() != before || destination->Get() != 3 || destination->Tail != "" || source.Get() != 9)
+            return 13;
+        arena.Dispose();
+        return 0;
+    }
+    static void Teardown() {
+        for (int i = 0; i < 40; i++) {
+            Owner<Shared<int>>* pending = new Owner<Shared<int>>();
+            Shared<int> value(i);
+            pending->Reset(value);
+        }
+        Shared<Loop> cycle = Shared<Loop>.Create();
+        cycle.Get().Self = cycle;
+        Owner<Marker>* pending = new Owner<Marker>();
+        Marker marker; pending->Reset(marker);
+        pending->Get().Announce = true;
+    }
+public:
+    static int Main() {
+        int result = Values(); if (result != 0) return result;
+        result = FailedCopy(); if (result != 0) return result;
+        Teardown(); return 0;
+    }
+}

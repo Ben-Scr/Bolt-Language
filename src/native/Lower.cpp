@@ -830,6 +830,9 @@ void Lower::entry(){
             const Method* destructor=nullptr;for(const auto& m:c->methods)if(m.is_destructor&&concrete(m))destructor=&m;
             if(l.marker!=static_cast<std::size_t>(-1)||destructor)
                 init.call("br_destructor",Type::Void,{init.context,t,destructor?init.address(method_symbol(*c,*destructor)):init.null(),init.integer(Type::I64,l.marker)});
+            if(c->token.at.file=="<bolt-stdlib>/System/Ownership.bolt" && generic_base(c->name)=="System.Memory.Owner")
+                if(const auto* copy=find_method(*c,"CopyFrom");copy && concrete(*copy))
+                    init.call("br_copy_constructor",Type::Void,{init.context,t,init.address(method_symbol(*c,*copy))});
         }
         if(c&&c->is_native){if(!c->is_static&&!c->is_abstract)init.call("br_initializer",Type::Void,{init.context,t,init.address(init_name(name))});}
         if(c && !c->is_static && !c->is_interface){

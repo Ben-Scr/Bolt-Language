@@ -72,6 +72,8 @@ void streams(BrContext*,std::istream*,std::ostream*);
 }
 extern "C" {
 BOLT_NATIVE_EXPORT void br_destructor(BrContext*,BrType*,void*,std::uint64_t) noexcept;
+BOLT_NATIVE_EXPORT void br_copy_constructor(BrContext*,BrType*,void*) noexcept;
+BOLT_NATIVE_EXPORT void br_allocation_owner(BrContext*,const char* site,void*,std::int32_t owned) noexcept;
 BOLT_NATIVE_EXPORT void br_new_failed(BrContext*,BrType*,void*) noexcept;
 BOLT_NATIVE_EXPORT BrContext* br_context_child(BrContext*) noexcept;
 BOLT_NATIVE_EXPORT BrContext* br_context_activate(BrContext*) noexcept;

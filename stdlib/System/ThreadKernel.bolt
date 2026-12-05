@@ -41,6 +41,8 @@ public:
 #if !BoltStandaloneCore && !BoltCppCompatibility
     byte* Allocate(byte* context,byte* descriptor);
     void Abandon(byte* context,byte* descriptor,byte* value);
+    void Claim(byte* value);
+    void Relinquish(byte* value);
 #endif
     void OutOfMemory(byte* context);
     byte* Descriptor<T>();

@@ -7973,7 +7973,7 @@ R"BOLT_LIB(tude(b.negative, b.limbs);
     }
 }
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/Ownership.bolt", R"BOLT_LIB(#ifdef BoltStandaloneCore
+{"<bolt-stdlib>/System/Ownership.bolt", R"BOLT_LIB(#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 import System
 namespace System.Memory;
 
@@ -7982,18 +7982,38 @@ public class Owner<T>
 {
 private:
     T* pointer = null;
+    static T* Own(T* fresh) {
+#ifndef BoltStandaloneCore
+        Bolt.Runtime.ExecutionMemory.Claim((byte*)fresh);
+#endif
+        return fresh;
+    }
+#ifdef BoltStandaloneCore
     void CopyValue() { T* previous = pointer; pointer = null; if (previous != null) pointer = Bolt.Runtime.TypedMemory.Copy<T>(*previous); }
+#else
+    // Hosted value cloning supplies a fresh, zeroed destination.
+    void CopyFrom(const Owner<T>& source) {
+        if (source.pointer != null) pointer = Own(Bolt.Runtime.TypedMemory.Copy<T>(*source.pointer));
+    }
+#endif
 public:
     Owner() {}
-    Owner(const T& value) { pointer = Bolt.Runtime.TypedMemory.Copy<T>(value); }
+    Owner(const T& value) { pointer = Own(Bolt.Runtime.TypedMemory.Copy<T>(value)); }
     ~Owner() { Reset(); }
-    static Owner<T> Create() { Owner<T> result; result.pointer = new T(); return result; }
+    static Owner<T> Create() { Owner<T> result; result.pointer = Own(new T()); return result; }
     [ReadOnly] bool HasValue => pointer != null;
     [ReadOnly] T& Get() { if (pointer == null) throw InvalidOperationException("The Owner is empty."); return *pointer; }
     [ReadOnly] T* Borrow() { return pointer; }
-    void Reset() { T* old = pointer; pointer = null; delete old; }
-    void Reset(const T& value) { T* next = Bolt.Runtime.TypedMemory.Copy<T>(value); Reset(); pointer = next; }
-    T* Release() { T* result = pointer; pointer = null; return result; }
+    void Reset() { T* old = Release(); delete old; }
+    void Reset(const T& value) { T* next = Own(Bolt.Runtime.TypedMemory.Copy<T>(value)); Reset(); pointer = next; }
+    T* Release() {
+        T* result = pointer;
+#ifndef BoltStandaloneCore
+        if (result != null) Bolt.Runtime.ExecutionMemory.Relinquish((byte*)result);
+#endif
+        pointer = null;
+        return result;
+    }
     static bool operator ==(const Owner<T>& a, const Owner<T>& b) {
         if(a.pointer==null || b.pointer==null)return a.pointer==b.pointer;
         return Bolt.Runtime.Values.Equal<T>(*a.pointer,*b.pointer);
@@ -13141,7 +13161,13 @@ namespace System.Memory;
 
 class SharedPayload<T> {
     public T* Pointer;
-    ~SharedPayload() { if(Pointer!=null)delete Pointer; }
+    ~SharedPayload() {
+        if(Pointer==null)return;
+#if !BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)
+        ExecutionMemory.Relinquish((byte*)Pointer);
+#endif
+        delete Pointer;
+    }
 }
 
 #if (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
@@ -13154,6 +13180,7 @@ private:
         SharedPayload<T> empty;
         result.cell=ClosureStorage.Create<SharedPayload<T>>(empty);
         result.pointer=new T();
+        ExecutionMemory.Claim((byte*)result.pointer);
         result.cell.Value.Get().Pointer=result.pointer;
         return result;
     }
@@ -17517,6 +17544,8 @@ public:
 #if !BoltStandaloneCore && !BoltCppCompatibility
     byte* Allocate(byte* context,byte* descriptor);
     void Abandon(byte* context,byte* descriptor,byte* value);
+    void Claim(byte* value);
+    void Relinquish(byte* value);
 #endif
     void OutOfMemory(byte* context);
     byte* Descriptor<T>();
@@ -17585,9 +17614,9 @@ public:
         ThreadResource* p=(ThreadResource*)Allocate(header+count*pairBytes);
         if(p==null)return null;
         p->References=1ul; p->Kind=kind;
-        // The capture and descriptor tables have the same lifetime as the
-        /)BOLT_LIB"
-R"BOLT_LIB(/ completion. Place both after the header in its zeroed allocation.
+        // The captur)BOLT_LIB"
+R"BOLT_LIB(e and descriptor tables have the same lifetime as the
+        // completion. Place both after the header in its zeroed allocation.
         if(count!=0ul){
             p->Arguments=(byte**)&p[1];
             p->Types=&p->Arguments[count];
@@ -17680,10 +17709,10 @@ R"BOLT_LIB(/ completion. Place both after the header in its zeroed allocation.
 #else
             Bolt.Runtime.Tls.Release((uint)p->NativeId);
 #endif
-        }
+)BOLT_LIB"
+R"BOLT_LIB(        }
         while(p->FirstCallback!=null){
-            Th)BOLT_LIB"
-R"BOLT_LIB(readResource* callback=p->FirstCallback;
+            ThreadResource* callback=p->FirstCallback;
             p->FirstCallback=callback->Next;
             Release(callback);
         }
@@ -17770,10 +17799,10 @@ R"BOLT_LIB(readResource* callback=p->FirstCallback;
             callbacks=next;
         }
     }
-    void Finish(ThreadResource* p) {
+    void Finish(ThreadResource* p) )BOLT_LIB"
+R"BOLT_LIB({
         DropArguments(p);
-        if(p->CallbackEntry!=null){)BOLT_LIB"
-R"BOLT_LIB(Release(p->Target);p->Target=null;}
+        if(p->CallbackEntry!=null){Release(p->Target);p->Target=null;}
         p->HasResult=p->Result!=null;
         Publish(p);
     }

@@ -987,6 +987,30 @@ public:
             compare("int x=1;try {for(int i=0;i<40;i++) x=x*2;} catch {return x/1073741824;} return 0;",50);
         });
         test(prefix+"step-budget",[&]{auto opts=mode;opts.execution.max_steps=100;try{jit_program(wrap("while(true){}"),opts);}catch(const Error& e){check(std::string(e.what()).find("budget")!=std::string::npos,"wrong budget error");return;}throw std::runtime_error("step budget was ignored");});
+        test(prefix+"owner-failed-deep-copy",[&]{
+            auto options=mode;
+            options.execution.max_call_depth=32;
+            const auto result=jit_program(R"BOLT(import System
+import System.Memory
+class Node { public: int Id; Owner<Node> Next; }
+static class Program {
+public:
+    int Main() {
+        Owner<Node> source=Owner<Node>.Create(), dest=Owner<Node>.Create();
+        Node* cursor=source.Borrow();
+        for(int i=0;i<48;i++){
+            cursor->Next=Owner<Node>.Create();
+            cursor=cursor->Next.Borrow();
+        }
+        Node* before=dest.Borrow(); before->Id=37;
+        try { dest.Reset(source.Get()); return 1; } catch(Exception& e) {}
+        if(dest.Borrow()!=before || dest.Get().Id!=37 || dest.Get().Next.HasValue)return 2;
+        try { dest=source; return 3; } catch(Exception& e) {}
+        return dest.Borrow()==before && dest.Get().Id==37 && !dest.Get().Next.HasValue ? 0 : 4;
+    }
+})BOLT",options);
+            check(result==0,"failed Owner copy changed the destination or hid the failure");
+        });
         test(prefix+"call-depth-budget",[&]{auto opts=mode;opts.execution.max_call_depth=12;try{jit_program("static class Program {public:int Recurse(){return Recurse();} void Main(){Recurse();}}",opts);}catch(const Error& e){check(std::string(e.what()).find("depth")!=std::string::npos,"wrong call-depth error");return;}throw std::runtime_error("call-depth budget was ignored");});
         test(prefix+"source-diagnostic",[&]{auto opts=mode;auto source=std::string("static class Program {\npublic:\nvoid Main(){\nint zero=0;\nint result=1/zero;\n}\n}\n");try{NativeProgram executable(compile_source(source,"precise.bolt"),opts);executable.run();}catch(const Error& e){check(e.diagnostic.location.file=="precise.bolt"&&e.diagnostic.location.line==5&&!e.diagnostic.source_line.empty(),"missing original source line");return;}throw std::runtime_error("division did not fail");});
     }

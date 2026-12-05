@@ -44,6 +44,11 @@ def main():
         obj=project/'bin/Debug/object-only.o';r=run('compile',project,'--backend',backend,'--object-only','--runtime-dir',tmp/'absent','-o',obj)
         assert r.returncode==0 and obj.stat().st_size>64,r.stdout+r.stderr
         passed('object-only code generation does not require the runtime shared library or linker')
+        for engine,available in [('fast',fast), ('llvm',llvm)]:
+            if available:
+                r=run('run',ROOT/'tests/native/hosted-owner.bolt','--jit','--backend',engine)
+                assert r.returncode==0 and r.stdout=='owner payload retired\n', (engine,r.stdout,r.stderr)
+        passed('Hosted owners deep-copy, release, roll back failed assignments and reclaim remaining payloads')
         if llvm:
             ecs=tmp/('ecs.exe' if os.name=='nt' else 'ecs')
             r=run('run',ROOT/'tests/native/runtime-free-memory-ecs.bolt','--release','--require-native','-o',ecs)

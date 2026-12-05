@@ -139,7 +139,7 @@ void Analyzer::analyze_reachable_classes() {
             if(c.is_native){for(auto& m:c.methods)if(m.prepared){for(auto& parameter:m.parameters)check_default(c,parameter);m.analyzed=true;}fields_done.insert(c.name);continue;}
             if(fields_done.insert(c.name).second) {
                 if(c.token.at.file=="<bolt-stdlib>/System/Ownership.bolt" && generic_base(c.name)=="System.Memory.Owner")
-                    for(auto& method:c.methods)if(method.name=="CopyValue")method.referenced=true;
+                    for(auto& method:c.methods)if(method.name=="CopyValue" || method.name=="CopyFrom")method.referenced=true;
                 if(c.name=="Bolt.Runtime.ThreadHandle")mark_type("Bolt.Runtime.ThreadKernel");
                 if(c.name=="Bolt.Runtime.ThreadKernel")for(auto& method:c.methods)method.referenced=true;
                 analyze_field_initializers(c);

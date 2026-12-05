@@ -87,6 +87,7 @@ struct BrType {
     BrType* value=nullptr;
     void (*initialize)(BrContext*,void*)=nullptr;
     void (*destructor)(BrContext*,void*)=nullptr;
+    void (*copy_construct)(BrContext*,void*,const void*)=nullptr;
     std::size_t marker=static_cast<std::size_t>(-1);
     std::vector<void*> methods;
     void (*format)(BrContext*,void*,void*)=nullptr;
@@ -130,6 +131,85 @@ struct SequenceStorage {
         bytes = size;
     }
 };
+// Nodes in an unordered_map stay at a stable address across rehashes. Keep a
+// list of unowned allocations so teardown can run their destructors before
+// reclaiming any payload. Claim and Release never allocate or run user code.
+class HeapAllocations {
+    enum class State { Root, Owned, Retired };
+    struct Entry {
+        void* address;
+        BrType* type;
+        Entry* previous=nullptr;
+        Entry* next=nullptr;
+        State state=State::Root;
+    };
+    struct Queue {
+        Entry* first=nullptr;
+        Entry* last=nullptr;
+        void append(Entry& entry) {
+            entry.previous=last;
+            entry.next=nullptr;
+            if(last)last->next=&entry;
+            else first=&entry;
+            last=&entry;
+        }
+        void erase(Entry& entry) {
+            if(entry.previous)entry.previous->next=entry.next;
+            else first=entry.next;
+            if(entry.next)entry.next->previous=entry.previous;
+            else last=entry.previous;
+        }
+    };
+    std::unordered_map<void*,Entry> live;
+    Queue roots,owned;
+public:
+    struct Cleanup { void* address=nullptr; BrType* type=nullptr; bool defer_free=false; };
+    ~HeapAllocations() {
+        for(auto& [address,entry]:live)::operator delete(address);
+    }
+    void add(void* address,BrType* type) {
+        auto [it,inserted]=live.emplace(address,Entry{address,type});
+        if(!inserted)throw std::logic_error("allocation already registered");
+        roots.append(it->second);
+    }
+    void set_owned(void* address,bool claim) {
+        auto it=live.find(address);
+        if(it!=live.end() && !claim && it->second.state==State::Retired)return;
+        if(it==live.end() || it->second.state!=(claim?State::Root:State::Owned))
+            throw bolt::library::InvalidOperationException("Invalid allocation ownership transfer.");
+        auto& entry=it->second;
+        (claim?roots:owned).erase(entry);
+        (claim?owned:roots).append(entry);
+        entry.state=claim?State::Owned:State::Root;
+    }
+    // Missing means invalid delete. A present null means that teardown already
+    // invoked the destructor and still reserves this address.
+    std::optional<BrType*> remove(void* address) {
+        auto it=live.find(address);
+        if(it==live.end())return {};
+        if(it->second.state==State::Retired)return nullptr;
+        if(it->second.state==State::Owned)
+            throw bolt::library::InvalidOperationException("Release the owner before deleting its payload.");
+        roots.erase(it->second);
+        auto* type=it->second.type;
+        live.erase(it);
+        return type;
+    }
+    Cleanup take_for_cleanup() {
+        if(roots.first){
+            auto* address=roots.first->address;
+            return {address,*remove(address),false};
+        }
+        if(!owned.first)return {};
+        // A shared-ownership cycle may outlive every root. Leave its address
+        // reserved until all destructors have run: a back edge can release it
+        // again, and new allocations must not reuse this address meanwhile.
+        auto& entry=*owned.first;
+        owned.erase(entry);
+        entry.state=State::Retired;
+        return {entry.address,entry.type,true};
+    }
+};
 struct Context {
     void (*drain)(BrContext*)=nullptr;
     alignas(8) std::uint64_t thread_registry[2]{};
@@ -149,7 +229,7 @@ struct Context {
     // Workers borrow their parent execution's type registry and heap lifetime.
     // Entries are detached under the lock; user cleanup always runs after unlocking.
     std::mutex allocation_mutex;
-    std::unordered_map<void*,BrType*> allocations;
+    HeapAllocations allocations;
     struct Epoch {std::uint64_t value=0;std::size_t readers=0;};
     std::unordered_map<const void*,Epoch> range_epochs;
     std::vector<std::string> arguments;
@@ -160,12 +240,10 @@ thread_local BrContext* active_worker_context=nullptr;
 Context& impl(BrContext* c){return *static_cast<Context*>(c->implementation);}
 auto& registered_types(Context& c){return c.type_owner?c.type_owner->types:c.types;}
 Context& allocation_owner(Context& c){return c.type_owner?*c.type_owner:c;}
-BrType* remove_allocation(Context& c,void* pointer){
+std::optional<BrType*> remove_allocation(Context& c,void* pointer){
     auto& owner=allocation_owner(c);
     std::lock_guard lock(owner.allocation_mutex);
-    const auto found=owner.allocations.find(pointer);
-    if(found==owner.allocations.end())return nullptr;
-    auto* type=found->second;owner.allocations.erase(found);return type;
+    return owner.allocations.remove(pointer);
 }
 bolt::Location location(const char* p,std::string* source_line=nullptr){
     bolt::Location at{"<native>",1,1};if(!p)return at;
@@ -685,8 +763,16 @@ void clone(BrType* t,void* dest,const void* src,bolt::memory::Arena* owner){
     }
     case Class:{
         if(t->base)clone(t->base,dest,src,owner);write(dest,t);
-        const auto inherited=t->base?t->base->fields.size():0;
-        for(std::size_t i=inherited;i<t->fields.size();++i){auto [off,f]=t->fields[i];clone(f,static_cast<std::byte*>(dest)+off,static_cast<const std::byte*>(src)+off,owner);}
+        if(t->copy_construct){
+            // Copy the owned payload before marking this subobject as complete.
+            // A derived class clones its remaining fields after its base succeeds.
+            auto* context=active_worker_context?active_worker_context:t->context;
+            bolt::native_backend::detail::call_generated(t->copy_construct,context,dest,src);
+            if(context->failed)throw std::runtime_error("value copy failed");
+        }else{
+            const auto inherited=t->base?t->base->fields.size():0;
+            for(std::size_t i=inherited;i<t->fields.size();++i){auto [off,f]=t->fields[i];clone(f,static_cast<std::byte*>(dest)+off,static_cast<const std::byte*>(src)+off,owner);}
+        }
         if(t->marker!=static_cast<std::size_t>(-1))write(static_cast<std::byte*>(dest)+t->marker,t);
         break;
     }
@@ -1191,8 +1277,12 @@ BrContext* br_create(std::uint64_t steps,std::uint32_t depth) noexcept {
 }
 void br_destructor(BrContext* c,BrType* type,void* function,std::uint64_t marker)noexcept {checked(c,nullptr,[&]{const auto value=static_cast<std::size_t>(marker);if(value==std::numeric_limits<std::size_t>::max()){if(type->kind!=Struct)throw std::runtime_error("a marker-less destructor is only valid for structs");}else if(value>type->size||8>type->size-value)throw std::runtime_error("invalid destructor marker");type->marker=value;type->destructor=reinterpret_cast<void(*)(BrContext*,void*)>(function);});}
 void br_new_failed(BrContext* c,BrType* type,void* p)noexcept {
-    if(!c||!p)return;drop(type,p);if(bolt::memory::owner_of(p))return;
-    if(remove_allocation(impl(c),p))::operator delete(p);
+    if(!c||!p)return;
+    if(bolt::memory::owner_of(p)){drop(type,p);return;}
+    if(auto removed=remove_allocation(impl(c),p);removed && *removed){
+        drop(type,p);
+        ::operator delete(p);
+    }
 }
 BrContext* br_context_child(BrContext* parent) noexcept {
     auto* child=br_create(0,parent->max_depth);
@@ -1212,6 +1302,12 @@ void br_context_cleanup(BrContext* c,void* fn) noexcept {impl(c).drain=reinterpr
 void br_shared_hooks(BrContext*,BrType* t,void* retain,void* release) noexcept {
     t->retain_resource=reinterpret_cast<decltype(t->retain_resource)>(retain);
     t->release_resource=reinterpret_cast<decltype(t->release_resource)>(release);
+}
+void br_copy_constructor(BrContext* c,BrType* type,void* function) noexcept {
+    checked(c,nullptr,[&]{
+        if(type->kind!=Class || !function)throw std::runtime_error("invalid class copy constructor");
+        type->copy_construct=reinterpret_cast<void(*)(BrContext*,void*,const void*)>(function);
+    });
 }
 void br_base(BrContext* c,BrType* type,BrType* base)noexcept {checked(c,nullptr,[&]{if(type==base)throw std::runtime_error("recursive native base");type->base=base;});}
 void br_raise(BrContext* c,const char* site,BrType* type,const void* value)noexcept {
@@ -1260,14 +1356,14 @@ void br_destroy(BrContext* c)noexcept{
         for(;;){
             // A user destructor can submit more work while reclaiming the root heap.
             if(p->drain)bolt::native_backend::detail::call_generated(p->drain,c);
-            void* pointer=nullptr;BrType* type=nullptr;
+            HeapAllocations::Cleanup next;
             {
                 std::lock_guard lock(p->allocation_mutex);
-                if(p->allocations.empty())break;
-                auto node=p->allocations.extract(p->allocations.begin());
-                pointer=node.key();type=node.mapped();
+                next=p->allocations.take_for_cleanup();
             }
-            drop(type,pointer);::operator delete(pointer);
+            if(!next.address)break;
+            drop(next.type,next.address);
+            if(!next.defer_free)::operator delete(next.address);
         }
     }
     delete p;delete c;
@@ -1361,11 +1457,18 @@ void* br_new(BrContext* c,const char* site,BrType* t)noexcept{
     void* result=nullptr;
     checked(c,site,[&]{
         auto* p=::operator new(t->size);std::memset(p,0,t->size);
-        try{auto& owner=allocation_owner(impl(c));std::lock_guard lock(owner.allocation_mutex);owner.allocations.emplace(p,t);}
+        try{auto& owner=allocation_owner(impl(c));std::lock_guard lock(owner.allocation_mutex);owner.allocations.add(p,t);}
         catch(...){::operator delete(p);throw;}
         result=p;
     });
     return result;
+}
+void br_allocation_owner(BrContext* c,const char* site,void* pointer,std::int32_t owned)noexcept{
+    checked(c,site,[&]{
+        auto& owner=allocation_owner(impl(c));
+        std::lock_guard lock(owner.allocation_mutex);
+        owner.allocations.set_owned(pointer,owned!=0);
+    });
 }
 void br_arena_create(BrContext* c,const char* site,void* slot,std::uint64_t initial,std::uint64_t maximum,std::int32_t grow)noexcept{checked(c,site,[&]{
     auto owner=std::make_unique<bolt::memory::Arena>(bolt::native::cast<std::size_t>(initial),bolt::native::cast<std::size_t>(maximum),grow!=0);
@@ -1377,10 +1480,10 @@ void* br_arena_new(BrContext* c,const char* site,void* slot,BrType* t)noexcept{v
 void br_delete(BrContext* c,const char* site,void* p)noexcept{
     checked(c,site,[&]{
         if(!p)return;
-        if(bolt::memory::owner_of(p))throw std::runtime_error("delete cannot release an arena allocation; use Reset or Dispose");
-        auto* allocated_type=remove_allocation(impl(c),p);
-        if(!allocated_type)throw std::runtime_error("delete requires a live allocation created with new");
-        drop(allocated_type,p);::operator delete(p);
+        if(bolt::memory::owner_of(p))throw bolt::library::InvalidOperationException("delete cannot release an arena allocation; use Reset or Dispose");
+        auto allocated_type=remove_allocation(impl(c),p);
+        if(!allocated_type)throw bolt::library::InvalidOperationException("delete requires a live allocation created with new");
+        if(*allocated_type){drop(*allocated_type,p);::operator delete(p);}
     });
 }
 void br_string(BrContext* c,const char* site,void* dest,const char* bytes,std::uint64_t n)noexcept{checked(c,site,[&]{
@@ -1763,7 +1866,7 @@ std::vector<native_backend::Symbol> symbols(){std::vector<native_backend::Symbol
 #define S(n) s.push_back({#n,reinterpret_cast<void*>(&n)})
 S(br_math_atan);S(br_math_exp);S(br_math_log);S(br_math_log2);S(br_math_log10);S(br_math_sin);S(br_math_cos);
 S(br_string_data);S(br_string_at);S(br_replace_utf8_edits);S(br_edit_utf8_byte);S(br_concat_parts);S(br_append_room);S(br_string_view);
-S(br_context_child);S(br_context_activate);S(br_context_registry);S(br_type_size);S(br_context_cleanup);S(br_shared_hooks);S(br_destructor);S(br_new_failed);S(br_base);S(br_raise);S(br_exception_match);S(br_catch_begin);S(br_catch_end);S(br_rethrow);S(br_error_suspend);S(br_error_restore);S(br_reflected_type);S(br_reflected_field);S(br_reflected_method);S(br_serialization_method);S(br_reflection);S(br_tree_object);S(br_library_schema);S(br_process_arguments);S(br_arguments);S(br_range);S(br_range_next);S(br_abi_version);S(br_library);S(br_create);S(br_destroy);S(br_finish);S(br_process_exit);S(br_fail);S(br_frame);S(br_tick);S(br_enter);S(br_leave);S(br_project_bind);S(br_project_lookup);S(br_type);S(br_field);S(br_elements);S(br_initializer);S(br_virtual);S(br_dispatch);S(br_box);S(br_unbox);S(br_formatter);S(br_value_contract);S(br_memory_copy);S(br_memory_move);S(br_memory_set);S(br_memory_compare);S(br_zero);S(br_drop);S(br_reset);S(br_copy);S(br_new);S(br_arena_create);S(br_arena_action);S(br_arena_stat);S(br_arena_new);S(br_delete);S(br_string);S(br_text);S(br_concat);S(br_compare);S(br_write);S(br_read);S(br_count);S(br_capacity);S(br_value_hash);S(br_cast);S(br_parse);S(br_try_parse);S(br_array);S(br_array_shape);S(br_array_length);S(br_array_index);S(br_index);S(br_key);S(br_buffer_append);S(br_collection);S(br_runtime);
+S(br_context_child);S(br_context_activate);S(br_context_registry);S(br_type_size);S(br_context_cleanup);S(br_shared_hooks);S(br_destructor);S(br_copy_constructor);S(br_allocation_owner);S(br_new_failed);S(br_base);S(br_raise);S(br_exception_match);S(br_catch_begin);S(br_catch_end);S(br_rethrow);S(br_error_suspend);S(br_error_restore);S(br_reflected_type);S(br_reflected_field);S(br_reflected_method);S(br_serialization_method);S(br_reflection);S(br_tree_object);S(br_library_schema);S(br_process_arguments);S(br_arguments);S(br_range);S(br_range_next);S(br_abi_version);S(br_library);S(br_create);S(br_destroy);S(br_finish);S(br_process_exit);S(br_fail);S(br_frame);S(br_tick);S(br_enter);S(br_leave);S(br_project_bind);S(br_project_lookup);S(br_type);S(br_field);S(br_elements);S(br_initializer);S(br_virtual);S(br_dispatch);S(br_box);S(br_unbox);S(br_formatter);S(br_value_contract);S(br_memory_copy);S(br_memory_move);S(br_memory_set);S(br_memory_compare);S(br_zero);S(br_drop);S(br_reset);S(br_copy);S(br_new);S(br_arena_create);S(br_arena_action);S(br_arena_stat);S(br_arena_new);S(br_delete);S(br_string);S(br_text);S(br_concat);S(br_compare);S(br_write);S(br_read);S(br_count);S(br_capacity);S(br_value_hash);S(br_cast);S(br_parse);S(br_try_parse);S(br_array);S(br_array_shape);S(br_array_length);S(br_array_index);S(br_index);S(br_key);S(br_buffer_append);S(br_collection);S(br_runtime);
 #undef S
 return s;}
 } // namespace bolt::native_abi
