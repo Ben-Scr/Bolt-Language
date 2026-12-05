@@ -92,7 +92,11 @@ std::string direct_extern_requirement(const Program&,const Method& m){
     const auto& symbol=m.native_name.empty()?m.name:m.native_name;
     auto letter=[](char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_';};
     if(symbol.empty()||!letter(symbol.front()))return label+" has an unsupported C symbol name";
-    for(char c:symbol)if(!letter(c)&&(c<'0'||c>'9'))return label+" has an unsupported C symbol name";
+    // Darwin x86-64 exposes its 64-bit inode ABI through versioned libc symbols.
+    std::string_view identifier=symbol;
+    if(m.token.at.file=="<bolt-stdlib>/System/BsdStreamApi.bolt" && identifier.ends_with("$INODE64"))
+        identifier.remove_suffix(std::string_view("$INODE64").size());
+    for(char c:identifier)if(!letter(c)&&(c<'0'||c>'9'))return label+" has an unsupported C symbol name";
     auto scalar=[](const std::string& t){return is_numeric(t)||t=="bool"||t=="char"||is_pointer(t);};
     if(m.type!="void"&&m.type!="string"&&!scalar(m.type))return label+" returns unsupported C ABI type "+m.type;
     for(const auto& parameter:m.parameters){

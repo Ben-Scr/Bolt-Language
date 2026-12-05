@@ -6,6 +6,28 @@ extern "C" int Open(byte* path, int flags, uint permissions);
 [Header("unistd.h"), Native("ftruncate")]
 extern "C" int Truncate(int fd, long length);
 #endif
+#if MacOS && X64
+[Header("dirent.h"), Native("opendir$INODE64")]
+#else
+[Header("dirent.h"), Native("opendir")]
+#endif
+extern "C" void* OpenDirectory(byte* path);
+#if MacOS && X64
+[Header("dirent.h"), Native("readdir$INODE64")]
+#else
+[Header("dirent.h"), Native("readdir")]
+#endif
+extern "C" byte* NextEntry(void* directory);
+[Header("dirent.h"), Native("closedir")]
+extern "C" int CloseDirectory(void* directory);
+[Header("dirent.h"), Native("dirfd")]
+extern "C" int DirectoryDescriptor(void* directory);
+#if MacOS && X64
+[Header("sys/stat.h"), Native("fstatat$INODE64")]
+#else
+[Header("sys/stat.h"), Native("fstatat")]
+#endif
+extern "C" int StatusAt(int directory, byte* path, void* status, int flags);
 [Header("unistd.h"), Native("unlink")]
 extern "C" int Unlink(byte* path);
 [Header("stdio.h"), Native("remove")]

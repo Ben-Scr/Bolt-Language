@@ -115,6 +115,28 @@ extern "C" int Open(byte* path, int flags, uint permissions);
 [Header("unistd.h"), Native("ftruncate")]
 extern "C" int Truncate(int fd, long length);
 #endif
+#if MacOS && X64
+[Header("dirent.h"), Native("opendir$INODE64")]
+#else
+[Header("dirent.h"), Native("opendir")]
+#endif
+extern "C" void* OpenDirectory(byte* path);
+#if MacOS && X64
+[Header("dirent.h"), Native("readdir$INODE64")]
+#else
+[Header("dirent.h"), Native("readdir")]
+#endif
+extern "C" byte* NextEntry(void* directory);
+[Header("dirent.h"), Native("closedir")]
+extern "C" int CloseDirectory(void* directory);
+[Header("dirent.h"), Native("dirfd")]
+extern "C" int DirectoryDescriptor(void* directory);
+#if MacOS && X64
+[Header("sys/stat.h"), Native("fstatat$INODE64")]
+#else
+[Header("sys/stat.h"), Native("fstatat")]
+#endif
+extern "C" int StatusAt(int directory, byte* path, void* status, int flags);
 [Header("unistd.h"), Native("unlink")]
 extern "C" int Unlink(byte* path);
 [Header("stdio.h"), Native("remove")]
@@ -3269,6 +3291,7 @@ public:
 {"<bolt-stdlib>/System/IO/BsdFileOps.bolt", R"BOLT_LIB(#if (MacOS || FreeBSD) && (X64 || ARM64 || RISCV64) && (BoltStandaloneCore || !BoltCppCompatibility)
 import System
 import System.IO
+import System.Collections.Generic
 namespace Bolt.Runtime.IO;
 
 [Native("bolt::platform::FileOps")]
@@ -3285,7 +3308,27 @@ private static class BsdNativeDirectoryOps
 public:
     void RemoveTree(string path);
     void Move(string source, string destination);
-    DirectoryEntry[] Entries(string path);
+}
+
+// The libc-owned record remains valid until the next readdir on this stream.
+struct BsdDirectoryRecord
+{
+    ulong Inode, Offset;
+    ushort RecordLength;
+#ifdef MacOS
+public:
+    ushort NameLength;
+private:
+    byte Type;
+#else
+    byte Type, Padding;
+public:
+    ushort NameLength;
+private:
+    ushort Padding1;
+#endif
+public:
+    byte FirstNameByte;
 }
 
 static class BsdPath
@@ -3317,6 +3360,19 @@ public:
         }
         error = 0;
         return status.Kind;
+    }
+    int ReadAt(int descriptor, byte* name, bool follow, BsdFileStatus& status)
+    {
+#ifdef MacOS
+        int noFollow = 32; // AT_SYMLINK_NOFOLLOW
+#else
+        int noFollow = 512;
+#endif
+        while (Bolt.Runtime.BsdStreamApi.StatusAt(descriptor, name, &status, follow ? 0 : noFollow) != 0) {
+            int error = Error();
+            if (error != 4) return error;
+        }
+        return 0;
     }
     bool Exists(const string& path, uint kind)
     {
@@ -3362,7 +3418,8 @@ public:
         byte[] name = BsdPath.Name(path);
         if (Bolt.Runtime.BsdStreamApi.MakeDirectory(&name[0], (ushort)511) == 0) return;
         int error = BsdPath.Error();
-        if (error == 17 && IsDirectory(path)) return;
+        if (er)BOLT_LIB"
+R"BOLT_LIB(ror == 17 && IsDirectory(path)) return;
         BsdPath.Fail(path, "Create directory", error);
     }
     void RemoveOne(string path)
@@ -3378,8 +3435,49 @@ public:
     }
     void RemoveTree(string path) { BsdNativeDirectoryOps.RemoveTree(path); }
     void Move(string source, string destination) { BsdNativeDirectoryOps.Move(source, destination); }
- )BOLT_LIB"
-R"BOLT_LIB(   DirectoryEntry[] Entries(string path) { return BsdNativeDirectoryOps.Entries(path); }
+    DirectoryEntry[] Entries(string path)
+    {
+        byte[] name = BsdPath.Name(path);
+        void* directory = Bolt.Runtime.BsdStreamApi.OpenDirectory(&name[0]);
+        if (directory == null) {
+            int error = BsdPath.Error();
+            if (error == 20) throw DirectoryNotFoundException("Not a directory: " + path);
+            BsdPath.Fail(path, "List directory", error);
+        }
+        List<DirectoryEntry> entries;
+        try {
+            int descriptor = Bolt.Runtime.BsdStreamApi.DirectoryDescriptor(directory);
+            if (descriptor < 0) BsdPath.Fail(path, "List directory", BsdPath.Error());
+            int* error = Bolt.Runtime.MacOS.ErrnoLocation();
+            while (true) {
+                *error = 0;
+                BsdDirectoryRecord* record = (BsdDirectoryRecord*)Bolt.Runtime.BsdStreamApi.NextEntry(directory);
+                if (record == null) {
+                    int code = *error;
+                    if (code == 4) continue;
+                    if (code != 0) BsdPath.Fail(path, "List directory", code);
+                    break;
+                }
+                byte* filename = &record->FirstNameByte;
+                ulong length = (ulong)record->NameLength;
+                if (filename[0] == 46 && (length == 1ul || (length == 2ul && filename[1] == 46))) continue;
+                DirectoryEntry entry;
+                entry.Path = Path.Combine(path, Bolt.Runtime.NativeString.FromUtf8(filename, length));
+                BsdFileStatus status;
+                int code = BsdPath.ReadAt(descriptor, filename, false, status);
+                if (code != 0) BsdPath.Fail(entry.Path, "Inspect entry", code);
+                entry.IsLink = status.Kind == 40960u;
+                if (entry.IsLink) {
+                    code = BsdPath.ReadAt(descriptor, filename, true, status);
+                    if (code != 0 && code != 2 && code != 20) BsdPath.Fail(entry.Path, "Inspect link", code);
+                }
+                entry.IsDirectory = code == 0 && status.Kind == 16384u;
+                entry.IsFile = code == 0 && status.Kind == 32768u;
+                entries.Add(entry);
+            }
+        } finally { Bolt.Runtime.BsdStreamApi.CloseDirectory(directory); }
+        return entries.ToArray();
+    }
 }
 #endif
 )BOLT_LIB"},
@@ -8625,7 +8723,7 @@ public:
     void Close(const string& path) { stream.Close(); }
 }
 #endif
-#if ((Windows || (Linux && (X64 || ARM64 || RISCV64))) && BoltStandaloneCore) || (!BoltCppCompatibility && ((Windows && (X64 || ARM64)) || (Linux && (X64 || ARM64 || RISCV64))))
+#if ((Windows || ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))) && BoltStandaloneCore) || (!BoltCppCompatibility && ((Windows && (X64 || ARM64)) || ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))))
 public struct DirectoryEntry
 {
 public:
@@ -8635,7 +8733,6 @@ public:
     bool IsLink;
 }
 #else
-#if BoltCppCompatibility || !((MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 [Native("bolt::platform::FileOps")]
 public static class FileOps
 {
@@ -8645,7 +8742,6 @@ public:
     void Copy(string source, string destination, bool overwrite);
     void Move(string source, string destination, bool overwrite);
 }
-#endif
 
 [Native("bolt::platform::DirectoryEntry")]
 public class DirectoryEntry
@@ -8656,7 +8752,6 @@ public:
     [NativeProperty("IsFile")] const bool IsFile;
     [NativeProperty("IsLink")] const bool IsLink;
 }
-#if BoltCppCompatibility || !((MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 [Native("bolt::platform::DirectoryOps")]
 public static class DirectoryOps
 {
@@ -8671,7 +8766,6 @@ public:
     void Current(string path);
     DirectoryEntry[] Entries(string path);
 }
-#endif
 #endif
 #if !(BoltStandaloneCore && (Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64))))
 [Native("bolt::platform::WriterLease")]

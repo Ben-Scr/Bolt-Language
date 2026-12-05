@@ -11,6 +11,19 @@ import subprocess
 import tempfile
 
 ROOT=Path(__file__).resolve().parents[1]
+def prepare_directory_entries(work):
+    tree = work/'tree'
+    tree.mkdir()
+    (tree/'子').mkdir()
+    (tree/'子'/'ä').touch()
+    (tree/'file').touch()
+    (tree/'dangling').symlink_to('missing')
+    (tree/'ghost').symlink_to('missing2')
+    (tree/'link-dir').symlink_to('子', target_is_directory=True)
+    (tree/'link-file').symlink_to('file')
+    os.mkfifo(tree/'pipe')
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--bolt',type=Path,required=True);a=p.parse_args();bolt=a.bolt.resolve();count=0
     def passed(name):
@@ -117,6 +130,11 @@ def main():
                 assert hosted.returncode == 0, (hosted.returncode, hosted.stdout, hosted.stderr)
                 assert not (metadata/'dangling').is_symlink()
                 passed('Hosted POSIX metadata handles links, special files, Unicode and typed errors')
+                prepare_directory_entries(metadata)
+                hosted = subprocess.run([bolt, 'run', ROOT/'tests/native/posix-directory-entries.bolt',
+                                         '--jit', '--backend', backend], cwd=metadata, capture_output=True, timeout=90)
+                assert hosted.returncode == 0, (hosted.returncode, hosted.stdout, hosted.stderr)
+                passed('Hosted POSIX enumeration classifies symlinks without recursing through them')
             cases={'native/path-components':'','native/scalar-math':'','native/runtime-free-numeric-parsing':'','native/runtime-free-collection-values':'','native/runtime-free-values':'','native/runtime-free-systems':'',
                    'native/gcm-authentication':'',
                    'native/runtime-free-float-formatting':'','native/runtime-free-integer-formatting':'',
@@ -134,6 +152,8 @@ def main():
             if os.name == "nt" or platform.system() in ("Linux", "Darwin", "FreeBSD"):
                 cases.update(dict.fromkeys(('native/runtime-free-streams', 'native/stream-read-remaining',
                                             'native/buffered-file-lines'), ''))
+            if platform.system() in ("Linux", "Darwin", "FreeBSD"):
+                cases['native/posix-directory-entries'] = ''
             if os.name == "nt" or platform.system() == "Linux":
                 cases.update(dict.fromkeys(('native/runtime-free-filesystem', 'native/runtime-free-file-async'), ''))
             if os.name == 'nt' or platform.system() == 'Linux':
@@ -163,9 +183,11 @@ def main():
                     pipe_input='s'*24576+'end' if fixture=='native/runtime-free-file-read' and os.name!='nt' else None
                     work=minimal
                     if fixture in ('native/runtime-free-file-write','native/runtime-free-file-lines','native/runtime-free-filesystem',
-                                   'native/runtime-free-streams','native/runtime-free-file-async','native/buffered-file-lines'):
+                                   'native/runtime-free-streams','native/runtime-free-file-async','native/posix-directory-entries','native/buffered-file-lines'):
                         work=tmp/(Path(fixture).name+profile)
                         work.mkdir()
+                    if fixture == 'native/posix-directory-entries':
+                        prepare_directory_entries(work)
                     if fixture == 'native/runtime-free-file-async' and platform.system() == 'Linux':
                         os.mkfifo(work/'waiting-pipe')
                     if fixture == 'native/runtime-free-filesystem':

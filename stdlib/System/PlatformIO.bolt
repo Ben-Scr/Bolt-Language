@@ -262,7 +262,7 @@ public:
     void Close(const string& path) { stream.Close(); }
 }
 #endif
-#if ((Windows || (Linux && (X64 || ARM64 || RISCV64))) && BoltStandaloneCore) || (!BoltCppCompatibility && ((Windows && (X64 || ARM64)) || (Linux && (X64 || ARM64 || RISCV64))))
+#if ((Windows || ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))) && BoltStandaloneCore) || (!BoltCppCompatibility && ((Windows && (X64 || ARM64)) || ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))))
 public struct DirectoryEntry
 {
 public:
@@ -272,7 +272,6 @@ public:
     bool IsLink;
 }
 #else
-#if BoltCppCompatibility || !((MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 [Native("bolt::platform::FileOps")]
 public static class FileOps
 {
@@ -282,7 +281,6 @@ public:
     void Copy(string source, string destination, bool overwrite);
     void Move(string source, string destination, bool overwrite);
 }
-#endif
 
 [Native("bolt::platform::DirectoryEntry")]
 public class DirectoryEntry
@@ -293,7 +291,6 @@ public:
     [NativeProperty("IsFile")] const bool IsFile;
     [NativeProperty("IsLink")] const bool IsLink;
 }
-#if BoltCppCompatibility || !((MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 [Native("bolt::platform::DirectoryOps")]
 public static class DirectoryOps
 {
@@ -308,7 +305,6 @@ public:
     void Current(string path);
     DirectoryEntry[] Entries(string path);
 }
-#endif
 #endif
 #if !(BoltStandaloneCore && (Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64))))
 [Native("bolt::platform::WriterLease")]
