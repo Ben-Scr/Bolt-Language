@@ -445,6 +445,14 @@ void Lower::method(const Class& c,const Method& m) {
     if(!m.is_static)b.self=next++;
     if(b.fn.result!=Type::Void)b.return_slot=b.alloc(width(b.fn.result));
     for(const auto& p:m.parameters){auto reg=next++;if(is_reference(p.type))b.locals[p.local_id]=reg;else if(layout(p.type).aggregate)b.locals[p.local_id]=reg;else{auto slot=b.temp(p.type,false);b.store(slot,reg);b.locals[p.local_id]=slot;}}
+    if (core() && options.optimize_loops && !module.instrument_budget &&
+        c.name == "System.Text.Base64Decoder" && c.token.at.file == "<bolt-stdlib>/System/Text/Encoding.bolt" &&
+        m.is_static && !m.is_public && !m.is_protected && m.type == "byte[]" && m.id == "TakeDecodedBytes(byte[]&,)") {
+        // The decoder has finished writing. Take preserves the destination's arena ownership.
+        b.take_handle(b.structure_return, {m.type, b.locals.at(m.parameters.front().local_id)});
+        b.finish();
+        return;
+    }
     if(c.name=="Bolt.Runtime.HostedArena" && c.token.at.file=="<bolt-stdlib>/System/HostedArena.bolt") {
         b.kernel_body=true;b.frames=false;b.unmetered=true;
         if(m.name=="Attach"){

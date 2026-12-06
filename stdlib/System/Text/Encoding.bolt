@@ -838,6 +838,11 @@ private:
         return Base64Encoding.Decode(text);
     }
 
+#if BoltStandaloneCore && Release && !BoltStandaloneJit
+    // The caller gives up this private array after a successful decode.
+    byte[] TakeDecodedBytes(byte[]& result) { return result; }
+#endif
+
 public:
     byte[] Decode(const string& text, bool url, bool allowFallback)
     {
@@ -845,7 +850,13 @@ public:
         // reporting malformed input in the compatibility path.
         {
             byte[] result;
-            if (TryDecodeInto(text, url, result)) return result;
+            if (TryDecodeInto(text, url, result)) {
+#if BoltStandaloneCore && Release && !BoltStandaloneJit
+                return TakeDecodedBytes(result);
+#else
+                return result;
+#endif
+            }
         }
         if (!allowFallback) return new byte[0];
         if (url) return DecodeUrlSlow(text);

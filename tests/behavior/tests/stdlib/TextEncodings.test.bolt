@@ -98,6 +98,22 @@ private:
         }
     }
 
+    void IndependentDecodedResults() {
+        string block = "QUJDQUJDQUJDQUJD";
+        string text = block + block + block + block + block;
+        byte[] first = Base64Encoding.Decode(text);
+        byte[] second = Base64UrlEncoding.Decode(text);
+        byte[] copy = first;
+        Assert.Equal(60, first.Length);
+        first[12] = 0;
+        second[47] = 255;
+        ExpectFormatError(() => { Base64Encoding.Decode(text + "!AAA"); }, "Accepted an invalid tail after complete block pairs");
+        Assert.Equal((byte)65, second[12]);
+        Assert.Equal((byte)67, first[47]);
+        Assert.Equal((byte)65, copy[12]);
+        Assert.Equal((byte)67, first[59]);
+    }
+
     void CharacterText() {
         string mixed = "ASCII\0éλ😀";
         Assert.Equal(mixed, UTF8Encoding.GetString(UTF8Encoding.GetBytes(mixed)));
@@ -130,6 +146,7 @@ public:
     void Run() {
         BinaryText();
         LongBase64();
+        IndependentDecodedResults();
         BlockBoundaries();
         CharacterText();
     }

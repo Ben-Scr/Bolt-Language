@@ -46,35 +46,110 @@ define internal i64 @bolt.base64.portable(ptr %r2, ptr %r3, i64 %r4, i8 %r5) {
         }
         return mask + ">";
     };
-    auto bytes = [](int n) { return codec_splat(16, 8, n); };
-    out << "define internal i64 @bolt.base64.ssse3(ptr %in, ptr %out, i64 %blocks, i8 %mode) noinline nounwind \"target-features\"=\"+ssse3\" {\n"
-           "entry:\n  %url = icmp ne i8 %mode, 0\n"
-           "  %allowed = select i1 %url, <16 x i8> " << allowed_classes(true) << ", <16 x i8> " << allowed_classes(false) << "\n"
-           "  br label %test\ntest:\n  %i = phi i64 [0, %entry], [%next, %pack]\n"
-           "  %end = icmp eq i64 %i, %blocks\n  br i1 %end, label %done, label %classify\n"
-           "classify:\n  %read = shl nuw i64 %i, 4\n  %src = getelementptr i8, ptr %in, i64 %read\n"
-           "  %raw = load <16 x i8>, ptr %src, align 1\n"
+    // Each block uses the same nibble tables and packing shuffle. Inline the
+    // helpers so the pair and the scalar remainder share the loaded constants.
+    out << "define internal <16 x i8> @bolt.base64.high(<16 x i8> %raw) alwaysinline nounwind \"target-features\"=\"+ssse3\" {\n"
            "  %wide = bitcast <16 x i8> %raw to <8 x i16>\n"
            "  %shift = lshr <8 x i16> %wide, " << codec_splat(8,16,4) << "\n"
            "  %top = bitcast <8 x i16> %shift to <16 x i8>\n"
-           "  %hi = and <16 x i8> %top, " << bytes(15) << "\n"
-           "  %class = call <16 x i8> @llvm.x86.ssse3.pshuf.b.128(<16 x i8> <i8 0,i8 0,i8 11,i8 16,i8 32,i8 68,i8 32,i8 64,i8 0,i8 0,i8 0,i8 0,i8 0,i8 0,i8 0,i8 0>, <16 x i8> %hi)\n"
-           "  %mask = call <16 x i8> @llvm.x86.ssse3.pshuf.b.128(<16 x i8> %allowed, <16 x i8> %raw)\n"
-           "  %accepted = and <16 x i8> %class, %mask\n"
-           "  %invalid = icmp eq <16 x i8> %accepted, zeroinitializer\n"
-           "  %bits = bitcast <16 x i1> %invalid to i16\n  %valid = icmp eq i16 %bits, 0\n"
-           "  br i1 %valid, label %pack, label %done\npack:\n";
+           "  %hi = and <16 x i8> %top, " << codec_splat(16,8,15) << "\n  ret <16 x i8> %hi\n}\n";
+    out << R"IR(define internal <16 x i8> @bolt.base64.classes(<16 x i8> %raw, <16 x i8> %hi, <16 x i8> %allowed) alwaysinline nounwind "target-features"="+ssse3" {
+  %class = call <16 x i8> @llvm.x86.ssse3.pshuf.b.128(<16 x i8> <i8 0,i8 0,i8 11,i8 16,i8 32,i8 68,i8 32,i8 64,i8 0,i8 0,i8 0,i8 0,i8 0,i8 0,i8 0,i8 0>, <16 x i8> %hi)
+  %mask = call <16 x i8> @llvm.x86.ssse3.pshuf.b.128(<16 x i8> %allowed, <16 x i8> %raw)
+  %accepted = and <16 x i8> %class, %mask
+  ret <16 x i8> %accepted
+}
+)IR";
     // PSHUFB ignores index bits 4..6. Alphanumerics retain their high
-    // nibble as the index. For +, -, / and _, the indices are respectively
-    // 2^8=10, 2^2=0, 2^9=11 and 5^4=1. Invalid bytes never reach this step.
-    out << "  %idx = xor <16 x i8> %hi, %accepted\n"
-           "  %delta = call <16 x i8> @llvm.x86.ssse3.pshuf.b.128(<16 x i8> <i8 17,i8 -32,i8 0,i8 4,i8 -65,i8 -65,i8 -71,i8 -71,i8 0,i8 0,i8 19,i8 16,i8 0,i8 0,i8 0,i8 0>, <16 x i8> %idx)\n"
-           "  %values = add <16 x i8> %raw, %delta\n"
-           "  %pairs = call <8 x i16> @llvm.x86.ssse3.pmadd.ub.sw.128(<16 x i8> %values, <16 x i8> <i8 64,i8 1,i8 64,i8 1,i8 64,i8 1,i8 64,i8 1,i8 64,i8 1,i8 64,i8 1,i8 64,i8 1,i8 64,i8 1>)\n"
-           "  %words = call <4 x i32> @llvm.x86.sse2.pmadd.wd(<8 x i16> %pairs, <8 x i16> <i16 4096,i16 1,i16 4096,i16 1,i16 4096,i16 1,i16 4096,i16 1>)\n"
-           "  %lanes = bitcast <4 x i32> %words to <16 x i8>\n"
-           "  %packed = shufflevector <16 x i8> %lanes, <16 x i8> poison, <12 x i32> <i32 2,i32 1,i32 0,i32 6,i32 5,i32 4,i32 10,i32 9,i32 8,i32 14,i32 13,i32 12>\n"
-           "  %write = mul nuw i64 %i, 12\n  %dst = getelementptr i8, ptr %out, i64 %write\n"
-           "  store <12 x i8> %packed, ptr %dst, align 1\n  %next = add nuw i64 %i, 1\n"
-           "  br label %test\ndone:\n  ret i64 %i\n}\n";
+    // nibble; +, -, / and _ select offsets 10, 0, 11 and 1 respectively.
+    out << R"IR(define internal <16 x i8> @bolt.base64.pack(<16 x i8> %raw, <16 x i8> %hi, <16 x i8> %accepted) alwaysinline nounwind "target-features"="+ssse3" {
+  %idx = xor <16 x i8> %hi, %accepted
+  %delta = call <16 x i8> @llvm.x86.ssse3.pshuf.b.128(<16 x i8> <i8 17,i8 -32,i8 0,i8 4,i8 -65,i8 -65,i8 -71,i8 -71,i8 0,i8 0,i8 19,i8 16,i8 0,i8 0,i8 0,i8 0>, <16 x i8> %idx)
+  %values = add <16 x i8> %raw, %delta
+  %pairs = call <8 x i16> @llvm.x86.ssse3.pmadd.ub.sw.128(<16 x i8> %values, <16 x i8> <i8 64,i8 1,i8 64,i8 1,i8 64,i8 1,i8 64,i8 1,i8 64,i8 1,i8 64,i8 1,i8 64,i8 1,i8 64,i8 1>)
+  %words = call <4 x i32> @llvm.x86.sse2.pmadd.wd(<8 x i16> %pairs, <8 x i16> <i16 4096,i16 1,i16 4096,i16 1,i16 4096,i16 1,i16 4096,i16 1>)
+  %lanes = bitcast <4 x i32> %words to <16 x i8>
+  %packed = shufflevector <16 x i8> %lanes, <16 x i8> poison, <16 x i32> <i32 2,i32 1,i32 0,i32 6,i32 5,i32 4,i32 10,i32 9,i32 8,i32 14,i32 13,i32 12,i32 0,i32 0,i32 0,i32 0>
+  ret <16 x i8> %packed
+}
+)IR";
+    auto emit_classify = [&](std::string_view prefix, std::string_view src) {
+        out << "  %" << prefix << "raw = load <16 x i8>, ptr %" << src << ", align 1\n"
+            << "  %" << prefix << "hi = call <16 x i8> @bolt.base64.high(<16 x i8> %" << prefix << "raw)\n"
+            << "  %" << prefix << "accepted = call <16 x i8> @bolt.base64.classes(<16 x i8> %" << prefix
+            << "raw, <16 x i8> %" << prefix << "hi, <16 x i8> %allowed)\n";
+    };
+    auto emit_invalid = [&](std::string_view prefix) {
+        out << "  %" << prefix << "bad = icmp eq <16 x i8> %" << prefix << "accepted, zeroinitializer\n";
+    };
+    auto emit_pack = [&](std::string_view prefix, bool narrow) {
+        out << "  %" << prefix << "packed = call <16 x i8> @bolt.base64.pack(<16 x i8> %" << prefix
+            << "raw, <16 x i8> %" << prefix << "hi, <16 x i8> %" << prefix << "accepted)\n";
+        if (narrow)
+            out << "  %" << prefix << "out12 = shufflevector <16 x i8> %" << prefix
+                << "packed, <16 x i8> poison, <12 x i32> <i32 0,i32 1,i32 2,i32 3,i32 4,i32 5,i32 6,i32 7,i32 8,i32 9,i32 10,i32 11>\n";
+    };
+    out << "define internal i64 @bolt.base64.ssse3(ptr %in, ptr %out, i64 %blocks, i8 %mode) noinline nounwind \"target-features\"=\"+ssse3\" {\n"
+           "entry:\n  %url = icmp ne i8 %mode, 0\n"
+           "  %allowed = select i1 %url, <16 x i8> " << allowed_classes(true) << ", <16 x i8> " << allowed_classes(false) << "\n";
+    out << R"IR(  br label %pairs
+pairs:
+  %pi = phi i64 [0,%entry], [%pnext,%pairpack]
+  %remain = sub nuw i64 %blocks, %pi
+  %pair = icmp uge i64 %remain, 2
+  br i1 %pair, label %twice, label %rest
+twice:
+  %read = shl nuw i64 %pi, 4
+  %a = getelementptr i8, ptr %in, i64 %read
+  %b = getelementptr i8, ptr %a, i64 16
+)IR";
+    emit_classify("a","a");
+    emit_classify("b","b");
+    emit_invalid("a");
+    emit_invalid("b");
+    out << R"IR(  %any = or <16 x i1> %abad, %bbad
+  %badbits = bitcast <16 x i1> %any to i16
+  %pairOK = icmp eq i16 %badbits, 0
+  br i1 %pairOK, label %pairpack, label %rest
+pairpack:
+)IR";
+    // A validated pair owns 24 output bytes. The second store overwrites
+    // the final four bytes of the first store and ends exactly at byte 24.
+    emit_pack("a",false);
+    emit_pack("b",true);
+    out << R"IR(  %off = mul nuw i64 %pi, 12
+  %out0 = getelementptr i8, ptr %out, i64 %off
+  %out1 = getelementptr i8, ptr %out0, i64 12
+  store <16 x i8> %apacked, ptr %out0, align 1
+  store <12 x i8> %bout12, ptr %out1, align 1
+  %pnext = add nuw i64 %pi, 2
+  br label %pairs
+)IR";
+    // Finish a trailing block or replay a rejected pair one block at a time.
+    // An invalid second block still publishes precisely the valid first one.
+    out << R"IR(rest:
+  %j = phi i64 [%pi,%pairs], [%pi,%twice], [%jnext,%singlepack]
+  %end = icmp eq i64 %j, %blocks
+  br i1 %end, label %done, label %single
+single:
+  %lastread = shl nuw i64 %j, 4
+  %last = getelementptr i8, ptr %in, i64 %lastread
+)IR";
+    emit_classify("z","last");
+    emit_invalid("z");
+    out << R"IR(  %lastbits = bitcast <16 x i1> %zbad to i16
+  %lastOK = icmp eq i16 %lastbits, 0
+  br i1 %lastOK, label %singlepack, label %done
+singlepack:
+)IR";
+    emit_pack("z",true);
+    out << R"IR(  %lastoff = mul nuw i64 %j, 12
+  %lastout = getelementptr i8, ptr %out, i64 %lastoff
+  store <12 x i8> %zout12, ptr %lastout, align 1
+  %jnext = add nuw i64 %j, 1
+  br label %rest
+done:
+  ret i64 %j
+}
+)IR";
 }

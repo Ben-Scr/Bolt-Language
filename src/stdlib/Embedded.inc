@@ -21142,15 +21142,26 @@ R"BOLT_LIB(   output[to + 2] = (byte)(((c & 3) << 6) | (d & 63));
         return Base64Encoding.Decode(text);
     }
 
+#if BoltStandaloneCore && Release && !BoltStandaloneJit
+    // The caller gives up this private array after a successful decode.
+    byt)BOLT_LIB"
+R"BOLT_LIB(e[] TakeDecodedBytes(byte[]& result) { return result; }
+#endif
+
 public:
     byte[] Decode(const string& text, bool url, bool allowFallback)
     {
-        // Release any partially decoded output before)BOLT_LIB"
-R"BOLT_LIB( parsing whitespace or
+        // Release any partially decoded output before parsing whitespace or
         // reporting malformed input in the compatibility path.
         {
             byte[] result;
-            if (TryDecodeInto(text, url, result)) return result;
+            if (TryDecodeInto(text, url, result)) {
+#if BoltStandaloneCore && Release && !BoltStandaloneJit
+                return TakeDecodedBytes(result);
+#else
+                return result;
+#endif
+            }
         }
         if (!allowFallback) return new byte[0];
         if (url) return DecodeUrlSlow(text);
