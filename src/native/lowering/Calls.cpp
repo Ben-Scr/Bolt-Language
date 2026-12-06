@@ -733,8 +733,11 @@ void Builder::append_plain_range(const Expr& e, Reg slot, Reg array, Reg index, 
     const auto bytes = instruction(Op::Mul,Type::I64,{n,size});
     // Both stores are live allocations. Even for a self-append the source
     // ends before the first unused destination element.
-    if (lower.core()) lower.core_call(*this,"Bytes",Type::Void,{tail,from,bytes},false);
-    else {
+    if (lower.core()) {
+        const auto* memory = lower.program.find_class("Bolt.Runtime.MemoryOps");
+        const auto* payload = find_method(*memory, "CopyPayload");
+        call(method_symbol(*memory, *payload), Type::Void, {context, tail, from, bytes}, false, false);
+    } else {
         call("br_memory_move",Type::Void,{context,site(),tail,from,bytes},false);
         fn.blocks[current].code.back().disjoint_copy = true;
     }

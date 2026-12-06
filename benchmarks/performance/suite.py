@@ -78,6 +78,7 @@ TUNED_REFERENCES = {
     "utf8-roundtrip-simd": "utf8-roundtrip",
     "utf8-roundtrip-long-simd": "utf8-roundtrip-long",
     "utf8-roundtrip-long-known-edit": "utf8-roundtrip-long",
+    "utf8-roundtrip-long-inplace": "utf8-roundtrip-long",
     "list-search-long-simd-unroll4": "list-search-long",
     "list-search-long-avx2": "list-search-long",
     "dictionary-string-long-cached": "dictionary-string-long",
@@ -106,18 +107,21 @@ LONG_FIXTURES = {
 # Longer inputs for short operations and strongly optimized C references.
 # The regular --all suite uses the original bounds and fixed answers.
 SUSTAINED_BOUNDS = {
+    "string-concat": (b"i < 500000;", b"i < 16000000;"),
     "array-equality": (b"i < 20000;", b"i < 2000000;"),
     "string-affixes": (b"i < 2000000;", b"i < 200000000;"),
     "struct-copy-wide": (b"pass < 2048;", b"pass < 262147;"),
     "queue-worklist": (b"turn < 8000000;", b"turn < 240000000;"),
     "list-search": (b"i < 4096;", b"i < 1048576;"),
     "utf8-roundtrip": (b"round < 768;", b"round < 49152;"),
+    "utf8-roundtrip-long": (b"round < 768;", b"round < 201326592;"),
     "float-parse": (b"i < 1000000;", b"i < 3000031;"),
     "string-equality": (b"i < 4000000;", b"i < 48000000;"),
     "struct-buffer": (b"frame < 1024;", b"frame < 65536;"),
     "struct-zero": (b"frame < 256;", b"frame < 4096;"),
 }
 SUSTAINED_CASES = {
+    "string-concat": "3195341731",
     "array-equality": "1000000",
     "string-affixes": "300000000",
     "struct-copy-wide": "1696767",
@@ -125,6 +129,7 @@ SUSTAINED_CASES = {
     "queue-worklist-ring": "7864123242860",
     "list-search-simd-unroll4": "2146697216",
     "utf8-roundtrip-simd": "1620154368",
+    "utf8-roundtrip-long-inplace": "6611671922688",
     "float-parse": "11358106450416173224",
     "string-equality": "3996488",
     "struct-buffer": "90453590232",
@@ -207,7 +212,14 @@ def build(case, profile, cc, bolt, directory, args, *, collect_codegen=True):
             if body.count(cast) != 1:
                 raise RuntimeError(f"expected the queue state expression in {source.name}")
             body = body.replace(cast, safe)
-    if base_case in LONG_FIXTURES and not avx_search:
+        elif base_case == "utf8-roundtrip-long":
+            # Only the low 12 bits of the product select an edit position.
+            # Reduce the operand first so the signed multiplication cannot overflow.
+            index = b"(round * 43) & 4095"
+            if body.count(index) != 1:
+                raise RuntimeError(f"expected the UTF-8 edit position in {source.name}")
+            body = body.replace(index, b"((round & 4095) * 43) & 4095")
+    elif base_case in LONG_FIXTURES and not avx_search:
         _, original, long_bound = LONG_FIXTURES[base_case]
         if body.count(original) != 1:
             raise ValueError(f"expected the short loop bound in {source.name}")
@@ -219,6 +231,7 @@ def build(case, profile, cc, bolt, directory, args, *, collect_codegen=True):
             "utf8-roundtrip-simd": b"BENCH_UTF8_SIMD",
             "utf8-roundtrip-long-simd": b"BENCH_UTF8_SIMD",
             "utf8-roundtrip-long-known-edit": b"BENCH_UTF8_KNOWN_EDIT",
+            "utf8-roundtrip-long-inplace": b"BENCH_UTF8_INPLACE_EDIT",
             "list-search-long-simd-unroll4": b"BENCH_VECTOR_SEARCH",
             "dictionary-string-long-cached": b"BENCH_CACHED_HASH",
             "queue-worklist-long-ring": b"BENCH_RING_QUEUE",

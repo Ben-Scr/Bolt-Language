@@ -20,6 +20,44 @@ public:
                Values.Hash<string>(value) == Values.Hash<string>("aZäcd");
     }
 
+    bool OwnedEdits() {
+        string text = "0é", saved = "";
+        string[] expected = {"0é","Aé","Bé","Cé"};
+        int total = 0;
+        for (int i = 0; i < 4; i++) {
+            if (text != expected[i] || Values.Hash<string>(text) != Values.Hash<string>(expected[i])) return false;
+            if (i == 2) saved = text;
+            byte[] edit = text.ToUtf8();
+            int at = 0;
+            edit[at] = (byte)(65 + i);
+            text = string.FromUtf8(edit);
+            total += text.Length;
+        }
+        return total == 8 && saved == "Bé" && text == "Dé";
+    }
+#ifdef BoltStandaloneCore
+    bool ActiveRange() {
+        string text = "0é";
+        byte* handle = null;
+        int total = 0;
+        byte* ctx = ExecutionMemory.Context();
+        try {
+            for (int i = 0; i < 2; i++) {
+                if (i == 1) StandaloneCore.br_range(ctx, null, ExecutionMemory.Descriptor<string>(),
+                    (byte*)&text, ExecutionMemory.Descriptor<char>(), (byte*)&handle);
+                byte[] edit = text.ToUtf8();
+                int pos = 0;
+                edit[pos] = (byte)(65 + i);
+                text = string.FromUtf8(edit);
+                total += text.Length;
+            }
+            try { byte* next = StandaloneCore.br_range_next(ctx, null, (byte*)&handle); }
+            catch (InvalidOperationException& expected) { return total == 4 && text == "Bé"; }
+            return false;
+        } finally { StandaloneCore.EndRange(handle); }
+    }
+#endif
+
     bool LoopEditProof() {
         string text = "AéZ", saved = "", exposed = text;
         ulong size = 0ul;
@@ -216,7 +254,10 @@ public:
         byte[] empty = new byte[0];
         value = string.FromUtf8(empty);
         Print(ok && value.Length == 0 && value.ByteLength == 0 &&
-              LargeReplacement(4095) && LargeReplacement(4096) && LargeReplacement(4097) && TrackedEdits() && LoopEditProof() &&
+              LargeReplacement(4095) && LargeReplacement(4096) && LargeReplacement(4097) && TrackedEdits() && LoopEditProof() && OwnedEdits() &&
+#ifdef BoltStandaloneCore
+              ActiveRange() &&
+#endif
               SingleEdit(1, (byte)90) && SingleEdit(3, (byte)255) && SingleEdit(-1, (byte)90));
     }
 }

@@ -121,6 +121,11 @@ void Builder::find_private_arrays(const Stmt& scope) {
         auto& candidate = candidates[st.local_id];
         candidate.nullable = !allocation && !literal_array;
         candidate.confined_elements = !candidate.nullable;
+        candidate.short_text_literals = literal_array && element == "string" &&
+            std::all_of(e->args.begin(),e->args.end(),[](const auto& part) {
+                return part->kind == K::Literal && part->type == "string" &&
+                       literal_value(*part).as_string().size() <= 8;
+            });
         if (!allocation || (st.type != "int[]" && st.type != "uint[]")) candidate.maximum.reset();
     };
     for (const auto& st : scope.statements) {
@@ -153,6 +158,7 @@ void Builder::find_private_arrays(const Stmt& scope) {
         if (const auto* array = borrowed_span_array(e); array && candidates.contains(array->local_id)) {
             auto& view = candidates.at(array->local_id);
             view.confined_elements = false;
+            view.short_text_literals = false;
             view.maximum.reset();
             return;
         }
@@ -176,6 +182,7 @@ void Builder::find_private_arrays(const Stmt& scope) {
                 if (it != candidates.end()) {
                     auto& maximum = it->second.maximum;
                     if (!by_value) it->second.confined_elements = false;
+                    if (!by_value || use != Use::Value) it->second.short_text_literals = false;
                     if (use == Use::Unknown) maximum.reset();
                     if (use == Use::Store && maximum) {
                         auto value = bound(*rhs);
@@ -199,6 +206,15 @@ void Builder::find_private_arrays(const Stmt& scope) {
             (e.text=="^=" || e.text=="|=" || e.text=="&=") && e.args[0]->binding==B::Field &&
             is_integer(e.type) && e.args[1]->type==e.type) {
             visit(visit,*e.args[0],Use::Unknown,nullptr,by_value);
+            visit(visit,*e.args[1],Use::Value,nullptr,true);
+            return;
+        }
+        // Built-in concatenation reads its string operands without retaining their slots.
+        if (e.binding == B::None && e.type == "string" && e.args.size() == 2 &&
+            e.args[0]->type == "string" && e.args[1]->type == "string" &&
+            ((e.kind == K::Binary && e.text == "+") || (e.kind == K::Assign && e.text == "+="))) {
+            const bool append = e.kind == K::Assign;
+            visit(visit,*e.args[0],append ? Use::Unknown : Use::Value,nullptr,!append);
             visit(visit,*e.args[1],Use::Value,nullptr,true);
             return;
         }

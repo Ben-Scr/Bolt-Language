@@ -564,11 +564,24 @@ private:
     int EditUtf8Byte(string& text, int index, byte value, string& previous, int& previousCount) {
         ulong length = 0ul;
         byte* data = ReadBytes(text, length);
-        if (index < 0 || (ulong)index >= length) throw System.IndexOutOfRangeException("index out of range");
+        if (index < 0 || (ulong)index >= length) Failure.Index("index out of range");
         byte* header = StandaloneCore.Ptr((byte*)&text, 0ul);
         bool same = header == StandaloneCore.Ptr((byte*)&previous, 0ul);
         bool keepCount = same && (data[index] | value) < 128;
+        // Only this local and the loop's retained value may own the allocation.
+        // An arena or writable native borrow sets the high bit of the refcount.
+        if (keepCount && AtomicOps.Load(*((ulong*)&header[16ul])) == 2ul) {
+            data[index] = value;
+            StandaloneCore.WordSet(header, 24ul, StandaloneCore.ValidUtf8Marker());
+            StandaloneCore.Mutated(ExecutionMemory.Context(), (byte*)&text);
+            return previousCount;
+        }
 
+        return CopyUtf8Edit(text, index, value, previous, previousCount, keepCount);
+    }
+    int CopyUtf8Edit(string& text, int index, byte value, string& previous, int& previousCount, bool keepCount) {
+        ulong length = 0ul;
+        byte* data = ReadBytes(text, length);
         string replacement = NativeString.FromUtf8(data, length);
         byte* copy = StandaloneCore.br_string_data((byte*)&replacement, &length);
         copy[index] = value;

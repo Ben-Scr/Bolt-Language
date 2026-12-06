@@ -91,6 +91,27 @@ public:
         return caught == 4 && dest.Length == 3 && dest[2] == 10;
     }
 
+    bool AppendOffsetRecords() {
+        SamplePair[] source = new SamplePair[68];
+        for (int i = 0; i < source.Length; i++) {
+            source[i].X = i + 1;
+            source[i].Y = 3 * i;
+        }
+        Buffer<SamplePair> values;
+        values.Reserve(68);
+        values.Add(source[67]);
+        // Overwrite the suffix discarded by Truncate, with odd offsets at both ends.
+        for (int length = 1; length <= 65; length++) {
+            values.Truncate(1);
+            values.AppendRange(source, 3, length);
+            if (values.Length != length + 1 || values[0].X != 68) return false;
+            for (int i = 0; i < length; i++)
+                if (values[i + 1].X != i + 4 || values[i + 1].Y != (i + 3) * 3) return false;
+        }
+        source[3].X = -1;
+        return values[1].X == 4;
+    }
+
     int Main() {
         Buffer<int> values;
         values.Reserve(1);
@@ -146,7 +167,7 @@ public:
             DenseSum(1, 0, int.MaxValue - 2) != int.MaxValue) return 14;
         if (PairSum(-6, 4, -2, false) != 1 || PairSum(int.MaxValue, 1, 10, false) != 15 ||
             PairSum(1, 1, int.MaxValue - 5, false) != int.MaxValue || PairSum(1, 2, -3, true) != -3) return 15;
-        if (!AppendRanges()) return 16;
+        if (!AppendRanges() || !AppendOffsetRecords()) return 16;
         return 0;
     }
 }

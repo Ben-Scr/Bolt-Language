@@ -125,7 +125,7 @@ void Builder::copy_frame_part(Reg to,Reg from,Reg size) {
 
 // Copy into the fresh frame payload while each part fits. A partial scratch
 // buffer is private, so the ordinary owning join can retry unchanged on overflow.
-Reg Builder::hosted_byte_join(Reg headers,std::size_t count,Reg result,Reg scratch,std::size_t capacity) {
+Reg Builder::frame_byte_join(Reg headers,std::size_t count,Reg result,Reg scratch,std::size_t capacity) {
     const auto slow = block(), done = block();
     const auto output = offset(scratch,sizeof(BrTextHeader));
     const auto selected = alloc(lower.layout("null").size,false);
@@ -148,8 +148,15 @@ Reg Builder::hosted_byte_join(Reg headers,std::size_t count,Reg result,Reg scrat
     store(selected,scratch);
     jump(done);
     current = slow;
-    call("br_concat_parts",Type::Void,{context,site(),result,headers,integer(Type::I64,count)});
-    store(selected,load(Type::Ptr,result));
+    const auto parts = integer(Type::I64,count);
+    if (lower.core()) {
+        const auto fallback = lower.core_call(*this,"JoinTextParts",Type::Ptr,
+            {context,site(),result,headers,parts,scratch,limit},true);
+        store(selected,fallback);
+    } else {
+        call("br_concat_parts",Type::Void,{context,site(),result,headers,parts});
+        store(selected,load(Type::Ptr,result));
+    }
     jump(done);
     current = done;
     return load(Type::Ptr,selected);
@@ -172,9 +179,18 @@ Value Builder::join_strings(const std::vector<const Expr*>& parts,const Location
         // never enters normal string copy, assignment or destruction.
         constexpr std::size_t capacity = 64;
         const auto scratch = alloc(sizeof(BrTextHeader) + capacity + 1,false);
-        const auto header = lower.core() ? lower.core_call(*this,"JoinTextParts",Type::Ptr,
+        // Inline short fragments from literals or private, read-only literal tables.
+        // Keep the shared copy loop for standalone joins with unknown fragment sizes.
+        const auto short_part = [&](const Expr* part) {
+            if (part->kind == K::Literal) return literal_value(*part).as_string().size() <= 8;
+            const auto* array = private_array(*part);
+            return array && array->short_text_literals;
+        };
+        const bool inline_join = !lower.core() ||
+            (parts.size() <= 8 && std::all_of(parts.begin(),parts.end(),short_part));
+        const auto header = !inline_join ? lower.core_call(*this,"JoinTextParts",Type::Ptr,
             {context,site(),result,headers,count,scratch,integer(Type::I64,capacity)},true) :
-            hosted_byte_join(headers,parts.size(),result,scratch,capacity);
+            frame_byte_join(headers,parts.size(),result,scratch,capacity);
         const auto borrowed = alloc(lower.layout("null").size,false);
         store(borrowed,header);
         return {"string",borrowed};
@@ -207,7 +223,7 @@ std::size_t Builder::join_local_appends(const Stmt& scope,std::size_t start) {
         const auto prior = parts.size();
         if (!collect_concat_parts(*suffix,parts)) { parts.resize(prior); break; }
     }
-    // Bound both frame storage per method and the number of unrolled hosted copies.
+    // Bound frame storage per method. Hosted joins use the inline copies for up to eight parts.
     const bool bounded = (lower.core() || parts.size() <= 8) && joined_byte_borrows.size() < 8;
     const auto* borrow = bounded ? local_byte_borrow(scope,next,decl.local_id) : nullptr;
     if (next == start + 1 && !borrow) return 0;

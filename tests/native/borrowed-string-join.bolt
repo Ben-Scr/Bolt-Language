@@ -33,6 +33,37 @@ public:
         return length == 4ul && snapshot[0] == 'A' && joined[0] == 'Z';
     }
 
+    bool CheckLiteralTable(int index, byte[] pattern) {
+        string[] parts = ["", "12345678", "A\0é"];
+        string joined = parts[index] + parts[index] + parts[index] + parts[index];
+        joined += parts[index] + parts[index] + parts[index] + parts[index];
+        ulong length = 0ul;
+        byte* bytes = NativeString.Bytes(joined, length);
+        if (length != (ulong)pattern.Length * 8ul) return false;
+        for (ulong i = 0ul; i < length; i++) {
+            byte actual = bytes[i];
+            if (actual != pattern[(int)(i % (ulong)pattern.Length)]) return false;
+        }
+        byte terminator = bytes[length];
+        return terminator == 0;
+    }
+
+    bool CheckReplacedElement(string value, int index, byte[] expected) {
+        string[] parts = ["one", "two"];
+        parts[index] = value;
+        string joined = parts[index] + "!";
+        ulong length = 0ul;
+        byte* bytes = NativeString.Bytes(joined, length);
+        if (length != (ulong)expected.Length + 1ul) return false;
+        for (int i = 0; i < expected.Length; i++) {
+            byte actual = bytes[i];
+            if (actual != expected[i]) return false;
+        }
+        byte last = bytes[length - 1ul];
+        byte terminator = bytes[length];
+        return last == 33 && terminator == 0;
+    }
+
     int Main() {
         for (int n = 0; n <= 70; n++) {
             byte[] data = new byte[n];
@@ -46,6 +77,12 @@ public:
         byte[] utf8 = [(byte)65, (byte)0, (byte)195, (byte)169];
         if (!CheckBytes("A\0", "é", utf8)) return 3;
         if (!CheckSnapshot("A\0", "é") || !CheckWritable("A\0", "é")) return 4;
+        byte[] empty = [];
+        byte[] digits = [(byte)49, (byte)50, (byte)51, (byte)52, (byte)53, (byte)54, (byte)55, (byte)56];
+        if (!CheckLiteralTable(0, empty) || !CheckLiteralTable(1, digits) || !CheckLiteralTable(2, utf8)) return 5;
+        byte[] large = new byte[4096];
+        for (int i = 0; i < large.Length; i++) large[i] = (byte)((i * 31) & 127);
+        if (!CheckReplacedElement(string.FromUtf8(large), 1, large)) return 6;
         return 0;
     }
 }

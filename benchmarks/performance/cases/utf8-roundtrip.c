@@ -51,28 +51,40 @@ static int decode_length(const unsigned char *text, size_t n, size_t *characters
 int main(void) {
     static const unsigned char part[] = "evt:\xc3\xa4/\xf0\x9f\x98\x80\n";
     const size_t n = 4096 * (sizeof(part) - 1);
-    unsigned char *text = malloc(n), *bytes = malloc(n);
-    if (!text || !bytes) { free(text); free(bytes); return 1; }
+    unsigned char *text = malloc(n), *scratch = NULL;
+    if (!text) return 1;
+#ifdef BENCH_UTF8_INPLACE_EDIT
+    /* The text is private. This reference can update the original buffer. */
+    unsigned char *bytes = text;
+#else
+    scratch = malloc(n);
+    if (!scratch) { free(text); return 1; }
+    unsigned char *bytes = scratch;
+#endif
     for (size_t p = 0; p < n; p += sizeof(part) - 1) memcpy(text + p, part, sizeof(part) - 1);
     uint64_t sum = 0;
-#ifdef BENCH_UTF8_KNOWN_EDIT
+#if defined(BENCH_UTF8_KNOWN_EDIT) || defined(BENCH_UTF8_INPLACE_EDIT)
     size_t count;
-    if (!decode_length(text, n, &count)) { free(text); free(bytes); return 2; }
+    if (!decode_length(text, n, &count)) { free(text); free(scratch); return 2; }
 #endif
     for (int round = 0; round < 768; ++round) {
+#ifndef BENCH_UTF8_INPLACE_EDIT
         memcpy(bytes, text, n);
+#endif
         const size_t offset = (size_t)((round * 43) & 4095) * (sizeof(part) - 1);
+#if defined(BENCH_UTF8_KNOWN_EDIT) || defined(BENCH_UTF8_INPLACE_EDIT)
+        const unsigned char previous = text[offset];
+#endif
         bytes[offset] = (unsigned char)(65 + (round & 15));
-#ifdef BENCH_UTF8_KNOWN_EDIT
-        /* This caller knows the only write since memcpy. ASCII-to-ASCII
-           substitutions preserve both validity and the cached scalar count. */
-        if ((text[offset] | bytes[offset]) >= 128 && !decode_length(bytes, n, &count)) {
-            free(text); free(bytes); return 2;
+#if defined(BENCH_UTF8_KNOWN_EDIT) || defined(BENCH_UTF8_INPLACE_EDIT)
+        /* The single known ASCII-to-ASCII substitution preserves validity and count. */
+        if ((previous | bytes[offset]) >= 128 && !decode_length(bytes, n, &count)) {
+            free(text); free(scratch); return 2;
         }
         text[offset] = bytes[offset];
 #else
         size_t count;
-        if (!decode_length(bytes, n, &count)) { free(text); free(bytes); return 2; }
+        if (!decode_length(bytes, n, &count)) { free(text); free(scratch); return 2; }
         memcpy(text, bytes, n);
 #endif
         sum += count + bytes[offset];
@@ -80,6 +92,6 @@ int main(void) {
     for (size_t i = 0; i < n; ++i) sum += text[i];
     printf("%" PRIu64 "\n", sum);
     free(text);
-    free(bytes);
+    free(scratch);
     return 0;
 }

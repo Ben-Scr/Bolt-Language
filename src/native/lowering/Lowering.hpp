@@ -140,7 +140,7 @@ public:
     Reg check_finite(Reg value);
     std::unordered_set<const Expr*> joined_byte_borrows;
     void copy_frame_part(Reg to,Reg from,Reg size);
-    Reg hosted_byte_join(Reg headers,std::size_t count,Reg result,Reg scratch,std::size_t capacity);
+    Reg frame_byte_join(Reg headers,std::size_t count,Reg result,Reg scratch,std::size_t capacity);
     Value join_strings(const std::vector<const Expr*>& parts,const Location& location,bool local_bytes = false);
     std::size_t join_local_appends(const Stmt& scope,std::size_t start);
     Value snapshot(Value);
@@ -230,6 +230,7 @@ public:
         Reg data = 0;
         bool nullable = false;
         bool confined_elements = false;
+        bool short_text_literals = false;
         Reg frozen_min = 0, frozen_max = 0;
     };
     std::unordered_map<std::size_t, PrivateArray> private_arrays;

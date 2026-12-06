@@ -19657,11 +19657,24 @@ private:
     int EditUtf8Byte(string& text, int index, byte value, string& previous, int& previousCount) {
         ulong length = 0ul;
         byte* data = ReadBytes(text, length);
-        if (index < 0 || (ulong)index >= length) throw System.IndexOutOfRangeException("index out of range");
+        if (index < 0 || (ulong)index >= length) Failure.Index("index out of range");
         byte* header = StandaloneCore.Ptr((byte*)&text, 0ul);
         bool same = header == StandaloneCore.Ptr((byte*)&previous, 0ul);
         bool keepCount = same && (data[index] | value) < 128;
+        // Only this local and the loop's retained value may own the allocation.
+        // An arena or writable native borrow sets the high bit of the refcount.
+        if (keepCount && AtomicOps.Load(*((ulong*)&header[16ul])) == 2ul) {
+            data[index] = value;
+            StandaloneCore.WordSet(header, 24ul, StandaloneCore.ValidUtf8Marker());
+            StandaloneCore.Mutated(ExecutionMemory.Context(), (byte*)&text);
+            return previousCount;
+        }
 
+        return CopyUtf8Edit(text, index, value, previous, previousCount, keepCount);
+    }
+    int CopyUtf8Edit(string& text, int index, byte value, string& previous, int& previousCount, bool keepCount) {
+        ulong length = 0ul;
+        byte* data = ReadBytes(text, length);
         string replacement = NativeString.FromUtf8(data, length);
         byte* copy = StandaloneCore.br_string_data((byte*)&replacement, &length);
         copy[index] = value;
@@ -19708,7 +19721,8 @@ public:
     string PadLeft(const string& text,int width){return Pad(text,width,' ',true);}
     string PadRight(const string& text,int width,char padding){return Pad(text,width,padding,false);}
     string PadRight(const string& text,int width){return Pad(text,width,' ',false);}
-    char[] ToCharArray(const string& text) { char[] result = new char[Length(text)]; ulong length = 0ul, at = 0ul; byte* data = ReadBytes(text, length); for (int i = 0; i < result.Length; i++) result[i] = (char)Decode(data, length, at); return result; }
+    char[] ToCharArray(const string& text) { char[] result = new char[Length(text)]; ulong length = 0ul, at = 0ul; byte* data = ReadBytes(text, length); for (int i = 0; i < result.Length; i++) result[i] = (char)Decode(d)BOLT_LIB"
+R"BOLT_LIB(ata, length, at); return result; }
 #ifdef BoltStandaloneCore
     // Table records are immutable compiler data: scalar, count, three outputs.
     byte* CaseRecord(uint scalar,byte* table,int count) {
@@ -19726,8 +19740,7 @@ public:
         byte[] bytes;
         for(int pass=0;pass<2;pass++){
             byte* output=null;
-   )BOLT_LIB"
-R"BOLT_LIB(         if(pass==1){bytes=new byte[(int)n];output=&bytes[0];}
+            if(pass==1){bytes=new byte[(int)n];output=&bytes[0];}
             n=0ul;ulong cursor=0ul;bool changed=false;
             while(cursor<length){
                 uint scalar=Decode(data,length,cursor);byte* record=CaseRecord(scalar,table,count);

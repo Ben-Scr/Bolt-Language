@@ -36,6 +36,20 @@ public:
     }
 }
 
+class ObserveEdit {
+public:
+    string Snapshot;
+    Semaphore Ready, Release;
+    Atomic<int> Seen;
+    ObserveEdit(string snapshot, Semaphore ready, Semaphore release, Atomic<int> seen)
+        : Snapshot(snapshot), Ready(ready), Release(release), Seen(seen) {}
+    void Run() {
+        Ready.Release();
+        Release.Wait();
+        if (Snapshot == "Bé" && Bolt.Runtime.Values.Hash<string>(Snapshot) == Bolt.Runtime.Values.Hash<string>("Bé")) Seen.Add(1);
+    }
+}
+
 public class Observer {
 public:
     Task<int> Pending;
@@ -64,7 +78,28 @@ public:
     static async Task<int> Nested(int n) { return await Work(n); }
     static async Task<UnwrittenResult> FailBeforeReturn() { throw NestedFailure(19); }
     static async Task<int> Cancel() { throw WorkerCanceled(27); }
+    bool ThreadEdits() {
+        string text = "0é";
+        int total = 0;
+        Semaphore ready(0,1), release(0,1);
+        Atomic<int> seen;
+        Thread worker;
+        for (int i = 0; i < 4; i++) {
+            if (i == 2) {
+                worker = Thread.Start(ObserveEdit(text, ready, release, seen));
+                ready.Wait();
+            }
+            byte[] edit = text.ToUtf8();
+            int at = 0;
+            edit[at] = (byte)(65 + i);
+            text = string.FromUtf8(edit);
+            total += text.Length;
+        }
+        release.Release();
+        return worker.Join() && seen.Load() == 1 && total == 8 && text == "Dé";
+    }
     static int Main() {
+        if (!ThreadEdits()) return 25;
         Atomic<int> count;
         Semaphore gate(0, 2);
         System.SharedRandom.Seed(ulong.MaxValue);
