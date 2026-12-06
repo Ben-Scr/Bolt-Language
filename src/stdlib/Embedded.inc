@@ -4384,14 +4384,67 @@ R"BOLT_LIB(e(entry->descriptor, value);
 import System
 namespace Bolt.Runtime;
 
-[Native("bolt::platform::HostConsole")]
 public static class HostConsole
 {
 public:
-    void Write(const string& text);
-    void WriteLine(const string& text);
-    string ReadLine();
-    void ClearDisplay();
+    void Write(const string& text) {
+        ulong length=0ul;
+        byte* data=NativeString.Bytes(text,length);
+        if(length==0ul)return;
+#if X86 || ARM32
+        Bolt.Runtime.PortableConsoleApi.Write(data,1u,(uint)length,Bolt.Runtime.PortableConsoleApi.Output());
+#else
+        Bolt.Runtime.PortableConsoleApi.Write(data,1ul,length,Bolt.Runtime.PortableConsoleApi.Output());
+#endif
+    }
+    void WriteLine(const string& text) {
+        Write(text);
+        Bolt.Runtime.PortableConsoleApi.Put(10);
+        Bolt.Runtime.PortableConsoleApi.Flush(Bolt.Runtime.PortableConsoleApi.Output());
+    }
+    string ReadLine() {
+        // Keep prompts visible and consume exactly one line from the C stream.
+        // getline on these targets removed LF and preserved CR and embedded NUL.
+        Bolt.Runtime.PortableConsoleApi.Flush(Bolt.Runtime.PortableConsoleApi.Output());
+        ConsoleBuffer local;
+        byte* data=(byte*)&local;
+        byte* heap=null;
+        ulong length=0ul, capacity=(ulong)sizeof(ConsoleBuffer);
+        try {
+            while(true) {
+                int unit=Bolt.Runtime.PortableConsoleApi.Get();
+                if(unit<0 || unit==10)break;
+                if(length==capacity) {
+                    ulong maximum=MemoryOps.MaximumSize();
+                    if(capacity==maximum)throw OutOfMemoryException("Console input is too large.");
+                    capacity=capacity>maximum/2ul ? maximum : capacity*2ul;
+#if X86 || ARM32
+                    byte* next=(byte*)Bolt.Runtime.PortableConsoleApi.Resize(heap,(uint)capacity);
+#else
+                    byte* next=(byte*)Bolt.Runtime.PortableConsoleApi.Resize(heap,capacity);
+#endif
+                    if(next==null)throw OutOfMemoryException("Cannot grow the console input buffer.");
+                    if(heap==null)for(ulong i=0ul;i<length;i++)next[i]=data[i];
+                    heap=next;data=next;
+                }
+                data[length++]=(byte)unit;
+            }
+            return NativeString.FromUtf8(data,length);
+        } finally { Bolt.Runtime.PortableConsoleApi.Free(heap); }
+    }
+    void ClearDisplay() {
+#ifdef Web
+        Bolt.Runtime.PortableConsoleApi.ClearBrowser();
+#else
+        if(Bolt.Runtime.PortableConsoleApi.IsTerminal(1)!=0){
+            Bolt.Runtime.PortableConsoleApi.Put(27);
+            Write("[2J");
+            Bolt.Runtime.PortableConsoleApi.Put(27);
+            Write("[H");
+            Bolt.Runtime.PortableConsoleApi.Flush(Bolt.Runtime.PortableConsoleApi.Output());
+        }
+#endif
+    }
 }
 
 public static class HostDateTime
@@ -4430,7 +4483,8 @@ public:
         calendar.tm_isdst = -1;
         long midnight = Bolt.Runtime.HostTime.MakeTime(&calendar);
         // -1 can be a valid time. Check the normalized date after mktime.
-        LocalTime(midnight, checked);
+        LocalTime(midnight, c)BOLT_LIB"
+R"BOLT_LIB(hecked);
         if (checked.tm_year != calendar.tm_year || checked.tm_mon != calendar.tm_mon ||
             checked.tm_mday != calendar.tm_mday)
             throw ArgumentOutOfRangeException("Local midnight is outside the platform-supported range.");
@@ -8400,7 +8454,7 @@ public:
     SafePointer<T> NewSafe<T>(const T& value) { return SafePointer<T>(value); }
 }
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/NativeArena.bolt", R"BOLT_LIB(#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
+{"<bolt-stdlib>/System/NativeArena.bolt", R"BOLT_LIB(#if BoltStandaloneCore || Android || IOS || Web || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 namespace Bolt.Runtime;
 
 struct RegionBlock {
@@ -8416,6 +8470,9 @@ struct RegionRoot {
 public:
     RegionRoot* Next;
     byte* Value, Descriptor;
+#if Android || IOS || Web
+    byte* Argument;
+#endif
 }
 struct Region {
 public:
@@ -8431,16 +8488,30 @@ public:
 #endif
 }
 
-// Both native profiles use the same bounded first-fit allocator. EarlierSpace
+// Direct native and portable exports share this bounded first-fit allocator. EarlierSpace
 // counts unaligned free bytes so a later request with a different alignment can
 // still reuse holes in earlier blocks. None of the control records consume the
 // user-visible arena budget.
 static class ArenaBlocks {
+    static ulong Prefix() {
+#if Android || IOS || Web
+        // Preserve the backing allocator's alignment on 32-bit ABIs too.
+        return ((ulong)sizeof(RegionBlock)+15ul)&~15ul;
+#else
+        return (ulong)sizeof(RegionBlock);
+#endif
+    }
     static RegionBlock* NewBlock(Region* state,ulong capacity) {
-        ulong prefix=(ulong)sizeof(RegionBlock);
+        ulong prefix=Prefix();
+#if Android || IOS || Web
+        if(capacity>PortableArena.AddressLimit()-prefix)return null;
+#else
         if(capacity>ulong.MaxValue-prefix)return null;
+#endif
 #ifdef BoltStandaloneCore
         RegionBlock* block=(RegionBlock*)ResourceStorage.Allocate(prefix+capacity);
+#elif Android || IOS || Web
+        RegionBlock* block=(RegionBlock*)PortableArena.Backing(state->Adapter,prefix+capacity);
 #else
         RegionBlock* block=(RegionBlock*)HostedArena.Backing(state->Adapter,prefix+capacity);
 #endif
@@ -8466,9 +8537,14 @@ public:
         return state->Clearing ? 4 : 0;
     }
     static byte* Attempt(Region* state,RegionBlock* block,ulong bytes,ulong alignment,bool clear) {
-        byte* payload=&((byte*)block)[(ulong)sizeof(RegionBlock)];
+        byte* payload=&((byte*)block)[Prefix()];
         byte* position=&payload[block->Used];
-        ulong address=*((ulong*)&position),mask=alignment-1ul;
+#if Android || IOS || Web
+        ulong address=PortableArena.Address(position);
+#else
+        ulong address=*((ulong*)&position);
+#endif
+        ulong mask=alignment-1ul;
         ulong padding=(alignment-(address&mask))&mask;
         ulong room=block->Capacity-block->Used;
         if(padding>room || bytes>room-padding)return null;
@@ -8485,7 +8561,8 @@ public:
         RegionBlock* block=bytes>state->EarlierSpace ? state->SearchFrom : state->First;
         while(block!=null) {
             byte* value=Attempt(state,block,bytes,alignment,clear);
-            if(value!=null)return value;
+            if(value!=null)return )BOLT_LIB"
+R"BOLT_LIB(value;
             if(block==state->SearchFrom) {
                 ulong room=block->Capacity-block->Used;
                 if(room>state->EarlierSpace)state->EarlierSpace=room;
@@ -8500,11 +8577,12 @@ public:
         if(capacity>remaining)capacity=remaining;
         block=NewBlock(state,capacity);
         if(block==null)return null;
-        byte* result=)BOLT_LIB"
-R"BOLT_LIB(Attempt(state,block,bytes,alignment,clear);
+        byte* result=Attempt(state,block,bytes,alignment,clear);
         if(result==null) {
 #ifdef BoltStandaloneCore
             ResourceStorage.Free((byte*)block);
+#elif Android || IOS || Web
+            PortableArena.CancelBacking(state->Adapter);
 #else
             HostedArena.CancelBacking(state->Adapter);
 #endif
@@ -8540,7 +8618,9 @@ R"BOLT_LIB(Attempt(state,block,bytes,alignment,clear);
             block=next;
         }
         if(dispose!=0){
-#ifndef BoltStandaloneCore
+#if Android || IOS || Web
+            PortableArena.ReleaseBacking(state->Adapter);
+#elif !BoltStandaloneCore
             HostedArena.ReleaseBacking(state->Adapter);
 #endif
             state->First=null;state->Last=null;state->Capacity=0ul;state->Disposed=true;
@@ -8578,7 +8658,8 @@ public:
     static byte* Reserve(Region* state,ulong bytes) {
         Validate(state);
         byte* result=ArenaBlocks.Reserve(state,bytes,8ul,true);
-        if(result==null)throw System.OutOfMemoryException("arena capacity exhausted");
+        if(result==)BOLT_LIB"
+R"BOLT_LIB(null)throw System.OutOfMemoryException("arena capacity exhausted");
         return result;
     }
     static byte* Allocate(Region* state,ulong bytes,byte* descriptor) {
@@ -10755,6 +10836,9 @@ private:
     static T* Own(T* fresh) {
 #if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
         Bolt.Runtime.ExecutionMemory.Claim((byte*)fresh);
+#elif Android || IOS || Web
+        try { Bolt.Runtime.PortableOwnership.Claim((byte*)fresh); }
+        catch { delete fresh; throw; }
 #endif
         return fresh;
     }
@@ -10785,6 +10869,8 @@ public:
         T* result = pointer;
 #if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
         if (result != null) Bolt.Runtime.ExecutionMemory.Relinquish((byte*)result);
+#elif Android || IOS || Web
+        Bolt.Runtime.PortableOwnership.Relinquish((byte*)result);
 #endif
         pointer = null;
         return result;
@@ -12855,6 +12941,158 @@ R"BOLT_LIB(dOnly] int Kind(int node) { Check(node); return arena->nodes[node].ki
     [ReadOnly] T ToObject<T>() { return Decode<T>(Root(),0); }
 }
 )BOLT_LIB"},
+{"<bolt-stdlib>/System/PortableArena.bolt", R"BOLT_LIB(#if Android || IOS || Web
+namespace Bolt.Runtime;
+
+// PMR and SDK values share one resource identity. Its adapter owns the backing
+// address ranges; this module owns the block layout and typed destructor list.
+static class PortableArena {
+public:
+    byte* Backing(byte* adapter,ulong bytes) { return null; }
+    void CancelBacking(byte* adapter) {}
+    void ReleaseBacking(byte* adapter) {}
+    ulong Address(byte* value) { return 0ul; }
+    ulong AddressLimit() { return 0ul; }
+private:
+    void Callback(byte* descriptor,byte* argument,bool destroy) {}
+    void Validate(Region* state) {
+        int error=ArenaBlocks.Status(state);
+        if(error==2)throw System.InvalidOperationException("arena belongs to another thread");
+        if(error==3)throw System.InvalidOperationException("arena has been disposed");
+        if(error!=0)throw System.InvalidOperationException("arena cleanup cannot be reentered");
+    }
+public:
+    void Open(Region* state,byte* adapter,ulong initial,ulong limit,bool grow) {
+        if(initial==0ul || initial>limit || (!grow && initial!=limit))
+            throw System.ArgumentException("invalid arena capacity");
+        state->Adapter=adapter;
+        if(!ArenaBlocks.Open(state,initial,limit,grow ? 1 : 0))
+            throw System.OutOfMemoryException("Could not allocate arena block.");
+    }
+    byte* Reserve(Region* state,ulong bytes,ulong alignment) {
+        Validate(state);
+        byte* value=ArenaBlocks.Reserve(state,bytes,alignment,false);
+        if(value==null)throw System.OutOfMemoryException("arena capacity exhausted");
+        return value;
+    }
+    void Track(Region* state,byte* key,byte* argument,byte* descriptor) {
+        Validate(state);
+        RegionRoot* entry=(RegionRoot*)ResourceStorage.Allocate((ulong)sizeof(RegionRoot));
+        if(entry==null)throw System.OutOfMemoryException("Could not register arena destructor.");
+        entry->Value=key;entry->Argument=argument;entry->Descriptor=descriptor;
+        entry->Next=state->Roots;state->Roots=entry;
+    }
+    void Forget(Region* state,byte* key) {
+        RegionRoot** link=&state->Roots;
+        while(*link!=null && (*link)->Value!=key)link=&(*link)->Next;
+        if(*link!=null){
+            RegionRoot* root=*link;*link=root->Next;
+            Callback(root->Descriptor,root->Argument,false);
+            ResourceStorage.Free((byte*)root);
+        }
+    }
+    void Action(Region* state,bool dispose) {
+        if(dispose && state->Disposed)return;
+        Validate(state);state->Clearing=true;
+        while(state->Roots!=null){
+            RegionRoot* root=state->Roots;state->Roots=root->Next;
+            Callback(root->Descriptor,root->Argument,true);
+            ResourceStorage.Free((byte*)root);
+        }
+        ArenaBlocks.End(state,dispose ? 1 : 0);
+    }
+    ulong Stat(Region* state,int property) {
+        if(property==4)return state->Disposed ? 1ul : 0ul;
+        return ArenaBlocks.Stat(state,property);
+    }
+}
+#endif
+)BOLT_LIB"},
+{"<bolt-stdlib>/System/PortableConsoleApi.bolt", R"BOLT_LIB(#if Android || IOS || Web
+namespace Bolt.Runtime.PortableConsoleApi;
+
+// stdout is a target-libc macro. fwrite uses the target's size_t.
+[Header("bolt/detail/ConsoleAbi.h"), Native("bolt_console_stdout")]
+extern "C" void* Output();
+#if ARM32 || X86
+[Header("bolt/detail/ConsoleAbi.h"), Native("bolt_console_fwrite")]
+extern "C" uint Write(const byte* data,uint size,uint count,void* stream);
+[Header("stdlib.h"), Native("realloc")] extern "C" void* Resize(void* data,uint size);
+#else
+[Header("bolt/detail/ConsoleAbi.h"), Native("bolt_console_fwrite")]
+extern "C" ulong Write(const byte* data,ulong size,ulong count,void* stream);
+[Header("stdlib.h"), Native("realloc")] extern "C" void* Resize(void* data,ulong size);
+#endif
+[Header("stdlib.h"), Native("free")] extern "C" void Free(void* data);
+[Header("stdio.h"), Native("getchar")] extern "C" int Get();
+[Header("stdio.h"), Native("putchar")] extern "C" int Put(int value);
+[Header("stdio.h"), Native("fflush")] extern "C" int Flush(void* stream);
+#ifdef Web
+[Header("bolt/detail/ConsoleAbi.h"), Native("bolt_web_console_clear")] extern "C" void ClearBrowser();
+#else
+[Header("unistd.h"), Native("isatty")] extern "C" int IsTerminal(int fd);
+#endif
+#endif
+)BOLT_LIB"},
+{"<bolt-stdlib>/System/PortableOwnership.bolt", R"BOLT_LIB(#if Android || IOS || Web
+import System
+namespace Bolt.Runtime;
+
+// The exported script modules in one linked application share these buckets.
+// Nodes contain two native pointers (payload, next), including on 32-bit targets.
+static class PortableOwnership {
+    static ulong* Gates() { return null; }
+    static byte** Heads() { return null; }
+    static uint Bucket(const byte* value) {
+        ulong address = MemoryOps.Address(value) >> 3;
+        return (uint)((address ^ (address >> 17)) & 255ul);
+    }
+    static void Lock(uint index) {
+        while (AtomicOps.Cas(Gates()[index], 0ul, 1ul) != 0ul) {}
+    }
+    static void Unlock(uint index) { AtomicOps.Exchange(Gates()[index], 0ul); }
+    static byte** Find(uint index, const byte* value) {
+        byte** link = &Heads()[index];
+        while (*link != null) {
+            byte** node = (byte**)*link;
+            if (node[0] == value) break;
+            link = &node[1];
+        }
+        return link;
+    }
+public:
+    // The caller owns the fresh payload until registration succeeds.
+    static void Claim(byte* value) {
+        byte** node = (byte**)ResourceStorage.Allocate(2ul * (ulong)sizeof(byte*));
+        if (node == null) throw OutOfMemoryException("Cannot register an owned allocation.");
+        uint index = Bucket(value);
+        node[0] = value;
+        Lock(index);
+        node[1] = Heads()[index];
+        Heads()[index] = (byte*)node;
+        Unlock(index);
+    }
+    static void Relinquish(byte* value) {
+        if (value == null) return;
+        uint index = Bucket(value);
+        Lock(index);
+        byte** link = Find(index,value);
+        byte** node = (byte**)*link;
+        if (node != null) *link = node[1];
+        Unlock(index);
+        ResourceStorage.Free((byte*)node);
+    }
+    static void CheckDelete(const byte* value) {
+        if (value == null) return;
+        uint index = Bucket(value);
+        Lock(index);
+        bool owned = *Find(index,value) != null;
+        Unlock(index);
+        if (owned) throw InvalidOperationException("Release the owner before deleting its payload.");
+    }
+}
+#endif
+)BOLT_LIB"},
 {"<bolt-stdlib>/System/PortableStrings.bolt", R"BOLT_LIB(import System
 import System.Text
 namespace Bolt.Runtime;
@@ -14335,10 +14573,17 @@ public:
 static class ResourceStorage {
 public:
     byte* Allocate(ulong bytes) {
+#if Android && (ARM32 || X86)
+        if(bytes>uint.MaxValue)return null;
+#endif
 #ifdef Windows
         return (byte*)Bolt.Runtime.Windows.HeapAlloc(Bolt.Runtime.Windows.GetProcessHeap(),8u,bytes);
 #else
+#if Android && (ARM32 || X86)
+        return Bolt.Runtime.Threading.Calloc(1u,(uint)bytes);
+#else
         return Bolt.Runtime.Threading.Calloc(1ul,bytes);
+#endif
 #endif
     }
     void Free(byte* data) {
@@ -16458,6 +16703,8 @@ public:
         if (Pointer == null) return;
 #if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
         ExecutionMemory.Relinquish((byte*)Pointer);
+#elif Android || IOS || Web
+        PortableOwnership.Relinquish((byte*)Pointer);
 #endif
         delete Pointer;
     }
@@ -16473,6 +16720,9 @@ private:
 #if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
         ExecutionMemory.Claim((byte*)result);
         ExecutionMemory.Claim((byte*)payload);
+#elif Android || IOS || Web
+        try { PortableOwnership.Claim((byte*)payload); }
+        catch { delete result; delete payload; throw; }
 #endif
         result->Pointer = payload;
         return result;
@@ -20920,7 +21170,11 @@ R"BOLT_LIB( int Sleep(void* duration, void* remaining);
 [Header("windows.h"), Native("SwitchToThread")] extern "C" int RegistryYield();
 #else
 [Header("sched.h"), Native("sched_yield")] extern "C" int RegistryYield();
+#if Android && (ARM32 || X86)
+[Header("stdlib.h"), Native("calloc")] extern "C" byte* Calloc(uint count,uint bytes);
+#else
 [Header("stdlib.h"), Native("calloc")] extern "C" byte* Calloc(ulong count,ulong bytes);
+#endif
 [Header("stdlib.h"), Native("free")] extern "C" void Free(byte* data);
 #endif
 )BOLT_LIB"},
@@ -20953,6 +21207,43 @@ public:
 }
 struct ThreadHandle { public: ThreadResource* Pointer; }
 
+#if BoltCppCompatibility || Android || IOS || Web
+// Each host entry has a separate join list. Workers inherit its address and
+// nested invocations restore the registry that was active on the calling thread.
+struct WorkerRegistry { public: ulong Gate; byte* Head; }
+static class ExecutionMemory {
+    // These storage addresses are shared even across separately named mobile modules.
+    static byte** ActiveSlot() { return null; }
+    static WorkerRegistry* DefaultRegistry() { return null; }
+public:
+    byte* Context() {
+        byte* current=*ActiveSlot();
+        if(current!=null)return current;
+        return (byte*)DefaultRegistry();
+    }
+    byte* Activate(byte* context) {
+        byte** slot=ActiveSlot();byte* previous=*slot;*slot=context;return previous;
+    }
+    byte* Registry(byte* context) { return context; }
+    void RunEntry(ThreadResource* state) {
+        byte* previous=Activate(state->Context);
+        try { ThreadKernel.Run(state); }
+        finally { Activate(previous);ThreadKernel.Release(state); }
+    }
+    void OutOfMemory(byte* context) { throw System.OutOfMemoryException("Cannot allocate a Bolt value."); }
+    // The export emits these operations from the target's concrete C++ type
+    // descriptor or OS calling convention. They carry no scheduling policy.
+    ulong Size(byte* descriptor) { return 0ul; }
+    void Copy(byte* context,byte* descriptor,byte* dest,byte* source) {}
+    void Drop(byte* descriptor,byte* value) {}
+    byte* Descriptor<T>() { return null; }
+    byte* ExceptionDescriptor(System.Exception& error) { return null; }
+    byte* ExceptionAddress(System.Exception& error) { return null; }
+    System.Exception* ExceptionBase(byte* type,byte* value) { return null; }
+    void Invoke(ThreadResource* state) {}
+    void* Entry() { return null; }
+}
+#else
 [Native("bolt::platform::ExecutionMemory")]
 static class ExecutionMemory {
 public:
@@ -20976,16 +21267,9 @@ public:
     byte* Descriptor<T>();
     void RunEntry(ThreadResource* state);
     void Invoke(ThreadResource* state);
-#if !(BoltCppCompatibility || Android || IOS || Web)
     void CloneNew(byte* context,byte* descriptor,byte* dest,byte* source);
-#endif
-#if BoltCppCompatibility || Android || IOS || Web
-    byte* ExceptionDescriptor(System.Exception& error);
-    byte* ExceptionAddress(System.Exception& error);
-    System.Exception* ExceptionBase(byte* type,byte* value);
-    void* Entry();
-#endif
 }
+#endif
 
 // No managed temporaries in these routines. They can run during value cleanup,
 // including when the caller is unwinding an exception.
@@ -20993,7 +21277,8 @@ static class ThreadKernel {
 public:
     byte* Allocate(ulong bytes) { return ResourceStorage.Allocate(bytes); }
     void Free(byte* data) { ResourceStorage.Free(data); }
-    ulong Identity() { return (ulong)Bolt.Runtime.Threading.Self(); }
+    ulong Identity() { return (ulong)B)BOLT_LIB"
+R"BOLT_LIB(olt.Runtime.Threading.Self(); }
     bool InitGate(void* gate) { return ResourceStorage.InitGate(gate); }
     bool InitCondition(void* changed) {
 #ifdef Windows
@@ -21019,7 +21304,8 @@ public:
     ThreadResource* Create(ThreadResourceKind kind,ulong count=0ul) {
         ulong header=(ulong)sizeof(ThreadResource);
         ulong pairBytes=2ul*(ulong)sizeof(byte*);
-        if(count>(ulong.MaxValue-header)/pairBytes)return null;
+        ulong maximum=sizeof(byte*)==4 ? 4294967295ul : ulong.MaxValue;
+        if(count>(maximum-header)/pairBytes)return null;
         ThreadResource* p=(ThreadResource*)Allocate(header+count*pairBytes);
         if(p==null)return null;
         p->References=1ul; p->Kind=kind;
@@ -21029,8 +21315,7 @@ public:
             p->Arguments=(byte**)&p[1];
             p->Types=&p->Arguments[count];
             p->Count=count;
-  )BOLT_LIB"
-R"BOLT_LIB(      }
+        }
         if((kind==ThreadResourceKind.Mutex || kind==ThreadResourceKind.Completion) && !InitGate((void*)&p->Gate)){Free((byte*)p);return null;}
         if((kind==ThreadResourceKind.Condition || kind==ThreadResourceKind.Completion) && !InitCondition((void*)&p->Changed)){
 #ifndef Windows
@@ -21083,7 +21368,8 @@ R"BOLT_LIB(      }
 #if Android && (ARM32 || X86)
         sample.Seconds+=(int)(seconds+nanos/1000000000l);sample.Nanoseconds=(int)(nanos%1000000000l);
 #else
-        sample.Seconds+=seconds+nanos/1000000000l;sample.Nanoseconds=nanos%1000000000l;
+        sample.Seconds+=sec)BOLT_LIB"
+R"BOLT_LIB(onds+nanos/1000000000l;sample.Nanoseconds=nanos%1000000000l;
 #endif
         int rc=Bolt.Runtime.Threading.ConditionTimedWait((void*)&condition->Changed,(void*)&mutex->Gate,(void*)&sample);
 #endif
@@ -21127,8 +21413,7 @@ R"BOLT_LIB(      }
 #endif
     }
     void Release(ThreadResource* p) {
-        if(p==null || AtomicOps.Add(p->Reference)BOLT_LIB"
-R"BOLT_LIB(s,ulong.MaxValue)!=1ul)return;
+        if(p==null || AtomicOps.Add(p->References,ulong.MaxValue)!=1ul)return;
         if(p->Kind==ThreadResourceKind.LocalKey){
 #if MacOS || IOS
             Bolt.Runtime.Tls.Release(p->NativeId);
@@ -21152,7 +21437,9 @@ R"BOLT_LIB(s,ulong.MaxValue)!=1ul)return;
         DropArguments(p);
         if(p->HasResult)DropValue(p->ResultType,p->Result);else Free(p->Result);
         DropValue(p->FaultType,p->Fault);
+#if !(BoltCppCompatibility || Android || IOS || Web)
         if(p->Context!=null)ExecutionMemory.Dispose(p->Context);
+#endif
 #ifndef Windows
         if(p->Kind==ThreadResourceKind.Mutex || p->Kind==ThreadResourceKind.Completion)Bolt.Runtime.Threading.MutexDestroy((void*)&p->Gate);
         if(p->Kind==ThreadResourceKind.Condition || p->Kind==ThreadResourceKind.Completion)Bolt.Runtime.Threading.ConditionDestroy((void*)&p->Changed);
@@ -21180,7 +21467,8 @@ R"BOLT_LIB(s,ulong.MaxValue)!=1ul)return;
         else ExecutionMemory.CloneNew(ctx,type,dest,source);
         if(*(int*)ctx==0)*live=true;
     }
-    ThreadResource* Prepare(byte* ctx,byte* resultType,void* body,byte** types,byte** values,ulong count) {
+    ThreadRe)BOLT_LIB"
+R"BOLT_LIB(source* Prepare(byte* ctx,byte* resultType,void* body,byte** types,byte** values,ulong count) {
         ThreadResource* p=Create(ThreadResourceKind.Completion,count);
         if(p==null){ExecutionMemory.OutOfMemory(ctx);return null;}
         p->Context=ExecutionMemory.Child(ctx);p->Body=body;p->ResultType=resultType;
@@ -21212,8 +21500,7 @@ R"BOLT_LIB(s,ulong.MaxValue)!=1ul)return;
         Sweep(callback->Context,false);
         Lock(completion);
         if(completion->Published==0ul){
-            if(completion->La)BOLT_LIB"
-R"BOLT_LIB(stCallback==null)completion->FirstCallback=callback;
+            if(completion->LastCallback==null)completion->FirstCallback=callback;
             else completion->LastCallback->Next=callback;
             completion->LastCallback=callback;
             Unlock(completion);
@@ -21277,7 +21564,8 @@ R"BOLT_LIB(stCallback==null)completion->FirstCallback=callback;
         finally { Finish(p); }
 #else
         // Materializing a fault can itself run out of memory. Publication must
-        // still wake every observer without allocating another exception frame.
+        // still wake every observer without)BOLT_LIB"
+R"BOLT_LIB( allocating another exception frame.
         InvokeWorker(p);
         if(*(int*)p->Context!=0)p->Failed=true;
         Finish(p);
@@ -21293,10 +21581,11 @@ R"BOLT_LIB(stCallback==null)completion->FirstCallback=callback;
     void RegistryLock(ulong* gate){while(AtomicOps.Cas(*gate,0ul,1ul)!=0ul)Bolt.Runtime.Threading.RegistryYield();}
     void Sweep(byte* ctx,bool wait) {
         byte* registry=ExecutionMemory.Registry(ctx);
-        ThreadResource** head=(ThreadResource**)&registry[8];
+        byte** head=(byte**)&registry[8];
         while(true){
             RegistryLock((ulong*)registry);
-            ThreadResource** link=head;
+            ThreadResource* first=(ThreadResource*)*head;
+            ThreadResource** link=&first;
             ThreadResource* retired=null;
             while(*link!=null){
                 ThreadResource* p=*link;
@@ -21304,6 +21593,7 @@ R"BOLT_LIB(stCallback==null)completion->FirstCallback=callback;
                     *link=p->Next;p->Next=retired;retired=p;
                 }else link=&p->Next;
             }
+            *head=(byte*)first;
             AtomicOps.Cas(*(ulong*)registry,1ul,0ul);
             if(retired==null)return;
             while(retired!=null){
@@ -21318,8 +21608,7 @@ R"BOLT_LIB(stCallback==null)completion->FirstCallback=callback;
     }
     // Publication runs on the finishing worker, which must never sweep and
     // join its own registry entry while starting a continuation.
-    bool Start()BOLT_LIB"
-R"BOLT_LIB(byte* ctx,ThreadResource* p,void* entry) {
+    bool Start(byte* ctx,ThreadResource* p,void* entry) {
         Retain(p);
 #ifdef Windows
         uint id=0u;
@@ -21332,8 +21621,8 @@ R"BOLT_LIB(byte* ctx,ThreadResource* p,void* entry) {
         if(!started){Release(p);return false;}
         byte* registry=ExecutionMemory.Registry(ctx);
         RegistryLock((ulong*)registry);
-        ThreadResource** head=(ThreadResource**)&registry[8];
-        Retain(p);p->Next=*head;*head=p;
+        byte** head=(byte**)&registry[8];
+        Retain(p);p->Next=(ThreadResource*)*head;*head=(byte*)p;
         AtomicOps.Cas(*(ulong*)registry,1ul,0ul);return true;
     }
 }

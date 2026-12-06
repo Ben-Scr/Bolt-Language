@@ -95,7 +95,7 @@ template<class T, class... Args> T* owned_new(memory::Arena* arena, Args&&... ar
 
 template<class T, class... Args> T* arena_new(memory::Arena& arena, Args&&... args) {
     T* value = owned_new<T>(&arena, std::forward<Args>(args)...);
-    try { arena.add_root(value, [](void* p) { static_cast<T*>(p)->~T(); }); }
+    try { arena.add_typed_root(value); }
     catch (...) { value->~T(); throw; }
     return value;
 }

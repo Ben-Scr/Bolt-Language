@@ -18,6 +18,12 @@ struct ValueLayout {
     std::size_t size = 0, alignment = 1, marker = no_marker;
     std::vector<ValueFieldLayout> fields;
 };
+// The registry gate is a 64-bit atomic even on an i386 ABI, where ulong's
+// ordinary field alignment is four. Embedded registries inherit this minimum.
+inline std::size_t minimum_record_alignment(const bolt::Class& c) {
+    if(c.name=="Bolt.Runtime.WorkerRegistry" && c.token.at.file=="<bolt-stdlib>/System/ThreadKernel.bolt")return 8;
+    return 1;
+}
 class ValueLayouts {
     const Program& program;
     const std::size_t address_bytes, max_scalar_alignment;
@@ -68,7 +74,7 @@ public:
             } else if(c->is_struct) {
                 // Structs are native value types by default: no BrType* header,
                 // no hidden construction marker and no field reordering.
-                value.size=0;value.alignment=1;
+                value.size=0;value.alignment=minimum_record_alignment(*c);
                 for(const auto& field:c->fields)if(!field.is_static) {
                     const auto& layout=get(field.type);
                     value.size=aligned(value.size,layout.alignment);

@@ -304,6 +304,11 @@ void Analyzer::expression(Expr& e,bool callee,const std::string& expected,bool a
     }else if(e.kind==K::Delete) {
         expression(*e.args[0]);narrow(*e.args[0]);
         if(!is_pointer(e.args[0]->type)||element_type(e.args[0]->type)=="void")throw Error(e.token.at,"delete requires a typed pointer", "BLT2000");
+        if(auto* registry=find_class("Bolt.Runtime.PortableOwnership"); registry &&
+           registry->token.at.file=="<bolt-stdlib>/System/PortableOwnership.bolt"){
+            mark_type(registry->name);
+            for(auto& method:registry->methods)if(method.name=="CheckDelete")method.referenced=true;
+        }
         e.type="void";
     } else if(e.kind==K::Index) {
         auto& base=*e.args[0];

@@ -9,6 +9,6 @@ int main(void) {
         BOLT_MOBILE_ENTRY(1, invalid) != 1) return 2;
     if (BOLT_MOBILE_ENTRY(0, NULL) != 5) return 3;
     if (BOLT_MOBILE_ENTRY(1, args) != 42 || BOLT_MOBILE_ENTRY(1, args) != 43) return 4;
-    puts("PASS native mobile AOT: UTF-8 arguments, array loop, repeated calls and static state");
+    puts("PASS native mobile AOT: UTF-8 arguments, arena reuse, ownership guards and repeated calls");
     return 0;
 }

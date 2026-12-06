@@ -1,11 +1,46 @@
 #if Android || IOS
+import System
+import System.Memory
 public struct PointerRecord { public: byte Tag; int* Address; double Offset; }
 public struct DoubleRecord { public: byte Tag; double Number; }
 public static class Program {
 public:
     static int Calls = 0;
+    static Owner<int> Kept;
+    static bool CheckOwnership() {
+        if (Calls > 0 && (!Kept.HasValue || Kept.Get() != Calls)) return false;
+        Kept.Reset(Calls+1);
+        int* borrowed = Kept.Borrow();
+        try { delete borrowed; return false; } catch (InvalidOperationException& error) {}
+        Owner<int> copy = Kept;
+        int* released = copy.Release();
+        if (released == borrowed || *released != Calls+1) return false;
+        delete released;
+        Shared<int> shared(23), alias=shared;
+        try { delete alias.Borrow(); return false; } catch (InvalidOperationException& error) {}
+        alias.Get()++;
+        return shared.Get()==24;
+    }
+    static long* WriteTo(Arena& destination,long value) {
+        return new(destination) long(value);
+    }
+    static bool CheckArena() {
+        Arena region=Arena.Growable(16,48);
+        long* first=WriteTo(region,13l);
+        long* second=WriteTo(region,27l);
+        if(region.UsedBytes!=16ul || *first+*second!=40l)return false;
+        long* next=WriteTo(region,31l);
+        ulong capacity=region.CapacityBytes;
+        if(capacity<=16ul || capacity>48ul || *next!=31l)return false;
+        region.Reset();
+        if(region.UsedBytes!=0ul || region.PeakBytes!=24ul || region.CapacityBytes!=capacity)return false;
+        if(WriteTo(region,42l)!=first || *first!=42l)return false;
+        region.Dispose();
+        return region.CapacityBytes==0ul && region.LimitBytes==48ul;
+    }
     int Main(string[] args) {
 #if X86 || ARM32
+        if(Bolt.Runtime.ResourceStorage.Allocate(4294967296ul) != null) return 10;
         if(sizeof(int*) != 4 || sizeof(PointerRecord) != 16) return 6;
 #else
         if(sizeof(int*) != 8 || sizeof(PointerRecord) != 24) return 6;
@@ -16,6 +51,8 @@ public:
         if(sizeof(DoubleRecord) != 16) return 7;
 #endif
         if (args.Length != 1 || args[0] != "Funke 🌍") return 5;
+        if (!CheckOwnership()) return 8;
+        if (!CheckArena()) return 9;
         int[] parts = {10, 12, 19};
         int sum = 0;
         for (int part : parts) sum += part;

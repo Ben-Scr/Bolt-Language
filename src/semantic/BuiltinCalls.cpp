@@ -202,6 +202,11 @@ void Analyzer::builtin_call(Expr& e,Expr& target) {
                 if(!is_integer(e.args[i]->type))throw Error(e.args[i]->token.at,"Arena capacity must be an integer", "BLT2300");
                 convertible("ulong",*e.args[i]);
             }
+            if(auto* portable=find_class("Bolt.Runtime.PortableArena");
+               portable && portable->token.at.file=="<bolt-stdlib>/System/PortableArena.bolt") {
+                mark_type(portable->name);
+                for(auto& method:portable->methods)method.referenced=true;
+            }
             e.type="Arena";
         }else {
             count(0);

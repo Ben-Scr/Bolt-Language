@@ -11,12 +11,23 @@ import tempfile
 from urllib.parse import quote, unquote
 
 SOURCE = """import System.IO
+import System.Memory
 public static class Program {
 public:
     int Main() {
+        Arena region = Arena.Fixed(32);
+        int* score = new(region) int(42);
+        Owner<int> owned(*score);
+        Shared<int> shared(owned.Get()), alias = shared;
+        try { delete alias.Borrow(); return 2; } catch (InvalidOperationException& e) {}
+        int* released = owned.Release();
+        if (*released != *score) return 3;
+        delete released;
+        region.Reset();
+        if (region.UsedBytes != 0ul || shared.Get() != 42) return 4;
         FileStream stream = File.Create("score.bin");
         BinaryWriter writer = BinaryWriter(stream, true);
-        writer.Write<int>(42);
+        writer.Write<int>(shared.Get());
         writer.Close();
         stream.Seek(0);
         BinaryReader reader = BinaryReader(stream);
@@ -99,6 +110,23 @@ def main():
         source_map.write_bytes(foreign)
         subprocess.run(release, check=True)
         assert source_map.read_bytes() == foreign
+        console = output.parent / "console.mjs"
+        console_source = Path(__file__).resolve().parent / "portable/console.bolt"
+        subprocess.run([sys.executable, str(sdk / "bolt-web-build.py"), str(console_source),
+                        "--sdk", str(sdk), "--bolt", args.bolt, "--emxx", args.emxx,
+                        "-o", str(console)], check=True)
+        # Emscripten's Node TTY supplies stdin and publishes complete UTF-8 lines.
+        console_runner = console.with_name("run-console.mjs")
+        console_runner.write_text("import make from './console.mjs';\n"
+                                  "let clears = 0; console.clear = () => ++clears;\n"
+                                  "const app = await make();\n"
+                                  "process.exitCode = app.callMain([]) || Number(clears !== 1);\n",
+                                  encoding="utf-8")
+        long_line = "Über" * 40
+        console_run = subprocess.run([args.node, str(console_runner)],
+                                     input=(long_line + "\n\nfinal").encode(), capture_output=True,
+                                     check=True, timeout=45)
+        assert console_run.stdout == (">" + long_line + "\n\nfinal\n").encode(), console_run.stdout
         threaded = output.parent / "threaded.mjs"
         threading_source = Path(__file__).resolve().parent / "native/runtime-free-threading.bolt"
         subprocess.run([sys.executable, str(sdk / "bolt-web-build.py"), str(threading_source),

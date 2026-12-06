@@ -58,6 +58,10 @@ struct TimeSample { public: long Seconds; long Nanoseconds; }
 [Header("windows.h"), Native("SwitchToThread")] extern "C" int RegistryYield();
 #else
 [Header("sched.h"), Native("sched_yield")] extern "C" int RegistryYield();
+#if Android && (ARM32 || X86)
+[Header("stdlib.h"), Native("calloc")] extern "C" byte* Calloc(uint count,uint bytes);
+#else
 [Header("stdlib.h"), Native("calloc")] extern "C" byte* Calloc(ulong count,ulong bytes);
+#endif
 [Header("stdlib.h"), Native("free")] extern "C" void Free(byte* data);
 #endif

@@ -9,6 +9,9 @@ private:
     static T* Own(T* fresh) {
 #if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
         Bolt.Runtime.ExecutionMemory.Claim((byte*)fresh);
+#elif Android || IOS || Web
+        try { Bolt.Runtime.PortableOwnership.Claim((byte*)fresh); }
+        catch { delete fresh; throw; }
 #endif
         return fresh;
     }
@@ -39,6 +42,8 @@ public:
         T* result = pointer;
 #if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
         if (result != null) Bolt.Runtime.ExecutionMemory.Relinquish((byte*)result);
+#elif Android || IOS || Web
+        Bolt.Runtime.PortableOwnership.Relinquish((byte*)result);
 #endif
         pointer = null;
         return result;

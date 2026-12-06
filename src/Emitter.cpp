@@ -213,6 +213,12 @@ namespace bolt {
                 }
                 return passed;
             }
+            const Class* portable_arena() const {
+                const auto* c=program.find_class("Bolt.Runtime.PortableArena");
+                return c && c->token.at.file=="<bolt-stdlib>/System/PortableArena.bolt" && emitted_class(*c) ? c : nullptr;
+            }
+            std::string arena_owner_type() const { return portable_arena() ? "bolt_exported_arena" : "bolt::memory::Arena"; }
+
             std::string construct(const Expr& e,bool allocate) {
                 const auto t=allocate?element_type(e.type):e.type;
                 const auto* c=program.find_class(t);
@@ -229,11 +235,11 @@ namespace bolt {
                 if(allocate&&e.arena)return body+"return bolt::native::arena_new<"+cpp_type(t)+">(b_arena"+(passed.empty()?"":", "+passed)+"); }())";
                 return body+"return "+(allocate?"new ":"")+cpp_type(t)+"("+passed+"); }())";
             }
-            std::string kernel_method(const std::string& name) const {
-                const auto* kernel=program.find_class("Bolt.Runtime.ThreadKernel");
-                const auto* method=kernel?find_method(*kernel,name):nullptr;
-                if(!method)throw std::runtime_error("missing Bolt thread operation: "+name);
-                return class_type(kernel->name)+"::"+method_name(*method);
+            std::string thread_method(const std::string& name,const char* owner="Bolt.Runtime.ThreadKernel") const {
+                const auto* type=program.find_class(owner);
+                const auto* method=type?find_method(*type,name):nullptr;
+                if(!method)throw std::runtime_error("missing Bolt thread operation: "+std::string(owner)+"."+name);
+                return class_type(type->name)+"::"+method_name(*method);
             }
             // Layout order visits contained types first. Only records whose
             // fields support a no-throw commit participate in staged assignment.
@@ -293,6 +299,9 @@ namespace bolt {
             void thread_adapters() {
                 const auto state=class_type("Bolt.Runtime.ThreadResource");
                 const auto storage=class_type("Bolt.Runtime.LockStorage");
+                const auto registry=class_type("Bolt.Runtime.WorkerRegistry");
+                line("static_assert(sizeof("+registry+") == sizeof(bolt::portable_threads::RegistryStorage) && alignof("+registry+") == alignof(bolt::portable_threads::RegistryStorage));");
+                line("static_assert(offsetof("+registry+","+field_name("Gate")+") == 0 && offsetof("+registry+","+field_name("Head")+") == 8 && offsetof(bolt::portable_threads::RegistryStorage,head) == 8);");
                 line("static_assert(offsetof("+state+","+field_name("References")+") % 8 == 0 && offsetof("+state+","+field_name("Published")+") % 8 == 0);");
                 line("#ifdef _WIN32");
                 line("static_assert(sizeof("+storage+") >= sizeof(CONDITION_VARIABLE) && alignof("+storage+") >= alignof(CONDITION_VARIABLE));");
@@ -308,23 +317,19 @@ namespace bolt {
                 line("#else");
                 line("inline void* bolt_thread_entry(void* argument) {");
                 line("#endif");
-                line("    auto* state=static_cast<"+state+"*>(argument);");
-                line("    auto* previous=bolt::platform::ExecutionMemory::Activate(state->"+field_name("Context")+");");
-                line("    "+kernel_method("Run")+"(state);");
-                line("    bolt::platform::ExecutionMemory::Activate(previous);");
-                line("    "+kernel_method("Release")+"(state);");
+                line("    "+thread_method("RunEntry","Bolt.Runtime.ExecutionMemory")+"(static_cast<"+state+"*>(argument));");
                 line("    return 0;");
                 line("}");
                 line("template<class F> inline "+state+"* bolt_capture(F work) {");
                 line("    auto invoke=+[]("+state+"* state, std::uint8_t* slot){");
                 line("        auto& body=*reinterpret_cast<F*>(slot);");
                 line("        if constexpr(std::is_void_v<decltype(body())>)body();");
-                line("        else { auto result=body(); "+kernel_method("StoreResult")+"(state,bolt::native::erased_descriptor<decltype(result)>(),reinterpret_cast<std::uint8_t*>(&result)); }");
+                line("        else { auto result=body(); "+thread_method("StoreResult")+"(state,bolt::native::erased_descriptor<decltype(result)>(),reinterpret_cast<std::uint8_t*>(&result)); }");
                 line("    };");
-                line("    return "+kernel_method("Capture")+"(bolt::native::erased_descriptor<F>(),reinterpret_cast<std::uint8_t*>(&work),reinterpret_cast<void*>(invoke));");
+                line("    return "+thread_method("Capture")+"(bolt::native::erased_descriptor<F>(),reinterpret_cast<std::uint8_t*>(&work),reinterpret_cast<void*>(invoke));");
                 line("}");
                 line("template<class S,class F> inline S bolt_schedule(F body) {");
-                line("    auto* state=bolt_capture(std::move(body)); "+kernel_method("Schedule")+"(state);");
+                line("    auto* state=bolt_capture(std::move(body)); "+thread_method("Schedule")+"(state);");
                 line("    S result; result."+field_name("Handle")+"."+field_name("Pointer")+"=state; return result;");
                 line("}");
             }
@@ -409,10 +414,11 @@ namespace bolt {
                     }
                     if(e.owner=="Arena") {
                         if(e.text=="Reset"||e.text=="Dispose")return "("+receiver(target)+")."+(e.text=="Reset"?"reset":"dispose")+"()";
-                        std::string body="("+capture()+"() -> bolt::memory::Arena { ";
+                        const auto owner=arena_owner_type();
+                        std::string body="("+capture()+"() -> "+owner+" { ";
                         std::vector<std::string> types(e.args.size()-1,"ulong");
                         add_arguments(body,e.args,1,types);
-                        return body+"return bolt::memory::Arena(bolt::native::checked_size(b_arg0), bolt::native::checked_size("+(e.text=="Fixed"?"b_arg0":"b_arg1")+"), "+(e.text=="Fixed"?"false":"true")+"); }())";
+                        return body+"return "+owner+"(bolt::native::checked_size(b_arg0), bolt::native::checked_size("+(e.text=="Fixed"?"b_arg0":"b_arg1")+"), "+(e.text=="Fixed"?"false":"true")+"); }())";
                     }
                     if(e.owner=="Intrinsic"&&e.text=="Reinterpret")return "bolt::native::reinterpret_bits<"+cpp_type(e.type)+">("+expression(*e.args[1])+")";
                     if(e.owner=="Runtime") {
@@ -521,19 +527,20 @@ namespace bolt {
                     if(m.name=="Equal")return block_expression(cpp_type(m.type),body+"return "+string_method("Equals", {"string","string"})+"("+args+");");
                     if(m.name=="Format")return block_expression(cpp_type(m.type),body+"return "+args+";");
                 }
-                if(e.owner=="Bolt.Runtime.ExecutionMemory") {
-                    if(m.name=="RunEntry")return block_expression("void",body+"bolt_thread_entry(b_arg0);");
-                    if(m.name=="Entry")return std::string("reinterpret_cast<void*>(&bolt_thread_entry)");
-                    if(m.name=="Invoke")return block_expression("void",body+"reinterpret_cast<void(*)("+class_type("Bolt.Runtime.ThreadResource")+"*, std::uint8_t*)>(b_arg0->"+field_name("Body")+")(b_arg0,b_arg0->"+field_name("Arguments")+"[0]);");
-                }
                 if(e.owner=="Bolt.Runtime.ThreadCallback") {
-                    if(m.name=="Cancel")return block_expression("void",body+kernel_method("Release")+"(static_cast<"+class_type("Bolt.Runtime.ThreadResource")+"*>(b_arg0));");
+                    if(m.name=="Cancel")return block_expression("void",body+thread_method("Release")+"(static_cast<"+class_type("Bolt.Runtime.ThreadResource")+"*>(b_arg0));");
                     if(m.name=="Entry")return std::string("reinterpret_cast<void*>(&bolt_thread_entry)");
                 }
                 if(!e.callback_method.empty()) {
                     const auto& callback=*method_by_id(*program.find_class(e.callback_owner),e.callback_method);
-                    if(e.owner=="Bolt.Runtime.ThreadCallback")
-                        return block_expression(cpp_type(m.type), body+"return bolt_capture([b_handler = b_arg0]() mutable { b_handler."+method_name(callback)+"(); });");
+                    if(e.owner=="Bolt.Runtime.ThreadCallback") {
+                        // Capture copies the original job into its final storage once.
+                        const auto job=cpp_type(m.specialization_types.at(0));
+                        const auto state=class_type("Bolt.Runtime.ThreadResource");
+                        body+="auto invoke=+[]("+state+"*,std::uint8_t* value){ reinterpret_cast<"+job+"*>(value)->"+method_name(callback)+"(); }; ";
+                        return block_expression(cpp_type(m.type),body+"return "+thread_method("Capture")+
+                            "(bolt::native::erased_descriptor<"+job+">(),reinterpret_cast<std::uint8_t*>(const_cast<"+job+"*>(&b_arg0)),reinterpret_cast<void*>(invoke));");
+                    }
                     const auto component=cpp_type(generic_args(e.owner).front());
                     const auto capture=m.name=="ConnectRef"?"b_handler = &b_arg0":"b_handler = std::move(b_arg0)";
                     const auto access=m.name=="ConnectRef"?"b_handler->":"b_handler.";
@@ -633,6 +640,7 @@ namespace bolt {
                 const bool checked=e.kind==K::OptionalValue||e.kind==K::Call||e.kind==K::Default||e.kind==K::Binary||e.kind==K::Assign||e.kind==K::Unary||e.kind==K::Postfix||e.kind==K::Index||e.kind==K::New||e.kind==K::Delete||(e.kind==K::Member&&e.arrow);
                 if (!checked) return std::move(code.text);
                 auto type=e.lvalue?qualified_type(e.type,e.constant)+(is_reference(e.type)?"":"&"):cpp_type(e.type);
+                if(!e.lvalue && e.type=="Arena")type=arena_owner_type();
                 if(e.lvalue&&is_interface(program,e.type)&&(is_reference(e.declared_type)||(e.kind==K::Unary&&e.text=="*")))type=qualified_type(e.type+"&",e.constant);
                 if (!code.block_type.empty()) {
                     // Preserve any conversion between a method's declared result and the checked expression.
@@ -720,7 +728,15 @@ namespace bolt {
                     }
                     return construct(e,true);
                 }
-                if(e.kind==K::Delete)return "bolt::native::checked_delete("+expression(*e.args[0])+")";
+                if(e.kind==K::Delete){
+                    const auto value=expression(*e.args[0]);
+                    if(const auto* registry=program.find_class("Bolt.Runtime.PortableOwnership"); registry &&
+                       registry->token.at.file=="<bolt-stdlib>/System/PortableOwnership.bolt"){
+                        const auto guard=class_type(registry->name)+"::"+method_name(*find_method(*registry,"CheckDelete"));
+                        return "bolt::portable_ownership::checked_delete("+value+", "+guard+")";
+                    }
+                    return "bolt::native::checked_delete("+value+")";
+                }
                 if(e.kind==K::Index) {
                     auto type=e.lvalue?qualified_type(e.type,e.constant)+"&":cpp_type(e.type);
                     const bool snapshot = e.owner == "string" && !readonly_argument(*e.args.at(1));
@@ -819,7 +835,8 @@ namespace bolt {
             }
             std::string variable(const Stmt& s) {
                 std::string init=s.expression?(is_reference(s.type)&&s.constant?"("+expression(*s.expression)+")":cast_to(s.type,expression(*s.expression))):default_value(s.type);
-                return qualified_type(s.type,s.constant)+" "+local_name(s.local_id,s.name)+" = "+guarded(s.expression?s.expression->token.at:s.token.at,qualified_type(s.type,s.constant),init);
+                const auto type=s.type=="Arena" ? std::string(s.constant?"const ":"")+arena_owner_type() : qualified_type(s.type,s.constant);
+                return type+" "+local_name(s.local_id,s.name)+" = "+guarded(s.expression?s.expression->token.at:s.token.at,type,init);
             }
             void expression_statement(const Expr& e) {
                 using K=Expr::Kind;
@@ -1177,7 +1194,7 @@ namespace bolt {
                 // The Itanium C++ ABI omits ordinary return types from symbol names.
                 // Reject older library layouts even for a factory with no parameters.
                 if(program.library_mode || !program.external_sources.empty())
-                    return "namespace bolt_generated::inline abi_v3 {";
+                    return "namespace bolt_generated::inline abi_v4 {";
                 return "namespace bolt_generated {";
             }
             bool dependency_class(const Class& c) const {
@@ -1196,6 +1213,61 @@ namespace bolt {
             std::string body_prefix(const Class& c,const Method* method=nullptr) const {
                 return inline_class(c)||(method&&(method->is_specialization||method->token.at.file.starts_with("<bolt-stdlib>")))?"inline ":"";
             }
+            bool emit_execution_primitive(const Class& c,const Method& m) {
+                if(c.name!="Bolt.Runtime.ExecutionMemory" || c.token.at.file!="<bolt-stdlib>/System/ThreadKernel.bolt")return false;
+                auto arg=[&](std::size_t i){const auto& p=m.parameters.at(i);return local_name(p.local_id,p.name);};
+                auto descriptor=[&](std::size_t i){return "reinterpret_cast<const bolt::native::ErasedValue*>("+arg(i)+")->";};
+                if(m.name=="ActiveSlot")line("return &bolt::portable_threads::active;");
+                else if(m.name=="DefaultRegistry")line("return reinterpret_cast<"+class_type("Bolt.Runtime.WorkerRegistry")+"*>(&bolt::portable_threads::default_registry);");
+                else if(m.name=="Size")line("return "+descriptor(0)+"size;");
+                else if(m.name=="Copy")line(descriptor(1)+"copy("+arg(2)+", "+arg(3)+");");
+                else if(m.name=="Drop")line(descriptor(0)+"drop("+arg(1)+");");
+                else if(m.name=="Descriptor")line("return bolt::native::erased_descriptor<"+cpp_type(m.specialization_types.at(0))+">();");
+                else if(m.name=="ExceptionDescriptor")line("return "+arg(0)+".BoltDescriptor();");
+                else if(m.name=="ExceptionAddress")line("return static_cast<std::uint8_t*>(dynamic_cast<void*>(&"+arg(0)+"));");
+                else if(m.name=="ExceptionBase")line("return "+descriptor(0)+"as_exception("+arg(1)+");");
+                else if(m.name=="Entry")line("return reinterpret_cast<void*>(&bolt_thread_entry);");
+                else if(m.name=="Invoke"){
+                    const auto state=arg(0);
+                    line("reinterpret_cast<void(*)("+class_type("Bolt.Runtime.ThreadResource")+"*,std::uint8_t*)>("+
+                         state+"->"+field_name("Body")+")("+state+", "+state+"->"+field_name("Arguments")+"[0]);");
+                } else return false;
+                return true;
+            }
+            // A borrowed Arena& and SDK allocators keep their ordinary resource
+            // identity. All changes to the exported region and its roots enter Bolt.
+            void emit_arena_adapter(const Class& c) {
+                const auto region=class_type("Bolt.Runtime.Region");
+                auto op=[&](const char* name){return class_type(c.name)+"::"+method_name(*find_method(c,name));};
+                line("class bolt_exported_arena final : public bolt::memory::Arena, public bolt::memory::ExportArenaPolicy {");
+                line("    mutable "+region+" region{};");
+                line("    void* do_allocate(std::size_t bytes,std::size_t alignment) override { return "+op("Reserve")+"(&region,bytes,alignment); }");
+                line("    void track(void* key,void* arg,Cleanup fn) override { "+op("Track")+"(&region,static_cast<std::uint8_t*>(key),static_cast<std::uint8_t*>(arg),reinterpret_cast<std::uint8_t*>(fn)); }");
+                line("    void forget(void* key) noexcept override { "+op("Forget")+"(&region,static_cast<std::uint8_t*>(key)); }");
+                line("    void action(bool dispose) override { "+op("Action")+"(&region,dispose); }");
+                line("    std::size_t statistic(unsigned kind) const noexcept override { return static_cast<std::size_t>("+op("Stat")+"(&region,kind)); }");
+                line("public:");
+                line("    bolt_exported_arena(std::size_t first,std::size_t limit,bool grow) : Arena(nullptr) { "+op("Open")+"(&region,reinterpret_cast<std::uint8_t*>(this),first,limit,grow); }");
+                line("    ~bolt_exported_arena() override { "+op("Action")+"(&region,true); }");
+                line("    std::uint8_t* backing(std::size_t bytes) { try { return static_cast<std::uint8_t*>(append_backing(bytes)); } catch(const std::bad_alloc&) { return nullptr; } catch(const std::length_error&) { return nullptr; } }");
+                line("    void cancel() noexcept { cancel_backing(); }");
+                line("    void release() noexcept { free_backing(); }");
+                line("};");
+            }
+            bool emit_arena_primitive(const Class& c,const Method& m) {
+                if(c.name!="Bolt.Runtime.PortableArena" || c.token.at.file!="<bolt-stdlib>/System/PortableArena.bolt")return false;
+                auto arg=[&](std::size_t i){const auto& p=m.parameters.at(i);return local_name(p.local_id,p.name);};
+                if(m.name=="AddressLimit"){line("return std::numeric_limits<std::uintptr_t>::max();");return true;}
+                const auto value=arg(0);
+                if(m.name=="Address")line("return reinterpret_cast<std::uintptr_t>("+value+");");
+                else if(m.name=="Backing")line("return reinterpret_cast<bolt_exported_arena*>("+value+")->backing(static_cast<std::size_t>("+arg(1)+"));");
+                else if(m.name=="CancelBacking")line("reinterpret_cast<bolt_exported_arena*>("+value+")->cancel();");
+                else if(m.name=="ReleaseBacking")line("reinterpret_cast<bolt_exported_arena*>("+value+")->release();");
+                else if(m.name=="Callback")line("try { reinterpret_cast<bolt::memory::ExportArenaPolicy::Cleanup>("+value+")("+arg(1)+","+arg(2)+"); } catch(...) {}");
+                else return false;
+                return true;
+            }
+
             bool emit_atomic_word(const Class& c,const Method& m) {
                 const auto op=atomic_word_operation(c,m);
                 if(!op)return false;
@@ -1279,8 +1351,15 @@ namespace bolt {
                 const bool threads=kernel && emitted_class(*kernel);
                 if (threads) line("#define BOLT_GENERATED_USES_THREADS 1");
                 const auto* atomics=program.find_class("Bolt.Runtime.AtomicOps");
-                if(threads)line("#include <bolt/detail/HostedIntrinsics.hpp>");
+                if(const auto* execution=program.find_class("Bolt.Runtime.ExecutionMemory"); execution && emitted_class(*execution)) {
+                    line("#include <bolt/detail/ErasedValue.hpp>");
+                    if(const auto* slot=find_method(*execution,"ActiveSlot");slot && concrete(*slot))
+                        line("#include <bolt/detail/WorkerContext.hpp>");
+                }
                 if(atomics && emitted_class(*atomics))line("#include <atomic>");
+                if(const auto* registry=program.find_class("Bolt.Runtime.PortableOwnership"); registry && emitted_class(*registry)
+                   && registry->token.at.file=="<bolt-stdlib>/System/PortableOwnership.bolt")
+                    line("#include <bolt/PortableOwnership.hpp>");
                 if (const auto* strings=program.find_class("Bolt.Runtime.PortableStrings"); strings && emitted_class(*strings))
                     line("#include <bolt/library/detail/UnicodeCase.hpp>");
                 if(mobile_entry)line("#include <bolt/MobileAot.h>");
@@ -1346,7 +1425,8 @@ namespace bolt {
                     if(!c.is_static&&!c.is_struct)parents=" : virtual public bolt::native::ObjectRoot";
                     if(!c.base.empty())parents+=(parents.empty()?" : public ":", public ")+class_type(c.base);
                     if(!c.is_struct)for(const auto& i:c.interfaces)parents+=", virtual public "+class_type(i);
-                    line("class "+std::string(program.library_mode&&!dependency_class(c)&&!inline_class(c)?"BOLT_PROJECT_EXPORT ":"")+class_type(c.name)+(c.is_sealed?" final":"")+parents+" {");
+                    const auto min_alignment=native_abi::minimum_record_alignment(c);
+                    line("class "+(min_alignment>1?"alignas("+std::to_string(min_alignment)+") ":"")+std::string(program.library_mode&&!dependency_class(c)&&!inline_class(c)?"BOLT_PROJECT_EXPORT ":"")+class_type(c.name)+(c.is_sealed?" final":"")+parents+" {");
                     ++indent;
                     line("public:");
                     line("static void bolt_internal_initialize();");
@@ -1451,6 +1531,7 @@ namespace bolt {
                     line("static_assert(sizeof("+storage+") >= sizeof(pthread_mutex_t) && alignof("+storage+") >= alignof(pthread_mutex_t));");
                     line("#endif");
                 }
+                if(const auto* arena=portable_arena())emit_arena_adapter(*arena);
                 if(threads)thread_adapters();
                 if (const auto* handle=program.find_class("Bolt.Runtime.IO.StreamHandle"); handle && emitted_class(*handle) &&
                     handle->token.at.file=="<bolt-stdlib>/System/IO/StreamHandle.bolt")
@@ -1508,6 +1589,11 @@ namespace bolt {
                         line(signature+" {");
                     }else line(body_prefix(c,&m)+cpp_type(m.type)+" "+class_type(c.name)+"::"+method_name(m)+"("+parameters(m)+")"+accessor_const(m)+" {");
                     ++indent;
+                    if(c.name=="Bolt.Runtime.PortableOwnership" && c.token.at.file=="<bolt-stdlib>/System/PortableOwnership.bolt" &&
+                       (m.name=="Gates" || m.name=="Heads")){
+                        line(std::string("return bolt::portable_ownership::")+(m.name=="Gates"?"gates;":"heads;"));
+                        --indent;line("}");continue;
+                    }
                     if(c.name=="Bolt.Runtime.TypedMemory" && c.token.at.file=="<bolt-stdlib>/System/TypedMemory.bolt" &&
                        m.specialization_types.size()==1 && (m.name=="Copy" || m.name=="Address")){
                         const auto& value=m.parameters.front();
@@ -1517,7 +1603,7 @@ namespace bolt {
                         --indent;line("}");
                         continue;
                     }
-                    if (emit_atomic_word(c,m) || emit_string_primitive(c, m)) {
+                    if (emit_execution_primitive(c,m) || emit_arena_primitive(c,m) || emit_atomic_word(c,m) || emit_string_primitive(c, m)) {
                         --indent;line("}");
                         continue;
                     }
@@ -1552,9 +1638,11 @@ namespace bolt {
                 line("try {");
                 ++indent;
                 if(threads) {
-                    line("alignas(8) std::uint8_t b_registry[8+sizeof(void*)]{};");
-                    line("auto* b_previous=bolt::platform::ExecutionMemory::Activate(b_registry);");
-                    line("auto b_workers=bolt::library::Finally([&]{ bolt_generated::"+kernel_method("Sweep")+"(b_registry,true); bolt::platform::ExecutionMemory::Activate(b_previous); });");
+                    line("bolt_generated::"+class_type("Bolt.Runtime.WorkerRegistry")+" b_registry{};");
+                    line("auto* b_context=reinterpret_cast<std::uint8_t*>(&b_registry);");
+                    const auto activate="bolt_generated::"+thread_method("Activate","Bolt.Runtime.ExecutionMemory");
+                    line("auto* b_previous="+activate+"(b_context);");
+                    line("auto b_workers=bolt::library::Finally([&]{ bolt_generated::"+thread_method("Sweep")+"(b_context,true); "+activate+"(b_previous); });");
                 }
                 if(mobile_entry){
                     line("if(argc < 0 || (argc && !argv))return 1;");
@@ -1617,6 +1705,9 @@ namespace bolt {
     // namespace
     Program prepare_cpp_emission(const Program& original);
     static std::string emit_entry(const Program& program,bool mobile) {
+        if(const auto* memory=program.find_class("Bolt.Runtime.ExecutionMemory");memory && emitted_class(*memory) && memory->is_native &&
+           !program.preprocessor.defines.contains("BoltCppCompatibility"))
+            return emit_entry(prepare_cpp_emission(program),mobile);
         if(const auto* kernel=program.find_class("Bolt.Runtime.ThreadKernel");kernel && emitted_class(*kernel) &&
            kernel->token.at.file=="<bolt-stdlib>/System/ThreadKernel.bolt" && !find_method(*kernel,"Schedule"))
             return emit_entry(prepare_cpp_emission(program),mobile);

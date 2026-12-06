@@ -33,7 +33,7 @@ static class Program {
         Both a; a.Owned.Reset(23); a.Alias=first;
         Both b=a; b.Alias=b.Alias; b.Owned.Get()++;
         if (a.Owned.Get()!=23 || b.Owned.Get()!=24 || b.Alias.Borrow()!=first.Borrow()) return 2;
-#ifndef BoltCppCompatibility
+#if !BoltCppCompatibility || Android || IOS || Web
         try { delete first.Borrow(); return 3; } catch (InvalidOperationException& e) {}
         try { delete b.Owned.Borrow(); return 4; } catch (InvalidOperationException& e) {}
 #endif

@@ -12,6 +12,12 @@ Choose the host that will run the compiler and the target that will run the resu
 | iOS and simulator | Desktop emitter and Apple toolchain or supported cross toolchain | Script XCFramework archive |
 | Browser | Desktop emitter linked by Emscripten, or the browser interpreter SDK | ES module and WebAssembly companion, or source executed through the interpreter |
 
+## Memory and threads in Android, iOS and Web exports
+
+Bolt source implements arena allocation and growth, registers typed destructors, checks explicit deletes against live owners and manages worker contexts and joins. These exports still generate C++20. The SDK supplies the PMR resource and backing blocks for arenas, concrete C++ copy and destructor operations, thread-local storage and the callback that enters Bolt from pthreads. The browser export uses Emscripten's pthread implementation and Web Workers. The console reads and writes buffered libc streams. Clearing the browser console calls JavaScript.
+
+Rebuild script modules, separately compiled project libraries, and their SDK dependencies together when upgrading to this version. Project libraries emitted as C++ now use the inline namespace `abi_v4`. Static script modules in the same executable share ownership checks and the worker context. Each mobile module retains its own script statics across calls to its entry point. [Ownership and arena semantics](Types-and-Ownership.md)
+
 ## Desktop builds
 
 For an executable project, start with `bolt compile . --release` and read the artifact path in its output. Use `--require-native` when direct code generation is a requirement. A linked program may depend on `BoltRuntime` and other shared libraries. Package the dependencies for that specific build. Test the distributed folder on the intended target, with the developer SDK removed from the executable search path. Keep compiler, runtime and headers from a matching build. For native dependencies see the `[native]` manifest settings. [Projects](Projects.md)

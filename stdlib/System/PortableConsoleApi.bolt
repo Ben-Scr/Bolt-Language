@@ -1,0 +1,25 @@
+#if Android || IOS || Web
+namespace Bolt.Runtime.PortableConsoleApi;
+
+// stdout is a target-libc macro. fwrite uses the target's size_t.
+[Header("bolt/detail/ConsoleAbi.h"), Native("bolt_console_stdout")]
+extern "C" void* Output();
+#if ARM32 || X86
+[Header("bolt/detail/ConsoleAbi.h"), Native("bolt_console_fwrite")]
+extern "C" uint Write(const byte* data,uint size,uint count,void* stream);
+[Header("stdlib.h"), Native("realloc")] extern "C" void* Resize(void* data,uint size);
+#else
+[Header("bolt/detail/ConsoleAbi.h"), Native("bolt_console_fwrite")]
+extern "C" ulong Write(const byte* data,ulong size,ulong count,void* stream);
+[Header("stdlib.h"), Native("realloc")] extern "C" void* Resize(void* data,ulong size);
+#endif
+[Header("stdlib.h"), Native("free")] extern "C" void Free(void* data);
+[Header("stdio.h"), Native("getchar")] extern "C" int Get();
+[Header("stdio.h"), Native("putchar")] extern "C" int Put(int value);
+[Header("stdio.h"), Native("fflush")] extern "C" int Flush(void* stream);
+#ifdef Web
+[Header("bolt/detail/ConsoleAbi.h"), Native("bolt_web_console_clear")] extern "C" void ClearBrowser();
+#else
+[Header("unistd.h"), Native("isatty")] extern "C" int IsTerminal(int fd);
+#endif
+#endif

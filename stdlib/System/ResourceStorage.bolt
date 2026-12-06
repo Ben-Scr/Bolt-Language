@@ -5,10 +5,17 @@ namespace Bolt.Runtime;
 static class ResourceStorage {
 public:
     byte* Allocate(ulong bytes) {
+#if Android && (ARM32 || X86)
+        if(bytes>uint.MaxValue)return null;
+#endif
 #ifdef Windows
         return (byte*)Bolt.Runtime.Windows.HeapAlloc(Bolt.Runtime.Windows.GetProcessHeap(),8u,bytes);
 #else
+#if Android && (ARM32 || X86)
+        return Bolt.Runtime.Threading.Calloc(1u,(uint)bytes);
+#else
         return Bolt.Runtime.Threading.Calloc(1ul,bytes);
+#endif
 #endif
     }
     void Free(byte* data) {

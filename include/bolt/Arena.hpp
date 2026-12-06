@@ -29,6 +29,19 @@ struct Scope {
     Scope& operator=(const Scope&)=delete;
 };
 
+// Portable exports implement these operations in their generated Bolt module.
+// Keep Arena's layout and memory_resource vtable compatible with SDK clients.
+class ExportArenaPolicy {
+public:
+    using Cleanup = void(*)(void*,bool);
+    virtual void track(void* address,void* argument,Cleanup cleanup)=0;
+    virtual void forget(void* address) noexcept=0;
+    virtual void action(bool dispose)=0;
+    virtual std::size_t statistic(unsigned property) const noexcept=0;
+protected:
+    ~ExportArenaPolicy()=default;
+};
+
 // Control structures live outside the user backing budget. Payload, alignment
 // padding and obsolete buffers occupy the bounded backing blocks until reset.
 class Arena:public std::pmr::memory_resource {
@@ -107,23 +120,46 @@ public:
     ~Arena(){cleanup();blocks_.clear();auto i=std::find(arenas.begin(),arenas.end(),this);if(i!=arenas.end())arenas.erase(i);}
     void* allocate(std::size_t bytes,std::size_t alignment=alignof(std::max_align_t)){return do_allocate(bytes,alignment);}
     void remove_root(void* value) noexcept {
+        if(auto* policy=dynamic_cast<ExportArenaPolicy*>(this)){policy->forget(value);return;}
         for(auto i=roots_.end();i!=roots_.begin();){
             if((--i)->address==value){roots_.erase(i);return;}
         }
     }
-    void add_root(void* p,std::function<void(void*)> cleanup_fn){check();roots_.push_back({p,std::move(cleanup_fn)});}
-    void reset(){check();cleanup();for(auto& b:blocks_)b.offset=0;used_=0;}
-    void dispose(){if(disposed_)return;check();cleanup();blocks_.clear();used_=capacity_=0;disposed_=true;}
+    void add_root(void* p,std::function<void(void*)> cleanup_fn){
+        if(auto* policy=dynamic_cast<ExportArenaPolicy*>(this)){
+            // SDK callbacks may capture state. Transfer that state only after
+            // the Bolt root node exists. Removing the root discards the callback.
+            auto root=std::make_unique<Root>(Root{p,std::move(cleanup_fn)});
+            policy->track(p,root.get(),[](void* arg,bool run){
+                std::unique_ptr<Root> callback(static_cast<Root*>(arg));
+                if(run)callback->cleanup(callback->address);
+            });
+            root.release();
+        } else {check();roots_.push_back({p,std::move(cleanup_fn)});}
+    }
+    template<class T> void add_typed_root(T* value) {
+        if(auto* policy=dynamic_cast<ExportArenaPolicy*>(this))
+            policy->track(value,value,[](void* arg,bool run){if(run)static_cast<T*>(arg)->~T();});
+        else add_root(value,[](void* arg){static_cast<T*>(arg)->~T();});
+    }
+    void reset(){
+        if(auto* policy=dynamic_cast<ExportArenaPolicy*>(this)){policy->action(false);return;}
+        check();cleanup();for(auto& b:blocks_)b.offset=0;used_=0;
+    }
+    void dispose(){
+        if(auto* policy=dynamic_cast<ExportArenaPolicy*>(this)){policy->action(true);return;}
+        if(disposed_)return;check();cleanup();blocks_.clear();used_=capacity_=0;disposed_=true;
+    }
     bool owns(const void* p) const noexcept {
         const auto a=reinterpret_cast<std::uintptr_t>(p);
         for(const auto& b:blocks_){const auto start=reinterpret_cast<std::uintptr_t>(b.data);if(a>=start&&a-start<b.capacity)return true;}
         return false;
     }
-    std::size_t used()const noexcept{return used_;}
-    std::size_t capacity()const noexcept{return capacity_;}
-    std::size_t peak()const noexcept{return peak_;}
-    std::size_t limit()const noexcept{return limit_;}
-    bool disposed()const noexcept{return disposed_;}
+    std::size_t used()const noexcept{auto* p=dynamic_cast<const ExportArenaPolicy*>(this);return p?p->statistic(0):used_;}
+    std::size_t capacity()const noexcept{auto* p=dynamic_cast<const ExportArenaPolicy*>(this);return p?p->statistic(1):capacity_;}
+    std::size_t peak()const noexcept{auto* p=dynamic_cast<const ExportArenaPolicy*>(this);return p?p->statistic(2):peak_;}
+    std::size_t limit()const noexcept{auto* p=dynamic_cast<const ExportArenaPolicy*>(this);return p?p->statistic(3):limit_;}
+    bool disposed()const noexcept{auto* p=dynamic_cast<const ExportArenaPolicy*>(this);return p?p->statistic(4):disposed_;}
     std::size_t BoltHash() const noexcept { return std::hash<const Arena*>{}(this); }
 };
 inline Arena* owner_of(const void* p) noexcept {if(p)for(auto* a:arenas)if(a->owns(p))return a;return nullptr;}

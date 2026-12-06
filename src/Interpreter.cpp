@@ -50,7 +50,7 @@ namespace bolt {
             return file.ends_with("/System/WindowsApi.bolt")||file.ends_with("/System/LinuxApi.bolt")||
                    file.ends_with("/System/MacOSApi.bolt")||file.ends_with("/System/PosixThreadApi.bolt")||
                    file.ends_with("/System/ThreadLocalApi.bolt")||file.ends_with("/System/PlatformRandomApi.bolt")||
-                   file.ends_with("/System/HostedDateTimeApi.bolt");
+                   file.ends_with("/System/HostedDateTimeApi.bolt")||file.ends_with("/System/PortableConsoleApi.bolt");
         }
         // The interpreter is itself a C++ execution engine and cannot execute the
         // raw platform FFI used by compiled Console. Keep only its host-stream

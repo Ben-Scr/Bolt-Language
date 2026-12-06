@@ -1,0 +1,58 @@
+#if Android || IOS || Web
+import System
+namespace Bolt.Runtime;
+
+// The exported script modules in one linked application share these buckets.
+// Nodes contain two native pointers (payload, next), including on 32-bit targets.
+static class PortableOwnership {
+    static ulong* Gates() { return null; }
+    static byte** Heads() { return null; }
+    static uint Bucket(const byte* value) {
+        ulong address = MemoryOps.Address(value) >> 3;
+        return (uint)((address ^ (address >> 17)) & 255ul);
+    }
+    static void Lock(uint index) {
+        while (AtomicOps.Cas(Gates()[index], 0ul, 1ul) != 0ul) {}
+    }
+    static void Unlock(uint index) { AtomicOps.Exchange(Gates()[index], 0ul); }
+    static byte** Find(uint index, const byte* value) {
+        byte** link = &Heads()[index];
+        while (*link != null) {
+            byte** node = (byte**)*link;
+            if (node[0] == value) break;
+            link = &node[1];
+        }
+        return link;
+    }
+public:
+    // The caller owns the fresh payload until registration succeeds.
+    static void Claim(byte* value) {
+        byte** node = (byte**)ResourceStorage.Allocate(2ul * (ulong)sizeof(byte*));
+        if (node == null) throw OutOfMemoryException("Cannot register an owned allocation.");
+        uint index = Bucket(value);
+        node[0] = value;
+        Lock(index);
+        node[1] = Heads()[index];
+        Heads()[index] = (byte*)node;
+        Unlock(index);
+    }
+    static void Relinquish(byte* value) {
+        if (value == null) return;
+        uint index = Bucket(value);
+        Lock(index);
+        byte** link = Find(index,value);
+        byte** node = (byte**)*link;
+        if (node != null) *link = node[1];
+        Unlock(index);
+        ResourceStorage.Free((byte*)node);
+    }
+    static void CheckDelete(const byte* value) {
+        if (value == null) return;
+        uint index = Bucket(value);
+        Lock(index);
+        bool owned = *Find(index,value) != null;
+        Unlock(index);
+        if (owned) throw InvalidOperationException("Release the owner before deleting its payload.");
+    }
+}
+#endif

@@ -1,4 +1,4 @@
-#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
+#if BoltStandaloneCore || Android || IOS || Web || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 namespace Bolt.Runtime;
 
 struct RegionBlock {
@@ -14,6 +14,9 @@ struct RegionRoot {
 public:
     RegionRoot* Next;
     byte* Value, Descriptor;
+#if Android || IOS || Web
+    byte* Argument;
+#endif
 }
 struct Region {
 public:
@@ -29,16 +32,30 @@ public:
 #endif
 }
 
-// Both native profiles use the same bounded first-fit allocator. EarlierSpace
+// Direct native and portable exports share this bounded first-fit allocator. EarlierSpace
 // counts unaligned free bytes so a later request with a different alignment can
 // still reuse holes in earlier blocks. None of the control records consume the
 // user-visible arena budget.
 static class ArenaBlocks {
+    static ulong Prefix() {
+#if Android || IOS || Web
+        // Preserve the backing allocator's alignment on 32-bit ABIs too.
+        return ((ulong)sizeof(RegionBlock)+15ul)&~15ul;
+#else
+        return (ulong)sizeof(RegionBlock);
+#endif
+    }
     static RegionBlock* NewBlock(Region* state,ulong capacity) {
-        ulong prefix=(ulong)sizeof(RegionBlock);
+        ulong prefix=Prefix();
+#if Android || IOS || Web
+        if(capacity>PortableArena.AddressLimit()-prefix)return null;
+#else
         if(capacity>ulong.MaxValue-prefix)return null;
+#endif
 #ifdef BoltStandaloneCore
         RegionBlock* block=(RegionBlock*)ResourceStorage.Allocate(prefix+capacity);
+#elif Android || IOS || Web
+        RegionBlock* block=(RegionBlock*)PortableArena.Backing(state->Adapter,prefix+capacity);
 #else
         RegionBlock* block=(RegionBlock*)HostedArena.Backing(state->Adapter,prefix+capacity);
 #endif
@@ -64,9 +81,14 @@ public:
         return state->Clearing ? 4 : 0;
     }
     static byte* Attempt(Region* state,RegionBlock* block,ulong bytes,ulong alignment,bool clear) {
-        byte* payload=&((byte*)block)[(ulong)sizeof(RegionBlock)];
+        byte* payload=&((byte*)block)[Prefix()];
         byte* position=&payload[block->Used];
-        ulong address=*((ulong*)&position),mask=alignment-1ul;
+#if Android || IOS || Web
+        ulong address=PortableArena.Address(position);
+#else
+        ulong address=*((ulong*)&position);
+#endif
+        ulong mask=alignment-1ul;
         ulong padding=(alignment-(address&mask))&mask;
         ulong room=block->Capacity-block->Used;
         if(padding>room || bytes>room-padding)return null;
@@ -102,6 +124,8 @@ public:
         if(result==null) {
 #ifdef BoltStandaloneCore
             ResourceStorage.Free((byte*)block);
+#elif Android || IOS || Web
+            PortableArena.CancelBacking(state->Adapter);
 #else
             HostedArena.CancelBacking(state->Adapter);
 #endif
@@ -137,7 +161,9 @@ public:
             block=next;
         }
         if(dispose!=0){
-#ifndef BoltStandaloneCore
+#if Android || IOS || Web
+            PortableArena.ReleaseBacking(state->Adapter);
+#elif !BoltStandaloneCore
             HostedArena.ReleaseBacking(state->Adapter);
 #endif
             state->First=null;state->Last=null;state->Capacity=0ul;state->Disposed=true;

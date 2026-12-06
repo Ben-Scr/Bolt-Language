@@ -27,6 +27,43 @@ public:
 }
 struct ThreadHandle { public: ThreadResource* Pointer; }
 
+#if BoltCppCompatibility || Android || IOS || Web
+// Each host entry has a separate join list. Workers inherit its address and
+// nested invocations restore the registry that was active on the calling thread.
+struct WorkerRegistry { public: ulong Gate; byte* Head; }
+static class ExecutionMemory {
+    // These storage addresses are shared even across separately named mobile modules.
+    static byte** ActiveSlot() { return null; }
+    static WorkerRegistry* DefaultRegistry() { return null; }
+public:
+    byte* Context() {
+        byte* current=*ActiveSlot();
+        if(current!=null)return current;
+        return (byte*)DefaultRegistry();
+    }
+    byte* Activate(byte* context) {
+        byte** slot=ActiveSlot();byte* previous=*slot;*slot=context;return previous;
+    }
+    byte* Registry(byte* context) { return context; }
+    void RunEntry(ThreadResource* state) {
+        byte* previous=Activate(state->Context);
+        try { ThreadKernel.Run(state); }
+        finally { Activate(previous);ThreadKernel.Release(state); }
+    }
+    void OutOfMemory(byte* context) { throw System.OutOfMemoryException("Cannot allocate a Bolt value."); }
+    // The export emits these operations from the target's concrete C++ type
+    // descriptor or OS calling convention. They carry no scheduling policy.
+    ulong Size(byte* descriptor) { return 0ul; }
+    void Copy(byte* context,byte* descriptor,byte* dest,byte* source) {}
+    void Drop(byte* descriptor,byte* value) {}
+    byte* Descriptor<T>() { return null; }
+    byte* ExceptionDescriptor(System.Exception& error) { return null; }
+    byte* ExceptionAddress(System.Exception& error) { return null; }
+    System.Exception* ExceptionBase(byte* type,byte* value) { return null; }
+    void Invoke(ThreadResource* state) {}
+    void* Entry() { return null; }
+}
+#else
 [Native("bolt::platform::ExecutionMemory")]
 static class ExecutionMemory {
 public:
@@ -50,16 +87,9 @@ public:
     byte* Descriptor<T>();
     void RunEntry(ThreadResource* state);
     void Invoke(ThreadResource* state);
-#if !(BoltCppCompatibility || Android || IOS || Web)
     void CloneNew(byte* context,byte* descriptor,byte* dest,byte* source);
-#endif
-#if BoltCppCompatibility || Android || IOS || Web
-    byte* ExceptionDescriptor(System.Exception& error);
-    byte* ExceptionAddress(System.Exception& error);
-    System.Exception* ExceptionBase(byte* type,byte* value);
-    void* Entry();
-#endif
 }
+#endif
 
 // No managed temporaries in these routines. They can run during value cleanup,
 // including when the caller is unwinding an exception.
@@ -93,7 +123,8 @@ public:
     ThreadResource* Create(ThreadResourceKind kind,ulong count=0ul) {
         ulong header=(ulong)sizeof(ThreadResource);
         ulong pairBytes=2ul*(ulong)sizeof(byte*);
-        if(count>(ulong.MaxValue-header)/pairBytes)return null;
+        ulong maximum=sizeof(byte*)==4 ? 4294967295ul : ulong.MaxValue;
+        if(count>(maximum-header)/pairBytes)return null;
         ThreadResource* p=(ThreadResource*)Allocate(header+count*pairBytes);
         if(p==null)return null;
         p->References=1ul; p->Kind=kind;
@@ -224,7 +255,9 @@ public:
         DropArguments(p);
         if(p->HasResult)DropValue(p->ResultType,p->Result);else Free(p->Result);
         DropValue(p->FaultType,p->Fault);
+#if !(BoltCppCompatibility || Android || IOS || Web)
         if(p->Context!=null)ExecutionMemory.Dispose(p->Context);
+#endif
 #ifndef Windows
         if(p->Kind==ThreadResourceKind.Mutex || p->Kind==ThreadResourceKind.Completion)Bolt.Runtime.Threading.MutexDestroy((void*)&p->Gate);
         if(p->Kind==ThreadResourceKind.Condition || p->Kind==ThreadResourceKind.Completion)Bolt.Runtime.Threading.ConditionDestroy((void*)&p->Changed);
@@ -364,10 +397,11 @@ public:
     void RegistryLock(ulong* gate){while(AtomicOps.Cas(*gate,0ul,1ul)!=0ul)Bolt.Runtime.Threading.RegistryYield();}
     void Sweep(byte* ctx,bool wait) {
         byte* registry=ExecutionMemory.Registry(ctx);
-        ThreadResource** head=(ThreadResource**)&registry[8];
+        byte** head=(byte**)&registry[8];
         while(true){
             RegistryLock((ulong*)registry);
-            ThreadResource** link=head;
+            ThreadResource* first=(ThreadResource*)*head;
+            ThreadResource** link=&first;
             ThreadResource* retired=null;
             while(*link!=null){
                 ThreadResource* p=*link;
@@ -375,6 +409,7 @@ public:
                     *link=p->Next;p->Next=retired;retired=p;
                 }else link=&p->Next;
             }
+            *head=(byte*)first;
             AtomicOps.Cas(*(ulong*)registry,1ul,0ul);
             if(retired==null)return;
             while(retired!=null){
@@ -402,8 +437,8 @@ public:
         if(!started){Release(p);return false;}
         byte* registry=ExecutionMemory.Registry(ctx);
         RegistryLock((ulong*)registry);
-        ThreadResource** head=(ThreadResource**)&registry[8];
-        Retain(p);p->Next=*head;*head=p;
+        byte** head=(byte**)&registry[8];
+        Retain(p);p->Next=(ThreadResource*)*head;*head=(byte*)p;
         AtomicOps.Cas(*(ulong*)registry,1ul,0ul);return true;
     }
 }

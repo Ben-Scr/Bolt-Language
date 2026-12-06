@@ -2,14 +2,67 @@
 import System
 namespace Bolt.Runtime;
 
-[Native("bolt::platform::HostConsole")]
 public static class HostConsole
 {
 public:
-    void Write(const string& text);
-    void WriteLine(const string& text);
-    string ReadLine();
-    void ClearDisplay();
+    void Write(const string& text) {
+        ulong length=0ul;
+        byte* data=NativeString.Bytes(text,length);
+        if(length==0ul)return;
+#if X86 || ARM32
+        Bolt.Runtime.PortableConsoleApi.Write(data,1u,(uint)length,Bolt.Runtime.PortableConsoleApi.Output());
+#else
+        Bolt.Runtime.PortableConsoleApi.Write(data,1ul,length,Bolt.Runtime.PortableConsoleApi.Output());
+#endif
+    }
+    void WriteLine(const string& text) {
+        Write(text);
+        Bolt.Runtime.PortableConsoleApi.Put(10);
+        Bolt.Runtime.PortableConsoleApi.Flush(Bolt.Runtime.PortableConsoleApi.Output());
+    }
+    string ReadLine() {
+        // Keep prompts visible and consume exactly one line from the C stream.
+        // getline on these targets removed LF and preserved CR and embedded NUL.
+        Bolt.Runtime.PortableConsoleApi.Flush(Bolt.Runtime.PortableConsoleApi.Output());
+        ConsoleBuffer local;
+        byte* data=(byte*)&local;
+        byte* heap=null;
+        ulong length=0ul, capacity=(ulong)sizeof(ConsoleBuffer);
+        try {
+            while(true) {
+                int unit=Bolt.Runtime.PortableConsoleApi.Get();
+                if(unit<0 || unit==10)break;
+                if(length==capacity) {
+                    ulong maximum=MemoryOps.MaximumSize();
+                    if(capacity==maximum)throw OutOfMemoryException("Console input is too large.");
+                    capacity=capacity>maximum/2ul ? maximum : capacity*2ul;
+#if X86 || ARM32
+                    byte* next=(byte*)Bolt.Runtime.PortableConsoleApi.Resize(heap,(uint)capacity);
+#else
+                    byte* next=(byte*)Bolt.Runtime.PortableConsoleApi.Resize(heap,capacity);
+#endif
+                    if(next==null)throw OutOfMemoryException("Cannot grow the console input buffer.");
+                    if(heap==null)for(ulong i=0ul;i<length;i++)next[i]=data[i];
+                    heap=next;data=next;
+                }
+                data[length++]=(byte)unit;
+            }
+            return NativeString.FromUtf8(data,length);
+        } finally { Bolt.Runtime.PortableConsoleApi.Free(heap); }
+    }
+    void ClearDisplay() {
+#ifdef Web
+        Bolt.Runtime.PortableConsoleApi.ClearBrowser();
+#else
+        if(Bolt.Runtime.PortableConsoleApi.IsTerminal(1)!=0){
+            Bolt.Runtime.PortableConsoleApi.Put(27);
+            Write("[2J");
+            Bolt.Runtime.PortableConsoleApi.Put(27);
+            Write("[H");
+            Bolt.Runtime.PortableConsoleApi.Flush(Bolt.Runtime.PortableConsoleApi.Output());
+        }
+#endif
+    }
 }
 
 public static class HostDateTime

@@ -44,6 +44,16 @@ public:
     void Run() { Total.Add(Pending.Result); }
 }
 
+#if BoltCppCompatibility || Android || IOS || Web
+class RegistryJob {
+public:
+    byte* Expected;
+    Atomic<int> Confirmed;
+    RegistryJob(byte* expected, Atomic<int> confirmed) : Expected(expected), Confirmed(confirmed) {}
+    void Run() { if(Bolt.Runtime.ExecutionMemory.Context()==Expected)Confirmed.Add(1); }
+}
+#endif
+
 static class Program {
 public:
     static void Add(Atomic<int> count, int amount) { count.Add(amount); }
@@ -108,6 +118,35 @@ public:
             catch (WorkerCanceled& error) { if(error.Code!=27)return 19; }
         }
         if(!canceled.IsCanceled || canceled.IsFaulted || UnwrittenResult.Destructions!=0)return 20;
+#if BoltCppCompatibility || Android || IOS || Web
+        // An embedded host can invoke another entry while its own registry is active.
+        Bolt.Runtime.WorkerRegistry registry;
+        byte* nested=(byte*)&registry;
+        byte* outer=Bolt.Runtime.ExecutionMemory.Context();
+        byte* previous=Bolt.Runtime.ExecutionMemory.Activate(nested);
+        try {
+            Atomic<int> confirmed;
+            Thread check=Thread.Start(RegistryJob(nested,confirmed));
+            if(previous!=outer || !check.Join(3000) || confirmed.Load()!=1)return 21;
+        } finally {
+            Bolt.Runtime.ThreadKernel.Sweep(nested,true);
+            Bolt.Runtime.ExecutionMemory.Activate(previous);
+        }
+        if(Bolt.Runtime.ExecutionMemory.Context()!=outer || registry.Head!=null)return 22;
+        previous=Bolt.Runtime.ExecutionMemory.Activate(null);
+        byte* fallback=Bolt.Runtime.ExecutionMemory.Context();
+        try {
+            Atomic<int> confirmed;
+            Thread check=Thread.Start(RegistryJob(fallback,confirmed));
+            if(fallback==outer || !check.Join(3000) || confirmed.Load()!=1)return 24;
+        } finally {
+            Bolt.Runtime.ThreadKernel.Sweep(fallback,true);
+            Bolt.Runtime.ExecutionMemory.Activate(previous);
+        }
+#if Android && (ARM32 || X86)
+        if(Bolt.Runtime.ThreadKernel.Create(Bolt.Runtime.ThreadResourceKind.Word,536870912ul)!=null)return 23;
+#endif
+#endif
         return 0;
     }
 }
