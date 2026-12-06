@@ -586,16 +586,23 @@ private:
                 product[i] = value & mask; carry = value > mask ? 1ul : 0ul;
             }
         }
-        double fraction = 0.0, weight = 0.5;
+        // Keep the bits below the first binary64 significand in a second
+        // word until multiplication by Pi/2. Rounding the fraction first
+        // loses precision near zeros of sine and cosine at large arguments.
+        double fraction = 0.0, tail = 0.0, weight = 0.5;
         int significant = 0;
-        for (int position = shift - 1; position >= 0 && significant < 64; position--)
+        for (int position = shift - 1; position >= 0 && significant < 106; position--)
         {
             int bit = Bit(product, position);
-            if (bit != 0) fraction += weight;
+            if (bit != 0) {
+                if (significant < 53) fraction += weight;
+                else tail += weight;
+            }
             if (bit != 0 || significant != 0) significant++;
             weight *= 0.5;
         }
-        double remainder = fraction * 1.570796326794896558 + fraction * 6.1232339957367660359e-17;
+        double remainder = 0.0, residual = 0.0;
+        Multiply(fraction, tail, 1.570796326794896558, 6.1232339957367660359e-17, remainder, residual);
         return up ? Negate(remainder) : remainder;
     }
     int Bit(const ulong[]& digits, int position) { return (int)((digits[position / 24] >> (position % 24)) & 1ul); }

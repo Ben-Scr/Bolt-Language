@@ -3223,7 +3223,37 @@ public:
     string Format(double value, int precision) { return FromBits(Reinterpret<ulong>(value), 52, 11, precision); }
 }
 )BOLT_LIB"},
+{"<bolt-stdlib>/System/HostedDateTimeApi.bolt", R"BOLT_LIB(#if Web || Android || IOS
+namespace Bolt.Runtime.HostTime;
+
+// These names refer to the target SDK's C types. In particular time_t and
+// the fields in timespec need not have the same widths across hosted ABIs.
+[Native("time_t")]
+public enum TimeValue : long { Zero = 0 }
+[Native("timespec")]
+public struct ClockSample
+{
+public:
+    long tv_sec, tv_nsec;
+}
+[Native("tm")]
+public struct Calendar
+{
+public:
+    int tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year, tm_isdst;
+    long tm_gmtoff;
+}
+
+[Header("time.h"), Native("clock_gettime")]
+extern "C" int ReadClock(int clock, ClockSample* sample);
+[Header("time.h"), Native("localtime_r")]
+extern "C" Calendar* LocalTime(TimeValue* stamp, Calendar* calendar);
+[Header("time.h"), Native("mktime")]
+extern "C" long MakeTime(Calendar* calendar);
+#endif
+)BOLT_LIB"},
 {"<bolt-stdlib>/System/HostedPlatform.bolt", R"BOLT_LIB(#if Web || Android || IOS
+import System
 namespace Bolt.Runtime;
 
 [Native("bolt::platform::HostConsole")]
@@ -3236,15 +3266,49 @@ public:
     void ClearDisplay();
 }
 
-[Native("bolt::platform::HostDateTime")]
 public static class HostDateTime
 {
+private:
+    void LocalTime(long seconds, Bolt.Runtime.HostTime.Calendar& calendar)
+    {
+        // The checked cast to the SDK's time_t preserves overflow on 32-bit Android.
+        Bolt.Runtime.HostTime.TimeValue stamp = (Bolt.Runtime.HostTime.TimeValue)seconds;
+        if (Bolt.Runtime.HostTime.LocalTime(&stamp, &calendar) == null)
+            throw ArgumentOutOfRangeException("Local time is outside the platform-supported range.");
+    }
 public:
-    long UtcNowTicks();
-    long OffsetSeconds(long ticks);
-    long LocalMidnightTicks(long ticks);
-}
+    long UtcNowTicks()
+    {
+        Bolt.Runtime.HostTime.ClockSample sample;
+        if (Bolt.Runtime.HostTime.ReadClock(0, &sample) != 0)
+            throw InvalidOperationException("Cannot read the realtime clock.");
+        return sample.tv_sec * 10000000l + sample.tv_nsec / 100l;
+    }
 
+    long OffsetSeconds(long ticks)
+    {
+        Bolt.Runtime.HostTime.Calendar calendar;
+        LocalTime(CalendarMath.FloorDiv(ticks, 10000000l), calendar);
+        return calendar.tm_gmtoff;
+    }
+
+    long LocalMidnightTicks(long ticks)
+    {
+        Bolt.Runtime.HostTime.Calendar calendar, checked;
+        LocalTime(CalendarMath.FloorDiv(ticks, 10000000l), calendar);
+        calendar.tm_sec = 0;
+        calendar.tm_min = 0;
+        calendar.tm_hour = 0;
+        calendar.tm_isdst = -1;
+        long midnight = Bolt.Runtime.HostTime.MakeTime(&calendar);
+        // -1 can be a valid time. Check the normalized date after mktime.
+        LocalTime(midnight, checked);
+        if (checked.tm_year != calendar.tm_year || checked.tm_mon != calendar.tm_mon ||
+            checked.tm_mday != calendar.tm_mday)
+            throw ArgumentOutOfRangeException("Local midnight is outside the platform-supported range.");
+        return midnight * 10000000l;
+    }
+}
 #endif
 )BOLT_LIB"},
 {"<bolt-stdlib>/System/HostedThreadOps.bolt", R"BOLT_LIB(namespace Bolt.Runtime;
@@ -6592,7 +6656,7 @@ private:
     byte* ReadBytes(const string& value, ulong& length) { return null; }
 
     // Native lowering allocates directly into the byte-array return slot.
-    void AllocateBytes(byte[]& output, int count) { output = new byte[count]; }
+    void AllocateBytes(byte[]& output, ulong count) { output = new byte[count]; }
 
     // The source and result are distinct owned values. Hosted native lowering
     // can use its ordinary disjoint bulk-copy instruction for this loop.
@@ -6642,30 +6706,36 @@ private:
         return at;
     }
 
-    bool NextIsWhite(byte* data, ulong length, ulong& at)
+    uint ReadScalar(byte* data, ulong length, ulong& at)
     {
         uint first = (uint)data[at++];
-        if (first < 128u) return first == 32u || (first >= 9u && first <= 13u);
+        if (first < 128u) return first;
         uint tails = first >= 194u && first <= 223u ? 1u :
                      first >= 224u && first <= 239u ? 2u :
                      first >= 240u && first <= 244u ? 3u : 0u;
         if (tails == 0u || length - at < (ulong)tails) InvalidUtf8(0);
         uint b1 = (uint)data[at++];
-        if ((b)BOLT_LIB"
-R"BOLT_LIB(1 & 192u) != 128u) InvalidUtf8(1);
-        if (tails == 1u)
-            return first == 194u && (b1 == 133u || b1 == 160u);
+        if ((b1 & 192u) != 128u) InvalidUtf8(1);
+    )BOLT_LIB"
+R"BOLT_LIB(    if (tails == 1u)
+            return ((first & 31u) << 6) | (b1 & 63u);
         uint b2 = (uint)data[at++];
         if ((b2 & 192u) != 128u) InvalidUtf8(1);
         if (tails == 2u) {
             uint scalar = ((first & 15u) << 12) | ((b1 & 63u) << 6) | (b2 & 63u);
             if (scalar < 2048u || (scalar >= 55296u && scalar <= 57343u)) InvalidUtf8(2);
-            return System.Text.EncodingPrimitives.IsUnicodeWhitespace(scalar);
+            return scalar;
         }
         uint b3 = (uint)data[at++];
         if ((b3 & 192u) != 128u) InvalidUtf8(1);
         if ((first == 240u && b1 < 144u) || (first == 244u && b1 > 143u)) InvalidUtf8(2);
-        return false;
+        return ((first & 7u) << 18) | ((b1 & 63u) << 12) | ((b2 & 63u) << 6) | (b3 & 63u);
+    }
+
+    bool NextIsWhite(byte* data, ulong length, ulong& at)
+    {
+        if (data[at] < 128) return AsciiWhite(data[at++]);
+        return System.Text.EncodingPrimitives.IsUnicodeWhitespace(ReadScalar(data, length, at));
     }
 
     // Only complete ASCII words are read. Interior whitespace in a word
@@ -6742,11 +6812,11 @@ R"BOLT_LIB(1 & 192u) != 128u) InvalidUtf8(1);
         while (count - at >= 32ul)
         {
             ulong* words = (ulong*)&data[at];
-            ulong a = words[0] ^ repeated, b = words[1] ^ repeated;
+            ulong a = words[0] ^ repeated, b = words[1] ^ r)BOLT_LIB"
+R"BOLT_LIB(epeated;
             ulong c = words[2] ^ repeated, d = words[3] ^ repeated;
             ulong possible = (Bits.Add64(a, subtractOnes) & ~a) | (Bits.Add64(b, subtractOnes) & ~b) |
-               )BOLT_LIB"
-R"BOLT_LIB(              (Bits.Add64(c, subtractOnes) & ~c) | (Bits.Add64(d, subtractOnes) & ~d);
+                             (Bits.Add64(c, subtractOnes) & ~c) | (Bits.Add64(d, subtractOnes) & ~d);
             if ((possible & highBits) != 0ul) break;
             at += 32ul;
         }
@@ -6843,7 +6913,8 @@ R"BOLT_LIB(              (Bits.Add64(c, subtractOnes) & ~c) | (Bits.Add64(d, sub
             while (at < stop)
             {
                 if (data[at] == token[0] && data[at + tail] == token[tail] &&
-                    EqualBytes(&data[at], token, tail + 1ul)) return true;
+                    EqualBytes(&data[at], token, tail + 1ul)) )BOLT_LIB"
+R"BOLT_LIB(return true;
                 at++;
             }
         }
@@ -6852,8 +6923,7 @@ R"BOLT_LIB(              (Bits.Add64(c, subtractOnes) & ~c) | (Bits.Add64(d, sub
 
     bool ContainsBytes(byte* data, ulong length, byte* token, ulong size)
     {
-        if (size == 0ul) re)BOLT_LIB"
-R"BOLT_LIB(turn true;
+        if (size == 0ul) return true;
         if (size > length) return false;
         if (size == length) return EqualBytes(data, token, size);
         if (size == 1ul) return FindByte(data, length, token[0]) < length;
@@ -6926,7 +6996,7 @@ public:
         ulong length = 0ul;
         byte* source = ReadBytes(value, length);
         int count = (int)length;
-        AllocateBytes(result, count);
+        AllocateBytes(result, (ulong)count);
         if (count == 0) return;
         byte* output = &result[0];
         // ToUtf8 preserves the stored bytes, including NULs and malformed
@@ -6951,12 +7021,12 @@ public:
         byte* data = ReadBytes(value, length);
         while (at < length) {
             if (data[at] == 32 && length - at >= 8ul) {
-                ulong next = SkipSpaces(data, length, at);
+                ulong next = SkipSpace)BOLT_LIB"
+R"BOLT_LIB(s(data, length, at);
                 if (next != at) { at = next; continue; }
             }
             if (!NextIsWhite(data, length, at)) return false;
-            if (length - at >= 4ul && data[at] >)BOLT_LIB"
-R"BOLT_LIB(= 128)
+            if (length - at >= 4ul && data[at] >= 128)
                 at = SkipUnicodeWhitespace(data, length, at);
         }
         return true;
@@ -6995,6 +7065,73 @@ R"BOLT_LIB(= 128)
         ulong a = 0ul, b = 0ul;
         byte* x = ReadBytes(left, a), y = ReadBytes(right, b);
         return a == b && EqualBytes(x, y, a);
+    }
+private:
+    // Fixed-size records contain the scalar key, UTF-8 byte count and up to
+    // twelve replacement bytes. ASCII is handled directly in MapCase.
+    byte* FindCaseMapping(uint scalar, byte* table, int count)
+    {
+        int low = 0, high = count;
+        while (low < high) {
+            int middle = low + (high - low) / 2;
+            byte* record = &table[(ulong)middle * 20ul];
+            uint key = *((uint*)record);
+            if (key == scalar) return record;
+            if (key < scalar) low = middle + 1;
+            else high = middle;
+        }
+        return null;
+    }
+
+public:
+    string MapCase(const string& text, byte* table, int count, uint asciiFirst)
+    {
+        ulong length = 0ul, size = 0ul;
+        byte* data = ReadBytes(text, length);
+        byte[] buffer;
+        for (int pass = 0; pass < 2; pass++) {
+            if (pass == 1) AllocateBytes(buffer, size);
+            size = 0ul;
+            ulong cursor = 0ul;
+            bool changed = false;
+            while (cursor < length) {
+                uint scalar = (uint)data[cursor];
+                if (scalar < 128u) {
+                    if (scalar >= asciiFirst && scalar < asciiFirst + 26u) {
+                        scalar ^= 32u;
+                        changed = true;
+                    }
+                    if (pass == 1) buffer[size] = (byte)scalar;
+                    cursor++;
+                    size++;
+                } else {
+                    ulong start = cursor;
+                    scalar = ReadScalar(data, length, cursor);
+                    byte* record = FindCaseMapping(scalar, table, count);
+                    byte* bytes = &data[start];
+                    ulong used = cursor - start;
+                    if (record != null) {
+                        bytes = &record[8];
+                        used = (ulong)*((uint*)&record[4]);
+                        changed = true;
+                    }
+                    if (pass == 1)
+                        for (ulong i = 0ul; i < used; i++) buffer[size + i] = bytes[i];
+                    size += used;
+                }
+            }
+            if (!changed) {
+#ifdef BoltStandaloneCore
+                return text;
+#else
+                // A subsequent write through NativeString.Bytes(text) must
+                // not modify a hosted case-conversion result.
+                return NativeString.FromUtf8(data, length);
+#endif
+            }
+        }
+        )BOLT_LIB"
+R"BOLT_LIB(return NativeString.FromUtf8(&buffer[0], size);
     }
 }
 #endif
@@ -8720,14 +8857,24 @@ public:
 {"<bolt-stdlib>/System/Platform.bolt", R"BOLT_LIB(import Type
 namespace Bolt.Runtime;
 
-// Unsigned wrapping arithmetic is a code-generation primitive, not a foreign call
-// on the Fast/LLVM backends. Ordinary Bolt arithmetic remains overflow checked.
-[Native("bolt::platform::Bits")]
+// Arithmetic modulo 2^64. Each intermediate fits in a checked Bolt ulong.
 public static class Bits
 {
 public:
-    ulong Add64(ulong a, ulong b);
-    ulong Multiply64(ulong a, ulong b);
+    ulong Add64(ulong a, ulong b)
+    {
+        ulong room = ulong.MaxValue - a;
+        return b <= room ? a + b : b - room - 1ul;
+    }
+    ulong Multiply64(ulong a, ulong b)
+    {
+        const ulong mask = 4294967295ul;
+        ulong al = a & mask, bl = b & mask;
+        ulong product = al * bl;
+        // Only the low 32 bits of each cross product contribute to the result.
+        ulong high = (product >> 32) + (((a >> 32) * bl) & mask) + ((al * (b >> 32)) & mask);
+        return ((high & mask) << 32) | (product & mask);
+    }
 }
 // The upper word of the exact 128-bit product, including on portable backends.
 static class WordMath
@@ -12426,16 +12573,23 @@ R"BOLT_LIB(ant = (4 - quadrant) % 4; return Negate(r); }
                 product[i] = value & mask; carry = value > mask ? 1ul : 0ul;
             }
         }
-        double fraction = 0.0, weight = 0.5;
+        // Keep the bits below the first binary64 significand in a second
+        // word until multiplication by Pi/2. Rounding the fraction first
+        // loses precision near zeros of sine and cosine at large arguments.
+        double fraction = 0.0, tail = 0.0, weight = 0.5;
         int significant = 0;
-        for (int position = shift - 1; position >= 0 && significant < 64; position--)
+        for (int position = shift - 1; position >= 0 && significant < 106; position--)
         {
             int bit = Bit(product, position);
-            if (bit != 0) fraction += weight;
+            if (bit != 0) {
+                if (significant < 53) fraction += weight;
+                else tail += weight;
+            }
             if (bit != 0 || significant != 0) significant++;
             weight *= 0.5;
         }
-        double remainder = fraction * 1.570796326794896558 + fraction * 6.1232339957367660359e-17;
+        double remainder = 0.0, residual = 0.0;
+        Multiply(fraction, tail, 1.570796326794896558, 6.1232339957367660359e-17, remainder, residual);
         return up ? Negate(remainder) : remainder;
     }
     int Bit(const ulong[]& digits, int position) { return (int)((digits[position / 24] >> (position % 24)) & 1ul); }
@@ -12449,7 +12603,8 @@ R"BOLT_LIB(ant = (4 - quadrant) % 4; return Negate(r); }
             6285869ul, 4155038ul, 12013382ul, 2607881ul, 3571407ul, 7151469ul, 9132554ul, 15675153ul,
             366607ul, 9961438ul, 3874808ul, 12450088ul, 8675211ul, 3798172ul, 3769171ul, 3772886ul,
             6258241ul, 7349940ul, 8710556ul, 3062596ul, 8533493ul, 10960616ul, 1880361ul, 16653803ul,
-            13734428ul, 3074569ul, 14681673ul, 4345298ul, 2387514ul, 12935607ul, 11263675ul, 16666979ul,
+            13734428ul, 3074569ul, 14681673ul, 4345298ul, 2387514ul, 12935607u)BOLT_LIB"
+R"BOLT_LIB(l, 11263675ul, 16666979ul,
             4427841ul, 9804092ul, 12639074ul, 16069853ul, 2578385ul, 1387004ul, 7228996ul, 10680707ul
         };
     }

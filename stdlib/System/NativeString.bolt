@@ -41,7 +41,7 @@ private:
     byte* ReadBytes(const string& value, ulong& length) { return null; }
 
     // Native lowering allocates directly into the byte-array return slot.
-    void AllocateBytes(byte[]& output, int count) { output = new byte[count]; }
+    void AllocateBytes(byte[]& output, ulong count) { output = new byte[count]; }
 
     // The source and result are distinct owned values. Hosted native lowering
     // can use its ordinary disjoint bulk-copy instruction for this loop.
@@ -91,10 +91,10 @@ private:
         return at;
     }
 
-    bool NextIsWhite(byte* data, ulong length, ulong& at)
+    uint ReadScalar(byte* data, ulong length, ulong& at)
     {
         uint first = (uint)data[at++];
-        if (first < 128u) return first == 32u || (first >= 9u && first <= 13u);
+        if (first < 128u) return first;
         uint tails = first >= 194u && first <= 223u ? 1u :
                      first >= 224u && first <= 239u ? 2u :
                      first >= 240u && first <= 244u ? 3u : 0u;
@@ -102,18 +102,24 @@ private:
         uint b1 = (uint)data[at++];
         if ((b1 & 192u) != 128u) InvalidUtf8(1);
         if (tails == 1u)
-            return first == 194u && (b1 == 133u || b1 == 160u);
+            return ((first & 31u) << 6) | (b1 & 63u);
         uint b2 = (uint)data[at++];
         if ((b2 & 192u) != 128u) InvalidUtf8(1);
         if (tails == 2u) {
             uint scalar = ((first & 15u) << 12) | ((b1 & 63u) << 6) | (b2 & 63u);
             if (scalar < 2048u || (scalar >= 55296u && scalar <= 57343u)) InvalidUtf8(2);
-            return System.Text.EncodingPrimitives.IsUnicodeWhitespace(scalar);
+            return scalar;
         }
         uint b3 = (uint)data[at++];
         if ((b3 & 192u) != 128u) InvalidUtf8(1);
         if ((first == 240u && b1 < 144u) || (first == 244u && b1 > 143u)) InvalidUtf8(2);
-        return false;
+        return ((first & 7u) << 18) | ((b1 & 63u) << 12) | ((b2 & 63u) << 6) | (b3 & 63u);
+    }
+
+    bool NextIsWhite(byte* data, ulong length, ulong& at)
+    {
+        if (data[at] < 128) return AsciiWhite(data[at++]);
+        return System.Text.EncodingPrimitives.IsUnicodeWhitespace(ReadScalar(data, length, at));
     }
 
     // Only complete ASCII words are read. Interior whitespace in a word
@@ -372,7 +378,7 @@ public:
         ulong length = 0ul;
         byte* source = ReadBytes(value, length);
         int count = (int)length;
-        AllocateBytes(result, count);
+        AllocateBytes(result, (ulong)count);
         if (count == 0) return;
         byte* output = &result[0];
         // ToUtf8 preserves the stored bytes, including NULs and malformed
@@ -440,6 +446,72 @@ public:
         ulong a = 0ul, b = 0ul;
         byte* x = ReadBytes(left, a), y = ReadBytes(right, b);
         return a == b && EqualBytes(x, y, a);
+    }
+private:
+    // Fixed-size records contain the scalar key, UTF-8 byte count and up to
+    // twelve replacement bytes. ASCII is handled directly in MapCase.
+    byte* FindCaseMapping(uint scalar, byte* table, int count)
+    {
+        int low = 0, high = count;
+        while (low < high) {
+            int middle = low + (high - low) / 2;
+            byte* record = &table[(ulong)middle * 20ul];
+            uint key = *((uint*)record);
+            if (key == scalar) return record;
+            if (key < scalar) low = middle + 1;
+            else high = middle;
+        }
+        return null;
+    }
+
+public:
+    string MapCase(const string& text, byte* table, int count, uint asciiFirst)
+    {
+        ulong length = 0ul, size = 0ul;
+        byte* data = ReadBytes(text, length);
+        byte[] buffer;
+        for (int pass = 0; pass < 2; pass++) {
+            if (pass == 1) AllocateBytes(buffer, size);
+            size = 0ul;
+            ulong cursor = 0ul;
+            bool changed = false;
+            while (cursor < length) {
+                uint scalar = (uint)data[cursor];
+                if (scalar < 128u) {
+                    if (scalar >= asciiFirst && scalar < asciiFirst + 26u) {
+                        scalar ^= 32u;
+                        changed = true;
+                    }
+                    if (pass == 1) buffer[size] = (byte)scalar;
+                    cursor++;
+                    size++;
+                } else {
+                    ulong start = cursor;
+                    scalar = ReadScalar(data, length, cursor);
+                    byte* record = FindCaseMapping(scalar, table, count);
+                    byte* bytes = &data[start];
+                    ulong used = cursor - start;
+                    if (record != null) {
+                        bytes = &record[8];
+                        used = (ulong)*((uint*)&record[4]);
+                        changed = true;
+                    }
+                    if (pass == 1)
+                        for (ulong i = 0ul; i < used; i++) buffer[size + i] = bytes[i];
+                    size += used;
+                }
+            }
+            if (!changed) {
+#ifdef BoltStandaloneCore
+                return text;
+#else
+                // A subsequent write through NativeString.Bytes(text) must
+                // not modify a hosted case-conversion result.
+                return NativeString.FromUtf8(data, length);
+#endif
+            }
+        }
+        return NativeString.FromUtf8(&buffer[0], size);
     }
 }
 #endif

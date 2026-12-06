@@ -47,7 +47,8 @@ namespace bolt {
             if(!file.starts_with("<bolt-stdlib>"))return false;
             return file.ends_with("/System/WindowsApi.bolt")||file.ends_with("/System/LinuxApi.bolt")||
                    file.ends_with("/System/MacOSApi.bolt")||file.ends_with("/System/PosixThreadApi.bolt")||
-                   file.ends_with("/System/ThreadLocalApi.bolt")||file.ends_with("/System/PlatformRandomApi.bolt");
+                   file.ends_with("/System/ThreadLocalApi.bolt")||file.ends_with("/System/PlatformRandomApi.bolt")||
+                   file.ends_with("/System/HostedDateTimeApi.bolt");
         }
         // The interpreter is itself a C++ execution engine and cannot execute the
         // raw platform FFI used by compiled Console. Keep only its host-stream
@@ -834,9 +835,6 @@ namespace bolt {
                         if(method.name=="Hash")return Value(logical_hash(value(0)));
                         if(method.name=="Format")return Value(format(value(0)));
                     }
-                    if(owner.name=="Bolt.Runtime.Bits") {
-                        auto a=scalar<std::uint64_t>(value(0)),b=scalar<std::uint64_t>(value(1));return Value(method.name=="Add64"?a+b:a*b);
-                    }
                     if(owner.name=="Bolt.Runtime.Failure") {
                         const auto message=value(0).as_string();
                         if(method.name=="IO")platform::Failure::IO(message);
@@ -1419,7 +1417,7 @@ namespace bolt {
             if(platform_interop&&feature=="native C/C++ interoperability"&&!needs_interop)continue;
             return feature;
         }
-        for(const auto& c:program.classes)if(c.is_native&&c.reachable&&c.name!="Bolt.Runtime.Values"&&c.name!="Bolt.Runtime.Bits"&&c.name!="Bolt.Runtime.Failure"&&c.name!="Bolt.Runtime.Clock"&&c.name!="Bolt.Runtime.TimeZone"&&c.name!="Bolt.Runtime.ThreadOps") {
+        for(const auto& c:program.classes)if(c.is_native&&c.reachable&&c.name!="Bolt.Runtime.Values"&&c.name!="Bolt.Runtime.Failure"&&c.name!="Bolt.Runtime.Clock"&&c.name!="Bolt.Runtime.TimeZone"&&c.name!="Bolt.Runtime.ThreadOps") {
             if(platform_console(c)||platform_datetime(c)||native_exception(c)||generic_base(c.name)=="System.Collections.Generic.KeyValuePair")continue;
             // Native string built-ins can use NativeString while the interpreter
             // handles their public operations directly. Explicit calls still

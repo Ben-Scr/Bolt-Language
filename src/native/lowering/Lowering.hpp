@@ -133,7 +133,6 @@ public:
     Value converted(Value,const std::string&);
     Reg checked_float_to_integer(Reg value, const Layout& src, const Layout& dst);
     Reg check_finite(Reg value);
-    Reg scalar_math(const std::string& method,Reg value);
     std::unordered_set<const Expr*> joined_byte_borrows;
     void copy_frame_part(Reg to,Reg from,Reg size);
     Reg hosted_byte_join(Reg headers,std::size_t count,Reg result,Reg scratch,std::size_t capacity);

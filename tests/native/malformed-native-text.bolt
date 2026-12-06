@@ -1,12 +1,14 @@
 import System
 
 static class Program {
-    static bool BadWhitespace(const string& value, int op, const string& diagnostic) {
+    static bool BadText(const string& value, int op, const string& diagnostic) {
         try {
             if (op == 0) string.IsNullOrWhiteSpace(value);
             elif (op == 1) value.Trim();
             elif (op == 2) value.TrimStart();
-            else value.TrimEnd();
+            elif (op == 3) value.TrimEnd();
+            elif (op == 4) value.ToUpper();
+            else value.ToLower();
         }
 #ifdef BoltStandaloneCore
         catch (FormatException& e) { return e.Message == "Invalid UTF-8 sequence."; }
@@ -45,41 +47,51 @@ public:
             malformed.Contains(continuation) || !"😀".Contains(continuation) || !smaller.Contains('a') || smaller.Contains('é')) return 28;
 #endif
 
+        if ("Straße ﬃ 𐐨\0😀".ToUpper() != "STRASSE FFI 𐐀\0😀" ||
+            "İ Σ 𐐀 K".ToLower() != "i̇ σ 𐐨 k" || "".ToLower() != "" || "".ToUpper() != "") return 29;
+
         // Whitespace testing stops at the first non-space. Trimming validates
         // the entire input, even when only leading whitespace is removed.
         if (string.IsNullOrEmpty(malformed) || string.IsNullOrWhiteSpace(malformed)) return 8;
-        for (int op = 1; op <= 3; op++)
-            if (!BadWhitespace(malformed, op, "invalid UTF-8 text")) return 9;
+        for (int op = 1; op <= 5; op++)
+            if (!BadText(malformed, op, "invalid UTF-8 text")) return 9;
         byte[] invalid = [(byte)32, (byte)194, (byte)65];
         string bad = Bolt.Runtime.NativeString.FromUtf8(&invalid[0], 3ul);
-        if (!BadWhitespace(bad, 0, "invalid UTF-8 continuation")) return 10;
+        if (!BadText(bad, 0, "invalid UTF-8 continuation") || !BadText(bad, 4, "invalid UTF-8 continuation")) return 10;
         invalid[0] = 224; invalid[1] = 128; invalid[2] = 128;
         bad = Bolt.Runtime.NativeString.FromUtf8(&invalid[0], 3ul);
-        if (!BadWhitespace(bad, 0, "invalid UTF-8 scalar")) return 11;
+        if (!BadText(bad, 0, "invalid UTF-8 scalar") || !BadText(bad, 5, "invalid UTF-8 scalar")) return 11;
         bad = Bolt.Runtime.NativeString.FromUtf8(&invalid[0], 2ul);
-        if (!BadWhitespace(bad, 0, "invalid UTF-8 text")) return 12;
+        if (!BadText(bad, 0, "invalid UTF-8 text")) return 12;
 
         byte[] run = new byte[32];
         for (int i = 0; i < 24; i += 2) { run[i] = 194; run[i + 1] = 160; }
         run[24] = 226; run[25] = 128; run[26] = 137; // U+2009 THIN SPACE
         run[27] = 226; run[28] = 64; run[29] = 128;
         bad = Bolt.Runtime.NativeString.FromUtf8(&run[0], 30ul);
-        if (!BadWhitespace(bad, 0, "invalid UTF-8 continuation")) return 14;
+        if (!BadText(bad, 0, "invalid UTF-8 continuation")) return 14;
         bad = Bolt.Runtime.NativeString.FromUtf8(&run[0], 29ul);
-        if (!BadWhitespace(bad, 0, "invalid UTF-8 text")) return 15;
+        if (!BadText(bad, 0, "invalid UTF-8 text")) return 15;
         run[26] = 139; // U+200B ZERO WIDTH SPACE is visible to this predicate.
         bad = Bolt.Runtime.NativeString.FromUtf8(&run[0], 30ul);
-        if (string.IsNullOrWhiteSpace(bad) || !BadWhitespace(bad, 1, "invalid UTF-8 continuation")) return 16;
+        if (string.IsNullOrWhiteSpace(bad) || !BadText(bad, 1, "invalid UTF-8 continuation")) return 16;
 
         // Even when trimming removes nothing, later writes through an exported
         // raw pointer to the input must not change the returned strings.
         byte[] plain = [(byte)97, (byte)98, (byte)99];
         string input = Bolt.Runtime.NativeString.FromUtf8(&plain[0], 3ul);
         string both = input.Trim(), start = input.TrimStart(), end = input.TrimEnd();
+#ifndef BoltStandaloneCore
+        string sameCase = input.ToLower();
+#endif
         ulong inputSize = 0ul;
         byte* mutableInput = Bolt.Runtime.NativeString.Bytes(input, inputSize);
         *mutableInput = 120;
         if (both != "abc" || start != "abc" || end != "abc" || input != "xbc") return 13;
+
+#ifndef BoltStandaloneCore
+        if (sameCase != "abc") return 30;
+#endif
 
         // An optional scalar index must still allow reads from the valid prefix.
         int sum = 0;

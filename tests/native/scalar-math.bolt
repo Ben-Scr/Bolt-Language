@@ -61,6 +61,9 @@ public:
         try { Math.Log(inf); return 38; } catch (System.OverflowException e) {}
         try { Math.Cos(inf); return 39; } catch (System.OverflowException e) {}
         try { Math.Atan(nan); return 40; } catch (System.OverflowException e) {}
+        // One binary64 ulp at each high-precision reference result.
+        if (!Near(Math.Sin(-6.640672914010239e173), -0.41794909400527525, 5.551115123125783e-17)) return 41;
+        if (!Near(Math.Cos(1.3231773733098085e290), 0.4827165786554941, 5.551115123125783e-17)) return 42;
         return 0;
     }
 }

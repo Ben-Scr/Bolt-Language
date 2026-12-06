@@ -67,18 +67,12 @@ struct FloatLoopProof {
             const auto* method=method_by_id(*scalar_math,e.resolved);
             const auto input=bound(*e.args[1]);
             if (!method || !method->is_static || !std::isfinite(input)) return unknown;
-            if (method->name=="Sin" || method->name=="Cos" || method->name=="Atan") {
-                proven.insert(&e);
+            // These bounds apply when the Bolt method returns. Its own domain
+            // checks still run, even if later arithmetic can omit a finite check.
+            if (method->name=="Sin" || method->name=="Cos" || method->name=="Atan")
                 return method->name=="Atan" ? 2.0 : 1.0;
-            }
-            if (method->name=="Exp" && input<=48.0) {
-                proven.insert(&e);
-                return 0x1p70; // exp(48) < 2^70
-            }
-            if (method->name=="Log" || method->name=="Log2" || method->name=="Log10") {
-                if (minimum(*e.args[1])>0.0) proven.insert(&e);
-                return 1075.0;
-            }
+            if (method->name=="Exp" && input<=48.0) return 0x1p70; // exp(48) < 2^70
+            if (method->name=="Log" || method->name=="Log2" || method->name=="Log10") return 1075.0;
             if (method->name=="Sqrt") {
                 if (minimum(*e.args[1])>=0.0) proven.insert(&e);
                 return std::nextafter(std::sqrt(input),unknown);

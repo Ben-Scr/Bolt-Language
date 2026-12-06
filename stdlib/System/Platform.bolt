@@ -1,14 +1,24 @@
 import Type
 namespace Bolt.Runtime;
 
-// Unsigned wrapping arithmetic is a code-generation primitive, not a foreign call
-// on the Fast/LLVM backends. Ordinary Bolt arithmetic remains overflow checked.
-[Native("bolt::platform::Bits")]
+// Arithmetic modulo 2^64. Each intermediate fits in a checked Bolt ulong.
 public static class Bits
 {
 public:
-    ulong Add64(ulong a, ulong b);
-    ulong Multiply64(ulong a, ulong b);
+    ulong Add64(ulong a, ulong b)
+    {
+        ulong room = ulong.MaxValue - a;
+        return b <= room ? a + b : b - room - 1ul;
+    }
+    ulong Multiply64(ulong a, ulong b)
+    {
+        const ulong mask = 4294967295ul;
+        ulong al = a & mask, bl = b & mask;
+        ulong product = al * bl;
+        // Only the low 32 bits of each cross product contribute to the result.
+        ulong high = (product >> 32) + (((a >> 32) * bl) & mask) + ((al * (b >> 32)) & mask);
+        return ((high & mask) << 32) | (product & mask);
+    }
 }
 // The upper word of the exact 128-bit product, including on portable backends.
 static class WordMath

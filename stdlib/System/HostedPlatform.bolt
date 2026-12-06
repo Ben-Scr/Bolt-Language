@@ -1,4 +1,5 @@
 #if Web || Android || IOS
+import System
 namespace Bolt.Runtime;
 
 [Native("bolt::platform::HostConsole")]
@@ -11,13 +12,47 @@ public:
     void ClearDisplay();
 }
 
-[Native("bolt::platform::HostDateTime")]
 public static class HostDateTime
 {
+private:
+    void LocalTime(long seconds, Bolt.Runtime.HostTime.Calendar& calendar)
+    {
+        // The checked cast to the SDK's time_t preserves overflow on 32-bit Android.
+        Bolt.Runtime.HostTime.TimeValue stamp = (Bolt.Runtime.HostTime.TimeValue)seconds;
+        if (Bolt.Runtime.HostTime.LocalTime(&stamp, &calendar) == null)
+            throw ArgumentOutOfRangeException("Local time is outside the platform-supported range.");
+    }
 public:
-    long UtcNowTicks();
-    long OffsetSeconds(long ticks);
-    long LocalMidnightTicks(long ticks);
-}
+    long UtcNowTicks()
+    {
+        Bolt.Runtime.HostTime.ClockSample sample;
+        if (Bolt.Runtime.HostTime.ReadClock(0, &sample) != 0)
+            throw InvalidOperationException("Cannot read the realtime clock.");
+        return sample.tv_sec * 10000000l + sample.tv_nsec / 100l;
+    }
 
+    long OffsetSeconds(long ticks)
+    {
+        Bolt.Runtime.HostTime.Calendar calendar;
+        LocalTime(CalendarMath.FloorDiv(ticks, 10000000l), calendar);
+        return calendar.tm_gmtoff;
+    }
+
+    long LocalMidnightTicks(long ticks)
+    {
+        Bolt.Runtime.HostTime.Calendar calendar, checked;
+        LocalTime(CalendarMath.FloorDiv(ticks, 10000000l), calendar);
+        calendar.tm_sec = 0;
+        calendar.tm_min = 0;
+        calendar.tm_hour = 0;
+        calendar.tm_isdst = -1;
+        long midnight = Bolt.Runtime.HostTime.MakeTime(&calendar);
+        // -1 can be a valid time. Check the normalized date after mktime.
+        LocalTime(midnight, checked);
+        if (checked.tm_year != calendar.tm_year || checked.tm_mon != calendar.tm_mon ||
+            checked.tm_mday != calendar.tm_mday)
+            throw ArgumentOutOfRangeException("Local midnight is outside the platform-supported range.");
+        return midnight * 10000000l;
+    }
+}
 #endif

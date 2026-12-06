@@ -55,6 +55,7 @@ int main(){
                     string a = args[0], b = args[1];
                     if (string.IsNullOrEmpty(a) || string.IsNullOrWhiteSpace(b)) return 1;
                     if (a.Trim() == a.TrimStart() && b.TrimEnd() == a) return 2;
+                    if (a.ToUpper() == b.ToLower()) return 3;
                     if (a.ToUtf8().Length == 0) return 0;
                     if (a.Contains(b) && a.Contains(b[0])) return 1;
                     if (a.StartsWith(b) && a.EndsWith(b) && a.Equals(b)) return 0;
@@ -66,6 +67,13 @@ int main(){
         for (const auto& fn : module.functions) if (fn.display_name == "Program.Main")
             for (const auto& block : fn.blocks) for (const auto& op : block.code)
                 if (op.op == ir::Op::Call) calls.insert(op.text);
+        const auto mapping = std::find_if(module.functions.begin(), module.functions.end(), [](const auto& fn) {
+            return fn.display_name == "Bolt.Runtime.NativeStringMethods.MapCase";
+        });
+        check(mapping != module.functions.end() && calls.contains(mapping->name), "expected a direct call to the Bolt case mapper");
+        for (const auto* name : {"bolt_unicode_upper", "bolt_unicode_lower"})
+            check(std::any_of(module.globals.begin(), module.globals.end(), [&](const auto& g) { return g.name == name; }),
+                  std::string("missing Unicode table ") + name);
         for (const auto* method : {"StartsWith", "EndsWith", "Equals", "Compare", "ToUtf8", "Contains", "ContainsChar",
                                    "IsNullOrEmpty", "IsNullOrWhiteSpace", "Trim", "TrimStart", "TrimEnd"}) {
             const auto name = std::string("Bolt.Runtime.NativeStringMethods.") + method;
@@ -73,6 +81,22 @@ int main(){
                 return fn.display_name == name && calls.contains(fn.name);
             });
             check(called, "expected a direct call to " + name);
+        }
+    });
+    test("hosted-scalar-math-without-runtime-imports",[]{
+        const auto program = compile_source(wrap(R"(
+            double sum = 0.0;
+            for (int i = 1; i <= 8; i++) {
+                double x = (double)i / 8.0;
+                sum += Math.Atan(x) + Math.Exp(x) + Math.Sin(x) + Math.Cos(x);
+                sum += Math.Log(x) + Math.Log2(x) + Math.Log10(x) + Math.Sqrt(x);
+            }
+            Print(sum);
+        )"));
+        for (const bool optimize : {false, true}) {
+            const auto module = ir::lower(program, {.optimize_loops=optimize});
+            for (const auto& external : module.externals)
+                check(!external.name.starts_with("br_math_"), "unexpected scalar math bridge: " + external.name);
         }
     });
     test("native-ir-private-record-field-updates",[]{
@@ -1009,6 +1033,19 @@ public:
                 } }
             )",opts);
             check(result==0,"binary block read exhausted the caller's budget or returned the wrong length");
+        });
+        test(prefix+"case-conversion-step-budget",[&]{
+            auto opts=mode;
+            opts.execution.max_steps=100;
+            opts.execution.max_call_depth=3;
+            const auto result=jit_program(R"(
+                static class Program { public: int Main() {
+                    string text="ß𝒜";
+                    for(int i=0;i<9;i++)text+=text;
+                    return text.ToUpper().ByteLength==3072 ? 0 : 1;
+                } }
+            )",opts);
+            check(result==0,"case conversion consumed user steps or mishandled UTF-8 expansion");
         });
         test(prefix+"step-budget",[&]{auto opts=mode;opts.execution.max_steps=100;try{jit_program(wrap("while(true){}"),opts);}catch(const Error& e){check(std::string(e.what()).find("budget")!=std::string::npos,"wrong budget error");return;}throw std::runtime_error("step budget was ignored");});
         test(prefix+"owner-failed-deep-copy",[&]{

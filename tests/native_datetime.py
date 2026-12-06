@@ -106,6 +106,20 @@ def main() -> int:
         assert 'Clock.UnixTicks' not in ir and 'Bolt.Runtime.TimeZone' not in ir
         passed(f'{platform_name} DateTime lowers to direct platform ABI calls')
 
+        # Hosted SDKs compile this emitted unit against their own time.h. Cover
+        # each target, especially the two Android ABIs with a 32-bit time_t.
+        for target in ('web', 'android-arm64', 'android-x64', 'android-armv7', 'android-x86',
+                       'ios-arm64', 'ios-sim-arm64', 'ios-sim-x64'):
+            unit = work / f'DateTime-{target}.cpp'
+            run([str(bolt), 'emit', str(source), '--target', target, '--release',
+                 '--no-timings', '-o', str(unit)], work, env)
+            generated = unit.read_text(encoding='utf-8')
+            assert 'bolt::platform::HostDateTime' not in generated, target
+            for symbol in ('clock_gettime', 'localtime_r', 'mktime'):
+                assert f'ffi_call(::{symbol},' in generated, (target, symbol)
+            assert 'bolt::native::cast<time_t>' in generated, target
+        passed('all eight hosted targets emit direct C clock and timezone calls')
+
         caps = run([str(bolt), 'backends'], work, env).stdout
         backends: list[str] = []
         if 'Fast: available' in caps:

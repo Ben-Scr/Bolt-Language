@@ -1,5 +1,6 @@
 #include "Lowering.hpp"
 #include <bolt/Value.hpp>
+#include <bolt/Unicode.hpp>
 #include <bolt/library/detail/UnicodeCase.hpp>
 
 namespace bolt::ir::lowering {
@@ -156,6 +157,17 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
         }
         if(m.name=="ClearDisplay"&&lower.options.custom_output)return {"void",0};
     }
+    // The source methods specify arithmetic modulo 2^64. Native IR already
+    // has the exact operations, so keep the hot hashing and RNG paths inline.
+    if (c.name == "Bolt.Runtime.Bits" && c.token.at.file == "<bolt-stdlib>/System/Platform.bolt" &&
+        (m.name == "Add64" || m.name == "Multiply64")) {
+        auto argument = [&](std::size_t n) {
+            return prepared ? prepared->at(n) : converted(expression(*arguments.at(start + n)), "ulong").value;
+        };
+        const auto a = argument(0);
+        const auto b = argument(1);
+        return {"ulong", instruction(m.name == "Add64" ? Op::Add : Op::Mul, Type::I64, {a, b})};
+    }
     // Raw address extraction is a compiler primitive even when the remaining
     // memory operations are implemented in Bolt rather than the hosted ABI.
     if(c.name == "Bolt.Runtime.MemoryOps" && (native_abi::library_type_supported(c) ||
@@ -255,7 +267,6 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
                 }
                 auto out=temp("string");call("br_string",Type::Void,{context,site(),out,load(Type::Ptr,args[0].second),load(Type::I64,args[1].second)});return {"string",out};
             }
-            if(c.native_cpp=="bolt::platform::Bits")return {"ulong",instruction(m.name=="Add64"?Op::Add:Op::Mul,Type::I64,{load(Type::I64,args[0].second),load(Type::I64,args[1].second)})};
             if(lower.core() && (m.name=="Equal" || m.name=="Hash")){
                 const auto* value=lower.program.find_class(args[0].first);
                 if(value && !value->is_native){
@@ -468,6 +479,34 @@ Value Builder::library_call(const std::string& key,const std::string& result,Reg
 Value Builder::string_call(const std::string& method,const std::string& result,std::vector<Value> values,Reg output){
     const auto* native=lower.program.find_class("Bolt.Runtime.NativeStringMethods");
     if(native && native->token.at.file=="<bolt-stdlib>/System/NativeString.bolt"){
+        if(method=="ToUpper" || method=="ToLower") {
+            const bool upper=method=="ToUpper";
+            const std::string name=upper?"bolt_unicode_upper":"bolt_unicode_lower";
+            auto emit=[&](const auto& table) {
+                if(std::none_of(lower.module.globals.begin(),lower.module.globals.end(),[&](const Global& g){return g.name==name;})){
+                    Global data{name,{},false,4,{}};
+                    auto append=[&](std::uint32_t word){
+                        for(unsigned i=0;i<4;++i)data.bytes.push_back(static_cast<std::uint8_t>(word>>(8*i)));
+                    };
+                    for(const auto& entry:table){
+                        const auto start=data.bytes.size();
+                        std::string bytes;
+                        for(unsigned i=0;i<entry.count;++i)bytes+=unicode::encode(entry.to[i]);
+                        append(entry.from);
+                        append(static_cast<std::uint32_t>(bytes.size()));
+                        data.bytes.insert(data.bytes.end(),bytes.begin(),bytes.end());
+                        data.bytes.resize(start+20,0);
+                    }
+                    lower.module.globals.push_back(std::move(data));
+                }
+                if(!output)output=temp(result);
+                call(method_symbol(*native,*find_method(*native,"MapCase")),Type::Void,
+                     {context,output,values[0].value,address(name),integer(Type::I32,table.size()),integer(Type::I32,upper?'a':'A')},true,false);
+                return Value{result,output};
+            };
+            if(upper)return emit(bolt::library::unicode_case::Upper);
+            return emit(bolt::library::unicode_case::Lower);
+        }
         if(const auto* m=find_method(*native,method);m && m->is_public){
             std::vector<Reg> args{context};
             if(lower.layout(result).aggregate && !output)output=temp(result);
@@ -480,26 +519,6 @@ Value Builder::string_call(const std::string& method,const std::string& result,s
     }
     if(lower.core()) {
         const auto* cls=lower.program.find_class("Bolt.Runtime.StandaloneStrings");
-        if(cls && (method=="ToUpper" || method=="ToLower")) {
-            const bool upper=method=="ToUpper";
-            const std::string name=upper?"bolt_unicode_upper":"bolt_unicode_lower";
-            auto emit=[&](const auto& table) {
-                if(std::none_of(lower.module.globals.begin(),lower.module.globals.end(),[&](const Global& g){return g.name==name;})){
-                    Global data{name,{},false,4,{}};
-                    auto append=[&](std::uint32_t word){
-                        for(unsigned i=0;i<4;++i)data.bytes.push_back(static_cast<std::uint8_t>(word>>(8*i)));
-                    };
-                    for(const auto& entry:table){append(entry.from);append(entry.count);for(auto ch:entry.to)append(ch);}
-                    lower.module.globals.push_back(std::move(data));
-                }
-                if(!output)output=temp(result);
-                call(method_symbol(*cls,*find_method(*cls,"Case")),Type::Void,
-                     {context,output,values[0].value,address(name),integer(Type::I32,table.size())},true,false);
-                return Value{result,output};
-            };
-            if(upper)return emit(bolt::library::unicode_case::Upper);
-            return emit(bolt::library::unicode_case::Lower);
-        }
         if(cls) for(const auto& m:cls->methods) {
             if(m.name!=method || m.parameters.size()!=values.size() || m.type!=result) continue;
             bool matches=true;
@@ -889,10 +908,10 @@ Value Builder::call_expr(const Expr& e){
             return {c.name, result};
         }
     }
-    if (finite_operations.contains(&e) && !lower.core() && !lower.module.instrument_budget) {
+    if (m.name=="Sqrt" && finite_operations.contains(&e) && !lower.core() && !lower.module.instrument_budget) {
         const auto input=expression(*e.args[1]);
         at=e.token.at;
-        return {e.type,scalar_math(m.name,input.value)};
+        return {e.type,instruction(Op::FSqrt,Type::F64,{input.value})};
     }
     if (object && lower.options.optimize_loops && !lower.module.instrument_budget &&
         (m.name=="Insert" || m.name=="RemoveAt") && generic_base(c.name)=="System.Collections.Generic.List" &&

@@ -1,5 +1,9 @@
 [
   {
+    "name": "wrapping-words",
+    "file": "tests/native/wrapping-words.bolt"
+  },
+  {
     "name": "payload-enums",
     "file": "tests/native/payload-enums.bolt",
     "stdout": "payload enums OK\n"

@@ -6,7 +6,7 @@ runs when MAINTAINING the compiler; its generated sources are checked in.
 from pathlib import Path
 import re,json
 ROOT=Path(__file__).resolve().parents[1]
-FILES=['IO','Random','Converter','Stopwatch','Time','Process','PlatformClock','PlatformEntropy','Platform','ScalarConversion','PlatformIO','PlatformMemory','PlatformMemoryOps','PlatformProcess','NetTypes','PlatformSockets','Exceptions','PlatformDiagnostics']
+FILES=['IO','Random','Converter','Stopwatch','Time','Process','PlatformClock','PlatformEntropy','PlatformBits','Platform','ScalarConversion','PlatformIO','PlatformMemory','PlatformMemoryOps','PlatformProcess','NetTypes','PlatformSockets','Exceptions','PlatformDiagnostics']
 SCALARS={'int':'std::int32_t','short':'std::int16_t','long':'std::int64_t',
 'byte':'std::uint8_t','ushort':'std::uint16_t','uint':'std::uint32_t','ulong':'std::uint64_t',
 'float':'float','double':'double','bool':'bool','char':'char32_t','string':'bolt::native::String','void':'void'}
@@ -15,7 +15,7 @@ extra_owners=set()
 classes={};enums={};records=[]
 for fn in FILES+extra_files:
  # Retain the original operation IDs for already compiled programs.
- directory = ROOT/('tools/legacy-native-abi' if fn in extra_files or fn in ('PlatformClock','PlatformEntropy','ScalarConversion','PlatformDiagnostics','PlatformProcess','PlatformSockets','NetTypes') else 'stdlib/System')
+ directory = ROOT/('tools/legacy-native-abi' if fn in extra_files or fn in ('PlatformClock','PlatformEntropy','PlatformBits','ScalarConversion','PlatformDiagnostics','PlatformProcess','PlatformSockets','NetTypes') else 'stdlib/System')
  source=(directory/f'{fn}.bolt').read_text(); ns=re.search(r'namespace\s+([\w.]+)\s*;',source).group(1)
  for m in re.finditer(r'\[Native\("([^"]+)"\)\]\s*public\s+enum\s+(\w+)',source):enums[m[2]]=(ns+'.'+m[2],m[1])
  for m in re.finditer(r'\[Native\("([^"]+)"\)\]\s*public\s+((?:(?:abstract|static|sealed)\s+)*)class\s+(\w+)(?:\s*:\s*\w+)?\s*\{(.*?)\n\}',source,re.S):

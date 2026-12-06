@@ -1622,6 +1622,7 @@ void br_read(BrContext* c,const char* site,void* dest) noexcept {bolt_read_strea
 std::int32_t br_count(BrContext* c,const char* site,BrType* t,const void* p)noexcept{std::int32_t result=0;checked(c,site,[&]{result=bolt::native::cast<std::int32_t>(size(t,p));});return result;}
 void br_cast(BrContext* c,const char* site,BrType* target,void* dest,BrType* source,const void* p)noexcept{checked(c,site,[&]{if(target->name=="char"){numeric(source,[&]<class U>(){write(dest,bolt::native::cast<char32_t>(read<U>(p)));});return;}
     numeric(target,[&]<class T>(){numeric(source,[&]<class U>(){write(dest,bolt::native::cast<T>(read<U>(p)));});});});}
+// Retained for previously compiled hosted objects. New programs use ScalarMath.bolt.
 double br_math_atan(double x) noexcept { return std::atan(x); }
 double br_math_exp(double x) noexcept { return std::exp(x); }
 double br_math_log(double x) noexcept { return std::log(x); }

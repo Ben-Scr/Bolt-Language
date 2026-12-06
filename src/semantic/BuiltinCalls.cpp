@@ -150,10 +150,11 @@ void Analyzer::builtin_call(Expr& e,Expr& target) {
                 // These native helpers are called implicitly by string lowering.
                 if(auto* cls=find_class("Bolt.Runtime.NativeStringMethods");
                    cls && cls->token.at.file=="<bolt-stdlib>/System/NativeString.bolt") {
-                    const std::string_view helper = e.text == "Contains" && signature.parameters.front() == "char"
+                    const bool map_case = e.text == "ToUpper" || e.text == "ToLower";
+                    const std::string_view helper = map_case ? "MapCase" : e.text == "Contains" && signature.parameters.front() == "char"
                         ? "ContainsChar" : std::string_view(e.text);
                     for(auto& method:cls->methods)if(method.is_public && method.name==helper){
-                        e.resolved=method.name;mark_type(cls->name);method.referenced=true;break;
+                        e.resolved=map_case?e.text:method.name;mark_type(cls->name);method.referenced=true;break;
                     }
                 }
                 return;

@@ -48,7 +48,7 @@ bool library_primitive_method(const bolt::Class& c,const Method& m){
         if((m.name=="Hash"||m.name=="Format")&&m.parameters.size()==1&&m.parameters[0].type==t+"&")return m.type==(m.name=="Hash"?"ulong":"string");
         if(m.name=="Equal"&&m.type=="bool"&&m.parameters.size()==2)return m.parameters[0].type==t+"&"&&m.parameters[1].type==t+"&";
     }
-    return c.name=="Bolt.Runtime.Bits"&&c.native_cpp=="bolt::platform::Bits"&&(m.name=="Add64"||m.name=="Multiply64")&&m.type=="ulong"&&m.parameters.size()==2&&m.parameters[0].type=="ulong"&&m.parameters[1].type=="ulong";
+    return false;
 }
 std::string library_method_key(const Program& program,const bolt::Class& c,const Method& m){
     // Enum reads and writes use precisely the declared integer representation.

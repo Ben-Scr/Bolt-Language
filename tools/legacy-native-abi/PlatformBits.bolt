@@ -1,0 +1,10 @@
+// Signatures for existing br_library operation IDs 151 and 152.
+namespace Bolt.Runtime;
+
+[Native("bolt::platform::Bits")]
+public static class Bits
+{
+public:
+    ulong Add64(ulong a, ulong b);
+    ulong Multiply64(ulong a, ulong b);
+}
