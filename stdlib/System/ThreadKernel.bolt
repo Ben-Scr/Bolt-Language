@@ -29,7 +29,11 @@ public:
     ThreadResource* FirstCallback, LastCallback;
     void* CallbackEntry;
     void* Thread;
+#if Android && (ARM32 || X86)
+    uint NativeId;
+#else
     ulong NativeId;
+#endif
     LockStorage Gate, Changed;
 }
 struct ThreadHandle { public: ThreadResource* Pointer; }
@@ -64,6 +68,7 @@ public:
     void Copy(byte* context,byte* descriptor,byte* dest,byte* source) {}
     void Drop(byte* descriptor,byte* value) {}
     byte* Descriptor<T>() { return null; }
+    bool SameType(byte* left,byte* right) { return false; }
     byte* ExceptionDescriptor(System.Exception& error) { return null; }
     byte* ExceptionAddress(System.Exception& error) { return null; }
     System.Exception* ExceptionBase(byte* type,byte* value) { return null; }
@@ -226,11 +231,7 @@ public:
         if(Bolt.Runtime.Threading.Join(p->Thread,uint.MaxValue)!=0u)Fatal();
         Bolt.Runtime.Threading.Close(p->Thread);
 #else
-#if Android && (ARM32 || X86)
-        if(Bolt.Runtime.Threading.Join((uint)p->NativeId,null)!=0)Fatal();
-#else
         if(Bolt.Runtime.Threading.Join(p->NativeId,null)!=0)Fatal();
-#endif
 #endif
         Lock(p);p->Joined=true;Wake(p);Unlock(p);
     }

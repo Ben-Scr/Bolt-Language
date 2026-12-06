@@ -5,9 +5,21 @@
 // Module namespaces are renamed independently. The registry's storage and the
 // calling convention of typed destructors have a single ABI in the application.
 namespace bolt::portable_ownership {
-inline namespace abi_v5 {
+inline namespace abi_v6 {
 alignas(8) inline std::uint64_t gates[1]{};
 inline std::uint8_t* heads[256]{};
+inline std::uint8_t* cells=nullptr;
+
+// The first generated entry or static accessor installs one cleanup for all
+// statically linked modules, before constructing any Shared-valued statics.
+inline void install_finalizer(void (*run)()) {
+    struct Finalizer {
+        void (*run)();
+        ~Finalizer(){run();}
+    };
+    static const Finalizer guard{run};
+    (void)guard;
+}
 using Destructor = void (*)(std::uint8_t*);
 
 template<class T,class... Bases,class Register> T* track(T* pointer,Register publish) {

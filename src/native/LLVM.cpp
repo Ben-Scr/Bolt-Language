@@ -58,7 +58,12 @@ std::string host_target() {
 #endif
 }
 std::string aot_target(const std::string& requested) {
-    if (const auto* target=portable_target(requested))return requested==target->alias?std::string(target->triple):requested;
+    if (const auto* target=portable_target(requested)) {
+        // Preserve a user-selected iOS version. Always give LLVM the canonical
+        // Android triple so x86 uses the NDK's 16-byte call stack alignment.
+        if (target->platform=="Android")return std::string(target->triple);
+        return requested==target->alias?std::string(target->triple):requested;
+    }
     const auto host=host_target();
     if(requested.empty() || requested=="host" || requested==host)return host;
 #if defined(__APPLE__)

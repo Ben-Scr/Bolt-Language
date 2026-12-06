@@ -4,7 +4,11 @@ namespace Bolt.Runtime.BsdStreamApi;
 [Header("fcntl.h"), Native("open")]
 extern "C" int Open(byte* path, int flags, uint permissions);
 #endif
+#if Android && (ARM32 || X86)
+[Header("unistd.h"), Native("ftruncate64")]
+#else
 [Header("unistd.h"), Native("ftruncate")]
+#endif
 extern "C" int Truncate(int fd, long length);
 [Header("sys/stat.h"), Native("fchmod")]
 extern "C" int SetPermissions(int fd, ushort mode);

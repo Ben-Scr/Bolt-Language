@@ -40,17 +40,25 @@ extern "C" int SetVariable(ushort* name, ushort* value);
 extern "C" uint Processors(ushort group);
 #else
 [Header("unistd.h"), Native("sysconf")]
+#if Android && (ARM32 || X86)
+extern "C" int SystemConfig(int key);
+#else
 extern "C" long SystemConfig(int key);
+#endif
 [Header("unistd.h"), Native("_exit")]
 extern "C" void Exit(int status);
 [Header("unistd.h"), Native("close")]
 extern "C" int Close(int fd);
 [Header("unistd.h"), Native("read")]
+#if Android && (ARM32 || X86)
+extern "C" int Read(int fd, byte* data, uint count);
+#else
 extern "C" long Read(int fd, byte* data, ulong count);
+#endif
 [Header("fcntl.h"), Native("fcntl")]
 extern "C" int FileControl(int fd, int action, int value);
 [Header("poll.h"), Native("poll")]
-#if Linux || Android
+#ifdef Linux
 extern "C" int Poll(void* fds, ulong count, int timeout);
 #else
 extern "C" int Poll(void* fds, uint count, int timeout);

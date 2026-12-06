@@ -7,6 +7,10 @@
 #ifdef __ANDROID__
 #include <linux/fs.h>
 #include <sys/syscall.h>
+
+static inline int bolt_posix_rename_noreplace(int from_fd, const char* from, int to_fd, const char* to) {
+    return (int)syscall(SYS_renameat2, from_fd, from, to_fd, to, RENAME_NOREPLACE);
+}
 #endif
 
 // All fields and flag values come from the target C SDK. In particular, a
@@ -38,8 +42,6 @@ typedef enum bolt_posix_directory_constants {
     BOLT_FS_UNAVAILABLE = ENOSYS,
     BOLT_FS_UNSUPPORTED = EOPNOTSUPP,
     BOLT_FS_INVALID = EINVAL,
-    BOLT_FS_RENAME_CALL = SYS_renameat2,
-    BOLT_FS_RENAME_EXCL = RENAME_NOREPLACE,
 #endif
 #if defined(__APPLE__)
     BOLT_FS_RENAME_EXCL = RENAME_EXCL,

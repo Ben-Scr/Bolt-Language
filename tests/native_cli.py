@@ -424,7 +424,9 @@ def main():
             assert subprocess.run([pure_exe],timeout=20).returncode==27
             r=minimal_build(pure)
             assert r.returncode==0 and 'Up to date' in r.stdout,r.stdout+r.stderr
-            r=minimal_build(project)
+            hosted=tmp/'hosted.bolt'
+            hosted.write_text('static class Program { public: int Main(){ return Runtime.ExecuteProgram("invalid"); } }')
+            r=minimal_build(hosted)
             assert r.returncode!=0 and 'native runtime not found' in r.stderr,r.stdout+r.stderr
             assert subprocess.run([pure_exe],timeout=20).returncode==27
             passed('OS imports and Thread.Yield link without BoltRuntime; runtime-dependent builds preserve the output')
@@ -444,8 +446,6 @@ def main():
                                   'static class Program {public: void Main(){Hosted* p=new Hosted(); delete p;}}')
             r=run('compile',destructor,'--release','--no-runtime','-o',pure_exe)
             assert r.returncode!=0 and 'Hosted.~Hosted calls br_runtime' in r.stderr,r.stdout+r.stderr
-            hosted=tmp/'hosted.bolt'
-            hosted.write_text('static class Program { public: int Main(){ return Runtime.ExecuteProgram("invalid"); } }')
             r=run('compile',hosted,'--release','--no-runtime','-o',pure_exe)
             assert r.returncode!=0 and '--no-runtime' in r.stderr,r.stdout+r.stderr
             assert subprocess.run([pure_exe],timeout=20).returncode==27
@@ -532,7 +532,8 @@ static class Program {
             if gnu:
                 r=run('compile',project,'--backend',backend,'--linker',gnu,'--rebuild');assert r.returncode==0,r.stdout+r.stderr
                 passed('GNU ld is also supported as the native linker')
-            deployment=tmp/'deployed';deployment.mkdir();shutil.copy2(target,deployment/'app');shutil.copy2(target.parent/'libBoltRuntime.so',deployment/'libBoltRuntime.so')
+            deployment=tmp/'deployed';deployment.mkdir();shutil.copy2(target,deployment/'app')
+            assert 'libboltruntime' not in subprocess.check_output(['ldd',str(deployment/'app')],text=True).lower()
             env=os.environ.copy();env['PATH']='';env['BOLT_LLVM_LIBRARY']=str(tmp/'absent-llvm')
             r=subprocess.run([str(deployment/'app')],capture_output=True,text=True,env=env,cwd=deployment,timeout=20)
             assert r.returncode==0 and r.stdout=='42\n',r.stdout+r.stderr

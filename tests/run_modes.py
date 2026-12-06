@@ -57,16 +57,17 @@ return {exit_code}; }} }}\n'''
         assert ('Bolt Fast '+host) in out.stdout if fast else 'LLVM' in out.stdout, out.stdout
         assert not list(project.rglob('*.bolt.cpp'))
         ok('plain run is actual native Debug AOT, forwards argv and returns the child exit code')
-        if llvm:
-            values=work/'values';values.mkdir()
-            (values/'Program.bolt').write_text(
-                'static class Program {public:void Main(){Print(Bolt.Runtime.Values.Hash<string>("abc"));}}',
-                encoding='utf-8')
-            out=invoke('run','.','--require-native',cwd=values)
-            assert '(LLVM ' in out.stdout and out.stdout.endswith('16654208175385433931\n'),out.stdout
-            image=(values/'bin'/'Debug'/(values.name+('.exe' if os.name=='nt' else ''))).read_bytes().lower()
-            assert not any(name in image for name in (b'boltruntime.dll\0',b'libboltruntime.so\0',b'libboltruntime.dylib\0'))
-            ok('direct use of a string value contract still selects runtime-free LLVM automatically')
+        values=work/'values';values.mkdir()
+        (values/'Program.bolt').write_text(
+            'static class Program {public:void Main(){Print(Bolt.Runtime.Values.Hash<string>("abc"));}}',
+            encoding='utf-8')
+        out=invoke('run','.','--require-native',cwd=values)
+        expected_backend='Bolt Fast '+host if fast else 'LLVM'
+        assert expected_backend in out.stdout and out.stdout.endswith('16654208175385433931\n'),out.stdout
+        assert invoke('run','.','--no-compile','--no-runtime',cwd=values).stdout=='16654208175385433931\n'
+        image=(values/'bin'/'Debug'/(values.name+('.exe' if os.name=='nt' else ''))).read_bytes().lower()
+        assert not any(name in image for name in (b'boltruntime.dll\0',b'libboltruntime.so\0',b'libboltruntime.dylib\0'))
+        ok('direct use of a string value contract selects the runtime-free native backend')
 
         old_binary=digest(target()); old_mtime=target().stat().st_mtime_ns
         out=invoke('run',code=7)
@@ -146,11 +147,20 @@ return {exit_code}; }} }}\n'''
         if os.name!='nt':target().chmod(0o755)
         ok('missing binaries fail clearly rather than auto-compiling')
         runtime_name='BoltRuntime.dll' if os.name=='nt' else ('libBoltRuntime.dylib' if os.uname().sysname=='Darwin' else 'libBoltRuntime.so')
-        runtime=target().parent/runtime_name; backup=runtime.with_name(runtime.name+'.backup')
+        hosted=work/'hosted'
+        hosted.mkdir()
+        (hosted/'Program.bolt').write_text('static class Program{public:int Main(){return Runtime.Execute("Print(42);");}}')
+        assert invoke('run','.','--require-native',cwd=hosted).stdout.endswith('42\n')
+        runtime=hosted/'bin/Debug'/runtime_name
+        backup=runtime.with_name(runtime.name+'.backup')
         runtime.rename(backup)
-        try: assert 'runtime file' in invoke('run','--no-compile',code=1).stderr
+        try: assert 'runtime file' in invoke('run','--no-compile',code=1,cwd=hosted).stderr
         finally:backup.rename(runtime)
         ok('missing matching runtime is detected before launching a saved direct executable')
+        for method in ('Execute','ExecuteProgram','ExecuteFile','ExecuteJit','ExecuteProgramJit','ExecuteFileJit'):
+            out=invoke('exec',f'Runtime.{method}("child");','--jit','--no-runtime','--backend',direct,code=1)
+            assert 'Program.Main calls br_runtime' in out.stderr and '<runtime>:6' in out.stderr,out.stderr
+        ok('closed JIT diagnoses all six nested compiler services at the source call')
         # New modes are genuinely optional and do not create AOT artifacts.
         modes=work/'modes';modes.mkdir();mode_source=modes/'Program.bolt';mode_source.write_text(text('mode',0),encoding='utf-8')
         out=invoke('run','.','--runtime','--','runtime arg','',cwd=modes,env=isolated)

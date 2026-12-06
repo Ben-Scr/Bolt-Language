@@ -65,7 +65,11 @@ extern "C" int SendPacket(long fd, const byte& first, int count, int flags, void
 [Header("sys/socket.h"), Native("socket")]
 extern "C" int OpenSocket(int family, int kind, int protocol);
 [Header("sys/socket.h"), Native("recvmsg")]
+#if Android && (ARM32 || X86)
+extern "C" int ReceiveMessage(int fd, void* message, int flags);
+#else
 extern "C" long ReceiveMessage(int fd, void* message, int flags);
+#endif
 [Header("sys/socket.h"), Native("bind")]
 extern "C" int BindSocket(int fd, void* address, int size);
 [Header("sys/socket.h"), Native("listen")]
@@ -84,12 +88,21 @@ extern "C" int PeerName(int fd, void* address, int* size);
 extern "C" int SetOption(int fd, int level, int option, void* value, int size);
 [Header("sys/socket.h"), Native("getsockopt")]
 extern "C" int GetOption(int fd, int level, int option, void* value, int* size);
+#if Android && (ARM32 || X86)
+[Header("sys/socket.h"), Native("send")]
+extern "C" int SendBytes(int fd, const byte& first, uint count, int flags);
+[Header("sys/socket.h"), Native("recv")]
+extern "C" int ReceiveBytes(int fd, byte* data, uint count, int flags);
+[Header("sys/socket.h"), Native("sendto")]
+extern "C" int SendPacket(int fd, const byte& first, uint count, int flags, void* address, int size);
+#else
 [Header("sys/socket.h"), Native("send")]
 extern "C" long SendBytes(int fd, const byte& first, ulong count, int flags);
 [Header("sys/socket.h"), Native("recv")]
 extern "C" long ReceiveBytes(int fd, byte* data, ulong count, int flags);
 [Header("sys/socket.h"), Native("sendto")]
 extern "C" long SendPacket(int fd, const byte& first, ulong count, int flags, void* address, int size);
+#endif
 #endif
 #ifdef Windows
 [Header("ws2tcpip.h"), Native("inet_ntop")]

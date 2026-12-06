@@ -1,20 +1,29 @@
 #pragma once
 // Compile this header as C in one translation unit per direct AOT module.
 // Target headers supply flags, struct stat and variadic C calling conventions.
-#define BOLT_PORTABLE_ABI_IMPLEMENTATION
+// Each script archive carries the same SDK definitions. A force-loaded group
+// shares these functions and the ECS counter while every script entry stays strong.
+#define BOLT_PORTABLE_ABI_IMPLEMENTATION __attribute__((weak))
 #include "ConsoleAbi.h"
 #include "PosixDirectory.h"
 #include "PosixStream.h"
 #include <stdint.h>
 #include <time.h>
 #include "EcsWorld.h"
-uint64_t* bolt_aot_ecs_world(void) { return &bolt_ecs_world_counter; }
+BOLT_PORTABLE_ABI_IMPLEMENTATION uint64_t* bolt_aot_ecs_world(void) { return &bolt_ecs_world_counter; }
+#ifdef __ANDROID__
+#define BOLT_DIAGNOSTIC_LINKAGE BOLT_PORTABLE_ABI_IMPLEMENTATION
+#include "DiagnosticUnwind.h"
+#undef BOLT_DIAGNOSTIC_LINKAGE
+BOLT_PORTABLE_ABI_IMPLEMENTATION int bolt_aot_rename_noreplace(int from_fd, const char* from, int to_fd, const char* to) {
+    return bolt_posix_rename_noreplace(from_fd, from, to_fd, to);
+}
+#endif
 #ifdef __EMSCRIPTEN__
 #include "WebRandom.h"
 #endif
-#undef BOLT_PORTABLE_ABI_IMPLEMENTATION
 
-int bolt_aot_file_constant(int index) {
+BOLT_PORTABLE_ABI_IMPLEMENTATION int bolt_aot_file_constant(int index) {
     static const int values[] = {
         BOLT_FILE_READ, BOLT_FILE_CREATE, BOLT_FILE_APPEND,
         BOLT_FILE_EINTR, BOLT_FILE_ENOENT, BOLT_FILE_EACCES,
@@ -23,7 +32,7 @@ int bolt_aot_file_constant(int index) {
     return (unsigned)index < sizeof(values)/sizeof(*values) ? values[index] : 0;
 }
 
-int bolt_aot_stream_constant(int index) {
+BOLT_PORTABLE_ABI_IMPLEMENTATION int bolt_aot_stream_constant(int index) {
     static const int values[] = {
         BOLT_STREAM_READ, BOLT_STREAM_WRITE, BOLT_STREAM_READ_WRITE,
         BOLT_STREAM_CREATE, BOLT_STREAM_EXCLUSIVE, BOLT_STREAM_TRUNCATE,
@@ -32,7 +41,7 @@ int bolt_aot_stream_constant(int index) {
     return (unsigned)index < sizeof(values)/sizeof(*values) ? values[index] : 0;
 }
 
-int bolt_aot_directory_constant(int index) {
+BOLT_PORTABLE_ABI_IMPLEMENTATION int bolt_aot_directory_constant(int index) {
     static const int values[] = {
         BOLT_FS_NAME_OFFSET, BOLT_FS_CWD, BOLT_FS_NOFOLLOW,
         BOLT_FS_REMOVE_DIR, BOLT_FS_OPEN_DIR, BOLT_FS_RESERVE_FILE,
@@ -42,7 +51,6 @@ int bolt_aot_directory_constant(int index) {
         BOLT_FS_LOOP,
 #ifdef __ANDROID__
         BOLT_FS_UNAVAILABLE, BOLT_FS_UNSUPPORTED, BOLT_FS_INVALID,
-        BOLT_FS_RENAME_CALL, BOLT_FS_RENAME_EXCL,
 #elif defined(__APPLE__)
         BOLT_FS_RENAME_EXCL,
 #endif
@@ -61,22 +69,22 @@ static void bolt_aot_copy_status(struct bolt_aot_file_info* dest, const bolt_pos
     dest->inode = st->st_ino;
     dest->mode = st->st_mode;
 }
-int bolt_aot_fstat(int fd, struct bolt_aot_file_info* dest) {
+BOLT_PORTABLE_ABI_IMPLEMENTATION int bolt_aot_fstat(int fd, struct bolt_aot_file_info* dest) {
     bolt_posix_file_status st;
     int rc = bolt_posix_file_stat(fd, &st);
     if (rc == 0) bolt_aot_copy_status(dest, &st);
     return rc;
 }
-int bolt_aot_fstatat(int fd, const char* path, struct bolt_aot_file_info* dest, int flags) {
+BOLT_PORTABLE_ABI_IMPLEMENTATION int bolt_aot_fstatat(int fd, const char* path, struct bolt_aot_file_info* dest, int flags) {
     bolt_posix_file_status st;
     int rc = bolt_posix_file_stat_at(fd, path, &st, flags);
     if (rc == 0) bolt_aot_copy_status(dest, &st);
     return rc;
 }
-int bolt_aot_open(const char* path, int flags, unsigned mode) { return bolt_posix_file_open(path, flags, mode); }
-int bolt_aot_opendir_at(int fd, const char* path, int flags) { return bolt_posix_open_directory_at(fd, path, flags); }
-int64_t bolt_aot_seek(int fd, int64_t offset, int origin) { return bolt_posix_stream_seek(fd, offset, origin); }
-int bolt_aot_resize(int fd, int64_t length) { return bolt_posix_stream_resize(fd, length); }
+BOLT_PORTABLE_ABI_IMPLEMENTATION int bolt_aot_open(const char* path, int flags, unsigned mode) { return bolt_posix_file_open(path, flags, mode); }
+BOLT_PORTABLE_ABI_IMPLEMENTATION int bolt_aot_opendir_at(int fd, const char* path, int flags) { return bolt_posix_open_directory_at(fd, path, flags); }
+BOLT_PORTABLE_ABI_IMPLEMENTATION int64_t bolt_aot_seek(int fd, int64_t offset, int origin) { return bolt_posix_stream_seek(fd, offset, origin); }
+BOLT_PORTABLE_ABI_IMPLEMENTATION int bolt_aot_resize(int fd, int64_t length) { return bolt_posix_stream_resize(fd, length); }
 
 struct bolt_aot_clock_sample { int64_t seconds, nanoseconds; };
 struct bolt_aot_calendar {
@@ -93,7 +101,7 @@ static void bolt_aot_copy_calendar(struct bolt_aot_calendar* dest, const struct 
     dest->dst = src->tm_isdst;
     dest->offset = src->tm_gmtoff;
 }
-int bolt_aot_clock(int clock, struct bolt_aot_clock_sample* sample) {
+BOLT_PORTABLE_ABI_IMPLEMENTATION int bolt_aot_clock(int clock, struct bolt_aot_clock_sample* sample) {
     struct timespec native;
     int rc = clock_gettime(clock, &native);
     if (rc == 0) {
@@ -102,14 +110,14 @@ int bolt_aot_clock(int clock, struct bolt_aot_clock_sample* sample) {
     }
     return rc;
 }
-struct bolt_aot_calendar* bolt_aot_localtime(const int64_t* stamp, struct bolt_aot_calendar* dest) {
+BOLT_PORTABLE_ABI_IMPLEMENTATION struct bolt_aot_calendar* bolt_aot_localtime(const int64_t* stamp, struct bolt_aot_calendar* dest) {
     time_t seconds = (time_t)*stamp;
     struct tm calendar;
     if ((int64_t)seconds != *stamp || !localtime_r(&seconds, &calendar)) return NULL;
     bolt_aot_copy_calendar(dest, &calendar);
     return dest;
 }
-int64_t bolt_aot_mktime(struct bolt_aot_calendar* calendar) {
+BOLT_PORTABLE_ABI_IMPLEMENTATION int64_t bolt_aot_mktime(struct bolt_aot_calendar* calendar) {
     struct tm native = {
         .tm_sec = calendar->second, .tm_min = calendar->minute, .tm_hour = calendar->hour,
         .tm_mday = calendar->day, .tm_mon = calendar->month, .tm_year = calendar->year,
@@ -120,8 +128,19 @@ int64_t bolt_aot_mktime(struct bolt_aot_calendar* calendar) {
     return (int64_t)result;
 }
 
-#ifdef __EMSCRIPTEN__
 #include <pthread.h>
-_Static_assert(sizeof(pthread_cond_t) <= 96 && sizeof(pthread_mutex_t) <= 96,
-               "Update Web LockStorage for this Emscripten pthread ABI");
+#ifdef __EMSCRIPTEN__
+#define BOLT_LOCK_STORAGE_BYTES 96
+#else
+#define BOLT_LOCK_STORAGE_BYTES 64
 #endif
+_Static_assert(sizeof(pthread_cond_t) <= BOLT_LOCK_STORAGE_BYTES && sizeof(pthread_mutex_t) <= BOLT_LOCK_STORAGE_BYTES &&
+               _Alignof(pthread_cond_t) <= _Alignof(uint64_t) && _Alignof(pthread_mutex_t) <= _Alignof(uint64_t),
+               "The target pthread objects must fit Bolt LockStorage");
+#undef BOLT_LOCK_STORAGE_BYTES
+#ifdef __ANDROID__
+_Static_assert(sizeof(pthread_t) == sizeof(void*) && sizeof(pthread_key_t) == sizeof(uint32_t) &&
+               sizeof(pthread_condattr_t) <= sizeof(uint64_t), "Unexpected Android pthread ABI");
+#endif
+
+#undef BOLT_PORTABLE_ABI_IMPLEMENTATION

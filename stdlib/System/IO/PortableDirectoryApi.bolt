@@ -26,8 +26,6 @@ public:
     int BOLT_FS_UNAVAILABLE => Bolt.Runtime.PortableDirectoryApi.Constant(16);
     int BOLT_FS_UNSUPPORTED => Bolt.Runtime.PortableDirectoryApi.Constant(17);
     int BOLT_FS_INVALID => Bolt.Runtime.PortableDirectoryApi.Constant(18);
-    int BOLT_FS_RENAME_CALL => Bolt.Runtime.PortableDirectoryApi.Constant(19);
-    int BOLT_FS_RENAME_EXCL => Bolt.Runtime.PortableDirectoryApi.Constant(20);
 #elif IOS
     int BOLT_FS_RENAME_EXCL => Bolt.Runtime.PortableDirectoryApi.Constant(16);
 #endif
@@ -39,7 +37,7 @@ enum DirectoryConstants : int {
     BOLT_FS_COPY_SOURCE, BOLT_FS_COPY_DEST, BOLT_FS_EXCL, BOLT_FS_TYPE,
     BOLT_FS_REGULAR, BOLT_FS_DIR, BOLT_FS_LINK, BOLT_FS_EXIST, BOLT_FS_NOT_DIR, BOLT_FS_LOOP,
 #ifdef Android
-    BOLT_FS_UNAVAILABLE, BOLT_FS_UNSUPPORTED, BOLT_FS_INVALID, BOLT_FS_RENAME_CALL, BOLT_FS_RENAME_EXCL
+    BOLT_FS_UNAVAILABLE, BOLT_FS_UNSUPPORTED, BOLT_FS_INVALID
 #elif IOS
     BOLT_FS_RENAME_EXCL
 #endif
@@ -53,7 +51,11 @@ enum DirectoryConstants : int {
 #endif
 extern "C" int InspectAt(int parent, byte* path, Status* status, int flags);
 #if Android
-[Header("unistd.h"), Native("syscall")]
-extern "C" long RenameWithoutReplacement(long syscallNumber, int fromFd, byte* from, int toFd, byte* to, uint flags);
+#ifdef BoltStandaloneCore
+[Native("bolt_aot_rename_noreplace")]
+#else
+[Header("bolt/detail/PosixDirectory.h"), Native("bolt_posix_rename_noreplace")]
+#endif
+extern "C" int RenameWithoutReplacement(int fromFd, byte* from, int toFd, byte* to);
 #endif
 #endif

@@ -25,8 +25,6 @@ public:
     byte* AllocateUninitialized(ulong bytes) {
 #ifdef Windows
         return (byte*)Bolt.Runtime.Windows.HeapAlloc(Bolt.Runtime.Windows.GetProcessHeap(),0u,bytes);
-#elif Android && (ARM32 || X86)
-        return ResourceStorage.Allocate(bytes);
 #elif Linux
         return (byte*)Bolt.Runtime.Linux.Allocate(bytes);
 #else
@@ -521,7 +519,7 @@ public:
         br_string(ctx,site,dest,bytes,n);
     }
     void PointerText(byte* ctx,byte* site,byte* dest,byte* value) {
-        ulong pointer=Word(value,0ul),digits=1ul;
+        ulong pointer=MemoryOps.Address(Ptr(value,0ul)),digits=1ul;
         for(ulong n=pointer;n>=16ul;n/=16ul)digits++;
         byte* h=NewText(digits+2ul,RegionOf(ctx,dest));
         if(h==null){OutOfMemory(ctx,site);return;}

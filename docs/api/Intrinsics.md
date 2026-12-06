@@ -76,4 +76,6 @@ Initialize a local arena directly with `Arena.Fixed(capacity)` or `Arena.Growabl
 | Complete program in a string | `Runtime.ExecuteProgram(source)` | `Runtime.ExecuteProgramJit(source)` |
 | Source at a filesystem path | `Runtime.ExecuteFile(path)` | `Runtime.ExecuteFileJit(path)` |
 
+All six operations require the Bolt compiler and its execution engine inside the application. A reachable call prevents a `--no-runtime` build or a direct mobile or Web export. The compiler reports the calling method and source line.
+
 Nested source has its own language context. Pass explicit host data using an embedding API when scripts must interact with application objects. [Embedding guide](../Embedding.md) · [Documentation index](../README.md)

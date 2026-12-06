@@ -2,8 +2,8 @@
 #include <stdio.h>
 
 #ifdef BOLT_PORTABLE_ABI_IMPLEMENTATION
-#define BOLT_CONSOLE_LINKAGE
-size_t bolt_console_fwrite(const void* p, size_t size, size_t n, FILE* f) { return fwrite(p,size,n,f); }
+#define BOLT_CONSOLE_LINKAGE BOLT_PORTABLE_ABI_IMPLEMENTATION
+BOLT_CONSOLE_LINKAGE size_t bolt_console_fwrite(const void* p, size_t size, size_t n, FILE* f) { return fwrite(p,size,n,f); }
 #else
 #define BOLT_CONSOLE_LINKAGE static inline
 // Select buffered stdio even if the target SDK has fortified overloads.

@@ -44,36 +44,58 @@ def android(bolt, work):
     peer = {"x86": "armeabi-v7a", "x86_64": "arm64-v8a",
             "armeabi-v7a": "x86", "arm64-v8a": "x86_64"}[abi]
     for target in (peer, abi):
-        archive = work / (target + ".a")
-        run(sys.executable, ROOT / "tools/bolt-android-aot.py", SOURCE, "--bolt", bolt,
-            "--abi", target, "--sdk", ROOT, "--ndk", ndk, "-o", archive)
+        archives = []
+        for source, symbol in (
+            (SOURCE, "bolt_mobile_run"),
+            (ROOT / "tests/portable/android_libc_aot.bolt", "bolt_test_libc"),
+            (ROOT / "tests/native/runtime-free-threading.bolt", "bolt_test_threads"),
+            (ROOT / "tests/native/runtime-free-filesystem.bolt", "bolt_test_files"),
+            (ROOT / "tests/native/runtime-free-streams.bolt", "bolt_test_streams"),
+        ):
+            archive = work / f"{target}-{symbol}.a"
+            run(sys.executable, ROOT / "tools/bolt-android-aot.py", source, "--bolt", bolt,
+                "--symbol", symbol, "--abi", target, "--sdk", ROOT, "--ndk", ndk, "-o", archive)
+            archives.append(archive)
         exe = work / ("check-" + target)
-        run(clang, "--target=" + targets[target] + "29", "-I", ROOT / "include",
-            HOST, archive, "-o", exe)
+        run(clang, "--target=" + targets[target] + "29", "-DBOLT_TEST_ANDROID_LIBC", "-I", ROOT / "include",
+            HOST, "-Wl,--whole-archive", *archives, "-Wl,--no-whole-archive", "-o", exe)
         verify_dependencies([clang.with_name("llvm-readelf"), "-d", exe], target)
     exe = work / ("check-" + abi)
     remote = "/data/local/tmp/bolt-aot-" + uuid.uuid4().hex
+    run("adb", "shell", "mkdir", remote)
     try:
-        run("adb", "push", exe, remote)
-        run("adb", "shell", "chmod", "700", remote)
-        run("adb", "shell", remote, timeout=90)
+        run("adb", "push", exe, remote + "/suite")
+        run("adb", "shell", "chmod", "700", remote + "/suite")
+        run("adb", "shell", f"cd {remote} && ./suite", timeout=90)
     finally:
-        subprocess.run(["adb", "shell", "rm", "-f", remote], timeout=30)
+        subprocess.run(["adb", "shell", "rm", "-rf", remote], timeout=30)
 
 
 def ios(bolt, work):
-    package = work / "script.zip"
-    run(sys.executable, ROOT / "tools/build-ios-aot.py", SOURCE, "--bolt", bolt, "--output", package)
-    with zipfile.ZipFile(package) as zipped:
-        zipped.extractall(work)
-    device_archive, = work.glob("*.xcframework/ios-arm64/*.a")
-    sim_archive, = work.glob("*.xcframework/*-simulator/*.a")
-    for sdk, target, archive in (("iphoneos", "arm64-apple-ios15.0", device_archive),
-                                 ("iphonesimulator", "x86_64-apple-ios15.0-simulator", sim_archive),
-                                 ("iphonesimulator", "arm64-apple-ios15.0-simulator", sim_archive)):
+    device_archives, sim_archives = [], []
+    for source, symbol in (
+        (SOURCE, "bolt_mobile_run"),
+        (ROOT / "tests/native/runtime-free-threading.bolt", "bolt_test_threads"),
+        (ROOT / "tests/native/runtime-free-filesystem.bolt", "bolt_test_files"),
+        (ROOT / "tests/native/runtime-free-streams.bolt", "bolt_test_streams"),
+    ):
+        folder = work / symbol
+        folder.mkdir()
+        package = folder / "script.zip"
+        run(sys.executable, ROOT / "tools/build-ios-aot.py", source, "--bolt", bolt,
+            "--symbol", symbol, "--output", package)
+        with zipfile.ZipFile(package) as zipped:
+            zipped.extractall(folder)
+        device, = folder.glob("*.xcframework/ios-arm64/*.a")
+        simulator, = folder.glob("*.xcframework/*-simulator/*.a")
+        device_archives.append(device)
+        sim_archives.append(simulator)
+    for sdk, target, archives in (("iphoneos", "arm64-apple-ios15.0", device_archives),
+                                  ("iphonesimulator", "x86_64-apple-ios15.0-simulator", sim_archives),
+                                  ("iphonesimulator", "arm64-apple-ios15.0-simulator", sim_archives)):
         exe = work / ("check-" + target)
-        run("xcrun", "--sdk", sdk, "clang", "-target", target, "-I", ROOT / "include",
-            HOST, archive, "-o", exe)
+        run("xcrun", "--sdk", sdk, "clang", "-target", target, "-DBOLT_TEST_IOS", "-I", ROOT / "include",
+            HOST, "-Wl,-all_load", *archives, "-o", exe)
         verify_dependencies(["xcrun", "otool", "-L", exe], target)
     exe = work / ("check-" + platform.machine() + "-apple-ios15.0-simulator")
     run("codesign", "--force", "--sign", "-", exe)
@@ -89,7 +111,15 @@ def ios(bolt, work):
         if started:
             run("xcrun", "simctl", "boot", udid)
         run("xcrun", "simctl", "bootstatus", udid, "-b", timeout=300)
-        run("xcrun", "simctl", "spawn", udid, exe, timeout=90)
+        # simctl spawn starts a process outside an app sandbox. Give the C host its
+        # own working directory for the fixtures that create files and change cwd.
+        run_dir = work / "simulator-work"
+        run_dir.mkdir()
+        (run_dir / "keep").mkdir()
+        (run_dir / "keep/marker").touch()
+        (run_dir / "links").mkdir()
+        (run_dir / "links/outside").symlink_to("../keep", target_is_directory=True)
+        run("xcrun", "simctl", "spawn", udid, exe, run_dir, timeout=90)
     finally:
         if started:
             run("xcrun", "simctl", "shutdown", udid)

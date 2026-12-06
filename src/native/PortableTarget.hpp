@@ -7,10 +7,10 @@ struct PortableTarget {
     std::string_view alias, platform, architecture, triple;
 };
 inline constexpr PortableTarget portable_targets[] = {
-    {"android-arm64", "Android", "ARM64", "aarch64-linux-android29"},
-    {"android-x64", "Android", "X64", "x86_64-linux-android29"},
-    {"android-armv7", "Android", "ARM32", "armv7a-linux-androideabi29"},
-    {"android-x86", "Android", "X86", "i686-linux-android29"},
+    {"android-arm64", "Android", "ARM64", "aarch64-unknown-linux-android29"},
+    {"android-x64", "Android", "X64", "x86_64-unknown-linux-android29"},
+    {"android-armv7", "Android", "ARM32", "armv7a-unknown-linux-androideabi29"},
+    {"android-x86", "Android", "X86", "i686-unknown-linux-android29"},
     {"ios-arm64", "IOS", "ARM64", "arm64-apple-ios15.0"},
     {"ios-sim-arm64", "IOS", "ARM64", "arm64-apple-ios15.0-simulator"},
     {"ios-sim-x64", "IOS", "X64", "x86_64-apple-ios15.0-simulator"},
@@ -31,6 +31,12 @@ inline bool ios_version(std::string_view text) {
 inline const PortableTarget* portable_target(std::string_view value) {
     for(const auto& target : portable_targets){
         if(value==target.alias || value==target.triple)return &target;
+        if(target.platform=="Android"){
+            // The NDK clang driver also accepts triples without a vendor.
+            constexpr std::string_view vendor="unknown-";
+            const auto arch=target.triple.substr(0,target.triple.find('-')+1);
+            if(value.starts_with(arch) && value.substr(arch.size())==target.triple.substr(arch.size()+vendor.size()))return &target;
+        }
         if(target.platform!="IOS")continue;
         const auto prefix=target.triple.substr(0,target.triple.find("ios")+3);
         if(!value.starts_with(prefix))continue;

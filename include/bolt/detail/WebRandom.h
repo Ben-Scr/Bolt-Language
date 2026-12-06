@@ -2,7 +2,9 @@
 #include <emscripten/em_asm.h>
 #include <stddef.h>
 
-#ifndef BOLT_PORTABLE_ABI_IMPLEMENTATION
+#ifdef BOLT_PORTABLE_ABI_IMPLEMENTATION
+BOLT_PORTABLE_ABI_IMPLEMENTATION
+#else
 static inline
 #endif
 int bolt_web_random_fill(void* buffer, size_t length) {

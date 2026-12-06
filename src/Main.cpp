@@ -1,3 +1,4 @@
+#include <bolt/ProjectEmission.hpp>
 #include "native/PortableTarget.hpp"
 #include <bolt/Bolt.hpp>
 #include <bolt/Version.hpp>
@@ -125,7 +126,7 @@ namespace {
                 "  --no-pch        Disable the GCC/Clang header cache.\n"
                 "  --verbose       Show invoked compiler/linker commands.\n"
                 "  --require-native Reject C++ fallback; use precompiled runtime + native backend.\n"
-                "  --no-runtime     Build an executable or shared library without the Bolt runtime.\n"
+                "  --no-runtime     Build a native executable, shared library or object without BoltRuntime.\n"
                 "  --timings       Report compilation time on stderr (default for compile/run).\n"
                 "  --no-timings    Disable build/preparation timing.\n"
                 "  --diagnostics text|msbuild  Choose diagnostic output format.\n"
@@ -148,7 +149,7 @@ namespace {
                 "  --no-timings    Suppress the default build/preparation timing.\n"
                 "  --backend auto|fast|llvm|cpp  Select/require a backend; --jit excludes cpp.\n"
                 "  --require-native Reject any C++ compatibility fallback (also checks saved builds).\n"
-                "  --no-runtime     Require an executable built without the Bolt runtime.\n"
+                "  --no-runtime     Require execution without BoltRuntime in AOT, saved builds and JIT.\n"
                 "  AOT accepts compile options. --no-compile rejects rebuild/toolchain options.\n"
                 "  Application arguments after -- are passed unchanged; the child exit code is returned.\n"
                 "Examples: bolt run . | bolt run . --release | bolt run . --release --no-compile\n"
@@ -167,9 +168,9 @@ namespace {
             else if(topic=="clean")std::cout<<"Usage: bolt clean <project-folder>\nRemove known generated artifacts and caches; keep sources and unrelated files.\n";
             else if(topic=="lsp")std::cout<<"Usage: bolt lsp\nRun the Language Server Protocol over binary stdin/stdout. For editor clients, not an interactive REPL.\n";
             else if(topic=="emit")std::cout<<"Usage: bolt emit <file-or-folder> -o Program.cpp [--target web|android-arm64|android-x64|android-armv7|android-x86|ios-arm64|ios-sim-arm64|ios-sim-x64]\nEmit C++20 source without invoking a native compiler.\n";
-            else if(topic=="emit-ir")std::cout<<"Usage: bolt emit-ir <file-or-folder> -o Program.ll\nEmit the typed native IR in LLVM-readable form without invoking code generation.\n";
+            else if(topic=="emit-ir")std::cout<<"Usage: bolt emit-ir <file-or-folder> [--no-runtime] -o Program.ll\nEmit the typed native IR in LLVM-readable form without invoking code generation.\n";
             else if(topic=="backends")std::cout<<"Usage: bolt backends\nShow host target and availability of fast/LLVM code generation.\n";
-            else if(topic=="exec")std::cout<<"Usage: bolt exec \"Console.WriteLine(1 + 2);\" [--steps N]\nInterpret a statement sequence; --jit selects native JIT execution.\n";
+            else if(topic=="exec")std::cout<<"Usage: bolt exec \"Console.WriteLine(1 + 2);\" [--jit [--no-runtime]] [--steps N]\nInterpret the statements or use --jit for native in-memory execution.\n";
             else throw std::runtime_error("unknown help topic '"+topic+"'; use bolt help");
             return;
         }
@@ -1531,7 +1532,7 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
             throw std::runtime_error("choose one execution mode: native AOT (default), --jit, or --runtime");
         if(no_compile&&command!="run")throw std::runtime_error("--no-compile only applies to run");
         if(require_runtime_free&&!portable_object&&(runtime_run||(command!="compile"&&command!="build"&&command!="run"&&command!="emit-ir"&&!(command=="exec"&&jit_run))))
-            throw std::runtime_error("--no-runtime applies to native builds, native runs and emit-ir.");
+            throw std::runtime_error("--no-runtime applies to native builds, native runs, exec --jit and emit-ir.");
         if(object_only&&command!="compile"&&command!="build")throw std::runtime_error("--object-only only applies to compile");
         if(command=="exec"&&!jit_run&&(debug_set||release_set))
             throw std::runtime_error("interpreted exec has no Debug/Release configuration; use --jit for native code generation");
@@ -1886,7 +1887,19 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
             analyze_source(program,warnings);
         }
         print_warnings();
-        auto generated_code=mobile_entry?bolt::emit_mobile_cpp(program):bolt::emit_cpp(program);
+        std::string generated_code;
+        if(mobile_entry)generated_code=bolt::emit_mobile_cpp(program);
+        else if(project_model && (program.library_mode || !project_model->dependencies.empty())){
+            std::vector<std::string> dependencies;
+            for(const auto& [alias,file]:project_model->main.dependencies){
+                const auto path=fs::weakly_canonical(file);
+                const auto child=std::find_if(project_model->dependencies.begin(),project_model->dependencies.end(),
+                                             [&](const auto& model){return model.file==path;});
+                if(child==project_model->dependencies.end())throw std::logic_error("unresolved project dependency "+alias);
+                dependencies.push_back(child->name);
+            }
+            generated_code=bolt::emit_project_cpp(program,project_model->main.name,dependencies);
+        }else generated_code=bolt::emit_cpp(program);
         if(cross) {
             std::string architecture="defined(__x86_64__)";
             if(target_triple.starts_with("aarch64-")||target_triple.starts_with("arm64-"))architecture="defined(__aarch64__)";

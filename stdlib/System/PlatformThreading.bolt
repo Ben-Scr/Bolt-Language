@@ -17,7 +17,7 @@ public:
         bool failed = Bolt.Runtime.Tls.Allocate(&key, null) != 0;
 #endif
         if (failed) throw InvalidOperationException("Could not allocate a thread-local key.");
-        result.Pointer->NativeId = (ulong)key;
+        result.Pointer->NativeId = key;
         result.Pointer->Kind = ThreadResourceKind.LocalKey;
         return result;
     }

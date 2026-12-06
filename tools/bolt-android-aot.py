@@ -53,9 +53,15 @@ def build(args):
             adapter = stage / "portable.c"
             adapter.write_text("#include <bolt/detail/PortableAot.h>\n")
             abi = stage / "portable.o"
-            subprocess.run([compiler, "--target=" + triple + "29", "-std=gnu11", "-O2", "-fPIC",
+            subprocess.run([compiler, "--target=" + triple + "29", "-std=gnu11", "-O2", "-fPIC", "-funwind-tables",
                             "-I", sdk / "include", "-c", adapter, "-o", abi], check=True)
-            members.append(abi)
+            # The API-34 spawn action is resolved through libdl at run time.
+            # Keep it optional for static hosts linking only filesystem or ECS.
+            spawn_unit, spawn_obj = stage / "spawn.c", stage / "spawn.o"
+            spawn_unit.write_text('#define BOLT_ANDROID_SPAWN_LINKAGE __attribute__((weak))\n#include <bolt/detail/AndroidSpawn.h>\n')
+            subprocess.run([compiler, "--target=" + triple + "29", "-std=gnu11", "-O2", "-fPIC",
+                            "-I", sdk / "include", "-c", spawn_unit, "-o", spawn_obj], check=True)
+            members.extend((abi, spawn_obj))
         else:
             subprocess.run([args.bolt, "emit", str(source), "--target", target, "--release",
                             "-o", str(unit)], check=True)

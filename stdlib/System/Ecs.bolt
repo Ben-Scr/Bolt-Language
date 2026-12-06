@@ -120,6 +120,20 @@ public:
     override void Remove(uint index) { if(!Has(index)) return; T* value=cells[(int)index]; cells[(int)index]=null; delete value; }
     override void Clear() { for(int i=0;i<cells.Length;i++) if(cells[i]!=null) { delete cells[i]; cells[i]=null; } }
 }
+static class ComponentKeys {
+public:
+    bool Same(byte* left,byte* right) {
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
+        return ExecutionMemory.SameType(left,right);
+#else
+        return left==right;
+#endif
+    }
+    bool Contains(const List<byte*>& values,byte* key) {
+        for(int i=0;i<values.Length;i++) if(Same(values.ItemAt(i),key))return true;
+        return false;
+    }
+}
 public struct State {
 private:
 #if !BoltStandaloneCore || !(Android || IOS || Web)
@@ -169,7 +183,7 @@ public:
         if(Dispatch!=0) throw InvalidOperationException("Structural ECS changes are not allowed inside OnAdd callbacks.");
         if(Iterators!=0) throw InvalidOperationException("Structural ECS changes during normal query iteration require .Stable().");
     }
-    Pool* FindKey(byte* key) { for(int i=0;i<Pools.Length;i++) if(Pools[i]->Key==key) return Pools[i]; return null; }
+    Pool* FindKey(byte* key) { for(int i=0;i<Pools.Length;i++) if(ComponentKeys.Same(Pools[i]->Key,key)) return Pools[i]; return null; }
     TypedPool<T>* Find<T>() { return (TypedPool<T>*)FindKey(ExecutionMemory.Descriptor<T>()); }
     TypedPool<T>* Ensure<T>() {
         TypedPool<T>* pool=Find<T>(); if(pool!=null) return pool;
@@ -241,8 +255,8 @@ public:
     bool IsStable=false;
     QueryData() {}
     QueryData(Shared<Ecs.State> value) { State=value; }
-    void RequireKeys(byte*... keys) { for(int i=0;i<keys.Length;i++) if(!Required.Contains(keys[i])) Required.Add(keys[i]); }
-    void ExcludeKeys(byte*... keys) { for(int i=0;i<keys.Length;i++) if(!Excluded.Contains(keys[i])) Excluded.Add(keys[i]); }
+    void RequireKeys(byte*... keys) { for(int i=0;i<keys.Length;i++) if(!ComponentKeys.Contains(Required,keys[i])) Required.Add(keys[i]); }
+    void ExcludeKeys(byte*... keys) { for(int i=0;i<keys.Length;i++) if(!ComponentKeys.Contains(Excluded,keys[i])) Excluded.Add(keys[i]); }
 private:
     bool MatchesIndex(Ecs.State& state, uint index) {
         for(int i=0;i<Required.Length;i++) { Pool* pool=state.FindKey(Required[i]); if(pool==null || !pool->Has(index)) return false; }
@@ -373,7 +387,7 @@ private:
     Shared<State> state;
     bool RemoveOne<T>(Entity entity) { TypedPool<T>* pool=state.Get().Find<T>(); if(pool!=null) pool->Remove(entity.Index); return true; }
     bool AddDefault<T>(Entity entity) { Add<T>(entity); return true; }
-    void Unique(byte*... keys) { for(int i=0;i<keys.Length;i++) for(int j=0;j<i;j++) if(keys[i]==keys[j]) throw ArgumentException("Duplicate component types."); }
+    void Unique(byte*... keys) { for(int i=0;i<keys.Length;i++) for(int j=0;j<i;j++) if(ComponentKeys.Same(keys[i],keys[j])) throw ArgumentException("Duplicate component types."); }
     void AddMany(Entity entity, bool... added) {}
     void AddTypes<T...>(Entity entity) { AddMany(entity,AddDefault<T>(entity)...); }
     void EnsureAbsent(Entity entity, byte*... keys) { for(int i=0;i<keys.Length;i++) { Pool* pool=state.Get().FindKey(keys[i]); if(pool!=null && pool->Has(entity.Index)) throw InvalidOperationException("One or more components already exist."); } }

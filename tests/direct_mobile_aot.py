@@ -52,6 +52,14 @@ public:
     int Main(){calls++;return calls+Sum(5);}
 }
 """)
+        # Both CLI spellings select the canonical Android target and its ABI.
+        for spelling in ("i686-linux-android29", "i686-unknown-linux-android29"):
+            info = subprocess.run([bolt, "emit-ir", scalar, "--target", spelling, "--release",
+                                   "--no-runtime", "-o", work/"android.ll"], env=env,
+                                  text=True, capture_output=True)
+            if info.returncode:
+                raise RuntimeError(info.stderr)
+            assert 'target triple = "i686-unknown-linux-android29"' in (work/"android.ll").read_text()
         fixture = ROOT/"tests/portable/mobile_aot.bolt"
         machine = platform.machine().lower()
         host_target = {"x86_64": "android-x64", "aarch64": "android-arm64"}.get(machine)

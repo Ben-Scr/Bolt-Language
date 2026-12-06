@@ -10,7 +10,11 @@ namespace Bolt.Runtime.DiagnosticApi;
 [Header("windows.h"), Native("RtlCaptureStackBackTrace")] extern "C" ushort Capture(uint skip, uint count, void** frames, uint* hash);
 #endif
 #else
+#if Android && (ARM32 || X86)
+[Header("unistd.h"), Native("write")] extern "C" int Write(int fd, byte* bytes, uint length);
+#else
 [Header("unistd.h"), Native("write")] extern "C" long Write(int fd, byte* bytes, ulong length);
+#endif
 #ifndef Web
 [Header("signal.h"), Native("raise")] extern "C" int Raise(int signal);
 #endif

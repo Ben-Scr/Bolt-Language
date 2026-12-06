@@ -1418,7 +1418,10 @@ namespace bolt {
             // Native lowering marks its storage kernels and their transitive dependencies
             // reachable. Inspect a shared helper only when interpreted code actually uses it.
             const auto deferred_helper=[](const Class& c) {
-                return c.token.at.file=="<bolt-stdlib>/System/PlatformMemoryOps.bolt" ||
+                // Native new/delete also mark the generated ownership registry reachable.
+                // Inspect it only when interpreted code actually references that type.
+                return c.token.at.file=="<bolt-stdlib>/System/PortableOwnership.bolt" ||
+                       c.token.at.file=="<bolt-stdlib>/System/PlatformMemoryOps.bolt" ||
                        c.token.at.file=="<bolt-stdlib>/System/StandaloneStrings.bolt" ||
                        c.token.at.file=="<bolt-stdlib>/System/ResourceStorage.bolt" ||
                        c.token.at.file=="<bolt-stdlib>/System/ThreadApi.bolt";

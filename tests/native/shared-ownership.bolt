@@ -33,10 +33,8 @@ static class Program {
         Both a; a.Owned.Reset(23); a.Alias=first;
         Both b=a; b.Alias=b.Alias; b.Owned.Get()++;
         if (a.Owned.Get()!=23 || b.Owned.Get()!=24 || b.Alias.Borrow()!=first.Borrow()) return 2;
-#if !BoltCppCompatibility || Android || IOS || Web
         try { delete first.Borrow(); return 3; } catch (InvalidOperationException& e) {}
         try { delete b.Owned.Borrow(); return 4; } catch (InvalidOperationException& e) {}
-#endif
         Shared<Observed> empty;
         a.Alias=empty; b.Alias=empty; first=empty;
         if (Observed.Drops!=0 || !alias.Get().Watch || first.Borrow()!=null) return 5;
@@ -62,10 +60,6 @@ static class Program {
         Shared<Ring> cycle=Shared<Ring>.Create();
         cycle.Get().Watch=true;
         cycle.Get().Next=cycle;
-#ifdef BoltCppCompatibility
-        Shared<Ring> empty;
-        cycle.Get().Next=empty;
-#endif
     }
 public:
     static int Main() {

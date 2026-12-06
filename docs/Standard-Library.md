@@ -134,7 +134,7 @@ An `async` method returns `Task<T>`, including `Task<void>` for an operation wit
 
 ## System services
 
-Desktop programs can use `Process`, redirected `Pipe` streams, `Dns.Resolve` and TCP/UDP sockets without the C++ runtime. The same Bolt implementations handle processes, pipes, name resolution and sockets in JIT execution and generated C++ as well. The compiler selects standalone linking automatically for eligible programs when LLVM is available. Use `bolt compile . --release --no-runtime` to require a runtime-free executable. Bolt manages child processes, buffers and socket lifetimes. Windows executables use Win32 and Winsock, and POSIX executables call the system C library. Redirected streams preserve raw bytes. `Capture` drains both output streams with a shared byte limit and reaps the child on timeout. [Executable regression test](../tests/native/runtime-free-systems.bolt)
+Desktop programs can use `Process`, redirected `Pipe` streams, `Dns.Resolve` and TCP/UDP sockets without the C++ runtime. The same Bolt implementations handle processes, pipes, name resolution and sockets in JIT execution and generated C++ as well. The compiler selects standalone linking automatically for eligible programs using Fast or LLVM. Use `bolt compile . --release --no-runtime` to require a runtime-free executable. Bolt manages child processes, buffers and socket lifetimes. Windows executables use Win32 and Winsock, and POSIX executables call the system C library. Redirected streams preserve raw bytes. `Capture` drains both output streams with a shared byte limit and reaps the child on timeout. [Executable regression test](../tests/native/runtime-free-systems.bolt)
 
 | Task | API and usage |
 |---|---|

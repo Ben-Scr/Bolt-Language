@@ -4,11 +4,30 @@ namespace Bolt.Runtime;
 
 // Script archives rename their generated classes independently. These tables
 // contain only native pointer words so modules can look up one another's entries.
-// An allocation stores [address, destructor, owned flag, end of aliases] followed
+// An allocation stores [address, destructor, owned flag, end of aliases, shared-cell registration] followed
 // by one [address, allocation, next in bucket] entry per distinct base address.
 static class PortableOwnership {
     static ulong* Gates() { return null; }
     static byte** Heads() { return null; }
+    static byte** Cells() { return null; }
+    static void InstallFinalizer() {}
+    // A registration stores references, the address of the payload slot,
+    // the control cell and the previous and next registrations.
+    static void UnlinkCell(byte** record) {
+        byte** previous=(byte**)record[3], next=(byte**)record[4];
+        if(previous==null)*Cells()=(byte*)next;
+        else previous[4]=(byte*)next;
+        if(next!=null)next[3]=(byte*)previous;
+    }
+    static bool Pin(ulong* references) {
+        ulong count=AtomicOps.Load(*references);
+        while(count!=0ul && count!=ulong.MaxValue) {
+            ulong previous=AtomicOps.Cas(*references,count,count+1ul);
+            if(previous==count)return true;
+            count=previous;
+        }
+        return false;
+    }
     static uint Bucket(const byte* value) {
         ulong address=MemoryOps.Address(value) >> 3;
         return (uint)((address ^ (address >> 17)) & 255ul);
@@ -30,11 +49,11 @@ static class PortableOwnership {
     }
 public:
     static void Register(byte** addresses,int count,byte* destructor) {
-        ulong bytes=(4ul+3ul*(ulong)count)*(ulong)sizeof(byte*);
+        ulong bytes=(5ul+3ul*(ulong)count)*(ulong)sizeof(byte*);
         byte** group=(byte**)ResourceStorage.Allocate(bytes);
         if(group==null)throw OutOfMemoryException("Cannot register a live allocation.");
         group[0]=addresses[0]; group[1]=destructor;
-        byte** first=&group[4], end=first;
+        byte** first=&group[5], end=first;
         for(int i=0;i<count;i++) {
             bool known=false;
             for(byte** p=first;p!=end;p=&p[3])if(p[0]==addresses[i])known=true;
@@ -65,6 +84,43 @@ public:
         Unlock();
         if(!owned)throw InvalidOperationException("Invalid allocation ownership transfer.");
     }
+    static void Watch(byte* cell,ulong* references,byte** payload) {
+        InstallFinalizer();
+        byte** record=(byte**)ResourceStorage.Allocate(5ul*(ulong)sizeof(byte*));
+        if(record==null)throw OutOfMemoryException("Cannot register a shared control cell.");
+        record[0]=(byte*)references; record[1]=(byte*)payload; record[2]=cell;
+        Lock();
+        byte** group=Allocation(cell);
+        group[4]=(byte*)record;
+        byte** head=(byte**)*Cells();
+        record[4]=(byte*)head;
+        if(head!=null)head[3]=(byte*)record;
+        *Cells()=(byte*)record;
+        Unlock();
+    }
+    static void ReclaimCycles() {
+        while(true) {
+            Lock();
+            byte** record=(byte**)*Cells();
+            if(record==null) { Unlock(); return; }
+            ulong* references=(ulong*)record[0];
+            byte** payload=(byte**)record[1]; byte* cell=record[2];
+            bool pinned=Pin(references);
+            Allocation(cell)[4]=null;
+            UnlinkCell(record);
+            Unlock();
+            ResourceStorage.Free((byte*)record);
+            if(pinned) {
+                byte* value=*payload; *payload=null;
+                DestroyOwned(value);
+                if(AtomicOps.Add(*references,ulong.MaxValue)==1ul) {
+                    byte* address=null, destructor=null;
+                    CheckDelete(cell,address,destructor);
+                    InvokeDestructor(destructor,address);
+                }
+            }
+        }
+    }
     static void CheckDelete(const byte* value,byte*& address,byte*& destructor) {
         Take(value,false,address,destructor);
     }
@@ -91,8 +147,11 @@ private:
             throw InvalidOperationException("Release the owner before deleting its payload.");
         }
         address=group[0]; destructor=group[1];
-        for(byte** p=&group[4];(byte*)p!=group[3];p=&p[3])*Find(p[0])=p[2];
+        byte** registration=(byte**)group[4];
+        if(registration!=null)UnlinkCell(registration);
+        for(byte** p=&group[5];(byte*)p!=group[3];p=&p[3])*Find(p[0])=p[2];
         Unlock();
+        ResourceStorage.Free((byte*)registration);
         ResourceStorage.Free((byte*)group);
     }
 }

@@ -58,7 +58,7 @@ public sealed class PipeHandle {
                 int error=0;
                 if(ready>0){
                     long n;
-                    if(read){n=Bolt.Runtime.ProcessApi.Read((int)Fd,buffer,(ulong)count);error=SystemCalls.Error();}
+                    if(read){n=Bolt.Runtime.ProcessApi.Read((int)Fd,buffer,(uint)count);error=SystemCalls.Error();}
                     else n=WriteProtected((int)Fd,first,count,error);
                     if(n>=0l)return (int)n;
                 } else error=SystemCalls.Error();

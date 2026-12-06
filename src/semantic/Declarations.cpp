@@ -54,6 +54,9 @@ void Analyzer::prepare_method(Class& c,Method& m) {
     if(!m.generic_parameters.empty()||!m.pack_parameter.empty())return;
     if(c.name=="Bolt.Runtime.TypedMemory" && c.token.at.file=="<bolt-stdlib>/System/TypedMemory.bolt" && m.name=="Copy")
         mark_portable_ownership_method("Register");
+    if(c.name=="Bolt.Runtime.PortableOwnership" && m.name=="InstallFinalizer" &&
+       c.token.at.file=="<bolt-stdlib>/System/PortableOwnership.bolt")
+        mark_portable_ownership_method("ReclaimCycles");
     SignatureArguments bindings(*this,m.specialization_types);
     m.type=resolve(m.type,&c,m.token,true);
     if(m.is_conversion) {

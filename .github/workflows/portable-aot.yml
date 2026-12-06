@@ -15,6 +15,7 @@ on:
       - 'tests/web_debug_export.py'
       - 'tests/native/runtime-free-threading.bolt'
       - 'tests/native/runtime-free-filesystem.bolt'
+      - 'tests/native/runtime-free-streams.bolt'
   workflow_dispatch:
 
 permissions:

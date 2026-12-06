@@ -251,6 +251,8 @@ private:
         while(true){
 #ifdef Windows
             int size=count;
+#elif Android && (ARM32 || X86)
+            uint size=(uint)count;
 #else
             ulong size=(ulong)count;
 #endif
@@ -284,6 +286,8 @@ public:
         while(true){
 #ifdef Windows
             int count=data.Length;
+#elif Android && (ARM32 || X86)
+            uint count=(uint)data.Length;
 #else
             ulong count=(ulong)data.Length;
 #endif

@@ -126,7 +126,11 @@ namespace Bolt.Runtime.BsdStreamApi;
 [Header("fcntl.h"), Native("open")]
 extern "C" int Open(byte* path, int flags, uint permissions);
 #endif
+#if Android && (ARM32 || X86)
+[Header("unistd.h"), Native("ftruncate64")]
+#else
 [Header("unistd.h"), Native("ftruncate")]
+#endif
 extern "C" int Truncate(int fd, long length);
 [Header("sys/stat.h"), Native("fchmod")]
 extern "C" int SetPermissions(int fd, ushort mode);
@@ -2110,7 +2114,11 @@ public:
 [Header("windows.h"), Native("RtlCaptureStackBackTrace")] extern "C" ushort Capture(uint skip, uint count, void** frames, uint* hash);
 #endif
 #else
+#if Android && (ARM32 || X86)
+[Header("unistd.h"), Native("write")] extern "C" int Write(int fd, byte* bytes, uint length);
+#else
 [Header("unistd.h"), Native("write")] extern "C" long Write(int fd, byte* bytes, ulong length);
+#endif
 #ifndef Web
 [Header("signal.h"), Native("raise")] extern "C" int Raise(int signal);
 #endif
@@ -2294,6 +2302,20 @@ R"BOLT_LIB(component.");
     override void Remove(uint index) { if(!Has(index)) return; T* value=cells[(int)index]; cells[(int)index]=null; delete value; }
     override void Clear() { for(int i=0;i<cells.Length;i++) if(cells[i]!=null) { delete cells[i]; cells[i]=null; } }
 }
+static class ComponentKeys {
+public:
+    bool Same(byte* left,byte* right) {
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
+        return ExecutionMemory.SameType(left,right);
+#else
+        return left==right;
+#endif
+    }
+    bool Contains(const List<byte*>& values,byte* key) {
+        for(int i=0;i<values.Length;i++) if(Same(values.ItemAt(i),key))return true;
+        return false;
+    }
+}
 public struct State {
 private:
 #if !BoltStandaloneCore || !(Android || IOS || Web)
@@ -2343,7 +2365,7 @@ public:
         if(Dispatch!=0) throw InvalidOperationException("Structural ECS changes are not allowed inside OnAdd callbacks.");
         if(Iterators!=0) throw InvalidOperationException("Structural ECS changes during normal query iteration require .Stable().");
     }
-    Pool* FindKey(byte* key) { for(int i=0;i<Pools.Length;i++) if(Pools[i]->Key==key) return Pools[i]; return null; }
+    Pool* FindKey(byte* key) { for(int i=0;i<Pools.Length;i++) if(ComponentKeys.Same(Pools[i]->Key,key)) return Pools[i]; return null; }
     TypedPool<T>* Find<T>() { return (TypedPool<T>*)FindKey(ExecutionMemory.Descriptor<T>()); }
     TypedPool<T>* Ensure<T>() {
         TypedPool<T>* pool=Find<T>(); if(pool!=null) return pool;
@@ -2353,7 +2375,8 @@ public:
     }
     bool HasKeys(Entity entity, byte*... keys) {
         if(!Valid(entity)) return false;
-        for(int i=0;i<keys.Length;i++) { Pool* pool=FindKey(keys[i]); if(pool==null || !pool->Has(entity.Index)) return false; }
+        for(int i=0;i<keys.Length;i++) { Pool* pool=FindKey(keys[i]); if(pool==null || !pool->Has(entity.Index)) return false; })BOLT_LIB"
+R"BOLT_LIB(
         return true;
     }
 }
@@ -2367,8 +2390,7 @@ public:
     bool IsValid() { return state.HasValue && state.Get().Valid(entity); }
     T& Get<T>() {
         state.Get().Require(entity); TypedPool<T>* pool=state.Get().Find<T>();
-        if(pool==null) throw KeyNotFoundExceptio)BOLT_LIB"
-R"BOLT_LIB(n("The component type has not been added to this registry.");
+        if(pool==null) throw KeyNotFoundException("The component type has not been added to this registry.");
         return pool->Get(entity.Index);
     }
     T* TryGet<T>() { if(!IsValid()) return null; TypedPool<T>* pool=state.Get().Find<T>(); if(pool==null) return null; return pool->TryGet(entity.Index); }
@@ -2416,8 +2438,8 @@ public:
     bool IsStable=false;
     QueryData() {}
     QueryData(Shared<Ecs.State> value) { State=value; }
-    void RequireKeys(byte*... keys) { for(int i=0;i<keys.Length;i++) if(!Required.Contains(keys[i])) Required.Add(keys[i]); }
-    void ExcludeKeys(byte*... keys) { for(int i=0;i<keys.Length;i++) if(!Excluded.Contains(keys[i])) Excluded.Add(keys[i]); }
+    void RequireKeys(byte*... keys) { for(int i=0;i<keys.Length;i++) if(!ComponentKeys.Contains(Required,keys[i])) Required.Add(keys[i]); }
+    void ExcludeKeys(byte*... keys) { for(int i=0;i<keys.Length;i++) if(!ComponentKeys.Contains(Excluded,keys[i])) Excluded.Add(keys[i]); }
 private:
     bool MatchesIndex(Ecs.State& state, uint index) {
         for(int i=0;i<Required.Length;i++) { Pool* pool=state.FindKey(Required[i]); if(pool==null || !pool->Has(index)) return false; }
@@ -2457,7 +2479,8 @@ private:
 public:
     QueryData Data;
     List<Entity> Snapshot;
-    bool Guarded=false;
+    bool Gua)BOLT_LIB"
+R"BOLT_LIB(rded=false;
     Iteration() {}
     void Initialize(QueryData data) {
         Data=data;
@@ -2468,8 +2491,7 @@ public:
             if(!filter.CanMatch) return;
             for(int i=0;i<state.DenseCount;i++) {
                 uint index=state.Dense[i];
-                if(filter.Matches(index)) Snapshot.Add(state.Handle(inde)BOLT_LIB"
-R"BOLT_LIB(x));
+                if(filter.Matches(index)) Snapshot.Add(state.Handle(index));
             }
         }
         else { state.Iterators++; Guarded=true; }
@@ -2548,12 +2570,12 @@ public class Registry {
 private:
     Shared<State> state;
     bool RemoveOne<T>(Entity entity) { TypedPool<T>* pool=state.Get().Find<T>(); if(pool!=null) pool->Remove(entity.Index); return true; }
-    bool AddDefault<T>(Entity entity) { Add<T>(entity); return true; }
-    void Unique(byte*... keys) { for(int i=0;i<keys.Length;i++) for(int j=0;j<i;j++) if(keys[i]==keys[j]) throw ArgumentException("Duplicate component types."); }
+    bool)BOLT_LIB"
+R"BOLT_LIB( AddDefault<T>(Entity entity) { Add<T>(entity); return true; }
+    void Unique(byte*... keys) { for(int i=0;i<keys.Length;i++) for(int j=0;j<i;j++) if(ComponentKeys.Same(keys[i],keys[j])) throw ArgumentException("Duplicate component types."); }
     void AddMany(Entity entity, bool... added) {}
     void AddTypes<T...>(Entity entity) { AddMany(entity,AddDefault<T>(entity)...); }
-    void EnsureAbsent(Entity entity, byte*... keys) { for(int i=0;i<keys.Length;i++) { Pool* pool=state.Get())BOLT_LIB"
-R"BOLT_LIB(.FindKey(keys[i]); if(pool!=null && pool->Has(entity.Index)) throw InvalidOperationException("One or more components already exist."); } }
+    void EnsureAbsent(Entity entity, byte*... keys) { for(int i=0;i<keys.Length;i++) { Pool* pool=state.Get().FindKey(keys[i]); if(pool!=null && pool->Has(entity.Index)) throw InvalidOperationException("One or more components already exist."); } }
 public:
     Registry() { state=Shared<State>.Create(); }
     void Reserve(long capacity) {
@@ -2621,7 +2643,8 @@ public:
         return value;
     }
     T& Add<T>(Entity entity, const T& initialValue) {
-        State& s=state.Get(); s.Mutating(); s.Require(entity); TypedPool<T>* pool=s.Ensure<T>(); T& value=pool->AddValue(entity.Index,initialValue);
+        State& s)BOLT_LIB"
+R"BOLT_LIB(=state.Get(); s.Mutating(); s.Require(entity); TypedPool<T>* pool=s.Ensure<T>(); T& value=pool->AddValue(entity.Index,initialValue);
         s.Dispatch++;
         try { Registry registry=Registry(state); pool->Signal.Get().Publish(registry,entity,value); }
         catch { pool->Remove(entity.Index); throw; }
@@ -2629,8 +2652,7 @@ public:
         return value;
     }
     Row Add<A,B,T...>(Entity entity) {
-        Unique(ExecutionMemory.Descriptor<A>(),ExecutionMemory.Descriptor<B>())BOLT_LIB"
-R"BOLT_LIB(,ExecutionMemory.Descriptor<T>()...); state.Get().Mutating(); state.Get().Require(entity); EnsureAbsent(entity,ExecutionMemory.Descriptor<A>(),ExecutionMemory.Descriptor<B>(),ExecutionMemory.Descriptor<T>()...);
+        Unique(ExecutionMemory.Descriptor<A>(),ExecutionMemory.Descriptor<B>(),ExecutionMemory.Descriptor<T>()...); state.Get().Mutating(); state.Get().Require(entity); EnsureAbsent(entity,ExecutionMemory.Descriptor<A>(),ExecutionMemory.Descriptor<B>(),ExecutionMemory.Descriptor<T>()...);
         try { Add<A>(entity); Add<B>(entity); AddTypes<T...>(entity); }
         catch { Remove<A,B,T...>(entity); throw; }
         return Row(state,entity);
@@ -2686,7 +2708,7 @@ public:
             int capacity=256;
             while(true){
                 byte[] buffer=new byte[capacity];
-                if(Bolt.Runtime.StandalonePosix.WorkingDirectory(&buffer[0],(ulong)capacity)!=null)
+                if(Bolt.Runtime.StandalonePosix.WorkingDirectory(&buffer[0],(uint)capacity)!=null)
                     return NativeString.FromUtf8(&buffer[0],SystemCalls.CLength(&buffer[0]));
                 if(SystemCalls.Error()!=rangeError || capacity>int.MaxValue/2)break;
                 capacity*=2;
@@ -4887,8 +4909,7 @@ public:
 #else
         int parent = PosixFileStatus.CurrentDirectoryFd();
 #ifdef Android
-        if (Bolt.Runtime.PortableDirectoryApi.RenameWithoutReplacement((long)DirectoryConstants.BOLT_FS_RENAME_CALL,
-            parent, from, parent, to, (uint)DirectoryConstants.BOLT_FS_RENAME_EXCL) == 0) return;
+        if (Bolt.Runtime.PortableDirectoryApi.RenameWithoutReplacement(parent, from, parent, to) == 0) return;
         int error = Error();
         if (error != (int)DirectoryConstants.BOLT_FS_UNAVAILABLE && error != (int)DirectoryConstants.BOLT_FS_UNSUPPORTED &&
             error != (int)DirectoryConstants.BOLT_FS_INVALID) Fail(source, "Move", error);
@@ -4913,9 +4934,9 @@ public:
             if (code != 0) Fail(destination, "Inspect reserved directory", code);
             if (Bolt.Runtime.BsdStreamApi.Rename(from, to) == 0) return;
             code = Error();
-           )BOLT_LIB"
-R"BOLT_LIB( PosixFileStatus current;
-            if (PosixFileStatus.ReadAt(parent, to, false, current) == 0 && reserved.SameFile(current))
+            PosixFileStatus current;
+            if (PosixFileStatus.ReadAt(parent, to, false, current) == 0 && res)BOLT_LIB"
+R"BOLT_LIB(erved.SameFile(current))
 #if Android || Web
                 Bolt.Runtime.PosixDirectoryApi.RemoveAt(parent, to, (int)DirectoryConstants.BOLT_FS_REMOVE_DIR);
 #else
@@ -5004,10 +5025,10 @@ public:
     {
         byte[] name = BsdPath.Name(path);
         if (Bolt.Runtime.BsdStreamApi.MakeDirectory(&name[0], (ushort)511) == 0) return;
-        int error = BsdPath.Er)BOLT_LIB"
-R"BOLT_LIB(ror();
+        int error = BsdPath.Error();
         if (PosixErrors.Exists(error) && IsDirectory(path)) return;
-        BsdPath.Fail(path, "Create directory", error);
+        BsdPath.Fail(path, "C)BOLT_LIB"
+R"BOLT_LIB(reate directory", error);
     }
     void RemoveOne(string path)
     {
@@ -5802,8 +5823,6 @@ public:
     int BOLT_FS_UNAVAILABLE => Bolt.Runtime.PortableDirectoryApi.Constant(16);
     int BOLT_FS_UNSUPPORTED => Bolt.Runtime.PortableDirectoryApi.Constant(17);
     int BOLT_FS_INVALID => Bolt.Runtime.PortableDirectoryApi.Constant(18);
-    int BOLT_FS_RENAME_CALL => Bolt.Runtime.PortableDirectoryApi.Constant(19);
-    int BOLT_FS_RENAME_EXCL => Bolt.Runtime.PortableDirectoryApi.Constant(20);
 #elif IOS
     int BOLT_FS_RENAME_EXCL => Bolt.Runtime.PortableDirectoryApi.Constant(16);
 #endif
@@ -5815,7 +5834,7 @@ enum DirectoryConstants : int {
     BOLT_FS_COPY_SOURCE, BOLT_FS_COPY_DEST, BOLT_FS_EXCL, BOLT_FS_TYPE,
     BOLT_FS_REGULAR, BOLT_FS_DIR, BOLT_FS_LINK, BOLT_FS_EXIST, BOLT_FS_NOT_DIR, BOLT_FS_LOOP,
 #ifdef Android
-    BOLT_FS_UNAVAILABLE, BOLT_FS_UNSUPPORTED, BOLT_FS_INVALID, BOLT_FS_RENAME_CALL, BOLT_FS_RENAME_EXCL
+    BOLT_FS_UNAVAILABLE, BOLT_FS_UNSUPPORTED, BOLT_FS_INVALID
 #elif IOS
     BOLT_FS_RENAME_EXCL
 #endif
@@ -5829,8 +5848,12 @@ enum DirectoryConstants : int {
 #endif
 extern "C" int InspectAt(int parent, byte* path, Status* status, int flags);
 #if Android
-[Header("unistd.h"), Native("syscall")]
-extern "C" long RenameWithoutReplacement(long syscallNumber, int fromFd, byte* from, int toFd, byte* to, uint flags);
+#ifdef BoltStandaloneCore
+[Native("bolt_aot_rename_noreplace")]
+#else
+[Header("bolt/detail/PosixDirectory.h"), Native("bolt_posix_rename_noreplace")]
+#endif
+extern "C" int RenameWithoutReplacement(int fromFd, byte* from, int toFd, byte* to);
 #endif
 #endif
 )BOLT_LIB"},
@@ -7094,7 +7117,7 @@ private:
 #ifdef BoltPortableStream
                 long received = Bolt.Runtime.PortableFileApi.Read(s->Descriptor, buffer, (uint)count);
 #else
-                long received = Bolt.Runtime.ProcessApi.Read(s->Descriptor, buffer, (ulong)count);
+                long received = Bolt.Runtime.ProcessApi.Read(s->Descriptor, buffer, (uint)count);
 #endif
                 if (received >= 0l) { count = (int)received; break; }
                 if (!Interrupted()) throw IOException("File read failed.");
@@ -7110,8 +7133,8 @@ private:
         StreamState* s = resource.State;
         if (!s->Writable) throw NotSupportedException("The stream is not writable.");
         if (count == 0) return;
-        if (!s->F)BOLT_LIB"
-R"BOLT_LIB(ile) {
+        if (!s->Fi)BOLT_LIB"
+R"BOLT_LIB(le) {
             if (s->Cursor > int.MaxValue - count) throw IOException("Memory stream exceeds the array size limit.");
             Reserve(s->Cursor + count);
             StreamTransfer.Copy(&s->Data[s->Cursor], buffer, (ulong)count);
@@ -7205,8 +7228,8 @@ R"BOLT_LIB(ile) {
     {
         StreamState* s = resource.State;
         StreamLifetime.Lock(s);
-        try { RequireOpen(); return position ? s->Cursor : (s->F)BOLT_LIB"
-R"BOLT_LIB(ile ? FileLength() : s->Size); }
+        try { RequireOpen(); return position ? s->Cursor : (s->Fi)BOLT_LIB"
+R"BOLT_LIB(le ? FileLength() : s->Size); }
         finally { StreamLifetime.Unlock(s); }
     }
 public:
@@ -7317,8 +7340,8 @@ public:
         int used = 0;
         while (used < count) {
             int n = ReadRaw(&destination[used], count - used);
-            if (n == 0) throw EndOfStr)BOLT_LIB"
-R"BOLT_LIB(eamException("Not enough bytes remain.");
+            if (n == 0) throw EndOfStre)BOLT_LIB"
+R"BOLT_LIB(amException("Not enough bytes remain.");
             used += n;
         }
     }
@@ -9481,7 +9504,11 @@ extern "C" int SendPacket(long fd, const byte& first, int count, int flags, void
 [Header("sys/socket.h"), Native("socket")]
 extern "C" int OpenSocket(int family, int kind, int protocol);
 [Header("sys/socket.h"), Native("recvmsg")]
+#if Android && (ARM32 || X86)
+extern "C" int ReceiveMessage(int fd, void* message, int flags);
+#else
 extern "C" long ReceiveMessage(int fd, void* message, int flags);
+#endif
 [Header("sys/socket.h"), Native("bind")]
 extern "C" int BindSocket(int fd, void* address, int size);
 [Header("sys/socket.h"), Native("listen")]
@@ -9500,13 +9527,22 @@ extern "C" int PeerName(int fd, void* address, int* size);
 extern "C" int SetOption(int fd, int level, int option, void* value, int size);
 [Header("sys/socket.h"), Native("getsockopt")]
 extern "C" int GetOption(int fd, int level, int option, void* value, int* size);
+#if Android && (ARM32 || X)BOLT_LIB"
+R"BOLT_LIB(86)
+[Header("sys/socket.h"), Native("send")]
+extern "C" int SendBytes(int fd, const byte& first, uint count, int flags);
+[Header("sys/socket.h"), Native("recv")]
+extern "C" int ReceiveBytes(int fd, byte* data, uint count, int flags);
+[Header("sys/socket.h"), Native("sendto")]
+extern "C" int SendPacket(int fd, const byte& first, uint count, int flags, void* address, int size);
+#else
 [Header("sys/socket.h"), Native("send")]
 extern "C" long SendBytes(int fd, const byte& first, ulong count, int flags);
-[Header("sys/so)BOLT_LIB"
-R"BOLT_LIB(cket.h"), Native("recv")]
+[Header("sys/socket.h"), Native("recv")]
 extern "C" long ReceiveBytes(int fd, byte* data, ulong count, int flags);
 [Header("sys/socket.h"), Native("sendto")]
 extern "C" long SendPacket(int fd, const byte& first, ulong count, int flags, void* address, int size);
+#endif
 #endif
 #ifdef Windows
 [Header("ws2tcpip.h"), Native("inet_ntop")]
@@ -11240,12 +11276,16 @@ public:
             {
                 ulong amount = length - offset;
                 if (amount > 1073741824ul) amount = 1073741824ul;
-                long written = Bolt.Runtime.DiagnosticApi.Write(2, &bytes[offset], amount);
+#if Android && (ARM32 || X86)
+                long written = Bolt.Runtime.DiagnosticApi.Write(2, &bytes[offset], (uint)amount);
+#else
+                long written = Bolt.Runtime.DiagnosticApi.Write(2, &bytes[offset], amoun)BOLT_LIB"
+R"BOLT_LIB(t);
+#endif
                 if (written < 0l)
                 {
 #ifdef Linux
-                    int error = *Bolt.Runtime.Linux.ErrnoLocation)BOLT_LIB"
-R"BOLT_LIB(();
+                    int error = *Bolt.Runtime.Linux.ErrnoLocation();
 #elif MacOS || FreeBSD
                     int error = *Bolt.Runtime.MacOS.ErrnoLocation();
 #else
@@ -11352,10 +11392,10 @@ R"BOLT_LIB(();
         string[] result = new string[length];
 #if !(Windows || Android || BoltMusl)
 #ifdef FreeBSD
-        byte** names = (byte**)Bolt.Runtime.DiagnosticApi.Symbols(&frames[first], (ulong)length);
+        byte** names = (byte**)Bolt)BOLT_LIB"
+R"BOLT_LIB(.Runtime.DiagnosticApi.Symbols(&frames[first], (ulong)length);
 #else
-        byte** names = (byte**)Bolt.Runtime.DiagnosticApi.Symbols(&frame)BOLT_LIB"
-R"BOLT_LIB(s[first], length);
+        byte** names = (byte**)Bolt.Runtime.DiagnosticApi.Symbols(&frames[first], length);
 #endif
         try
         {
@@ -12616,6 +12656,8 @@ R"BOLT_LIB(am)throw InvalidOperationException("Use SendTo or ReceiveFrom for UDP
         while(true){
 #ifdef Windows
             int size=count;
+#elif Android && (ARM32 || X86)
+            uint size=(uint)count;
 #else
             ulong size=(ulong)count;
 #endif
@@ -12649,6 +12691,8 @@ public:
         while(true){
 #ifdef Windows
             int count=data.Length;
+#elif Android && (ARM32 || X86)
+            uint count=(uint)data.Length;
 #else
             ulong count=(ulong)data.Length;
 #endif
@@ -12707,7 +12751,8 @@ public:
             int e=LastError();
 #endif
             Retry(e,true,timeout,end,"recvfrom");
-        }
+      )BOLT_LIB"
+R"BOLT_LIB(  }
         return 0;
     }
 }
@@ -12811,7 +12856,7 @@ public:
         bool failed = Bolt.Runtime.Tls.Allocate(&key, null) != 0;
 #endif
         if (failed) throw InvalidOperationException("Could not allocate a thread-local key.");
-        result.Pointer->NativeId = (ulong)key;
+        result.Pointer->NativeId = key;
         result.Pointer->Kind = ThreadResourceKind.LocalKey;
         return result;
     }
@@ -12905,8 +12950,8 @@ public sealed class Worker {
 private:
     ThreadHandle lease;
     [ReadOnly] ThreadResource* State(){
-        if(lease.Poin)BOLT_LIB"
-R"BOLT_LIB(ter==null)throw InvalidOperationException("Thread has not been started.");
+        if(lease.Pointer==nu)BOLT_LIB"
+R"BOLT_LIB(ll)throw InvalidOperationException("Thread has not been started.");
         return lease.Pointer->Target;
     }
 public:
@@ -13209,11 +13254,30 @@ namespace Bolt.Runtime;
 
 // Script archives rename their generated classes independently. These tables
 // contain only native pointer words so modules can look up one another's entries.
-// An allocation stores [address, destructor, owned flag, end of aliases] followed
+// An allocation stores [address, destructor, owned flag, end of aliases, shared-cell registration] followed
 // by one [address, allocation, next in bucket] entry per distinct base address.
 static class PortableOwnership {
     static ulong* Gates() { return null; }
     static byte** Heads() { return null; }
+    static byte** Cells() { return null; }
+    static void InstallFinalizer() {}
+    // A registration stores references, the address of the payload slot,
+    // the control cell and the previous and next registrations.
+    static void UnlinkCell(byte** record) {
+        byte** previous=(byte**)record[3], next=(byte**)record[4];
+        if(previous==null)*Cells()=(byte*)next;
+        else previous[4]=(byte*)next;
+        if(next!=null)next[3]=(byte*)previous;
+    }
+    static bool Pin(ulong* references) {
+        ulong count=AtomicOps.Load(*references);
+        while(count!=0ul && count!=ulong.MaxValue) {
+            ulong previous=AtomicOps.Cas(*references,count,count+1ul);
+            if(previous==count)return true;
+            count=previous;
+        }
+        return false;
+    }
     static uint Bucket(const byte* value) {
         ulong address=MemoryOps.Address(value) >> 3;
         return (uint)((address ^ (address >> 17)) & 255ul);
@@ -13235,11 +13299,11 @@ static class PortableOwnership {
     }
 public:
     static void Register(byte** addresses,int count,byte* destructor) {
-        ulong bytes=(4ul+3ul*(ulong)count)*(ulong)sizeof(byte*);
+        ulong bytes=(5ul+3ul*(ulong)count)*(ulong)sizeof(byte*);
         byte** group=(byte**)ResourceStorage.Allocate(bytes);
         if(group==null)throw OutOfMemoryException("Cannot register a live allocation.");
         group[0]=addresses[0]; group[1]=destructor;
-        byte** first=&group[4], end=first;
+        byte** first=&group[5], end=first;
         for(int i=0;i<count;i++) {
             bool known=false;
             for(byte** p=first;p!=end;p=&p[3])if(p[0]==addresses[i])known=true;
@@ -13270,6 +13334,44 @@ public:
         Unlock();
         if(!owned)throw InvalidOperationException("Invalid allocation ownership transfer.");
     }
+    static void Watch(byte* cell,ulong* references,byte** payload) {
+        InstallFinalizer();
+        byte** record=(byte**)ResourceStorage.Allocate(5ul*(ulong)sizeof(byte*));
+        if(record==null)throw OutOfMemoryException("Cannot register a shared control cell.");
+        record[0]=(byte*)references; record[1]=(byte*)payload; record[2]=cell;
+        Lock();
+        byte** group=Allocation(cell);
+        group[4]=(byte*)record;
+        byte** head=(byte**)*Cells();
+        record[4]=(byte*)head;
+ )BOLT_LIB"
+R"BOLT_LIB(       if(head!=null)head[3]=(byte*)record;
+        *Cells()=(byte*)record;
+        Unlock();
+    }
+    static void ReclaimCycles() {
+        while(true) {
+            Lock();
+            byte** record=(byte**)*Cells();
+            if(record==null) { Unlock(); return; }
+            ulong* references=(ulong*)record[0];
+            byte** payload=(byte**)record[1]; byte* cell=record[2];
+            bool pinned=Pin(references);
+            Allocation(cell)[4]=null;
+            UnlinkCell(record);
+            Unlock();
+            ResourceStorage.Free((byte*)record);
+            if(pinned) {
+                byte* value=*payload; *payload=null;
+                DestroyOwned(value);
+                if(AtomicOps.Add(*references,ulong.MaxValue)==1ul) {
+                    byte* address=null, destructor=null;
+                    CheckDelete(cell,address,destructor);
+                    InvokeDestructor(destructor,address);
+                }
+            }
+        }
+    }
     static void CheckDelete(const byte* value,byte*& address,byte*& destructor) {
         Take(value,false,address,destructor);
     }
@@ -13296,9 +13398,11 @@ private:
             throw InvalidOperationException("Release the owner before deleting its payload.");
         }
         address=group[0]; destructor=group[1];
-        for(byte** p=&group[4];(byte*)p!=group[3];p=&p[3])*Find(p[0])=p[2];
-       )BOLT_LIB"
-R"BOLT_LIB( Unlock();
+        byte** registration=(byte**)group[4];
+        if(registration!=null)UnlinkCell(registration);
+        for(byte** p=&group[5];(byte*)p!=group[3];p=&p[3])*Find(p[0])=p[2];
+        Unlock();
+        ResourceStorage.Free((byte*)registration);
         ResourceStorage.Free((byte*)group);
     }
 }
@@ -14084,17 +14188,25 @@ extern "C" int SetVariable(ushort* name, ushort* value);
 extern "C" uint Processors(ushort group);
 #else
 [Header("unistd.h"), Native("sysconf")]
+#if Android && (ARM32 || X86)
+extern "C" int SystemConfig(int key);
+#else
 extern "C" long SystemConfig(int key);
+#endif
 [Header("unistd.h"), Native("_exit")]
 extern "C" void Exit(int status);
 [Header("unistd.h"), Native("close")]
 extern "C" int Close(int fd);
 [Header("unistd.h"), Native("read")]
+#if Android && (ARM32 || X86)
+extern "C" int Read(int fd, byte* data, uint count);
+#else
 extern "C" long Read(int fd, byte* data, ulong count);
+#endif
 [Header("fcntl.h"), Native("fcntl")]
 extern "C" int FileControl(int fd, int action, int value);
 [Header("poll.h"), Native("poll")]
-#if Linux || Android
+#ifdef Linux
 extern "C" int Poll(void* fds, ulong count, int timeout);
 #else
 extern "C" int Poll(void* fds, uint count, int timeout);
@@ -14116,11 +14228,11 @@ extern "C" int ConsumeSignal(void* mask, int* signal);
 [Header("pthread.h"), Native("pthread_sigmask")]
 extern "C" int SignalMask(int how, void* mask, void* old);
 [Header("spawn.h"), Native("posix_spawn_file_actions_init")]
-extern "C" int InitActions(void* actions);
+extern "C" int InitActions(void* acti)BOLT_LIB"
+R"BOLT_LIB(ons);
 [Header("spawn.h"), Native("posix_spawn_file_actions_destroy")]
 extern "C" int DropActions(void* actions);
-[Header("spawn.h"), Native("posix_spawn_file_actions_add)BOLT_LIB"
-R"BOLT_LIB(dup2")]
+[Header("spawn.h"), Native("posix_spawn_file_actions_adddup2")]
 extern "C" int Redirect(void* actions, int fd, int target);
 #ifdef Android
 [Header("bolt/detail/AndroidSpawn.h"), Native("bolt_android_spawn_chdir")]
@@ -14213,7 +14325,10 @@ public:
             byte*** address=(byte***)Bolt.Runtime.ProcessApi.Environment();
 #else
             byte[] symbol="environ\0".ToUtf8();
-#ifdef FreeBSD
+#if Android && (ARM32 || X86)
+            uint defaultScope = uint.MaxValue; // Bionic ILP32 RTLD_DEFAULT.
+            byte*** address=Bolt.Runtime.ProcessApi.FindVariable(*((void**)&defaultScope),&symbol[0]);
+#elif FreeBSD
             long defaultScope = -2l;
             byte*** address=Bolt.Runtime.ProcessApi.FindVariable(*((void**)&defaultScope),&symbol[0]);
 #else
@@ -16909,7 +17024,11 @@ namespace System.Memory;
 struct SharedCell<T> {
 public:
     ulong References = 1ul;
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
+    byte* Pointer = null;
+#else
     T* Pointer = null;
+#endif
     ~SharedCell() {
         if (Pointer == null) return;
 #if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
@@ -16937,7 +17056,13 @@ private:
         try { PortableOwnership.Claim((byte*)payload); }
         catch { delete result; delete payload; throw; }
 #endif
-        result->Pointer = payload;
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
+        result->Pointer=(byte*)payload;
+        try { PortableOwnership.Watch((byte*)result,&result->References,&result->Pointer); }
+        catch { delete result; throw; }
+#else
+        result->Pointer=payload;
+#endif
         return result;
     }
 #ifndef BoltStandaloneCore
@@ -16974,12 +17099,12 @@ public:
 #ifndef BoltStandaloneCore
     ~Shared() { ReleaseCell(); }
 #endif
-    [ReadOnly] bool HasValue => cell != null;
+    [ReadOnly] bool HasValue => cell != null && cell->Pointer != null;
     [ReadOnly] T& Get() {
-        if (cell == null) throw InvalidOperationException("The Shared is empty.");
-        return *cell->Pointer;
+        if (cell == null || cell->Pointer == null) throw InvalidOperationException("The Shared is empty.");
+        return *((T*)cell->Pointer);
     }
-    [ReadOnly] T* Borrow() { return cell == null ? null : cell->Pointer; }
+    [ReadOnly] T* Borrow() { return cell == null ? null : (T*)cell->Pointer; }
 }
 )BOLT_LIB"},
 {"<bolt-stdlib>/System/Span.bolt", R"BOLT_LIB(import Bolt.Runtime
@@ -17204,19 +17329,37 @@ R"BOLT_LIB(s).Slice(start); }
 namespace Bolt.Runtime.StandalonePosix;
 [Header("unistd.h"), Native("close")]
 extern "C" int CloseDescriptor(int fd);
+#if Android && (ARM32 || X86)
+[Header("stdlib.h"), Native("malloc")]
+extern "C" byte* AllocateNative(uint bytes);
+byte* Allocate(ulong bytes) {
+    if (bytes > uint.MaxValue) return null;
+    return AllocateNative((uint)bytes);
+}
+#else
 [Header("stdlib.h"), Native("malloc")]
 extern "C" byte* Allocate(ulong bytes);
+#endif
 [Header("stdlib.h"), Native("free")]
 extern "C" void Release(byte* value);
+#if Android && (ARM32 || X86)
+[Header("unistd.h"), Native("getcwd")]
+extern "C" byte* WorkingDirectory(byte* buffer, uint capacity);
+#else
 [Header("unistd.h"), Native("getcwd")]
 extern "C" byte* WorkingDirectory(byte* buffer, ulong capacity);
+#endif
 [Header("unistd.h"), Native("chdir")]
 extern "C" int SetDirectory(byte* path);
 [Header("stdlib.h"), Native("getenv")]
 extern "C" byte* Variable(byte* name);
 [Header("unistd.h"), Native("access")]
 extern "C" int Access(byte* path, int mode);
+#if Android && (ARM32 || X86)
+[Header("unistd.h"), Native("lseek64")]
+#else
 [Header("unistd.h"), Native("lseek")]
+#endif
 extern "C" long Seek(int descriptor, long offset, int origin);
 // A const reference passes the address of the first array byte to the C ABI.
 #if Android && (ARM32 || X86)
@@ -17278,7 +17421,8 @@ extern "C" int DeleteFile(ushort* path);
 extern "C" int MakeDirectory(ushort* path, void* security);
 [Header("windows.h"), Native("RemoveDirectoryW")]
 extern "C" int RemoveDirectory(ushort* path);
-[Header("windows.h"), Native("FindFirstFileW")]
+[Header("windows.h"), Native("FindFirstFile)BOLT_LIB"
+R"BOLT_LIB(W")]
 extern "C" void* FindFirst(ushort* pattern, void* data);
 [Header("windows.h"), Native("FindNextFileW")]
 extern "C" int FindNext(void* search, void* data);
@@ -17288,8 +17432,7 @@ extern "C" int EndSearch(void* search);
 extern "C" uint FileType(void* handle);
 [Header("windows.h"), Native("GetFileInformationByHandleEx")]
 extern "C" int FileInformation(void* handle, int kind, void* buffer, uint size);
-[)BOLT_LIB"
-R"BOLT_LIB(Header("windows.h"), Native("SetFileInformationByHandle")]
+[Header("windows.h"), Native("SetFileInformationByHandle")]
 extern "C" int SetFileInformation(void* handle, int kind, void* buffer, uint size);
 [Native("OBJECT_ATTRIBUTES")]
 public struct ObjectAttributes {}
@@ -17338,8 +17481,6 @@ public:
     byte* AllocateUninitialized(ulong bytes) {
 #ifdef Windows
         return (byte*)Bolt.Runtime.Windows.HeapAlloc(Bolt.Runtime.Windows.GetProcessHeap(),0u,bytes);
-#elif Android && (ARM32 || X86)
-        return ResourceStorage.Allocate(bytes);
 #elif Linux
         return (byte*)Bolt.Runtime.Linux.Allocate(bytes);
 #else
@@ -17407,11 +17548,11 @@ public:
         HeapLock(root);
         byte* previous=Ptr(root,184ul);
         Put(root,184ul,replacement);
-        Hea)BOLT_LIB"
-R"BOLT_LIB(pUnlock(root);
+        HeapUnlock(root);
         return previous;
     }
-    void br_arena_create(byte* ctx,byte* site,byte* slot,ulong initial,ulong maximum,int grow) {
+    void br_arena_create(byte* ctx)BOLT_LIB"
+R"BOLT_LIB(,byte* site,byte* slot,ulong initial,ulong maximum,int grow) {
         Region* region=NativeArena.Create(initial,maximum,grow);
         if(region!=null){region->Next=(Region*)Ptr(ctx,176ul);Put(ctx,176ul,(byte*)region);}
         Put(slot,0ul,(byte*)region);
@@ -17493,9 +17634,9 @@ R"BOLT_LIB(pUnlock(root);
     ulong AsciiEnd(byte* data, ulong at, ulong limit) {
         while (limit - at >= 32ul) {
             ulong words = Word(data, at) | Word(data, at + 8ul) |
-                         )BOLT_LIB"
-R"BOLT_LIB( Word(data, at + 16ul) | Word(data, at + 24ul);
-            if ((words & 9259542123273814144ul) != 0ul) break;
+                          Word(data, at + 16ul) | Word(data, at + 24ul);
+            if ((words & 9259542)BOLT_LIB"
+R"BOLT_LIB(123273814144ul) != 0ul) break;
             at += 32ul;
         }
         const ulong lanes = 72340172838076673ul;
@@ -17585,9 +17726,9 @@ R"BOLT_LIB( Word(data, at + 16ul) | Word(data, at + 24ul);
         ulong state=AtomicOps.Load(cache);
         if(state==ValidUtf8Marker())return true;
         if(ScalarCount(Ptr(header,0ul),Word(header,8ul))==ulong.MaxValue)return false;
-      )BOLT_LIB"
-R"BOLT_LIB(  if(state==0ul)AtomicOps.Cas(cache,0ul,ValidUtf8Marker());
-        return true;
+        if(state==0ul)AtomicOps.Cas(cache,0ul,ValidUtf8Marker());
+        return true;)BOLT_LIB"
+R"BOLT_LIB(
     }
     ulong HashText(byte* slot) {
         byte* header=Ptr(slot,0ul);
@@ -17675,9 +17816,9 @@ R"BOLT_LIB(  if(state==0ul)AtomicOps.Cas(cache,0ul,ValidUtf8Marker());
         MakeString(ctx,site,dest,data,size,RegionOf(ctx,dest));
     }
     void MakeString(byte* ctx,byte* site,byte* dest,byte* data,ulong size,Region* region) {
-        if()BOLT_LIB"
-R"BOLT_LIB(size!=0ul && data==null){
-            byte* type=Ptr(ctx,88ul);CheckedFailure(ctx,site,type,Ptr(type,48ul));return;
+        if(size!=0ul && data==null){
+            byte* type=Ptr(ctx,88ul);CheckedFailure(ct)BOLT_LIB"
+R"BOLT_LIB(x,site,type,Ptr(type,48ul));return;
         }
         byte* h=NewText(size,region);
         if(size!=0ul && h==null) { OutOfMemory(ctx,site);return; }
@@ -17762,10 +17903,10 @@ R"BOLT_LIB(size!=0ul && data==null){
         ulong size=n+m;
         Region* region=RegionOf(ctx,dest);
         byte* h=null;
-        // Keep short concatenations exact-sized. Reserve only as a long prefix )BOLT_LIB"
-R"BOLT_LIB(grows.
+        // Keep short concatenations exact-sized. Reserve only as a long prefix grows.
         if(dest==a && n>=128ul && region==null){
-            byte* previous=Ptr(a,0ul);
+            byte* previo)BOLT_LIB"
+R"BOLT_LIB(us=Ptr(a,0ul);
             // An owning destination has a full runtime header. A count of one
             // excludes shared snapshots, arena strings and writable borrows.
             if(AtomicOps.Load(*((ulong*)&previous[16ul]))==1ul){
@@ -17839,7 +17980,7 @@ R"BOLT_LIB(grows.
         br_string(ctx,site,dest,bytes,n);
     }
     void PointerText(byte* ctx,byte* site,byte* dest,byte* value) {
-        ulong pointer=Word(value,0ul),digits=1ul;
+        ulong pointer=MemoryOps.Address(Ptr(value,0ul)),digits=1ul;
         for(ulong n=pointer;n>=16ul;n/=16ul)digits++;
         byte* h=NewText(digits+2ul,RegionOf(ctx,dest));
         if(h==null){OutOfMemory(ctx,site);return;}
@@ -17850,10 +17991,10 @@ R"BOLT_LIB(grows.
         }
         ReleaseText(Ptr(dest,0ul));Put(dest,0ul,h);
     }
-    void IntegerText(byte* ctx,byte* site,byte* dest,byte* type,byte* valu)BOLT_LIB"
-R"BOLT_LIB(e) {
+    void IntegerText(byte* ctx,byte* site,byte* dest,byte* type,byte* value) {
         ulong width=Word(type,8ul);
-        ulong magnitude=width==8ul ? Word(value,0ul) : (width==4ul ? (ulong)*((uint*)value) :
+        ulong magnitu)BOLT_LIB"
+R"BOLT_LIB(de=width==8ul ? Word(value,0ul) : (width==4ul ? (ulong)*((uint*)value) :
                         (width==2ul ? (ulong)*((ushort*)value) : (ulong)*value));
         bool negative=Word(type,0ul)==1ul && (value[width-1ul]&128)!=0;
         if(negative) {
@@ -17934,9 +18075,9 @@ R"BOLT_LIB(e) {
         ReleaseBox(Ptr(dest,(ulong)sizeof(byte*)));Put(dest,0ul,target);Put(dest,(ulong)sizeof(byte*),box);
     }
     byte* br_unbox(byte* ctx,byte* site,byte* receiver) {
-        if(r)BOLT_LIB"
-R"BOLT_LIB(eceiver!=null && Ptr(receiver,0ul)!=null){
-            ulong kind=Word(Ptr(receiver,0ul),0ul);
+        if(receiver!=null && Ptr(receiver,0ul)!=null){
+            ulong k)BOLT_LIB"
+R"BOLT_LIB(ind=Word(Ptr(receiver,0ul),0ul);
             if(kind==19ul)return Ptr(receiver,(ulong)sizeof(byte*));
             if(kind!=13ul)return receiver;
             byte* box=Ptr(receiver,(ulong)sizeof(byte*));
@@ -18022,9 +18163,9 @@ public:
             if(*((int*)ctx)!=0){Finish(ctx,1);ThreadKernel.Fatal();}
             Put(ctx,40ul,saved);*((int*)ctx)=failed;Free(Ptr(slot,0ul));
         }
-        if(k==13ul))BOLT_LIB"
-R"BOLT_LIB(ReleaseBox(Ptr(slot,(ulong)sizeof(byte*)));
-        if(k==23ul)ThreadKernel.Release((ThreadResource*)Ptr(slot,0ul));
+        if(k==13ul)ReleaseBox(Ptr(slot,(ulong)sizeof(byte*)));
+        if(k==23ul)BOLT_LIB"
+R"BOLT_LIB()ThreadKernel.Release((ThreadResource*)Ptr(slot,0ul));
         if(k==5ul)ReleaseText(Ptr(slot,0ul));
         if(k==15ul || (k==7ul && HasExceptionBase(type))){
             ReleaseExceptionText((StandaloneExceptionValue*)slot);
@@ -18100,11 +18241,11 @@ R"BOLT_LIB(ReleaseBox(Ptr(slot,(ulong)sizeof(byte*)));
     int br_array_length(byte* ctx,byte* site,byte* type,byte* slot,long dimension) {
         if(dimension<0l || (ulong)dimension>=Word(type,40ul)){Bounds(ctx,site);return 0;}
         byte* h=Ptr(slot,0ul);ulong size=h==null ? 0ul : Word(h,24ul+8ul*(ulong)dimension);
-        if(size>2147483647ul){Error(ctx,site,Ptr(ctx,)BOLT_LIB"
-R"BOLT_LIB(72ul),null);return 0;}
+        if(size>2147483647ul){Error(ctx,site,Ptr(ctx,72ul),null);return 0;}
         return (int)size;
     }
-    byte* br_index(byte* ctx,byte* site,byte* type,byte* slot,long index) {
+    byt)BOLT_LIB"
+R"BOLT_LIB(e* br_index(byte* ctx,byte* site,byte* type,byte* slot,long index) {
         byte* h=Ptr(slot,0ul);
         if(h==null || (ulong)index>=Word(h,8ul)){Bounds(ctx,site);return null;}
         byte* data=Ptr(h,0ul);return &data[(ulong)index*Word(Ptr(type,16ul),8ul)];
@@ -18183,9 +18324,9 @@ R"BOLT_LIB(72ul),null);return 0;}
             if(marker!=ulong.MaxValue)Put(temporary,marker,Ptr(source,marker));
             byte* copy=Ptr(type,tail+16ul);
             if(copy!=null){
- )BOLT_LIB"
-R"BOLT_LIB(               InvokeLifetime(copy,temporary);
-                if(*((int*)ctx)!=0){br_drop(type,temporary);Free(temporary);return;}
+                InvokeLifetime(copy,temporary);
+               )BOLT_LIB"
+R"BOLT_LIB( if(*((int*)ctx)!=0){br_drop(type,temporary);Free(temporary);return;}
             }
             if(fresh)Bytes(dest,temporary,size);else MovePrepared(ctx,type,dest,temporary);
             Free(temporary);return;
@@ -18261,10 +18402,10 @@ R"BOLT_LIB(               InvokeLifetime(copy,temporary);
         if(*(int*)ExecutionMemory.Context()!=0)return 0ul;
         return ScalarValueHash.Hash(value,size);
     }
-    ulong ValueHash(byte* type,byte* valu)BOLT_LIB"
-R"BOLT_LIB(e) {
+    ulong ValueHash(byte* type,byte* value) {
         byte* ctx=ExecutionMemory.Context();
-        if(*(int*)ctx!=0)return 0ul;
+        if(*)BOLT_LIB"
+R"BOLT_LIB((int*)ctx!=0)return 0ul;
         ulong kind=Word(type,0ul),size=Word(type,8ul),hash=0ul;
         if(kind==13ul){
             byte* data=br_unbox(ctx,null,value);
@@ -18335,10 +18476,10 @@ R"BOLT_LIB(e) {
             else for(ulong i=0ul;i<length;i++){
                 br_copy(ctx,site,element,&tail[i*stride],&input[i*stride]);
                 if(*((int*)ctx)!=0){
-                    for(ulong j=i;j>0ul;j--)br_drop(element,&tail[()BOLT_LIB"
-R"BOLT_LIB(j-1ul)*stride]);
+                    for(ulong j=i;j>0ul;j--)br_drop(element,&tail[(j-1ul)*stride]);
                     return;
-                }
+                })BOLT_LIB"
+R"BOLT_LIB(
             }
             WordSet(current,8ul,count+length);Mutated(ctx,slot);return;
         }
@@ -18409,10 +18550,10 @@ R"BOLT_LIB(j-1ul)*stride]);
             for(ulong i=at;i+1ul<count;i++)Bytes(&data[i*stride],&data[(i+1ul)*stride],stride);
             Zero(&data[(count-1ul)*stride],stride);at=count-1ul;
         } else if(!BitwiseElement(element))for(ulong i=count;i>at;i--)br_drop(element,&data[(i-1ul)*stride]);
-        WordSet(h,8u)BOLT_LIB"
-R"BOLT_LIB(l,at);Mutated(ctx,slot);
+        WordSet(h,8ul,at);Mutated(ctx,slot);
     }
-    // Iterators borrow their source slot. A committed replacement invalidates all
+    // Iterators borrow their s)BOLT_LIB"
+R"BOLT_LIB(ource slot. A committed replacement invalidates all
     // readers of that slot even if the original string is assigned back to it.
     void Mutated(byte* ctx,byte* slot) {
         if(ctx==null || Word(ctx,32ul)==0ul)return;
@@ -18495,9 +18636,9 @@ R"BOLT_LIB(l,at);Mutated(ctx,slot);
         else {Put(ctx,40ul,Ptr(dest,0ul));*((int*)ctx)=1;}
         Put(dest,0ul,null);
     }
-    void CheckedFailure(byte* ctx,byte* site,byte* typ)BOLT_LIB"
-R"BOLT_LIB(e,byte* message) {
-        byte* h=null;br_string(ctx,site,(byte*)&h,message,CLength(message));
+    void CheckedFailure(byte* ctx,byte* site,byte* type,byte* message) {
+        byte* h=null;br_string(ctx,site,(by)BOLT_LIB"
+R"BOLT_LIB(te*)&h,message,CLength(message));
         Error(ctx,site,type,h);ReleaseText(h);
     }
     ulong SiteNumber(byte* site,ulong* offset) {
@@ -18725,7 +18866,7 @@ public sealed class PipeHandle {
                 int error=0;
                 if(ready>0){
                     long n;
-                    if(read){n=Bolt.Runtime.ProcessApi.Read((int)Fd,buffer,(ulong)count);error=SystemCalls.Error();}
+                    if(read){n=Bolt.Runtime.ProcessApi.Read((int)Fd,buffer,(uint)count);error=SystemCalls.Error();}
                     else n=WriteProtected((int)Fd,first,count,error);
                     if(n>=0l)return (int)n;
                 } else error=SystemCalls.Error();
@@ -18747,8 +18888,8 @@ public sealed class PipeHandle {
     static long WriteProtected(int fd,const byte& first,int count,int& error) {
         ulong[] mask=new ulong[16], old=new ulong[16], pending=new ulong[16];
         Bolt.Runtime.ProcessApi.EmptySet(&mask[0]);Bolt.Runtime.ProcessApi.AddSignal(&mask[0],13);
-#if Li)BOLT_LIB"
-R"BOLT_LIB(nux || Android
+#if Lin)BOLT_LIB"
+R"BOLT_LIB(ux || Android
         int block=0, restore=2;
 #else
         int block=1, restore=3;
@@ -21505,7 +21646,11 @@ public:
     ThreadResource* FirstCallback, LastCallback;
     void* CallbackEntry;
     void* Thread;
+#if Android && (ARM32 || X86)
+    uint NativeId;
+#else
     ulong NativeId;
+#endif
     LockStorage Gate, Changed;
 }
 struct ThreadHandle { public: ThreadResource* Pointer; }
@@ -21540,6 +21685,7 @@ public:
     void Copy(byte* context,byte* descriptor,byte* dest,byte* source) {}
     void Drop(byte* descriptor,byte* value) {}
     byte* Descriptor<T>() { return null; }
+    bool SameType(byte* left,byte* right) { return false; }
     byte* ExceptionDescriptor(System.Exception& error) { return null; }
     byte* ExceptionAddress(System.Exception& error) { return null; }
     System.Exception* ExceptionBase(byte* type,byte* value) { return null; }
@@ -21574,12 +21720,12 @@ public:
 }
 #endif
 
-// No managed temporaries in these routines. They can run during value cleanup,
+// No managed temporaries in these routines. They can run during value c)BOLT_LIB"
+R"BOLT_LIB(leanup,
 // including when the caller is unwinding an exception.
 static class ThreadKernel {
 public:
-    byte* Allocate(ulo)BOLT_LIB"
-R"BOLT_LIB(ng bytes) { return ResourceStorage.Allocate(bytes); }
+    byte* Allocate(ulong bytes) { return ResourceStorage.Allocate(bytes); }
     void Free(byte* data) { ResourceStorage.Free(data); }
     ulong Identity() { return (ulong)Bolt.Runtime.Threading.Self(); }
     bool InitGate(void* gate) { return ResourceStorage.InitGate(gate); }
@@ -21666,10 +21812,10 @@ R"BOLT_LIB(ng bytes) { return ResourceStorage.Allocate(bytes); }
 #else
         int clockId=1;
 #endif
-        if(Bolt.Runtime.Threading.Clock(clockId,(void*)&sample)!=0)return -1;
+      )BOLT_LIB"
+R"BOLT_LIB(  if(Bolt.Runtime.Threading.Clock(clockId,(void*)&sample)!=0)return -1;
         nanos+=sample.Nanoseconds;
-#if Android && )BOLT_LIB"
-R"BOLT_LIB((ARM32 || X86)
+#if Android && (ARM32 || X86)
         sample.Seconds+=(int)(seconds+nanos/1000000000l);sample.Nanoseconds=(int)(nanos%1000000000l);
 #else
         sample.Seconds+=seconds+nanos/1000000000l;sample.Nanoseconds=nanos%1000000000l;
@@ -21704,11 +21850,7 @@ R"BOLT_LIB((ARM32 || X86)
         if(Bolt.Runtime.Threading.Join(p->Thread,uint.MaxValue)!=0u)Fatal();
         Bolt.Runtime.Threading.Close(p->Thread);
 #else
-#if Android && (ARM32 || X86)
-        if(Bolt.Runtime.Threading.Join((uint)p->NativeId,null)!=0)Fatal();
-#else
         if(Bolt.Runtime.Threading.Join(p->NativeId,null)!=0)Fatal();
-#endif
 #endif
         Lock(p);p->Joined=true;Wake(p);Unlock(p);
     }
@@ -21767,8 +21909,8 @@ R"BOLT_LIB((ARM32 || X86)
     }
 #if (BoltStandaloneCore || !(BoltCppCompatibility || Android || IOS || Web))
     // A throwing finally can propagate the fault or enter a catch that returns again.
-    // Publish lifetime separately from readiness so an unwritten result)BOLT_LIB"
-R"BOLT_LIB( never
+    // Publish lifetime separately from readiness so an unwritten re)BOLT_LIB"
+R"BOLT_LIB(sult never
     // runs a destructor and a completed one still does when finally throws.
     void StoreOutput(byte* ctx,byte* type,byte* dest,byte* source,bool* live) {
         if(*live)ExecutionMemory.Copy(ctx,type,dest,source);
@@ -21859,8 +22001,8 @@ R"BOLT_LIB( never
             ExecutionMemory.Invoke(p);
         } catch(System.OperationCanceledException& error) {
             RecordFailure(p,error,true);
-        } catch(System.Exception& )BOLT_LIB"
-R"BOLT_LIB(error) {
+        } catch(System.Excepti)BOLT_LIB"
+R"BOLT_LIB(on& error) {
             RecordFailure(p,error,false);
         } catch {
             p->Failed=true;

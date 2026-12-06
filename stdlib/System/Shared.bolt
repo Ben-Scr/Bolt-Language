@@ -7,7 +7,11 @@ namespace System.Memory;
 struct SharedCell<T> {
 public:
     ulong References = 1ul;
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
+    byte* Pointer = null;
+#else
     T* Pointer = null;
+#endif
     ~SharedCell() {
         if (Pointer == null) return;
 #if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
@@ -35,7 +39,13 @@ private:
         try { PortableOwnership.Claim((byte*)payload); }
         catch { delete result; delete payload; throw; }
 #endif
-        result->Pointer = payload;
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
+        result->Pointer=(byte*)payload;
+        try { PortableOwnership.Watch((byte*)result,&result->References,&result->Pointer); }
+        catch { delete result; throw; }
+#else
+        result->Pointer=payload;
+#endif
         return result;
     }
 #ifndef BoltStandaloneCore
@@ -72,10 +82,10 @@ public:
 #ifndef BoltStandaloneCore
     ~Shared() { ReleaseCell(); }
 #endif
-    [ReadOnly] bool HasValue => cell != null;
+    [ReadOnly] bool HasValue => cell != null && cell->Pointer != null;
     [ReadOnly] T& Get() {
-        if (cell == null) throw InvalidOperationException("The Shared is empty.");
-        return *cell->Pointer;
+        if (cell == null || cell->Pointer == null) throw InvalidOperationException("The Shared is empty.");
+        return *((T*)cell->Pointer);
     }
-    [ReadOnly] T* Borrow() { return cell == null ? null : cell->Pointer; }
+    [ReadOnly] T* Borrow() { return cell == null ? null : (T*)cell->Pointer; }
 }

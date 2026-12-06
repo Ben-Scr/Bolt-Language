@@ -192,7 +192,7 @@ private:
 #ifdef BoltPortableStream
                 long received = Bolt.Runtime.PortableFileApi.Read(s->Descriptor, buffer, (uint)count);
 #else
-                long received = Bolt.Runtime.ProcessApi.Read(s->Descriptor, buffer, (ulong)count);
+                long received = Bolt.Runtime.ProcessApi.Read(s->Descriptor, buffer, (uint)count);
 #endif
                 if (received >= 0l) { count = (int)received; break; }
                 if (!Interrupted()) throw IOException("File read failed.");

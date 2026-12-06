@@ -71,9 +71,17 @@ with tempfile.TemporaryDirectory(prefix='bolt-project12-') as d:
  write(lib/'src/Functions.bolt','namespace GameMath; public int Identity(int value) { return value; }')
  manifest(shared,'Shared','shared-library')
  src(shared,'''import System.IO
+import Ecs
 namespace GameWorld;
 public static class World {
 public:
+    ulong NewWorld() { Registry registry; return registry.Create().World; }
+    int* MakeRaw() { return new int(42); }
+    Entity Populate(Registry& registry) {
+        Entity entity=registry.Create();
+        registry.Add<int>(entity,42);
+        return entity;
+    }
     MemoryStream Make() {
         MemoryStream value;
         value.WriteByte(20);
@@ -83,12 +91,22 @@ public:
 }
 ''')
  manifest(app,'Application',extra='[dependencies]\nMath={path="../Math"}\nShared={path="../Shared"}\n')
- src(app,'''import GameMath
+ src(app,'''import Ecs
+import GameMath
 import GameWorld
 import System.IO
 public static class Program {
 public:
     void Main() {
+        Registry local;
+        if (World.NewWorld()==local.Create().World) throw System.Exception("duplicate world");
+        Entity item=World.Populate(local);
+        if(!local.Has<int>(item) || local.Get<int>(item)!=42) throw System.Exception("foreign component");
+        int seen=0; for(row : local.Query<int>()) seen+=row.Get<int>();
+        if(seen!=42) throw System.Exception("foreign query");
+        int* value=World.MakeRaw();
+        if(*value!=42) throw System.Exception("transferred pointer");
+        delete value;
         MemoryStream stream = World.Make();
         Print(GameMath.Identity(Arithmetic.Value()) + stream.ReadByte());
         Print(Arithmetic.Echo<int>(3));
@@ -100,6 +118,25 @@ public:
  li=json.loads(run('project','info',lib,'--format','json').stdout);si=json.loads(run('project','info',shared,'--format','json').stdout)
  check(P(li['artifact']).exists() and P(si['artifact']).exists() and not li['entrypoints'],'both library artifacts exist with no Main')
  if sys.platform.startswith('linux') and a.cxx:
+  # Explicitly load copies without exposing their symbols to subsequent DSOs.
+  # Clang/ELF can give them distinct inline defaults. The opaque C binder must
+  # join fresh images and reject a late switch after choosing a different one.
+  import ctypes, shutil
+  images=[]
+  for number in range(3):
+   copied=root/f'domain-{number}.so'
+   shutil.copy2(si['artifact'],copied)
+   image=ctypes.CDLL(str(copied),mode=os.RTLD_LOCAL)
+   bind=image.bolt_cpp_bind_v6_Shared
+   bind.argtypes=[ctypes.c_void_p];bind.restype=ctypes.c_void_p
+   images.append((image,bind))
+  first,second,third=(item[1] for item in images)
+  domain=first(None)
+  check(domain and second(domain)==domain and second(None)==domain,
+        'a foreign host can bind RTLD_LOCAL project libraries to one runtime domain')
+  separate=third(None)
+  check(separate and (separate==domain or not third(domain)),
+        'a library already using an independent domain rejects rebinding')
   # A pre-migration C++ caller refers to this exact generated method. Its
   # non-template Itanium symbol omits the return type, even for a class.
   probe=root/'legacy-stream-caller.cpp'

@@ -105,7 +105,11 @@ public:
             {
                 ulong amount = length - offset;
                 if (amount > 1073741824ul) amount = 1073741824ul;
+#if Android && (ARM32 || X86)
+                long written = Bolt.Runtime.DiagnosticApi.Write(2, &bytes[offset], (uint)amount);
+#else
                 long written = Bolt.Runtime.DiagnosticApi.Write(2, &bytes[offset], amount);
+#endif
                 if (written < 0l)
                 {
 #ifdef Linux

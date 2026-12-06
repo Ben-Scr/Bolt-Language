@@ -62,8 +62,7 @@ public:
 #else
         int parent = PosixFileStatus.CurrentDirectoryFd();
 #ifdef Android
-        if (Bolt.Runtime.PortableDirectoryApi.RenameWithoutReplacement((long)DirectoryConstants.BOLT_FS_RENAME_CALL,
-            parent, from, parent, to, (uint)DirectoryConstants.BOLT_FS_RENAME_EXCL) == 0) return;
+        if (Bolt.Runtime.PortableDirectoryApi.RenameWithoutReplacement(parent, from, parent, to) == 0) return;
         int error = Error();
         if (error != (int)DirectoryConstants.BOLT_FS_UNAVAILABLE && error != (int)DirectoryConstants.BOLT_FS_UNSUPPORTED &&
             error != (int)DirectoryConstants.BOLT_FS_INVALID) Fail(source, "Move", error);
