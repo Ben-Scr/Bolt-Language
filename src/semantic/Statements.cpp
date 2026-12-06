@@ -250,7 +250,7 @@ void Analyzer::statement(Stmt& s) {
         program.require_cpp("range-for");
     }else if(s.kind==K::Try) {
         program.require_cpp("exception handling");
-        for(auto& type:program.classes)if(type.is_native&&derives(type.name,"System.Exception"))mark_type(type.name);
+        for(auto& type:program.classes)if((type.is_native || type.token.at.file=="<bolt-stdlib>/System/HostedExceptions.bolt") && derives(type.name,"System.Exception"))mark_type(type.name);
         flow.present.clear();scoped(*s.body);flow.present.clear();
         std::vector<std::string> caught;
         for(auto& handler:s.statements) {

@@ -49,6 +49,11 @@ public:
         add(19);copy.Invoke(23);
         if(total!=42)return 3;
 
+        // A by-value equality operator can mutate its operands privately, including during lookup.
+        Key left=Key(12),right=Key(22);
+        if(!Bolt.Runtime.Values.Equal<Key>(left,right) || left.Number!=12 || right.Number!=22)return 12;
+        HashSet<Key> concrete;
+        if(!concrete.Add(left) || concrete.Add(right) || !concrete.Contains(left) || left.Number!=12)return 13;
         HashSet<IKey> keys;
         IKey first=Key(12),other=Key(22);
         if(!keys.Add(first) || keys.Add(other) || !keys.Contains(other))return 4;

@@ -1,0 +1,42 @@
+#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
+namespace Bolt.Runtime;
+
+// The compiler recognizes a side-effect-free integer search on a rank-one
+// array or buffer. Both native storage layouts expose the same data/count prefix.
+private static class SequenceSearch {
+    int FindIntegerWidth<T>(byte* data, ulong count, byte* key) {
+        // A key borrowed from a packed record can be unaligned.
+        T wanted;
+        byte* copy = (byte*)&wanted;
+        for (ulong b = 0ul; b < (ulong)sizeof(T); b++) copy[b] = key[b];
+        T* values=(T*)data;
+        ulong i=0ul;
+        // Combine independent lane comparisons before resolving the first match.
+        while(count-i>=16ul){
+            T* group=&values[i];
+            uint hits=0u;
+            for(ulong lane=0ul;lane<4ul;lane++){
+                hits |= (group[lane]==wanted ? 1u : 0u) |
+                        (group[4ul+lane]==wanted ? 1u : 0u) |
+                        (group[8ul+lane]==wanted ? 1u : 0u) |
+                        (group[12ul+lane]==wanted ? 1u : 0u);
+            }
+            if(hits!=0u)break;
+            i+=16ul;
+        }
+        for(;i<count;i++)if(values[i]==wanted)return (int)i;
+        return -1;
+    }
+public:
+    int Find(byte* slot, byte* key, ulong stride) {
+        byte* header = *((byte**)slot);
+        if (header == null) return -1;
+        ulong count = *((ulong*)&header[8]);
+        byte* data = *((byte**)header);
+        if (stride == 1ul) return FindIntegerWidth<byte>(data,count,key);
+        if (stride == 2ul) return FindIntegerWidth<ushort>(data,count,key);
+        if (stride == 4ul) return FindIntegerWidth<uint>(data,count,key);
+        return FindIntegerWidth<ulong>(data,count,key);
+    }
+}
+#endif

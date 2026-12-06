@@ -4,7 +4,7 @@ namespace Bolt.Runtime;
 // Allocate in the destination's arena and publish the replacement after copying.
 // The header holds the data pointer, byte length, capacity and flags. The flags
 // can also cache the scalar count. A trailing NUL follows the payload for C interop.
-private static class HostedTextStorage
+static class HostedTextStorage
 {
 private:
     byte* Allocate(byte* destination, ulong required, ulong& reserved, ulong& inArena) { return null; }
@@ -53,6 +53,17 @@ public:
             *((byte**)slot) = null;
             if ((AtomicOps.Load(*((ulong*)&h[24])) & 2ul) == 0ul) Free(h);
         }
+    }
+    // Construct in an uninitialized scratch slot with the final owner's arena.
+    void Stage(byte* destination, byte* source, byte* owner) {
+        byte* from = Header(source);
+        ulong size = Size(from);
+        byte* result = null;
+        if (size != 0ul) {
+            result = Create(owner,size,size);
+            Copy(Data(result),Data(from),size);
+        }
+        *((byte**)destination) = result;
     }
     void Clone(byte* destination, byte* source) {
         if (destination == source) {

@@ -83,6 +83,21 @@ namespace bolt::native {
         if constexpr(std::is_signed_v<I>)if(value<0)throw std::runtime_error("array dimensions must be non-negative");
         return checked_size(value);
     }
+    template<class Storage> void initialize_array_elements(Storage& values,std::size_t count) {
+        if constexpr (std::is_trivially_destructible_v<typename Storage::value_type>) {
+            values.resize(count);
+        } else {
+            values.reserve(count);
+            try {
+                while(values.size()<count)values.emplace_back();
+            } catch(...) {
+                // The failed constructor already unwound its members. Drop only
+                // completed Bolt elements, in reverse construction order.
+                while(!values.empty())values.pop_back();
+                throw;
+            }
+        }
+    }
     template<class Dimensions> std::size_t array_count(const Dimensions& dimensions) {
         if(std::find(dimensions.begin(),dimensions.end(),std::size_t{0})!=dimensions.end())return 0;
         std::size_t count=1;
@@ -126,6 +141,12 @@ namespace bolt::native {
         Array(Array&& other):values(std::move(other.values),allocator()) {
             detail::RangeObserver::changed(&other);
         }
+        template<class Next> void bolt_stage_copy(const Array& source,Next& next) {
+            decltype(values) replacement(source.values,values.get_allocator());
+            next();
+            values.swap(replacement);
+            detail::RangeObserver::changed(this);
+        }
         Array& operator=(const Array& other) {
             if (this != &other) {
                 detail::RangeObserver::changed(this);
@@ -146,7 +167,7 @@ namespace bolt::native {
         template<class It> static Array FromRange(It first,It last){Array a;a.values.assign(first,last);return a;}
         template<class I> static Array Create(I count) {
             Array a;
-            a.values.resize(checked_size(count));
+            initialize_array_elements(a.values,checked_size(count));
             return a;
         }
         auto begin(){return values.begin();}
@@ -193,6 +214,12 @@ namespace bolt::native {
         Array(Array&& other):values(std::move(other.values),allocator()) {
             detail::RangeObserver::changed(&other);
         }
+        template<class Next> void bolt_stage_copy(const Array& source,Next& next) {
+            decltype(values) replacement(source.values,values.get_allocator());
+            next();
+            values.swap(replacement);
+            detail::RangeObserver::changed(this);
+        }
         Array& operator=(const Array& other) {
             if (this != &other) {
                 detail::RangeObserver::changed(this);
@@ -213,7 +240,7 @@ namespace bolt::native {
         template<class It> static Array FromRange(It first,It last){Array a;a.values.assign(first,last);return a;}
         template<class I> static Array Create(I count) {
             Array a;
-            a.values.resize(checked_size(count));
+            initialize_array_elements(a.values,checked_size(count));
             return a;
         }
         auto begin(){return values.begin();}
@@ -254,6 +281,14 @@ namespace bolt::native {
         RectArray():values(allocator()) {}
         RectArray(const RectArray& other):dimensions(other.dimensions),values(other.values,allocator()) {}
         RectArray(RectArray&& other):dimensions(other.dimensions),values(std::move(other.values),allocator()) {}
+        template<class Next> void bolt_stage_copy(const RectArray& source,Next& next) {
+            auto shape=source.dimensions;
+            Storage replacement(source.values,values.get_allocator());
+            next();
+            values.swap(replacement);
+            dimensions=shape;
+            detail::RangeObserver::changed(this);
+        }
         RectArray& operator=(const RectArray&)=default;
         RectArray& operator=(RectArray&&)=default;
         RectArray(std::array<std::size_t,RankValue> shape,std::initializer_list<T> input):dimensions(shape),values(input,allocator()) {
@@ -264,7 +299,7 @@ namespace bolt::native {
             result.dimensions=shape;
             const auto count=array_count(shape);
             if(count>result.values.max_size())throw std::runtime_error("array size is too large");
-            result.values.resize(count);
+            initialize_array_elements(result.values,count);
             return result;
         }
         auto begin(){return values.begin();}

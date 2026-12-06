@@ -7,6 +7,14 @@ public:
  CustomError(int value) : base("custom failure"){Code=value;}
  [ReadOnly] override string ToString(){return "custom:"+Code;}
 }
+public class NestedCleanup {
+public:
+ static int Handled=0;
+ ~NestedCleanup() {
+  try { throw FormatException("cleanup-local"); }
+  catch(FormatException& error) { if(error.Message=="cleanup-local") Handled++; }
+ }
+}
 public class Owned {
 public:
  static int Destroyed=0;
@@ -33,6 +41,16 @@ static class Program { public:
  void Check(bool x){Assert.That(x);checks++;}
  int ReturnFinally(){try{return 7;}finally{fin++;}}
  void ThrowInner(){throw ArgumentException("nested");}
+ void RethrowThroughCleanup(int depth) {
+  NestedCleanup guard;
+  if(depth==0)throw CustomError(73);
+  try { RethrowThroughCleanup(depth-1); }
+  catch(Exception& original) {
+   try { Bolt.Runtime.Failure.Index("nested error"); }
+   catch(IndexOutOfRangeException& inner) { if(inner.Message!="nested error")throw; }
+   throw;
+  }
+ }
  void Main(){
   bool caught=false;try{ThrowInner();}catch(ArgumentNullException& e){Check(false);}catch(ArgumentException& e){caught=true;Check(e.Message=="nested");}Check(caught);
   caught=false;try{try{ThrowInner();}catch(Exception& e){Check(e.Message=="nested");throw;}finally{fin++;}}catch(ArgumentException& e){caught=true;}Check(caught&&fin==1);
@@ -47,6 +65,12 @@ static class Program { public:
   Check(allocator.LiveBytes==0ul);Check(BaseGuard.Destroyed==1);Check(Broken.FailedDestroyed==0);
   {MemoryBlock b=allocator.Allocate(44ul);try{MemoryBlock child=allocator.Allocate(25ul);throw ArgumentException("x");}catch(Exception& e){Check(allocator.LiveBytes==44ul);}}
   Check(allocator.LiveAllocations==0ul);
+  bool preserved=false;
+  try { RethrowThroughCleanup(8); }
+  catch(CustomError& original) {
+   preserved=original.Code==73 && original.Message=="custom failure" && original.StackTrace.Contains("RethrowThroughCleanup");
+  }
+  if(!preserved || NestedCleanup.Handled!=9)throw Exception("nested cleanup lost the pending exception");
   Print("EXCEPTIONS14:"+checks);
  }
 }

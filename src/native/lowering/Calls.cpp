@@ -1,4 +1,5 @@
 #include "Lowering.hpp"
+#include "../../SourceFailure.hpp"
 #include <bolt/Value.hpp>
 #include <bolt/Unicode.hpp>
 #include <bolt/library/detail/UnicodeCase.hpp>
@@ -32,6 +33,16 @@ static Reg foreign_array_data(Builder& b,Reg slot) {
 }
 
 Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vector<ExprPtr>& arguments,std::size_t start,bool dispatch,const std::vector<Reg>* prepared){
+    if(const auto* raised=source_failure(c,m)) {
+        const auto* cls=lower.program.find_class(raised->type);
+        const auto origin=at;
+        auto value=temp(cls->name);
+        invoke(*cls,*method_by_id(*cls,raised->resolved),value,arguments,start,false,prepared);
+        at=origin;
+        call("br_raise",Type::Void,{context,site(),type(cls->name),value},false);
+        jump(failure);current=block();
+        return {"void",0};
+    }
     // Interface default bodies are cloned onto concrete types. When such a
     // body runs on a native-layout struct, `self` is raw struct storage with
     // no hidden BrType* header. Resolve unqualified interface calls back to
@@ -201,8 +212,7 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
                 if(!arg&&p.variadic)arg=&empty;
                 if(!arg)throw Error(p.token.at,"missing native method argument '"+p.name+"'","BLT2500");
                 if (!lower.core() && lower.options.optimize_loops && arg->kind == K::Literal && arg->type == "string" &&
-                    ((c.native_cpp == "bolt::platform::Failure" && p.type == "string") ||
-                     (c.native_cpp == "bolt::platform::WriterLease" && m.is_static && m.name == "WriteRaw" && t == "string"))) {
+                    (c.native_cpp == "bolt::platform::WriterLease" && m.is_static && m.name == "WriteRaw" && t == "string")) {
                     // These bridges read the UTF-8 bytes synchronously without
                     // taking ownership or accessing private string metadata.
                     ptr = alloc(sizeof(void*),false);
@@ -257,17 +267,21 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
                 if(m.name=="Entry")return {"void*",address(lower.thread_entry())};
                 if(m.name=="Cancel"){lower.thread_call(*this,"Release",Type::Void,{load(Type::Ptr,args.at(0).second)});return {"void",0};}
             }
-            if(lower.core() && (m.name=="Equal" || m.name=="Hash")){
+            if(m.name=="Equal" || m.name=="Hash"){
                 const auto* value=lower.program.find_class(args[0].first);
-                if(value && !value->is_native){
-                    if(m.name=="Equal" && equality_contract(*value)){
+                if(value && !value->is_native && !value->is_interface){
+                    if(const auto* equal=equality_contract(*value); m.name=="Equal" && equal){
+                        // Read-only references can use the original operands. By-value parameters need copies.
+                        if (is_reference(equal->parameters[0].type) && is_reference(equal->parameters[1].type))
+                            return {"bool",call(method_symbol(*value,*equal),Type::I8,
+                            {context,args[0].second,args[1].second},true,false)};
                         std::vector<Value> inputs;
                         for(const auto& arg:args)inputs.push_back(from_memory(arg.first,arg.second));
-                        return invoke_operator(*value,*equality_contract(*value),std::move(inputs));
+                        return invoke_operator(*value,*equal,std::move(inputs));
                     }
                     if(m.name=="Hash"){
-                        if(const auto* hash=hash_contract(*value))
-                            return invoke(*value,*hash,args[0].second,{},0,true);
+                        if(const auto* hash=hash_contract(*value); hash && !hash->is_abstract)
+                            return invoke(*value,*hash,args[0].second,{},0,lower.core()!=nullptr);
                     }
                     if(m.name=="Hash" && equality_contract(*value))return {"ulong",integer(Type::I64,0)};
                 }
@@ -286,21 +300,20 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
                 }
             }
             if (m.name=="Format" && args[0].first=="string") return snapshot({"string",args[0].second});
-            auto t=type(args[0].first);
+            if (m.name=="Hash") {
+                const auto& element=lower.layout(args[0].first);
+                if (native_abi::scalar_storage_kind(element.kind) && element.kind!=native_abi::Float)
+                    if (const auto* scalar=lower.program.find_class("Bolt.Runtime.ScalarValueHash"))
+                        if (const auto* hash=find_method(*scalar,"Hash"); hash && hash->analyzed)
+                            return {"ulong",call(method_symbol(*scalar,*hash),Type::I64,
+                                {context,args[0].second,integer(Type::I64,element.size)},true,false)};
+            }
             if (!lower.core() && m.name=="Hash" && args[0].first=="string")
                 return string_call("Hash","ulong",{{"string",args[0].second}});
+            const auto t=type(args[0].first);
             if(m.name=="Hash")return {"ulong",call("br_value_hash",Type::I64,{context,site(),t,args[0].second})};
             if(m.name=="Equal")return {"bool",cast(call("br_compare",Type::I32,{context,site(),t,args[0].second,args[1].second,integer(Type::I32,0)}),Type::I8,"trunc")};
             auto out=temp("string");call("br_text",Type::Void,{context,site(),out,t,args[0].second});return {"string",out};
-        }
-        if(lower.core() && c.native_cpp=="bolt::platform::Failure") {
-            static const std::map<std::string,std::string> types{
-                {"Argument","ArgumentException"},{"Range","ArgumentOutOfRangeException"},
-                {"Index","IndexOutOfRangeException"},{"MissingKey","KeyNotFoundException"},
-                {"InvalidOperation","InvalidOperationException"},{"Overflow","OverflowException"},
-                {"Format","FormatException"},{"IO","IOException"},{"DirectoryMissing","DirectoryNotFoundException"}};
-            lower.core_call(*this,"Error",Type::Void,{context,site(),type("System."+types.at(m.name)),load(Type::Ptr,args.at(0).second)},true);
-            return {"void",0};
         }
         if(lower.core() && c.token.at.file=="<bolt-stdlib>/System/Exceptions.bolt" && m.is_constructor) {
             store(object,type(c.name));

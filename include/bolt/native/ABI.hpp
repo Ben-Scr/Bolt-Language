@@ -29,15 +29,24 @@ struct BrContext {
     std::uint32_t max_depth;
     void* implementation;
     std::uint64_t active_ranges = 0;
+    void* object_heap = nullptr; // Shared by the root execution and its workers.
 };
-// Array and Buffer slots hold either nullptr or a pointer to this prefix.
+// Array and Buffer slots are nullable. All backends share the first three words.
 struct BrSequenceHeader {
     std::byte* data = nullptr;
     std::size_t count = 0;
     std::size_t capacity = 0;
 };
+// Hosted rectangular arrays expose their immutable axis lengths in the next
+// machine word. Standalone arrays store the lengths inline after the prefix.
+struct BrHostedSequenceHeader : BrSequenceHeader {
+    std::size_t* axes = nullptr;
+};
 static_assert(std::is_standard_layout_v<BrSequenceHeader>);
 static_assert(sizeof(void*) == 8 && sizeof(std::size_t) == 8);
+static_assert(offsetof(BrSequenceHeader,data)==0 && offsetof(BrSequenceHeader,count)==8 &&
+              offsetof(BrSequenceHeader,capacity)==16 && sizeof(BrSequenceHeader)==24);
+static_assert(sizeof(BrHostedSequenceHeader)==32);
 
 // A non-null string slot points to this immutable prefix. The UTF-8 byte
 // range belongs to the string. A null slot denotes the empty string.
@@ -59,7 +68,8 @@ static_assert(std::is_standard_layout_v<BrTextView>);
 struct BrType;
 namespace bolt::native_abi {
 inline constexpr std::uint32_t LegacyVersion=0x00100009;
-inline constexpr std::uint32_t Version=0x0010000a;
+inline constexpr std::uint32_t TextStorageVersion=0x0010000a;
+inline constexpr std::uint32_t Version=0x0010000b;
 enum ReflectedFlags : std::uint32_t { ReadOnlyField=1, IgnoreJson=2, PropertyField=4, SnapshotGetter=8 };
 enum class SerialMethod { Export, Import, Count, At, Add, Key, Value, NumberOfMethods };
 enum Kind : std::int32_t { Signed=1,Unsigned,Float,Bool,String,Pointer,Class,Array,List,HashSet,Dictionary,Queue,Interface,Arena,LibraryValue,Range,Optional,ErrorState,Struct,SharedResource=23 };
@@ -72,6 +82,12 @@ void arguments(BrContext*,const std::vector<std::string>&);
 void streams(BrContext*,std::istream*,std::ostream*);
 }
 extern "C" {
+BOLT_NATIVE_EXPORT void br_install_heap(BrContext*,std::uint64_t bytes,void* const* hooks) noexcept;
+BOLT_NATIVE_EXPORT const void* br_record_fields(BrType*,std::uint64_t* count) noexcept;
+BOLT_NATIVE_EXPORT const void* br_dispatch_table(BrContext*,BrType*) noexcept;
+BOLT_NATIVE_EXPORT void br_object_error(BrContext*,const char* site,std::int32_t reason) noexcept;
+BOLT_NATIVE_EXPORT void br_heap_foreign(BrContext*,const char* site,void* value,std::int32_t action) noexcept;
+BOLT_NATIVE_EXPORT void br_abandon_arena(BrType*,void* value) noexcept;
 BOLT_NATIVE_EXPORT void br_destructor(BrContext*,BrType*,void*,std::uint64_t) noexcept;
 BOLT_NATIVE_EXPORT void br_copy_constructor(BrContext*,BrType*,void*) noexcept;
 // Reserve uninitialized managed storage in the arena that owns destination.
@@ -90,6 +106,7 @@ BOLT_NATIVE_EXPORT void br_context_cleanup(BrContext*,void*) noexcept;
 BOLT_NATIVE_EXPORT void br_shared_hooks(BrContext*,BrType*,void*,void*) noexcept;
 BOLT_NATIVE_EXPORT void br_base(BrContext*,BrType*,BrType*) noexcept;
 BOLT_NATIVE_EXPORT void br_raise(BrContext*,const char*,BrType*,const void*) noexcept;
+BOLT_NATIVE_EXPORT const void* br_pending_type(BrContext*) noexcept;
 BOLT_NATIVE_EXPORT std::int32_t br_exception_match(BrContext*,BrType*) noexcept;
 BOLT_NATIVE_EXPORT void* br_catch_begin(BrContext*,const char*) noexcept;
 BOLT_NATIVE_EXPORT void br_catch_end(BrContext*) noexcept;
@@ -188,11 +205,17 @@ BOLT_NATIVE_EXPORT std::int32_t br_try_parse(BrContext*,const char* site,BrType*
 // Older runtimes may zero this allocation without changing the result.
 inline constexpr std::int32_t BR_ARRAY_OVERWRITE_BYTES = 2;
 BOLT_NATIVE_EXPORT void br_array(BrContext*,const char* site,BrType*,void* dest,std::uint64_t size,std::int32_t initialize) noexcept;
+BOLT_NATIVE_EXPORT void* br_sequence_allocate(BrContext*,const char* site,BrType*,const void* owner_slot,std::uint64_t capacity,std::uint64_t rank,std::int32_t mode,void** initializer) noexcept;
+BOLT_NATIVE_EXPORT void br_drop_incomplete(BrType*,void* slot) noexcept;
 BOLT_NATIVE_EXPORT void br_array_shape(BrContext*,const char* site,BrType*,void* dest,const std::uint64_t* dimensions,std::uint64_t rank,std::int32_t initialize) noexcept;
 BOLT_NATIVE_EXPORT std::int32_t br_array_length(BrContext*,const char* site,BrType*,const void* container,std::int64_t dimension) noexcept;
 BOLT_NATIVE_EXPORT void* br_array_index(BrContext*,const char* site,BrType*,void* container,const std::int64_t* indices,std::uint64_t rank) noexcept;
 BOLT_NATIVE_EXPORT void* br_index(BrContext*,const char* site,BrType*,void* container,std::int64_t index) noexcept;
 BOLT_NATIVE_EXPORT void* br_key(BrContext*,const char* site,BrType*,void* container,const void* key,std::int32_t create) noexcept;
+// Allocator and value-lifetime primitives used by the source-backed sequence kernels.
+BOLT_NATIVE_EXPORT void br_buffer_reserve(BrContext*,const char* site,BrType*,void* slot,const void* owner,std::uint64_t capacity,std::uint8_t snapshot) noexcept;
+BOLT_NATIVE_EXPORT void br_value_clone_owned(BrContext*,const char* site,BrType*,void* uninitialized,const void* source,const void* owner) noexcept;
+BOLT_NATIVE_EXPORT void br_value_relocate(BrType*,void* uninitialized,void* source) noexcept;
 BOLT_NATIVE_EXPORT void br_buffer_append(BrContext*,const char* site,BrType*,void* buffer,const void* array,std::int32_t offset,std::int32_t count) noexcept;
 BOLT_NATIVE_EXPORT void br_collection(BrContext*,const char* site,BrType*,void* container,const char* operation,void* result,void* a,void* b) noexcept;
 BOLT_NATIVE_EXPORT std::int32_t br_runtime(BrContext*,const char* site,std::int32_t mode,const void* source) noexcept;

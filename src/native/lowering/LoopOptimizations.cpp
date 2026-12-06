@@ -381,10 +381,12 @@ bool Builder::optimize_search(const Stmt& loop, const Stmt& test) {
 
     const auto slot = reference(source);
     const auto key = wanted->kind == K::Name ? reference(*wanted) : memory(expression(*wanted));
-    const auto result = temp("int", false);
     at = test.token.at;
-    call("br_collection", Type::Void, {context, site(), type(source.type), slot, string("FindInteger"), result, key, null()});
-    const auto index = load(Type::I32, result);
+    const auto* search = lower.program.find_class("Bolt.Runtime.SequenceSearch");
+    const auto* method = search ? find_method(*search, "Find") : nullptr;
+    if (!method || !method->analyzed) throw Error(at,"missing Bolt integer search","BLT4001");
+    const auto width = integer(Type::I64,lower.layout(indexed->type).size);
+    const auto index = call(method_symbol(*search,*method),Type::I32,{context,slot,key,width},true,false);
     const auto hit = block(), miss = block();
     branch(cmp("sge", index, integer(Type::I32, 0)), hit, miss);
     current = hit; store(return_slot, index); leave_actions(0); if (!ended()) jump(exit);

@@ -57,6 +57,17 @@ return {exit_code}; }} }}\n'''
         assert ('Bolt Fast '+host) in out.stdout if fast else 'LLVM' in out.stdout, out.stdout
         assert not list(project.rglob('*.bolt.cpp'))
         ok('plain run is actual native Debug AOT, forwards argv and returns the child exit code')
+        if llvm:
+            values=work/'values';values.mkdir()
+            (values/'Program.bolt').write_text(
+                'static class Program {public:void Main(){Print(Bolt.Runtime.Values.Hash<string>("abc"));}}',
+                encoding='utf-8')
+            out=invoke('run','.','--require-native',cwd=values)
+            assert '(LLVM ' in out.stdout and out.stdout.endswith('16654208175385433931\n'),out.stdout
+            image=(values/'bin'/'Debug'/(values.name+('.exe' if os.name=='nt' else ''))).read_bytes().lower()
+            assert not any(name in image for name in (b'boltruntime.dll\0',b'libboltruntime.so\0',b'libboltruntime.dylib\0'))
+            ok('direct use of a string value contract still selects runtime-free LLVM automatically')
+
         old_binary=digest(target()); old_mtime=target().stat().st_mtime_ns
         out=invoke('run',code=7)
         assert 'Up to date' in out.stdout and 'cache hit' in out.stderr

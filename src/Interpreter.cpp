@@ -3,6 +3,7 @@
 #include "RuntimeInternal.hpp"
 #include <bolt/Path.hpp>
 #include <bolt/Frontend.hpp>
+#include "SourceFailure.hpp"
 #include <bolt/Std.hpp>
 #include <bolt/Platform.hpp>
 #include <bolt/SecureRandom.hpp>
@@ -573,6 +574,10 @@ namespace bolt {
                 }
                 auto args=arguments(e.args,1,&method,frame);
                 auto [actual_owner,actual_method]=dispatch(owner,method,self);
+                if(source_failure(*actual_owner,*actual_method)) {
+                    try { return invoke(*actual_owner,*actual_method,self,std::move(args)); }
+                    catch(InterpretedException& error) { throw InterpretedException(std::move(error.payload),e.token.at); }
+                }
                 return invoke(*actual_owner,*actual_method,self,std::move(args));
             }
             public: Program program;
@@ -870,19 +875,6 @@ namespace bolt {
                         if(method.name=="Equal")return Value(logical_equal(value(0),value(1)));
                         if(method.name=="Hash")return Value(logical_hash(value(0)));
                         if(method.name=="Format")return Value(format(value(0)));
-                    }
-                    if(owner.name=="Bolt.Runtime.Failure") {
-                        const auto message=value(0).as_string();
-                        if(method.name=="IO")platform::Failure::IO(message);
-                        if(method.name=="DirectoryMissing")platform::Failure::DirectoryMissing(message);
-                        if(method.name=="Argument")platform::Failure::Argument(message);
-                        if(method.name=="Range")platform::Failure::Range(message);
-                        if(method.name=="Index")platform::Failure::Index(message);
-                        if(method.name=="MissingKey")platform::Failure::MissingKey(message);
-                        if(method.name=="InvalidOperation")platform::Failure::InvalidOperation(message);
-                        if(method.name=="Overflow")platform::Failure::Overflow(message);
-                        if(method.name=="Format")platform::Failure::Format(message);
-                        throw Error(method.token.at,"unrecognized failure primitive","BLT3000");
                     }
                     if(owner.name=="Bolt.Runtime.TimeZone")return Value(method.name=="OffsetSeconds"?platform::TimeZone::OffsetSeconds(scalar<std::int64_t>(value(0))):platform::TimeZone::LocalMidnightTicks(scalar<std::int64_t>(value(0))));
                     if(owner.name=="Bolt.Runtime.Clock")return Value(method.name=="UnixTicks"?platform::Clock::UnixTicks():platform::Clock::MonotonicTicks());
@@ -1423,16 +1415,22 @@ namespace bolt {
                 for(const auto& child:s->statements)visit(visit,child.get());
             };
             auto headers=[&](const auto& attributes){for(const auto& attribute:attributes)if(attribute.name=="Header"&&!platform_api_source(attribute.token.at.file))needs_interop=true;};
-            // The native string built-ins use the same raw byte comparator as
-            // explicit MemoryOps calls. Check its body only if a dependency
-            // outside the interpreter-provided built-ins actually uses it.
-            const auto* comparison=program.find_class("Bolt.Runtime.ByteComparison");
-            if(comparison && comparison->token.at.file!="<bolt-stdlib>/System/PlatformMemoryOps.bolt")comparison=nullptr;
-            const auto* compiled_strings=program.find_class("Bolt.Runtime.StandaloneStrings");
-            if(compiled_strings && compiled_strings->token.at.file!="<bolt-stdlib>/System/StandaloneStrings.bolt")compiled_strings=nullptr;
+            // Native lowering marks its storage kernels and their transitive dependencies
+            // reachable. Inspect a shared helper only when interpreted code actually uses it.
+            const auto deferred_helper=[](const Class& c) {
+                return c.token.at.file=="<bolt-stdlib>/System/PlatformMemoryOps.bolt" ||
+                       c.token.at.file=="<bolt-stdlib>/System/StandaloneStrings.bolt" ||
+                       c.token.at.file=="<bolt-stdlib>/System/ResourceStorage.bolt" ||
+                       c.token.at.file=="<bolt-stdlib>/System/ThreadApi.bolt";
+            };
             auto inspect_class=[&](const Class& c) {
                 // The interpreter executes the pointer-free PortableStrings overloads.
                 if(c.name=="Bolt.Runtime.NativeStringMethods" && c.token.at.file=="<bolt-stdlib>/System/NativeString.bolt")return;
+                if(c.token.at.file=="<bolt-stdlib>/System/HostedBufferStorage.bolt" || c.token.at.file=="<bolt-stdlib>/System/SequenceSearch.bolt" ||
+                   c.token.at.file=="<bolt-stdlib>/System/ScalarValueHash.bolt")return;
+                if(c.name=="Bolt.Runtime.HostedArrayStorage" && c.token.at.file=="<bolt-stdlib>/System/HostedArrayStorage.bolt")return;
+                if(c.token.at.file=="<bolt-stdlib>/System/HostedRecords.bolt")return;
+                if(c.token.at.file=="<bolt-stdlib>/System/HostedObjectHeap.bolt" || c.token.at.file=="<bolt-stdlib>/System/HostedDispatch.bolt")return;
                 if(c.name=="Bolt.Runtime.HostedTextStorage" && c.token.at.file=="<bolt-stdlib>/System/HostedTextStorage.bolt")return;
                 if(platform_console(c)||platform_datetime(c)||desktop_clock_or_thread_ops(c)||windows_counter_frequency(c)||random_word(c))return;
                 // The standard library is embedded as one program. Imports on
@@ -1458,9 +1456,19 @@ namespace bolt {
                     statement(statement,method.body.get());
                 }
             };
-            for(const auto& c:program.classes)if(&c!=comparison && &c!=compiled_strings)inspect_class(c);
-            if(compiled_strings && used_types.contains(compiled_strings->name))inspect_class(*compiled_strings);
-            if(comparison && used_types.contains(comparison->name))inspect_class(*comparison);
+            std::vector<const Class*> deferred;
+            for(const auto& c:program.classes){
+                if(deferred_helper(c))deferred.push_back(&c);
+                else inspect_class(c);
+            }
+            for(bool changed=true;changed;){
+                changed=false;
+                for(auto& helper:deferred)if(helper && used_types.contains(helper->name)){
+                    inspect_class(*helper);
+                    helper=nullptr;
+                    changed=true;
+                }
+            }
         }
         if(const auto* stream=program.find_class("System.IO.Stream");stream && stream->reachable &&
            (stream->token.at.file=="<bolt-stdlib>/System/IO/StandaloneStreams.bolt" ||
@@ -1473,7 +1481,7 @@ namespace bolt {
             if(platform_interop&&feature=="native C/C++ interoperability"&&!needs_interop)continue;
             return feature;
         }
-        for(const auto& c:program.classes)if(c.is_native&&c.reachable&&c.name!="Bolt.Runtime.Values"&&c.name!="Bolt.Runtime.Failure"&&c.name!="Bolt.Runtime.Clock"&&c.name!="Bolt.Runtime.TimeZone"&&c.name!="Bolt.Runtime.ThreadOps") {
+        for(const auto& c:program.classes)if(c.is_native&&c.reachable&&c.name!="Bolt.Runtime.Values"&&c.name!="Bolt.Runtime.Clock"&&c.name!="Bolt.Runtime.TimeZone"&&c.name!="Bolt.Runtime.ThreadOps") {
             if(platform_console(c)||platform_datetime(c)||native_exception(c)||generic_base(c.name)=="System.Collections.Generic.KeyValuePair")continue;
             // The compiled storage layout uses an atomic ownership flag. Only
             // an actual interpreted reference to AtomicOps requires that API.

@@ -5,7 +5,16 @@
 #include <limits>
 
 namespace bolt::ir::lowering {
+void Builder::hosted_array_transfer(const std::string& array,Reg destination,Reg source,std::string_view method) {
+    const auto element=element_type(array);
+    const auto& entry=lower.layout(element);
+    lower.hosted_array_call(*this,method,Type::Void,{site(),type(array),type(element),destination,source,
+        integer(Type::I64,entry.size),integer(Type::I64,array_rank(array)),integer(Type::I8,!entry.aggregate || entry.plain_struct)},true);
+}
 void Builder::take_handle(Reg destination, Value source) {
+    if(!lower.core() && is_array(source.type)) {
+        hosted_array_transfer(source.type,destination,source.value,"Take"); return;
+    }
     if (!lower.core() && source.type=="string") {
         lower.hosted_text_call(*this,"Take",Type::Void,{destination,source.value},true);
         return;
@@ -66,6 +75,9 @@ Reg Builder::memory(Value v) {
     return slot;
 }
 void Builder::copy_value(const std::string& t,Reg destination,Reg source) {
+    if(!lower.core() && is_array(t)) {
+        hosted_array_transfer(t,destination,source,"Clone"); return;
+    }
     if (!lower.core() && t=="string") {
         lower.hosted_text_call(*this,"Clone",Type::Void,{destination,source},true);
         return;
@@ -73,6 +85,15 @@ void Builder::copy_value(const std::string& t,Reg destination,Reg source) {
     const auto& layout = lower.layout(t);
     const bool fieldwise = !layout.class_headers.empty() || layout.padded_field_bytes || layout.inline_optional;
     if (!layout.plain_struct && !fieldwise) {
+        if(layout.source_record && !kernel_body){
+            const auto* storage=lower.program.find_class("Bolt.Runtime.HostedRecords");
+            if(storage && storage->token.at.file=="<bolt-stdlib>/System/HostedRecords.bolt"){
+                call(method_symbol(*storage,*find_method(*storage,"Assign")),Type::Void,
+                    {context,site(),type(t),destination,source,alloc(layout.size,false),integer(Type::I64,layout.size),
+                     integer(Type::I8,layout.kind==native_abi::Class)},true,false);
+                return;
+            }
+        }
         call("br_copy",Type::Void,{context,site(),type(t),destination,source});
         return;
     }
@@ -157,6 +178,13 @@ void Builder::copy_small_value(const Layout& layout,Reg destination,Reg source) 
     for (const auto& [pos,name] : layout.class_headers) store(offset(destination,pos),type(name));
 }
 void Builder::clear_value(const std::string& t,Reg address,const char* operation) {
+    if(!lower.core() && is_array(t)) {
+        const auto element=element_type(t);
+        const auto& entry=lower.layout(element);
+        lower.hosted_array_call(*this,"Release",Type::Void,{type(t),type(element),address,integer(Type::I64,entry.size),
+            integer(Type::I8,!entry.aggregate || entry.plain_struct)},false);
+        return;
+    }
     if (!lower.core() && t=="string") {
         lower.hosted_text_call(*this,"Drop",Type::Void,{address},false);
         return;
@@ -165,6 +193,17 @@ void Builder::clear_value(const std::string& t,Reg address,const char* operation
     if (layout.plain_struct || layout.padded_field_bytes || !layout.class_headers.empty() || layout.inline_optional) {
         instruction(Op::Zero,Type::Void,{address},layout.size);
         return;
+    }
+    if(layout.source_record && !kernel_body){
+        if(layout.kind==native_abi::Struct && std::string_view(operation)=="br_reset"){
+            instruction(Op::Zero,Type::Void,{address},layout.size);return;
+        }
+        const auto* storage=lower.program.find_class("Bolt.Runtime.HostedRecords");
+        if(storage && storage->token.at.file=="<bolt-stdlib>/System/HostedRecords.bolt"){
+            call(method_symbol(*storage,*find_method(*storage,"Drop")),Type::Void,
+                 {context,type(t),address,integer(Type::I64,layout.size),integer(Type::I8,layout.kind==native_abi::Class)},false,false);
+            return;
+        }
     }
     // These values have one nullable owning handle. Error-path temporaries
     // often stay empty throughout a successful call. Expose that fact to LLVM.
@@ -426,13 +465,17 @@ Reg Builder::checked_float_to_integer(Reg value, const Layout& src, const Layout
 }
 
 Reg Builder::borrow(const std::string& source,const std::string& target,Reg address){
-    if(!lower.core() || source==target || !is_interface(lower.program,target))return address;
+    if(source==target || !is_interface(lower.program,target))return address;
     const auto* c=lower.program.find_class(source);
     if(!c || c->is_interface)return address;
-    if(stringable_type(lower.program,source))lower.boxed_formatters.insert(source);
+    if(lower.core() && stringable_type(lower.program,source))lower.boxed_formatters.insert(source);
     // Classes already carry their descriptor. Struct storage starts at the
     // first field and needs a typed view when borrowed through an interface.
-    return c->is_struct ? lower.core_call(*this,"BorrowStruct",Type::Ptr,{context,site(),type(source),address},true) : address;
+    if (!c->is_struct) return address;
+    if (lower.core()) return lower.core_call(*this,"BorrowStruct",Type::Ptr,{context,site(),type(source),address},true);
+    if (const auto* heap=lower.program.find_class("Bolt.Runtime.HostedObjectHeap"))
+        return call(method_symbol(*heap,*find_method(*heap,"BorrowStruct")),Type::Ptr,{context,site(),type(source),address},true,false);
+    return address;
 }
 
 Value Builder::converted(Value v,const std::string& t){
@@ -450,11 +493,14 @@ Value Builder::converted(Value v,const std::string& t){
         return {t,p};
     }
     if(dst.kind==native_abi::Pointer&&(src.kind==native_abi::Pointer||v.type=="null")){
-        if(lower.core() && is_pointer(v.type) && is_pointer(t)){
+        if(is_pointer(v.type) && is_pointer(t)){
             const auto source=element_type(v.type),target=element_type(t);
             if(is_interface(lower.program,source))
-                if(const auto* c=lower.program.find_class(target);c && !c->is_interface)
-                    return {t,lower.core_call(*this,"ConcretePointer",Type::Ptr,{context,site(),v.value},true)};
+                if(const auto* c=lower.program.find_class(target);c && !c->is_interface) {
+                    if (lower.core()) return {t,lower.core_call(*this,"ConcretePointer",Type::Ptr,{context,site(),v.value},true)};
+                    if (const auto* dispatch=lower.program.find_class("Bolt.Runtime.HostedDispatch"))
+                        return {t,call(method_symbol(*dispatch,*find_method(*dispatch,"ConcretePointer")),Type::Ptr,{context,site(),v.value},true,false)};
+                }
             return {t,borrow(source,target,v.value)};
         }
         return {t,v.value};

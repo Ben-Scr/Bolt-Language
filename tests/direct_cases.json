@@ -31,6 +31,12 @@
     "stdout": "sibling swap OK\n"
   },
   {
+    "name": "object-lifetime",
+    "file": "tests/native/object-lifetime.bolt",
+    "interpreter_unavailable": "destructors and RAII",
+    "stdout": ""
+  },
+  {
     "name": "buffer-sibling-lifetime",
     "file": "tests/native/buffer-sibling-lifetime.bolt",
     "interpreter_unavailable": "destructors and RAII",

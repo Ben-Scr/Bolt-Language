@@ -60,6 +60,15 @@ void Lower::finish_layouts() {
             value.class_headers.clear();
         }
     }
+    for(const auto& name:pending_layouts){
+        auto& value=layouts.at(name);
+        if(core() || (value.kind!=native_abi::Class && value.kind!=native_abi::Struct) || value.size>4096)continue;
+        const auto* cls=program.find_class(name);
+        if(!cls || cls->is_native || !cls->base.empty() || value.marker!=native_abi::no_marker)continue;
+        if(std::any_of(cls->methods.begin(),cls->methods.end(),[](const auto& m){return m.is_destructor;}) ||
+           std::any_of(value.fields.begin(),value.fields.end(),[](const auto& f){return is_reference(f.type);}))continue;
+        value.source_record=true;
+    }
     // Class copy plans must be complete before classifying optional payloads.
     for (const auto& name : pending_layouts) {
         auto& value = layouts.at(name);

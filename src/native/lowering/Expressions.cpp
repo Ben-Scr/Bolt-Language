@@ -480,7 +480,7 @@ Value Builder::expression(const Expr& e){
             failure=outer;jump(done);current=bad;cleanup_failed(p);jump(outer);current=done;return {e.type,p};
         }
         Value v;if(!e.args.empty())v=converted(expression(*e.args[0]),t);auto p=allocate();
-        if(lower.core() && lower.layout(t).aggregate && !e.args.empty()){
+        if(lower.layout(t).aggregate && !e.args.empty()){
             const auto outer=failure,bad=block(),done=block();failure=bad;
             assign(t,p,v);failure=outer;jump(done);
             current=bad;cleanup_failed(p);jump(outer);current=done;
@@ -638,9 +638,10 @@ Value Builder::expression(const Expr& e){
         if (!borrow_sequences && right.type != "string") right = snapshot(right);
         at = e.token.at;
         bool compare=e.text=="=="||e.text=="!="||e.text=="<"||e.text=="<="||e.text==">"||e.text==">=";
-        if(lower.core() && compare && is_pointer(left.type) && is_pointer(right.type) &&
-           left.type!=right.type && is_interface(lower.program,element_type(left.type)))
-            right=converted(std::move(right),left.type);
+        if(compare && is_pointer(left.type) && is_pointer(right.type) && left.type!=right.type) {
+            if (is_interface(lower.program,element_type(left.type))) right=converted(std::move(right),left.type);
+            else if (is_interface(lower.program,element_type(right.type))) left=converted(std::move(left),right.type);
+        }
         if(compare&&((is_optional(left.type)&&right.type=="null")||(is_optional(right.type)&&left.type=="null"))) {
             const auto optional=is_optional(left.type)?left:right;
             return {"bool",boolean(cmp(e.text=="=="?"eq":"ne",load(Type::I8,optional.value),integer(Type::I8,0)))};

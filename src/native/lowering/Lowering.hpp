@@ -40,6 +40,7 @@ struct Layout {
     // Small value classes copy scalar fields and rebuild each static class header.
     std::uint64_t class_field_bytes=0;
     std::vector<std::pair<std::size_t,std::string>> class_headers;
+    bool source_record=false;
     bool inline_optional=false;
     bool zero_default=false;
     std::vector<FieldLayout> fields;
@@ -118,6 +119,7 @@ public:
     void jump(Label b, unsigned unroll_count=0){Instruction i;i.op=Op::Jump;i.yes=b;i.immediate=unroll_count;emit(i);}
     void branch(Reg value, Label yes, Label no, std::size_t reduction_element_bytes = 0);
     Reg call(const std::string&,Type,std::vector<Reg>,bool check=true,bool external=true);
+    bool hosted_buffer(const std::string& symbol,const std::vector<Reg>& args,bool inspect);
     void check();
     void guard(Reg invalid,const std::string& message);
     void tick();
@@ -141,6 +143,7 @@ public:
     Value concat_operand(const Expr&);
     bool fresh_handle(const Expr&);
     Value new_vector(const Expr&, Reg* length = nullptr);
+    void hosted_array_transfer(const std::string& array,Reg destination,Reg source,std::string_view method);
     void initialize_array_elements(const std::string& array,Reg slot);
     Reg text_header(Reg object);
     Reg string_equal(Reg lhs,Reg rhs);
@@ -329,6 +332,7 @@ public:
     std::set<std::string> text_literals;
     const Class* source_core_class=nullptr;
     const Class* core() const {return source_core_class;}
+    Reg hosted_array_call(Builder&,std::string_view,Type,std::vector<Reg>,bool);
     Reg hosted_text_call(Builder&,std::string_view,Type,std::vector<Reg>,bool);
     Reg core_call(Builder&,const std::string&,Type,std::vector<Reg>,bool);
     std::set<std::string> thread_entries, lifetime_entries, boxed_formatters;

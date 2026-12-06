@@ -89,6 +89,8 @@ std::string Analyzer::binary_type(const std::string& op,const Expr& a,const Expr
         throw Error(at.at,"compare compatible optionals, or compare an optional with null; use .Value for its payload", "BLT2401");
     }
     if(equality&&((is_pointer(a.type)&&(b.type=="null"||can_convert(a.type,b)))||(a.type=="null"&&(is_pointer(b.type)||b.type=="null"))))return "bool";
+    if(equality && is_pointer(a.type) && is_pointer(b.type) &&
+       is_interface(program,element_type(b.type)) && can_convert(b.type,a))return "bool";
     if(equality&&a.type==b.type&&!is_numeric(a.type))return "bool";
     if(comparison&&a.type==b.type&&(a.type=="string"||a.type=="char"||find_enum(a.type)))return "bool";
     auto t=common_numeric(a.type,b.type);

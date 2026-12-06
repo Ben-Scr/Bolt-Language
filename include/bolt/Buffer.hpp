@@ -32,7 +32,20 @@ public:
     Buffer()=default;
     Buffer(const Buffer& other) {Reserve(bolt::native::cast<std::int32_t>(other.capacity_));try{for(;size_<other.size_;++size_)std::construct_at(data_+size_,other.data_[size_]);}catch(...){release();throw;}}
     Buffer(Buffer&& other):Buffer(){if(allocator_==other.allocator_)swap_storage(other);else{Reserve(other.Count());for(const auto& value:other)Add(value);}}
-    Buffer& operator=(const Buffer& other){changed();if(this!=&other){Buffer replacement;replacement.allocator_=allocator_;replacement.Reserve(bolt::native::cast<std::int32_t>(other.capacity_));for(const auto& value:other)replacement.Add(value);swap_storage(replacement);}return *this;}
+    template<class Next> void bolt_stage_copy(const Buffer& source,Next& next) {
+        Buffer replacement;
+        replacement.allocator_=allocator_;
+        replacement.Reserve(source.Capacity());
+        for(const auto& value:source) replacement.Add(value);
+        next();
+        swap_storage(replacement);
+        changed();
+    }
+    Buffer& operator=(const Buffer& other) {
+        changed();
+        if(this!=&other) { auto done=[]{}; bolt_stage_copy(other,done); }
+        return *this;
+    }
     Buffer& operator=(Buffer&& other){changed();if(this!=&other){if(allocator_==other.allocator_){release();swap_storage(other);}else *this=static_cast<const Buffer&>(other);}return *this;}
     ~Buffer(){release();}
     std::int32_t Count()const{return bolt::native::cast<std::int32_t>(size_);}
@@ -104,11 +117,31 @@ public:
     template<class I> void RemoveAt(I index){changed();auto i=bolt::native::checked_index(index,size_);for(;i+1<size_;++i)data_[i]=std::move(data_[i+1]);std::destroy_at(data_+--size_);}
     template<class I> void Insert(I index,const T& value){
         changed();
-        const auto i=bolt::native::checked_index(index,size_,true);T saved(value);
-        if(size_==capacity_)ensure_capacity(size_ + 1);
-        if(i==size_)std::construct_at(data_+size_,std::move(saved));
-        else{std::construct_at(data_+size_,std::move_if_noexcept(data_[size_-1]));++size_;for(auto j=size_-2;j>i;--j)data_[j]=std::move(data_[j-1]);data_[i]=std::move(saved);return;}
-        ++size_;
+        const auto at=bolt::native::checked_index(index,size_,true);
+        if (at==size_) { Add(value); return; }
+        if constexpr (std::is_same_v<T,bolt::native::String>) {
+            // Construct the incoming string with the destination allocator before
+            // committing the insertion. All these array slots have the same owner.
+            Add(value);
+            for (auto i=size_-1;i>at;--i) data_[i].swap(data_[i-1]);
+        } else if constexpr (std::is_nothrow_move_constructible_v<T> && std::is_nothrow_move_assignable_v<T>) {
+            T saved(value);
+            ensure_capacity(size_+1);
+            std::construct_at(data_+size_,std::move(data_[size_-1]));
+            std::move_backward(data_+at,data_+size_-1,data_+size_);
+            data_[at]=std::move(saved);
+            ++size_;
+        } else {
+            // A throwing assignment after shifting would leave a changed prefix.
+            // Build the complete replacement before touching live elements.
+            Buffer replacement;
+            replacement.allocator_=allocator_;
+            replacement.Reserve(size_ < capacity_ ? Capacity() : detail::buffer_growth_capacity(capacity_,size_+1));
+            for (std::size_t i=0;i<at;++i) replacement.Add(data_[i]);
+            replacement.Add(value);
+            for (std::size_t i=at;i<size_;++i) replacement.Add(data_[i]);
+            swap_storage(replacement);
+        }
     }
     bolt::native::Array<T> ToArray()const{return size_?bolt::native::Array<T>::FromRange(begin(),end()):bolt::native::Array<T>{};}
     bool operator==(const Buffer& other)const{if(size_!=other.size_)return false;for(std::size_t i=0;i<size_;++i)if(!bolt::native::value_equal(data_[i],other.data_[i]))return false;return true;}

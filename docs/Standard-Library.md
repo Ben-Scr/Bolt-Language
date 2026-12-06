@@ -73,6 +73,14 @@ public:
 
 This prints `10` then `Ada`. A structural edit can invalidate an active collection enumerator. Finish traversing or take a snapshot before a mutation. For lists, indexing can return a reference, whereas `ItemAt` returns a value. [Collection implementations](../stdlib/System/Collections/Generic) · [Iterator and self-append tests](../tests/behavior/tests/stdlib/ListAddRange.test.bolt)
 
+## Objects, arrays and exceptions in native programs
+
+On supported 64-bit desktop targets, the Fast and LLVM backends use Bolt code to track heap objects created with `new`, transfer their ownership, release them and resolve virtual or interface calls. Ordinary records can stage their fields before assignment. If copying a field into the destination's arena fails, the destination keeps its previous value. Raw allocation, native type descriptors and dynamic element lifecycle callbacks still use the hosted runtime. [Object lifetimes](../stdlib/System/HostedObjectHeap.bolt) · [Record copies](../stdlib/System/HostedRecords.bolt)
+
+Hosted arrays store their axis lengths through copies, including when one axis is zero. Array construction rolls back initialized elements in reverse order if a later constructor throws. Lists and the other Bolt collections use a Bolt buffer implementation for edits and snapshots. The C++ export uses the SDK's array and buffer representations. [Array storage](../stdlib/System/HostedArrayStorage.bolt) · [Buffer storage](../stdlib/System/HostedBufferStorage.bolt)
+
+Hosted native code and the interpreter represent exceptions with Bolt fields for the message, source location and trace. Native catch clauses match through the registered type hierarchy. The hosted runtime still retains the active exception during unwinding and rethrow. Rebuild separately compiled hosted Bolt project libraries alongside their application when upgrading to this exception layout. [Exception objects](../stdlib/System/HostedExceptions.bolt)
+
 ## Files, streams and structured data
 
 `System.IO.File` reads or writes complete files as text, bytes or lines. `Directory` operates on directories. `Path` composes and inspects paths. For incremental work, use a `FileStream` or `MemoryStream` with a `StreamReader`, `StreamWriter`, `BinaryReader` or `BinaryWriter`. Express seek offsets with `SeekOrigin`. Check the `leaveOpen` parameter when a reader/writer and its caller share a stream. Close or flush a writer before consuming buffered output. [Streams](../stdlib/System/IO/StandaloneStreams.bolt) · [Readers and binary writers](../stdlib/System/IO/StandaloneReaders.bolt) · [Stream writer](../stdlib/System/IO/StreamWriter.bolt)

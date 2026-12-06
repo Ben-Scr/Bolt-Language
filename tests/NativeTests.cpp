@@ -41,7 +41,8 @@ int main(){
     using namespace bolt;
     test("binary-writer-extension-preserves-library-schema",[]{
         check(br_abi_version()==native_abi::LegacyVersion && br_supports_abi(native_abi::Version) &&
-              br_supports_abi(native_abi::LegacyVersion) && !br_supports_abi(native_abi::Version+1),
+              br_supports_abi(native_abi::LegacyVersion) && br_supports_abi(native_abi::TextStorageVersion) &&
+              !br_supports_abi(native_abi::Version+1),
               "native runtime layout version negotiation");
         check(native_abi::library_schema()==0xdfea8f549e9aa4fcull,"old hosted executables would reject the extended runtime");
         check(native_abi::library_operation("bolt::platform::WriterLease::WriteRaw(System.IO.Stream,string)->void")==391 &&
@@ -51,6 +52,37 @@ int main(){
     test("unicode-block-boundaries",[]{bolt::tests::verify_utf8_block_boundaries();});
     test("native-integer-hash", bolt::tests::verify_native_integer_hash);
     test("native-arena-owned-storage",[]{bolt::tests::verify_native_arena_ownership();});
+    test("hosted-object-lifetime-and-dispatch-use-bolt",[]{
+        const auto program=compile_source(R"BOLT(
+            interface Counter { int Read(); }
+            class Small : Counter { public: int Value; int Read() { return Value; } }
+            struct Parcel { public: string Name; int[] Data; }
+            static class Program {
+            public:
+                int Main(string[] args) {
+                    Small* value=new Small(); value->Value=5;
+                    Counter snapshot=*value;
+                    Parcel first, second;
+                    first.Name=args[0]; first.Data={1,2}; second=first;
+                    delete value;
+                    return snapshot.Read()+second.Data[0];
+                }
+            })BOLT","hosted-objects.bolt",true,{"Linux","X64","Debug",{}});
+        const auto module=ir::lower(program);
+        std::unordered_set<std::string> calls;
+        for(const auto& fn:module.functions) if(fn.display_name=="Program.Main")
+            for(const auto& block:fn.blocks) for(const auto& op:block.code)
+                if(op.op==ir::Op::Call) calls.insert(op.text);
+        for(const auto* name:{"HostedObjectHeap.Create","HostedObjectHeap.Delete","HostedDispatch.Method",
+                             "HostedDispatch.Unbox","HostedRecords.Assign","HostedRecords.Drop"}) {
+            const auto display=std::string("Bolt.Runtime.")+name;
+            check(std::any_of(module.functions.begin(),module.functions.end(),[&](const auto& fn){
+                return fn.display_name==display && calls.contains(fn.name);
+            }),"missing direct call to "+display);
+        }
+        for(const auto* name:{"br_new","br_delete","br_dispatch","br_unbox"})
+            check(!calls.contains(name),std::string("object operation still calls ")+name);
+    });
     test("hosted-native-string-calls",[]{
         const auto program = compile_source(R"(
             static class Program {
@@ -121,6 +153,77 @@ int main(){
             }
         }
     });
+    test("hosted-collection-storage-uses-bolt",[]{
+        const auto program=compile_source(R"(
+            import Bolt.Runtime
+            import System.Collections.Generic
+            static class Program { public: int Main() {
+                Buffer<int> a, b;
+                a.Reserve(4); a.Add(7); a.AppendBuffer(0,1,a); a.Insert(1,3);
+                a.RemoveAt(0); a.Truncate(1); a.Swap(b);
+                int[] saved=b.ToArray(); b.Clear(); a.AppendRange(saved,0,saved.Length);
+                List<int> list; list.AddRange(saved);
+                Dictionary<int,int> map; map.Add(1,3);
+                HashSet<int> set; set.Add(3); Queue<int> queue; queue.Enqueue(4);
+                return list.IndexOf(3)+map[1]+queue.Dequeue()+a[0];
+            } })","hosted-collection.bolt",true,{"Linux","X64","Debug",{}});
+        for (bool optimize : {false,true}) {
+            const auto module=ir::lower(program,{.optimize_loops=optimize});
+            std::unordered_map<std::string,std::string> literals;
+            for (const auto& g:module.globals) if (!g.bytes.empty() && g.bytes.back()==0)
+                literals.emplace(g.name,std::string(g.bytes.begin(),g.bytes.end()-1));
+            bool source_insert=false,source_append=false,source_hash=false;
+            for (const auto& f:module.functions) {
+                std::unordered_map<ir::Reg,std::string> addresses;
+                for (const auto& block:f.blocks) for (const auto& op:block.code) {
+                    if (op.op==ir::Op::Address) addresses.emplace(op.result,op.text);
+                    if (op.op!=ir::Op::Call) continue;
+                    source_insert |= op.text.find("HostedBufferStorage_3a_3aInsert")!=std::string::npos;
+                    source_append |= op.text.find("HostedBufferStorage_3a_3aAppend_28")!=std::string::npos;
+                    source_hash |= op.text.find("ScalarValueHash_3a_3aHash")!=std::string::npos;
+                    check(op.text!="br_buffer_append" && op.text!="br_key","collection escaped to "+op.text);
+                    if (f.display_name.find("HashTable<")!=std::string::npos)
+                        check(op.text!="br_value_hash","integer hash table still calls the generic hash bridge");
+                    if (op.text=="br_collection") {
+                        const auto& operation=literals.at(addresses.at(op.args.at(4)));
+                        check(operation=="TakeValue","collection still calls legacy "+operation);
+                    }
+                }
+            }
+            check(source_insert && source_append && source_hash,"expected generated calls to Bolt buffer mutations and hashing");
+        }
+    });
+    test("hosted-array-shape-index-and-hash-use-bolt",[]{
+        const auto program=compile_source(R"(
+            import Bolt.Runtime
+            static class Program { public: int Main() {
+                int[] row=[11,12];
+                int[,] matrix=new int[2,3];
+                matrix[1,2]=row[0];
+                int[,] copy=matrix;
+                if (copy!=matrix || Values.Hash<int[,]>(copy)!=Values.Hash<int[,]>(matrix)) return 1;
+                return matrix.GetLength(1)+matrix[1,2];
+            } })","hosted-arrays.bolt",true,{"Linux","X64","Debug",{}});
+        for (const bool optimize : {false,true}) {
+            const auto module=ir::lower(program,{.optimize_loops=optimize});
+            for (const auto& external:module.externals)
+                check(!external.name.starts_with("br_array") && external.name!="br_index",
+                      "array operation imported legacy runtime symbol "+external.name);
+            std::unordered_set<std::string> calls;
+            for (const auto& fn:module.functions) if (fn.display_name=="Program.Main")
+                for (const auto& block:fn.blocks) for (const auto& op:block.code) if (op.op==ir::Op::Call) {
+                    calls.insert(op.text);
+                    check(op.text!="br_value_hash" && op.text!="br_compare",
+                          "array value operation escaped to "+op.text);
+                }
+            for (const auto* method:{"Create","Length","Index","FlatIndex","Clone","Compare","Hash","Release"}) {
+                const auto name=std::string("Bolt.Runtime.HostedArrayStorage.")+method;
+                check(std::any_of(module.functions.begin(),module.functions.end(),[&](const auto& fn) {
+                    return fn.display_name==name && calls.contains(fn.name);
+                }),"expected a direct call to "+name);
+            }
+        }
+    });
     test("hosted-stream-and-filesystem-operations-use-bolt",[]{
         const auto program=compile_source(R"(
             import System.IO
@@ -131,6 +234,8 @@ int main(){
                 writer.Write<int>(42); writer.Close(); file.Seek(0); file.CopyTo(copy);
                 copy.Seek(0); BinaryReader reader=BinaryReader(copy,true);
                 int result=reader.ReadInt(); reader.Close(); file.Close();
+                try { if (result<0) throw ArgumentException("invalid"); }
+                catch(Exception& error) { return error.Message.Length; }
                 StreamWriter lines=StreamWriter(args[0]); lines.WriteLine("ok"); lines.Close();
                 StreamReader text=StreamReader(args[0]); string line=text.ReadLine(); text.Close();
                 File.Move(args[0],args[1]); File.Delete(args[1]);
@@ -143,14 +248,19 @@ int main(){
             check(cls && cls->reachable && !cls->is_native,std::string("expected source implementation for ")+name);
         }
         // Inspect callees too. A Bolt wrapper could still dispatch one operation
-        // through an old ABI slot. Exceptions legitimately use the same dispatcher.
+        // through an old ABI slot, including on its exception paths.
         static constexpr std::string_view manifest[] = {
 #define BOLT_LIBRARY_ENTRY(id, signature) signature,
 #include "../src/native/LibraryManifest.inc"
 #undef BOLT_LIBRARY_ENTRY
         };
         const auto module=ir::lower(program);
+        bool caught_in_bolt=false;
         for(const auto& fn:module.functions) {
+            for(const auto& block:fn.blocks)for(const auto& op:block.code)if(op.op==ir::Op::Call) {
+                check(op.text!="br_exception_match","catch matching still uses the old runtime");
+                caught_in_bolt |= op.text.find("HostedDispatch_3a_3aMatchException")!=op.text.npos;
+            }
             std::unordered_map<ir::Reg,std::size_t> constants;
             for(const auto& block:fn.blocks) for(const auto& op:block.code)
                 if(op.op==ir::Op::Constant) constants.emplace(op.result,op.immediate);
@@ -158,12 +268,16 @@ int main(){
                 if(op.op!=ir::Op::Call || op.text!="br_library") continue;
                 const auto id=constants.at(op.args.at(2));
                 check(id<std::size(manifest),"unknown runtime operation");
+                check(manifest[id].find("Exception::")==std::string_view::npos &&
+                      !manifest[id].starts_with("bolt::platform::Failure::"),
+                      "exception still uses "+std::string(manifest[id]));
                 for(const auto prefix:{"bolt::library::Stream::","bolt::library::FileStream::","bolt::library::MemoryStream::",
                     "bolt::library::BinaryReader::","bolt::library::BinaryWriter::","bolt::library::StreamReader::",
                     "bolt::platform::FileOps::","bolt::platform::DirectoryEntry::","bolt::platform::DirectoryOps::","bolt::platform::WriterLease::"})
                     check(!manifest[id].starts_with(prefix),"I/O still uses "+std::string(manifest[id]));
             }
         }
+        check(caught_in_bolt,"no generated exception matching");
     });
     test("hosted-scalar-math-without-runtime-imports",[]{
         const auto program = compile_source(wrap(R"(
@@ -300,6 +414,45 @@ public:
     }
 }
 )BOLT") == "", "unexpected alias test output");
+        });
+        test(prefix+"borrowed-struct-interface-snapshot",[&]{
+            check(execute(R"BOLT(import Bolt.Runtime
+interface IKey { int Read(); }
+struct Key : IKey {
+public:
+    int Value;
+    int Read() { return Value; }
+    [ReadOnly] ulong GetHashCode() { return (ulong)Value; }
+}
+struct Alternate : IKey {
+public:
+    int Value;
+    int Read() { return Value + 100; }
+}
+static class Program {
+    IKey& Borrow(Key& key) { return key; }
+    IKey* Pointer(Key* key) { return key; }
+public:
+    int Main() {
+        Key key; key.Value = 7;
+        IKey& alias = Borrow(key);
+        IKey* address = &alias;
+        IKey copy = alias;
+        if (!Values.Equal<IKey>(alias,copy) || Values.Hash<IKey>(alias) != 7ul) return 1;
+        key.Value = 42;
+        if (alias.Read() != 42 || copy.Read() != 7 || Values.Equal<IKey>(alias,copy)) return 2;
+        if (address != &key || &key != address || (Key*)address != &key) return 3;
+        for (int i = 0; i < 128; i++) if (Pointer(&key) != address) return 4;
+        Alternate* other = (Alternate*)&key;
+        IKey* second = other;
+        if (second == address || second->Read() != 142 || (Alternate*)second != other) return 5;
+        IKey anotherCopy = *second;
+        if (anotherCopy.Read() != 142 || Values.Equal<IKey>(alias,anotherCopy)) return 6;
+        if (Pointer(null) != null || (Key*)Pointer(null) != null) return 7;
+        return 0;
+    }
+}
+)BOLT")=="","unexpected interface borrow output");
         });
         test(prefix+"typed-buffer-to-array",[&]{
             check(execute(R"BOLT(import Bolt.Runtime

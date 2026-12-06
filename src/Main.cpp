@@ -752,12 +752,14 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
     }
 #endif
     bool uses_standalone_library(const bolt::Program& program) {
-        return std::any_of(program.classes.begin(),program.classes.end(),[](const bolt::Class& c){
-            if(!bolt::emitted_class(c))return false;
+        return program.uses_value_operations || std::any_of(program.classes.begin(),program.classes.end(),[](const bolt::Class& c){
+            // The hosted exception root always implements IStringable, including
+            // when it is reachable only from an implicitly checked operation.
+            if(!bolt::emitted_class(c) || c.token.at.file=="<bolt-stdlib>/System/HostedExceptions.bolt")return false;
             if(c.is_interface && c.name!="System.IStringable")return c.generic_parameters.empty() && c.pack_parameter.empty();
             return (!c.interfaces.empty() && !c.is_native && c.generic_parameters.empty() && c.pack_parameter.empty()) ||
                    c.name=="System.Converter" || c.name=="Bolt.Runtime.ScalarConversion" ||
-                   c.name=="Bolt.Runtime.NumericParsing" || c.name=="Bolt.Runtime.Values" ||
+                   c.name=="Bolt.Runtime.NumericParsing" ||
                    c.name=="Bolt.Runtime.CInteropText" || c.name=="System.Text.Latin1Encoding" ||
                    c.token.at.file=="<bolt-stdlib>/System/IO/Path.bolt" ||
                    c.token.at.file=="<bolt-stdlib>/System/Ecs.bolt" ||

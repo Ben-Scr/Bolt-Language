@@ -113,10 +113,11 @@ def main():
                 writer=ROOT/'tests/native/binary-writer-bytes.bolt'
                 r=run('run',writer,'--jit','--backend',engine,'--',writer)
                 assert r.returncode==0, (engine,r.stdout,r.stderr)
-                for fixture in ('partial-struct-array','runtime-free-memory-ecs'):
+                for fixture in ('partial-struct-array','runtime-free-memory-ecs','object-lifetime','record-copy-rollback'):
                     r=run('run',ROOT/'tests/native'/f'{fixture}.bolt','--jit','--backend',engine)
                     assert r.returncode==0, (engine,fixture,r.stdout,r.stderr)
         passed('Hosted owners deep-copy, release, roll back failed assignments and reclaim remaining payloads')
+        passed('Hosted heap growth, failed construction and record copy rollback preserve object lifetimes')
         passed('Hosted arrays unwind partial constructors and arena growth raises OutOfMemoryException')
         if llvm:
             ecs=tmp/('ecs.exe' if os.name=='nt' else 'ecs')

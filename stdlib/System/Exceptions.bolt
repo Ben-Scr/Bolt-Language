@@ -1,3 +1,4 @@
+#if BoltStandaloneCore || BoltCppCompatibility
 namespace System;
 
 [Native("bolt::library::Exception")]
@@ -242,3 +243,4 @@ public class SocketWouldBlockException : SocketException
 public:
     SocketWouldBlockException(string message = "");
 }
+#endif

@@ -71,11 +71,11 @@ Reg Builder::dispatch_slot(const std::string& id){
 Reg Builder::type(const std::string& t){
     const auto& layout=lower.layout(t);
     auto r=lower.program.library_mode&&!lower.options.source_core?project_symbol("type:"+layout.name):load(Type::Ptr,address(layout.symbol));
-    if(lower.core() || t=="string" || primitive_formatter(t).owner)core_types.emplace(r,t);
+    if(lower.core() || t=="string" || is_array(t) || collection_kind(t)=="List" || primitive_formatter(t).owner)core_types.emplace(r,t);
     return r;
 }
 Reg Builder::string(const std::string& s){
-    auto r=address(lower.literal(s));if(lower.core())core_strings.emplace(r,s);return r;
+    auto r=address(lower.literal(s));if(lower.core() || s.size()<=12)core_strings.emplace(r,s);return r;
 }
 Reg Builder::site(){
     auto& symbol = lower.site_symbols[at.file][{at.line,at.column,at.length}];
@@ -93,12 +93,106 @@ Reg Builder::site(){
     } else {header+=line;symbol=lower.literal(header);}
     return address(symbol);
 }
+// Buffer<T> and arrays share a handle prefix, but only the raw typed buffer
+// has reserve/insert/truncate operations. The type is known at the call site.
+bool Builder::hosted_buffer(const std::string& symbol,const std::vector<Reg>& args,bool inspect) {
+    const auto descriptor=core_types.find(args[2]);
+    if (descriptor==core_types.end() || collection_kind(descriptor->second)!="List") return false;
+    const auto* storage=lower.program.find_class("Bolt.Runtime.HostedBufferStorage");
+    if (!storage) return false;
+    const auto operation=symbol=="br_buffer_append" ? core_strings.end() : core_strings.find(args[4]);
+    if (symbol=="br_collection" && operation==core_strings.end()) return false;
+    const auto element=generic_args(descriptor->second).front();
+    const auto& value=lower.layout(element);
+    const auto plain=integer(Type::I8,native_abi::scalar_storage_kind(value.kind) || value.plain_struct);
+    const auto element_type=type(element), stride=integer(Type::I64,value.size);
+    const auto site=args[1], container=args[2], slot=args[3];
+    std::string method=symbol=="br_buffer_append" ? "Append" : operation->second;
+    std::vector<Reg> inputs;
+    if (method=="Append")
+        inputs={site,container,element_type,stride,plain,slot,args[4],args[5],args[6]};
+    else if (method=="Add" || method=="Insert") {
+        const bool append=method=="Add";
+        method="Insert";
+        const auto index=append ? integer(Type::I32,0) : load(Type::I32,args[6]);
+        inputs={site,container,element_type,stride,plain,slot,index,append ? args[6] : args[7],
+                alloc(value.size,false),integer(Type::I8,append)};
+    } else if (method=="Reserve")
+        inputs={site,container,slot,load(Type::I32,args[6])};
+    else if (method=="RemoveAt")
+        inputs={site,element_type,stride,plain,slot,load(Type::I32,args[6])};
+    else if (method=="Truncate" || method=="Clear") {
+        const auto retained=method=="Clear" ? integer(Type::I32,0) : load(Type::I32,args[6]);
+        method="Truncate";
+        inputs={site,element_type,stride,plain,slot,retained};
+    } else if (method=="Swap")
+        inputs={site,container,slot,args[6]};
+    else if (method=="ToArray") {
+        method="Snapshot";
+        inputs={site,container,element_type,stride,plain,slot,args[5]};
+    } else return false;
+    const auto* body=find_method(*storage,method);
+    if (!body || !body->analyzed) throw Error(at,"missing hosted Bolt buffer operation "+method,"BLT4001");
+    inputs.insert(inputs.begin(),context);
+    call(method_symbol(*storage,*body),Type::Void,std::move(inputs),inspect,false);
+    return true;
+}
 Reg Builder::call(const std::string& name,Type result,std::vector<Reg> args,bool inspect,bool ext){
     if (ext && !lower.core()) {
+        if ((name=="br_buffer_append" || name=="br_collection") && hosted_buffer(name,args,inspect))
+            return 0;
+        if(name=="br_array" || name=="br_array_shape" || name=="br_array_length" || name=="br_array_index" || name=="br_index" || name=="br_compare" || name=="br_value_hash") {
+            const auto found=core_types.find(args[2]);
+            if(found!=core_types.end() && is_array(found->second)) {
+                const auto& array=found->second;
+                const auto element=element_type(array);
+                const auto& entry=lower.layout(element);
+                const auto rank=integer(Type::I64,array_rank(array));
+                if(name=="br_compare" || name=="br_value_hash") {
+                    const auto raw=integer(Type::I8,native_abi::scalar_storage_kind(entry.kind) && entry.kind!=native_abi::Float);
+                    const auto elementType=type(element),stride=integer(Type::I64,entry.size);
+                    if(name=="br_value_hash")
+                        return lower.hosted_array_call(*this,"Hash",result,{args[1],elementType,args[3],rank,stride,raw},inspect);
+                    return lower.hosted_array_call(*this,"Compare",result,{args[1],elementType,args[3],args[4],args[5],rank,stride,raw},inspect);
+                }
+                if(name=="br_array_length")
+                    return lower.hosted_array_call(*this,"Length",result,{args[1],args[3],args[4],rank},inspect);
+                if(name=="br_array_index")
+                    return lower.hosted_array_call(*this,"Index",result,{args[1],args[3],args[4],rank,integer(Type::I64,entry.size)},inspect);
+                if(name=="br_index")
+                    return lower.hosted_array_call(*this,"FlatIndex",result,{args[1],args[2],args[3],args[4],rank,integer(Type::I64,entry.size)},inspect);
+                const bool shaped=name=="br_array_shape";
+                return lower.hosted_array_call(*this,"Create",result,{args[1],args[2],type(element),args[3],
+                    integer(Type::I64,entry.size),shaped?integer(Type::I64,0):args[4],shaped?args[4]:null(),
+                    rank,shaped?args[6]:args[5],integer(Type::I8,!entry.aggregate || entry.plain_struct)},inspect);
+            }
+        }
         if (name=="br_string") return lower.hosted_text_call(*this,"Construct",result,{args[2],args[3],args[4]},inspect);
         if (name=="br_concat") return lower.hosted_text_call(*this,"Concat",result,{args[2],args[3],args[4]},inspect);
         if (name=="br_concat_parts") return lower.hosted_text_call(*this,"Join",result,{args[2],args[3],args[4]},inspect);
         if (name=="br_append_room") return lower.hosted_text_call(*this,"Append",result,{args[2],args[3]},inspect);
+    }
+    if(ext && !lower.core() && (name=="br_dispatch" || name=="br_unbox" || name=="br_exception_match")){
+        const auto* dispatch=lower.program.find_class("Bolt.Runtime.HostedDispatch");
+        if(dispatch && dispatch->token.at.file=="<bolt-stdlib>/System/HostedDispatch.bolt"){
+            const auto* op=find_method(*dispatch,name=="br_dispatch"?"Method":name=="br_unbox"?"Unbox":"MatchException");
+            return call(method_symbol(*dispatch,*op),result,std::move(args),inspect,false);
+        }
+    }
+    if(ext && !lower.core() && (name=="br_new" || name=="br_delete" || name=="br_new_failed" || name=="br_allocation_owner")){
+        const auto* heap=lower.program.find_class("Bolt.Runtime.HostedObjectHeap");
+        if(heap && heap->token.at.file=="<bolt-stdlib>/System/HostedObjectHeap.bolt"){
+            const char* op="Ownership";
+            if(name=="br_new"){
+                op="Create";
+                const auto type=core_types.find(args.at(2));
+                const auto bytes=type!=core_types.end() ? integer(Type::I64,lower.layout(type->second).size)
+                    : call("br_type_size",Type::I64,{args[2]},false);
+                args.push_back(bytes);
+            } else if(name=="br_delete")op="Delete";
+            else if(name=="br_new_failed")op="Abandon";
+            return call(method_symbol(*heap,*find_method(*heap,op)),result,std::move(args),inspect,false);
+        }
     }
     if(ext && !kernel_body && name=="br_text") {
         auto t=core_types.find(args[3]);
@@ -127,8 +221,6 @@ Reg Builder::call(const std::string& name,Type result,std::vector<Reg> args,bool
         }
         if(name=="br_collection") {
             const auto& operation=core_strings.at(args[4]);
-            if(operation=="FindInteger")
-                return lower.core_call(*this,"FindInteger",result,{args[2],args[3],args[5],args[6]},inspect);
             if(collection_kind(core_types.at(args[2]))=="List"){
                 static const std::array<std::string_view,8> operations{
                     "Reserve","Add","Insert","RemoveAt","Truncate","Clear","Swap","ToArray"};

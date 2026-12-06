@@ -1,0 +1,91 @@
+import System
+import System.Collections.Generic
+
+class Child {
+public:
+    static int Drops;
+    ~Child() { Drops++; }
+}
+struct Element {
+public:
+    static int Drops;
+    Child child;
+    int Value;
+    Element(int value) {
+        Value=value;
+        if (value<0) throw ArgumentException("unfinished");
+    }
+    ~Element() { Drops++; }
+}
+class Record {
+public:
+    static int Drops;
+    int Value;
+    Record(int value) { Value=value; }
+    ~Record() { Drops++; }
+}
+struct Entry {
+public:
+    string Label, Detail;
+    int[] Data;
+    List<string> Names;
+}
+class Envelope { public: Entry Value; }
+
+static class Program {
+    bool IndependentCopies() {
+        Entry source;
+        source.Label="source";
+        source.Detail="1234567890";
+        source.Data={12,15};
+        source.Names.Add("before");
+
+        Arena region=Arena.Fixed(8192);
+        Envelope* target=new(region) Envelope();
+        target->Value=source;
+        target->Value.Data[0]=99;
+        target->Value.Names[0]="after";
+        target->Value.Label="keep";
+        Entry& same=target->Value;
+        target->Value=same;
+        if(source.Data[0]!=12 || source.Names[0]!="before")return false;
+
+        // Copying Label succeeds before Detail exceeds the remaining arena.
+        for(int i=0;i<13;i++) source.Detail+=source.Detail;
+        try { target->Value=source; return false; }
+        catch(OutOfMemoryException& e) {}
+        if(target->Value.Label!="keep" || target->Value.Detail!="1234567890")return false;
+        Entry escaped=target->Value;
+        region.Dispose();
+        return escaped.Data[0]==99 && escaped.Names[0]=="after" && escaped.Label=="keep";
+    }
+public:
+    int Main() {
+        Record*[] records=new Record*[513];
+        for(int i=0;i<records.Length;i++)records[i]=new Record(i);
+        // Grow the allocation registry repeatedly, then erase in a different order.
+        for(int i=records.Length-1;i>=0;i-=2) {
+            if(records[i]->Value!=i)return 1;
+            delete records[i];
+        }
+        for(int i=1;i<records.Length;i+=2) {
+            if(records[i]->Value!=i)return 2;
+            delete records[i];
+        }
+        if(Record.Drops!=513)return 3;
+        try { Element* failed=new Element(-1); return 4; }
+        catch(ArgumentException& e) { if(e.Message!="unfinished")return 5; }
+        if(Element.Drops!=0 || Child.Drops!=1)return 6;
+
+        Arena region=Arena.Fixed(8192);
+        try { Element* failed=new(region) Element(-1); return 7; }
+        catch(ArgumentException& e) {}
+        region.Reset();
+        if(Element.Drops!=0 || Child.Drops!=2)return 8;
+        Element* complete=new(region) Element(2);
+        if(complete->Value!=2)return 9;
+        region.Dispose();
+        if(Element.Drops!=1 || Child.Drops!=3)return 10;
+        return IndependentCopies() ? 0 : 11;
+    }
+}

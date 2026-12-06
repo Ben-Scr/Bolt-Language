@@ -1,0 +1,346 @@
+#if !(BoltStandaloneCore || BoltCppCompatibility)
+namespace System;
+
+// The hosted execution boundary fills in these five fields when a failure is
+// raised. Constructors, property reads and descriptions use ordinary Bolt code.
+public class Exception : IStringable {
+public:
+    const string Message = "";
+    const string StackTrace = "";
+    const string SourceFile = "";
+    const int SourceLine = 0;
+    const int SourceColumn = 0;
+    static bool operator ==(const Exception& a, const Exception& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    Exception(string message = "") : Message(message) {}
+    [ReadOnly] virtual string ToString() {
+        string result = ExceptionName() + ": " + Message;
+        if (SourceFile != "") result += "\n" + SourceFile + ":" + (string)SourceLine + ":" + (string)SourceColumn;
+        if (StackTrace != "") result += "\n" + StackTrace;
+        return result;
+    }
+protected:
+    [ReadOnly] virtual string ExceptionName() { return "Exception"; }
+}
+
+public class SystemException : Exception {
+public:
+    static bool operator ==(const SystemException& a, const SystemException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    SystemException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "SystemException"; }
+}
+
+public class ArgumentException : SystemException {
+public:
+    static bool operator ==(const ArgumentException& a, const ArgumentException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    ArgumentException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "ArgumentException"; }
+}
+
+public class ArgumentNullException : ArgumentException {
+public:
+    static bool operator ==(const ArgumentNullException& a, const ArgumentNullException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    ArgumentNullException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "ArgumentNullException"; }
+}
+
+public class ArgumentOutOfRangeException : ArgumentException {
+public:
+    static bool operator ==(const ArgumentOutOfRangeException& a, const ArgumentOutOfRangeException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    ArgumentOutOfRangeException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "ArgumentOutOfRangeException"; }
+}
+
+public class InvalidOperationException : SystemException {
+public:
+    static bool operator ==(const InvalidOperationException& a, const InvalidOperationException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    InvalidOperationException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "InvalidOperationException"; }
+}
+
+public class NotSupportedException : SystemException {
+public:
+    static bool operator ==(const NotSupportedException& a, const NotSupportedException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    NotSupportedException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "NotSupportedException"; }
+}
+
+public class NotImplementedException : SystemException {
+public:
+    static bool operator ==(const NotImplementedException& a, const NotImplementedException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    NotImplementedException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "NotImplementedException"; }
+}
+
+public class ObjectDisposedException : InvalidOperationException {
+public:
+    static bool operator ==(const ObjectDisposedException& a, const ObjectDisposedException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    ObjectDisposedException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "ObjectDisposedException"; }
+}
+
+public class NullReferenceException : SystemException {
+public:
+    static bool operator ==(const NullReferenceException& a, const NullReferenceException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    NullReferenceException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "NullReferenceException"; }
+}
+
+public class IndexOutOfRangeException : SystemException {
+public:
+    static bool operator ==(const IndexOutOfRangeException& a, const IndexOutOfRangeException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    IndexOutOfRangeException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "IndexOutOfRangeException"; }
+}
+
+public class KeyNotFoundException : SystemException {
+public:
+    static bool operator ==(const KeyNotFoundException& a, const KeyNotFoundException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    KeyNotFoundException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "KeyNotFoundException"; }
+}
+
+public class InvalidCastException : SystemException {
+public:
+    static bool operator ==(const InvalidCastException& a, const InvalidCastException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    InvalidCastException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "InvalidCastException"; }
+}
+
+public class FormatException : SystemException {
+public:
+    static bool operator ==(const FormatException& a, const FormatException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    FormatException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "FormatException"; }
+}
+
+public class ArithmeticException : SystemException {
+public:
+    static bool operator ==(const ArithmeticException& a, const ArithmeticException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    ArithmeticException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "ArithmeticException"; }
+}
+
+public class OverflowException : ArithmeticException {
+public:
+    static bool operator ==(const OverflowException& a, const OverflowException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    OverflowException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "OverflowException"; }
+}
+
+public class DivideByZeroException : ArithmeticException {
+public:
+    static bool operator ==(const DivideByZeroException& a, const DivideByZeroException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    DivideByZeroException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "DivideByZeroException"; }
+}
+
+public class IOException : SystemException {
+public:
+    static bool operator ==(const IOException& a, const IOException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    IOException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "IOException"; }
+}
+
+public class FileNotFoundException : IOException {
+public:
+    static bool operator ==(const FileNotFoundException& a, const FileNotFoundException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    FileNotFoundException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "FileNotFoundException"; }
+}
+
+public class DirectoryNotFoundException : IOException {
+public:
+    static bool operator ==(const DirectoryNotFoundException& a, const DirectoryNotFoundException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    DirectoryNotFoundException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "DirectoryNotFoundException"; }
+}
+
+public class EndOfStreamException : IOException {
+public:
+    static bool operator ==(const EndOfStreamException& a, const EndOfStreamException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    EndOfStreamException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "EndOfStreamException"; }
+}
+
+public class UnauthorizedAccessException : SystemException {
+public:
+    static bool operator ==(const UnauthorizedAccessException& a, const UnauthorizedAccessException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    UnauthorizedAccessException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "UnauthorizedAccessException"; }
+}
+
+public class TimeoutException : SystemException {
+public:
+    static bool operator ==(const TimeoutException& a, const TimeoutException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    TimeoutException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "TimeoutException"; }
+}
+
+public class OperationCanceledException : SystemException {
+public:
+    static bool operator ==(const OperationCanceledException& a, const OperationCanceledException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    OperationCanceledException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "OperationCanceledException"; }
+}
+
+public class JsonException : FormatException {
+public:
+    static bool operator ==(const JsonException& a, const JsonException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    JsonException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "JsonException"; }
+}
+
+public class ReflectionException : SystemException {
+public:
+    static bool operator ==(const ReflectionException& a, const ReflectionException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    ReflectionException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "ReflectionException"; }
+}
+
+public class OutOfMemoryException : SystemException {
+public:
+    static bool operator ==(const OutOfMemoryException& a, const OutOfMemoryException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    OutOfMemoryException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "OutOfMemoryException"; }
+}
+
+public class AssertionException : SystemException {
+public:
+    static bool operator ==(const AssertionException& a, const AssertionException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    AssertionException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "AssertionException"; }
+}
+
+public class SocketException : IOException {
+public:
+    static bool operator ==(const SocketException& a, const SocketException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    SocketException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "SocketException"; }
+}
+
+public class SocketWouldBlockException : SocketException {
+public:
+    static bool operator ==(const SocketWouldBlockException& a, const SocketWouldBlockException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    SocketWouldBlockException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "SocketWouldBlockException"; }
+}
+#endif

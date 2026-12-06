@@ -1,0 +1,205 @@
+#if !BoltStandaloneCore && !BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)
+namespace Bolt.Runtime;
+
+// The hosted header starts with data, live count, capacity and (for rank > 1)
+// the address of the axis lengths. Keep the live prefix accurate on failure.
+private static class HostedArrayStorage {
+    byte* Allocate(byte* site, byte* type, byte* ownerSlot, ulong capacity, ulong rank, int mode, byte*& initializer) { return null; }
+    void Init(byte* initializer, byte* slot) {}
+    void DropValue(byte* type, byte* slot) {}
+    void DropIncomplete(byte* type, byte* slot) {}
+    void CloneValue(byte* site, byte* type, byte* destination, byte* source, byte* ownerSlot) {}
+    bool Failed() { return false; }
+    bool EqualElement(byte* site, byte* type, byte* left, byte* right) { return false; }
+    ulong HashElement(byte* site, byte* type, byte* value) { return 0ul; }
+    void OrderedError(byte* site) {}
+    void Bounds(byte* site) {}
+    void SizeError(byte* site) {}
+    void LengthError(byte* site) {}
+    void Changed(byte* destination) {}
+    byte* Owner(byte* address) { return null; }
+    byte* Pointer(byte* p) { return *((byte**)p); }
+    ulong Count(byte* h) { return h == null ? 0ul : *((ulong*)&h[8]); }
+    void SetCount(byte* h, ulong count) { *((ulong*)&h[8]) = count; }
+    ulong* Axes(byte* h) { return *((ulong**)&h[24]); }
+    ulong AxisLength(byte* h, ulong rank, ulong axis) {
+        if (h == null) return 0ul;
+        if (rank == 1ul) return Count(h);
+        ulong* axes = Axes(h);
+        return axes == null ? 0ul : axes[axis];
+    }
+    ulong Mix(ulong hash, ulong value) { return hash ^ (value + 2654435769ul + (hash << 6) + (hash >> 2)); }
+    bool BytesEqual(byte* left, byte* right, ulong n) {
+        for (ulong i = 0ul; i < n; i++) if (left[i] != right[i]) return false;
+        return true;
+    }
+    void CopyBytes(byte* dest, byte* source, ulong count) {
+        for (ulong i = 0ul; i < count; i++) dest[i] = source[i];
+    }
+    void Commit(byte* type, byte* element, byte* dest, byte* value, ulong stride, bool bitwise) {
+        Release(type, element, dest, stride, bitwise);
+        *((byte**)dest) = value;
+    }
+public:
+    void Release(byte* type, byte* element, byte* slot, ulong stride, bool bitwise) {
+        byte* h = Pointer(slot);
+        if (h == null) return;
+        if (!bitwise) {
+            byte* data = Pointer(h);
+            for (ulong n = Count(h); n > 0ul; n--) DropValue(element, &data[(n - 1ul) * stride]);
+            SetCount(h, 0ul);
+        }
+        DropValue(type, slot);
+    }
+    void Create(byte* site, byte* type, byte* element, byte* dest, ulong stride, ulong count,
+                ulong* dimensions, ulong rank, int mode, bool bitwise) {
+        if (dimensions != null) {
+            count = 1ul;
+            for (ulong axis = 0ul; axis < rank; axis++)
+                if (dimensions[axis] == 0ul) { count = 0ul; break; }
+            if (count != 0ul) {
+                for (ulong axis = 0ul; axis < rank; axis++) {
+                    if (count > ulong.MaxValue / dimensions[axis]) { SizeError(site); return; }
+                    count *= dimensions[axis];
+                }
+                if (count > (ulong)long.MaxValue / stride) { SizeError(site); return; }
+            }
+        }
+        byte* initializer = null;
+        byte* staged = Allocate(site, type, dest, count, rank, mode, initializer);
+        if (staged == null) return;
+        if (rank > 1ul) CopyBytes((byte*)Axes(staged), (byte*)dimensions, rank * 8ul);
+        if (mode == 1 && initializer != null) {
+            byte* data = Pointer(staged);
+            for (ulong index = 0ul; index < count; index++) {
+                byte* slot = &data[index * stride];
+                Init(initializer, slot);
+                if (Failed()) {
+                    DropIncomplete(element, slot);
+                    SetCount(staged, index);
+                    Release(type, element, (byte*)&staged, stride, bitwise);
+                    return;
+                }
+            }
+        }
+        SetCount(staged, count);
+        Commit(type, element, dest, staged, stride, bitwise);
+    }
+    int Length(byte* site, byte* slot, long axis, ulong rank) {
+        if ((ulong)axis >= rank) { Bounds(site); return 0; }
+        ulong n = AxisLength(Pointer(slot), rank, (ulong)axis);
+        if (n > (ulong)int.MaxValue) { LengthError(site); return 0; }
+        return (int)n;
+    }
+    byte* Index(byte* site, byte* slot, long* indices, ulong rank, ulong stride) {
+        byte* h = Pointer(slot);
+        if (h == null) { Bounds(site); return null; }
+        ulong offset = 0ul;
+        ulong* axes = Axes(h);
+        if (axes == null) { Bounds(site); return null; }
+        for (ulong axis = 0ul; axis < rank; axis++) {
+            ulong n = axes[axis], i = (ulong)indices[axis];
+            if (i >= n) { Bounds(site); return null; }
+            offset = offset * n + i;
+        }
+        byte* data = Pointer(h);
+        return &data[offset * stride];
+    }
+    byte* FlatIndex(byte* site, byte* type, byte* slot, long index, ulong rank, ulong stride) {
+        byte* h = Pointer(slot);
+        if (h == null) {
+            byte* ignored = null;
+            h = Allocate(site, type, slot, 0ul, rank, 0, ignored);
+            if (h == null) return null;
+            *((byte**)slot) = h;
+        }
+        if ((ulong)index >= Count(h)) { Bounds(site); return null; }
+        byte* data = Pointer(h);
+        return &data[(ulong)index * stride];
+    }
+    int Compare(byte* site, byte* element, byte* left, byte* right, int op, ulong rank, ulong stride, bool raw) {
+        if (op != 0 && op != 1) { OrderedError(site); return 0; }
+        byte* a = Pointer(left);
+        byte* b = Pointer(right);
+        ulong n = Count(a);
+        if (Count(b) != n) return op;
+        if (rank > 1ul) {
+            for (ulong axis = 0ul; axis < rank; axis++)
+                if (AxisLength(a, rank, axis) != AxisLength(b, rank, axis)) return op;
+        }
+        if (n > 0ul) {
+            byte* x = Pointer(a);
+            byte* y = Pointer(b);
+            if (raw) {
+                if (!BytesEqual(x, y, n * stride)) return op;
+            } else {
+                for (ulong i = 0ul; i < n; i++) {
+                    if (!EqualElement(site, element, &x[i * stride], &y[i * stride])) return op;
+                }
+            }
+        }
+        return 1 - op;
+    }
+    ulong Hash(byte* site, byte* element, byte* slot, ulong rank, ulong stride, bool raw) {
+        byte* h = Pointer(slot);
+        ulong result = 0ul;
+        if (rank > 1ul) {
+            for (ulong axis = 0ul; axis < rank; axis++) result = Mix(result, AxisLength(h, rank, axis));
+        }
+        ulong n = Count(h);
+        if (n > 0ul) {
+            byte* data = Pointer(h);
+            for (ulong i = 0ul; i < n; i++) {
+                byte* value = &data[i * stride];
+                ulong hash = 0ul;
+                if (raw) {
+                    for (ulong b = 0ul; b < stride; b++) hash = Mix(hash, (ulong)value[b]);
+                } else {
+                    hash = HashElement(site, element, value);
+                    if (Failed()) return 0ul;
+                }
+                result = Mix(result, hash);
+            }
+        }
+        return result;
+    }
+    void Clone(byte* site, byte* type, byte* element, byte* dest, byte* source, ulong stride, ulong rank, bool bitwise) {
+        Changed(dest);
+        if (dest == source) return;
+        byte* src = Pointer(source);
+        if (src == null) { Commit(type, element, dest, null, stride, bitwise); return; }
+        byte* ignored = null;
+        ulong n = Count(src);
+        byte* staged = Allocate(site, type, dest, *((ulong*)&src[16]), rank, 0, ignored);
+        if (staged == null) return;
+        if (rank > 1ul && Axes(src) != null) CopyBytes((byte*)Axes(staged), (byte*)Axes(src), rank * 8ul);
+        byte* dstData = Pointer(staged);
+        byte* srcData = Pointer(src);
+        if (bitwise) {
+            if (n != 0ul) CopyBytes(dstData, srcData, n * stride);
+        } else {
+            for (ulong i = 0ul; i < n; i++) {
+                CloneValue(site, element, &dstData[i * stride], &srcData[i * stride], dest);
+                if (Failed()) {
+                    SetCount(staged, i);
+                    Release(type, element, (byte*)&staged, stride, bitwise);
+                    return;
+                }
+            }
+        }
+        SetCount(staged, n);
+        Commit(type, element, dest, staged, stride, bitwise);
+    }
+    void Take(byte* site, byte* type, byte* element, byte* dest, byte* source, ulong stride, ulong rank, bool bitwise) {
+        if (dest == source) return;
+        byte* h = Pointer(source);
+        if (h != null && Owner(h) != Owner(dest)) {
+            Clone(site, type, element, dest, source, stride, rank, bitwise);
+            return;
+        }
+        Changed(dest);
+        *((byte**)source) = null;
+        Commit(type, element, dest, h, stride, bitwise);
+    }
+}
+#endif

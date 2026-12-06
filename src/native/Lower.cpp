@@ -25,6 +25,27 @@ std::string mangle(const std::string& text){static constexpr char hex[]="0123456
 std::string method_symbol(const Class& c,const Method& m){return mangle(c.name+"::"+m.id);}
 bool concrete(const Method& m){return m.generic_parameters.empty()&&m.pack_parameter.empty()&&(m.analyzed||m.is_abstract||m.is_extern);}
 
+// Dynamic callers pass borrowed addresses even when the language operator takes a copy.
+static std::string equality_entry(Lower& lower,const Class& owner,const Method& equal) {
+    auto symbol=method_symbol(owner,equal);
+    if (is_reference(equal.parameters[0].type) && is_reference(equal.parameters[1].type)) return symbol;
+    symbol+="_boxed";
+    Builder adapter(lower,symbol,Type::I8,{Type::Ptr,Type::Ptr,Type::Ptr},equal.token.at);
+    adapter.return_slot=adapter.alloc(1);
+    const auto value=adapter.invoke_operator(owner,equal,{{owner.name,2},{owner.name,3}});
+    adapter.store(adapter.return_slot,value.value);
+    adapter.finish();
+    return symbol;
+}
+
+Reg Lower::hosted_array_call(Builder& b,std::string_view name,Type result,std::vector<Reg> args,bool inspect) {
+    const auto* storage=program.find_class("Bolt.Runtime.HostedArrayStorage");
+    const auto* method=storage ? find_method(*storage,std::string(name)) : nullptr;
+    if(!method || !method->analyzed || storage->token.at.file!="<bolt-stdlib>/System/HostedArrayStorage.bolt")
+        throw Error(b.at,"missing hosted Bolt array operation '"+std::string(name)+"'","BLT4001");
+    args.insert(args.begin(),b.context);
+    return b.call(method_symbol(*storage,*method),result,std::move(args),inspect,false);
+}
 Reg Lower::hosted_text_call(Builder& b,std::string_view name,Type result,std::vector<Reg> args,bool inspect) {
     const auto* storage=program.find_class("Bolt.Runtime.HostedTextStorage");
     const auto* method=storage ? find_method(*storage,std::string(name)) : nullptr;
@@ -105,18 +126,8 @@ void Lower::core_descriptors() {
                 d.relocations.push_back({offset,target,0});
             };
             const auto* equal=equality_contract(*c);
-            if(equal && concrete(*equal)){
-                auto symbol=method_symbol(*c,*equal);
-                if(!is_reference(equal->parameters[0].type) || !is_reference(equal->parameters[1].type)){
-                    symbol+="_boxed";
-                    Builder adapter(*this,symbol,Type::I8,{Type::Ptr,Type::Ptr,Type::Ptr},equal->token.at);
-                    adapter.return_slot=adapter.alloc(1);
-                    const auto value=adapter.invoke_operator(*c,*equal,{{name,2},{name,3}});
-                    adapter.store(adapter.return_slot,value.value);
-                    adapter.finish();
-                }
-                contract(tail+24,symbol,"InvokeEquality");
-            }
+            if(equal && concrete(*equal))
+                contract(tail+24,equality_entry(*this,*c,*equal),"InvokeEquality");
             if(const auto* hash=hash_contract(*c);hash && concrete(*hash) && !hash->is_abstract)
                 contract(tail+32,method_symbol(*c,*hash),"InvokeHash");
             else if(equal)contract(tail+32,method_symbol(*core(),*find_method(*core(),"ZeroHash")),"InvokeHash");
@@ -208,7 +219,7 @@ Module Lower::run() {
     // alone just preserves and restores the existing error state.
     if (std::any_of(module.externals.begin(),module.externals.end(),
         [](const External& e){return e.name=="br_catch_begin";}))
-        for(const auto& c:program.classes)if(c.is_native&&c.token.at.file.find("Exceptions.bolt")!=std::string::npos)(void)layout(c.name);
+        for(const auto& c:program.classes)if(c.token.at.file=="<bolt-stdlib>/System/Exceptions.bolt" || c.token.at.file=="<bolt-stdlib>/System/HostedExceptions.bolt")(void)layout(c.name);
     native_initializers();native_virtual_adapters();stringable_adapters();
     if(!program.library_mode)entry();
     else if(options.source_core)module.runtime_free_library=prove_runtime_free(nullptr,nullptr);
@@ -347,9 +358,9 @@ void Lower::project_functions(){
         auto symbol=symbols.find(fn.name);
         if(symbol==symbols.end())continue;
         const bool imported=symbol->second;
-        // Hosted libraries share public value layouts with their executable. A
-        // library built with C++ stream objects must not bind to Bolt stream slots.
-        const auto exported="bolt_lib_v2_"+fn.name;
+        // Hosted libraries share stream and exception value layouts with their
+        // executable. Refuse to link binaries compiled for earlier layouts.
+        const auto exported="bolt_lib_v3_"+fn.name;
         const auto callee=imported?exported:fn.name;
         Function thunk;
         thunk.name=imported?fn.name:exported;thunk.at=fn.at;thunk.result=fn.result;
@@ -396,6 +407,12 @@ void Lower::method(const Class& c,const Method& m) {
         if (c.name == "System.Text.Base64Encoder") b.fn.codec_blocks = Function::CodecBlocks::Base64;
         if (c.name == "System.Text.HexEncoding") b.fn.codec_blocks = Function::CodecBlocks::Hex;
     }
+    if(c.name=="Bolt.Runtime.HostedObjectHeap" && c.token.at.file=="<bolt-stdlib>/System/HostedObjectHeap.bolt"){
+        b.kernel_body=true;b.frames=false;b.unmetered=true;
+    }
+    const bool hosted_dispatch=c.name=="Bolt.Runtime.HostedDispatch" && c.token.at.file=="<bolt-stdlib>/System/HostedDispatch.bolt";
+    const bool hosted_records=c.name=="Bolt.Runtime.HostedRecords" && c.token.at.file=="<bolt-stdlib>/System/HostedRecords.bolt";
+    if(hosted_records || hosted_dispatch){b.kernel_body=true;b.frames=false;b.unmetered=true;}
     const bool stream_lifetime = c.name=="Bolt.Runtime.IO.StreamLifetime" &&
                                  c.token.at.file=="<bolt-stdlib>/System/IO/StreamHandle.bolt";
     const bool resource_storage = c.name=="Bolt.Runtime.ResourceStorage" &&
@@ -415,6 +432,116 @@ void Lower::method(const Class& c,const Method& m) {
     if(!m.is_static)b.self=next++;
     if(b.fn.result!=Type::Void)b.return_slot=b.alloc(width(b.fn.result));
     for(const auto& p:m.parameters){auto reg=next++;if(is_reference(p.type))b.locals[p.local_id]=reg;else if(layout(p.type).aggregate)b.locals[p.local_id]=reg;else{auto slot=b.temp(p.type,false);b.store(slot,reg);b.locals[p.local_id]=slot;}}
+    if (c.name=="Bolt.Runtime.ScalarValueHash" && c.token.at.file=="<bolt-stdlib>/System/ScalarValueHash.bolt") { b.unmetered=true; b.frames=false; }
+    if (c.name=="Bolt.Runtime.SequenceSearch" && c.token.at.file=="<bolt-stdlib>/System/SequenceSearch.bolt") { b.unmetered=true; b.frames=false; }
+    if (c.name=="Bolt.Runtime.HostedBufferStorage" && c.token.at.file=="<bolt-stdlib>/System/HostedBufferStorage.bolt") {
+        b.frames=false; b.unmetered=true;
+        if (m.name=="CopyBytes") b.fn.byte_transfer=Function::ByteTransfer::Copy;
+        if (m.name=="MoveBytes") b.fn.byte_transfer=Function::ByteTransfer::Move;
+        if (m.name=="ReserveStorage") { b.call("br_buffer_reserve",Type::Void,{b.context,2,3,4,5,6,7}); b.finish();return; }
+        if (m.name=="Clone") { b.call("br_value_clone_owned",Type::Void,{b.context,2,3,4,5,6}); b.finish();return; }
+        if (m.name=="Relocate") { b.call("br_value_relocate",Type::Void,{2,3,4},false); b.finish();return; }
+        if (m.name=="Drop") { b.call("br_drop",Type::Void,{2,3},false); b.finish();return; }
+        if (m.name=="ArenaOf") { b.store(b.return_slot,b.call("br_storage_owner",Type::Ptr,{2},false)); b.finish();return; }
+        if (m.name=="Changed") { b.call("br_storage_changed",Type::Void,{b.context,2},false); b.finish();return; }
+        const char* message=m.name=="BadIndex" ? "index out of range" :
+            m.name=="BadCapacity" ? "capacity must be nonnegative" :
+            m.name=="BadTruncation" ? "invalid buffer truncation" :
+            m.name=="BadRange" ? "invalid buffer source range" :
+            m.name=="TooLarge" ? "buffer size overflow" : nullptr;
+        if (message) { b.call("br_fail",Type::Void,{b.context,2,b.string(message)},false); b.finish();return; }
+        if (m.name=="MoveBytes") b.fn.byte_transfer=Function::ByteTransfer::Move;
+        if (m.name=="CopyBytes") b.fn.byte_transfer=Function::ByteTransfer::Copy;
+    }
+    if(c.name=="Bolt.Runtime.HostedObjectHeap" && c.token.at.file=="<bolt-stdlib>/System/HostedObjectHeap.bolt"){
+        if(m.name=="Registry"){
+            b.store(b.return_slot,b.load(Type::Ptr,b.offset(b.context,offsetof(BrContext,object_heap))));b.finish();return;
+        }
+        if(m.name=="DropValue" || m.name=="DropIncomplete" || m.name=="AbandonArena"){
+            const auto name=m.name=="DropValue"?"br_drop":m.name=="DropIncomplete"?"br_drop_incomplete":"br_abandon_arena";
+            b.call(name,Type::Void,{2,3},false);b.finish();return;
+        }
+        if(m.name=="InArena"){
+            b.store(b.return_slot,b.boolean(b.cmp("ne",b.call("br_storage_owner",Type::Ptr,{2},false),b.null())));b.finish();return;
+        }
+        if(m.name=="Report" || m.name=="Foreign"){
+            if(m.name=="Report")b.call("br_object_error",Type::Void,{b.context,2,3},false);
+            else b.call("br_heap_foreign",Type::Void,{b.context,2,3,4},false);
+            b.finish();return;
+        }
+    }
+    if (c.name=="Bolt.Runtime.HostedArrayStorage" && c.token.at.file=="<bolt-stdlib>/System/HostedArrayStorage.bolt") {
+        // These functions implement the old single-step ABI operations. Cleanup
+        // must still run with an exception active, including during construction.
+        b.kernel_body=true; b.frames=false; b.unmetered=true;
+        if(m.name=="Allocate") {
+            b.store(b.return_slot,b.call("br_sequence_allocate",Type::Ptr,{b.context,2,3,4,5,6,7,8},false)); b.finish(); return;
+        }
+        if(m.name=="Init") {
+            b.instruction(Op::CallIndirect,Type::Void,{2,b.context,3}); b.finish(); return;
+        }
+        if(m.name=="DropValue" || m.name=="DropIncomplete") {
+            b.call(m.name=="DropValue"?"br_drop":"br_drop_incomplete",Type::Void,{2,3},false); b.finish(); return;
+        }
+        if(m.name=="CloneValue") {
+            b.call("br_value_clone_owned",Type::Void,{b.context,2,3,4,5,6},false); b.finish(); return;
+        }
+        if(m.name=="Failed") {
+            b.store(b.return_slot,b.boolean(b.cmp("ne",b.load(Type::I32,b.context),b.integer(Type::I32,0)))); b.finish(); return;
+        }
+        if(m.name=="Changed") {
+            const auto update=b.block(),done=b.block();
+            b.branch(b.cmp("ne",b.load(Type::I64,b.offset(b.context,offsetof(BrContext,active_ranges))),b.integer(Type::I64,0)),update,done);
+            b.current=update; b.call("br_storage_changed",Type::Void,{b.context,2},false); b.jump(done);
+            b.current=done; b.finish(); return;
+        }
+        if(m.name=="Owner") {
+            b.store(b.return_slot,b.call("br_storage_owner",Type::Ptr,{2},false)); b.finish(); return;
+        }
+        if(m.name=="EqualElement") {
+            const auto value=b.call("br_compare",Type::I32,{b.context,2,3,4,5,b.integer(Type::I32,0)},false);
+            b.store(b.return_slot,b.boolean(value)); b.finish(); return;
+        }
+        if(m.name=="HashElement") {
+            b.store(b.return_slot,b.call("br_value_hash",Type::I64,{b.context,2,3,4},false)); b.finish(); return;
+        }
+        if(m.name=="BytesEqual") {
+            b.store(b.return_slot,b.bytes_equal(2,3,4)); b.finish(); return;
+        }
+        if(m.name=="OrderedError") {
+            b.call("br_fail",Type::Void,{b.context,2,b.string("ordered comparison is not defined for this type")},false); b.finish(); return;
+        }
+        if(m.name=="Bounds" || m.name=="SizeError" || m.name=="LengthError") {
+            auto message=m.name=="Bounds"?"index out of range":m.name=="SizeError"?"array size is too large":"integer conversion out of range";
+            b.call("br_fail",Type::Void,{b.context,2,b.string(message)},false); b.finish(); return;
+        }
+        if(m.name=="CopyBytes") b.fn.byte_transfer=Function::ByteTransfer::Copy;
+    }
+    if(hosted_records){
+        if(m.name=="Fields"){b.store(b.return_slot,b.call("br_record_fields",Type::Ptr,{2,3},false));b.finish();return;}
+        if(m.name=="CloneChild"){b.call("br_value_clone_owned",Type::Void,{b.context,2,3,4,5,6},false);b.finish();return;}
+        if(m.name=="DropChild"){b.call("br_drop",Type::Void,{2,3},false);b.finish();return;}
+        if(m.name=="MoveChild"){b.call("br_value_relocate",Type::Void,{2,3,4},false);b.finish();return;}
+        if(m.name=="Failed"){b.store(b.return_slot,b.boolean(b.cmp("ne",b.load(Type::I32,b.context),b.integer(Type::I32,0))));b.finish();return;}
+        if(m.name=="Changed"){
+            auto changed=b.block(),done=b.block();
+            b.branch(b.cmp("ne",b.load(Type::I64,b.offset(b.context,offsetof(BrContext,active_ranges))),b.integer(Type::I64,0)),changed,done);
+            b.current=changed;b.call("br_storage_changed",Type::Void,{b.context,2},false);b.jump(done);
+            b.current=done;b.finish();return;
+        }
+        if(m.name=="CopyBytes")b.fn.byte_transfer=Function::ByteTransfer::Copy;
+    }
+    if(hosted_dispatch){
+        if(m.name=="Pending"){
+            b.store(b.return_slot,b.call("br_pending_type",Type::Ptr,{b.context},false));b.finish();return;
+        }
+        if(m.name=="Registered"){
+            b.store(b.return_slot,b.call("br_dispatch_table",Type::Ptr,{b.context,2},false));b.finish();return;
+        }
+        if(m.name=="Report"){
+            b.call("br_object_error",Type::Void,{b.context,2,3},false);b.finish();return;
+        }
+    }
     if (c.name=="Bolt.Runtime.HostedTextStorage" && c.token.at.file=="<bolt-stdlib>/System/HostedTextStorage.bolt") {
         b.frames=false;
         b.unmetered=true;
@@ -471,6 +598,10 @@ void Lower::method(const Class& c,const Method& m) {
                     c.token.at.file=="<bolt-stdlib>/System/IO/StandaloneReaders.bolt" ||
                     c.token.at.file=="<bolt-stdlib>/System/IO/StandaloneWriterLease.bolt" ||
                     c.token.at.file=="<bolt-stdlib>/System/IO/StreamHandle.bolt")) b.unmetered=true;
+    if(c.token.at.file=="<bolt-stdlib>/System/HostedExceptions.bolt") {
+        b.unmetered=true;
+        b.frames=false;
+    }
     if(string_methods && m.name=="AllocateBytes"){
         b.call("br_array",Type::Void,{b.context,b.site(),b.type("byte[]"),2,
             b.cast(3,Type::I64,"zext"),b.integer(Type::I32,core()?0:BR_ARRAY_OVERWRITE_BYTES)});
@@ -883,6 +1014,13 @@ void Lower::entry(){
     init.guard(init.cmp("eq",compatible,init.integer(Type::I32,0)),"Bolt runtime ABI version mismatch; rebuild compiler and runtime together");
     auto schema=init.call("br_library_schema",Type::I64,{},false);
     init.guard(init.cmp("ne",schema,init.integer(Type::I64,native_abi::library_schema())),"Bolt native library schema mismatch; install the matching runtime");
+    if(const auto* heap=program.find_class("Bolt.Runtime.HostedObjectHeap");heap && heap->token.at.file=="<bolt-stdlib>/System/HostedObjectHeap.bolt"){
+        auto hooks=init.alloc(5*8,false);
+        std::size_t n=0;
+        for(const char* op:{"Create","Delete","Abandon","Ownership","Reclaim"})
+            init.store(init.offset(hooks,8*n++),init.address(method_symbol(*heap,*find_method(*heap,op))));
+        init.call("br_install_heap",Type::Void,{init.context,init.integer(Type::I64,layout("Bolt.Runtime.ObjectHeap").size),hooks});
+    }
     for(const auto& [name,l]:layouts){(void)name;init.store(init.address(l.symbol),init.null());}
     for(auto [c,f]:statics){auto slot=init.address(static_name(c->name,f->name));init.instruction(Op::Zero,Type::Void,{slot},layout(f->type).size);init.store(init.address(static_name(c->name,f->name)+"_state"),init.integer(Type::I32,0));}
     for(const auto& [name,l]:layouts){auto t=init.call("br_type",Type::Ptr,{init.context,init.string(name),init.integer(Type::I32,static_cast<std::uint64_t>(l.kind)),init.integer(Type::I64,l.size)});init.store(init.address(l.symbol),t);}
@@ -925,7 +1063,7 @@ void Lower::entry(){
     for(const auto& [name,l]:layouts)if(const auto* c=program.find_class(name);c&&!c->is_native&&!c->is_static&&!c->is_interface){
         auto* eq=equality_contract(*c);auto* h=hash_contract(*c);
         if(h && h->is_abstract)h=nullptr;
-        if(eq||h)init.call("br_value_contract",Type::Void,{init.context,init.type(name),eq?init.address(method_symbol(*c,*eq)):init.null(),h?init.address(method_symbol(*c,*h)):init.null()});
+        if(eq||h)init.call("br_value_contract",Type::Void,{init.context,init.type(name),eq?init.address(equality_entry(*this,*c,*eq)):init.null(),h?init.address(method_symbol(*c,*h)):init.null()});
     }
     const auto* stringable=program.find_class("System.IStringable");const auto* stringify=stringable?find_method(*stringable,"ToString"):nullptr;
     if(stringify)for(const auto& [name,l]:layouts){

@@ -59,7 +59,14 @@ void Analyzer::run(bool require_entry,bool collect_references) {
     const bool standalone = program.preprocessor.defines.contains("BoltStandaloneCore");
     for (auto& c : program.classes)
         if (c.token.at.file=="<bolt-stdlib>/System/StandaloneCore.bolt" ||
+            c.token.at.file=="<bolt-stdlib>/System/HostedArrayStorage.bolt" ||
             c.token.at.file=="<bolt-stdlib>/System/HostedTextStorage.bolt" ||
+            c.token.at.file=="<bolt-stdlib>/System/HostedObjectHeap.bolt" ||
+            c.token.at.file=="<bolt-stdlib>/System/HostedDispatch.bolt" ||
+            c.token.at.file=="<bolt-stdlib>/System/HostedRecords.bolt" ||
+            c.token.at.file=="<bolt-stdlib>/System/HostedBufferStorage.bolt" ||
+            c.token.at.file=="<bolt-stdlib>/System/SequenceSearch.bolt" ||
+            c.token.at.file=="<bolt-stdlib>/System/ScalarValueHash.bolt" ||
             (standalone && c.token.at.file=="<bolt-stdlib>/System/StandaloneStrings.bolt") ||
             (standalone && !c.is_native && c.token.at.file=="<bolt-stdlib>/System/PlatformMemoryOps.bolt")) {
             mark_type(c.name);
@@ -126,7 +133,7 @@ void Analyzer::analyze_reachable_classes() {
             exception_dependencies=true;
             for(std::size_t i=0;i<program.classes.size();++i) {
                 auto& exception=program.classes[i];
-                if(exception.is_native&&exception.token.at.file.find("Exceptions.bolt")!=std::string::npos)mark_type(exception.name);
+                if(exception.token.at.file=="<bolt-stdlib>/System/Exceptions.bolt" || exception.token.at.file=="<bolt-stdlib>/System/HostedExceptions.bolt")mark_type(exception.name);
             }
         }
         for(std::size_t i=0;i<program.classes.size();++i) {

@@ -2868,7 +2868,8 @@ public:
     }
 }
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/Exceptions.bolt", R"BOLT_LIB(namespace System;
+{"<bolt-stdlib>/System/Exceptions.bolt", R"BOLT_LIB(#if BoltStandaloneCore || BoltCppCompatibility
+namespace System;
 
 [Native("bolt::library::Exception")]
 public class Exception
@@ -3060,9 +3061,9 @@ public:
 
 }
 
-[Native("bolt::library::OperationCanceledException")]
-)BOLT_LIB"
-R"BOLT_LIB(public class OperationCanceledException : SystemException
+[Native)BOLT_LIB"
+R"BOLT_LIB(("bolt::library::OperationCanceledException")]
+public class OperationCanceledException : SystemException
 {
 public:
     OperationCanceledException(string message = "");
@@ -3113,6 +3114,7 @@ public class SocketWouldBlockException : SocketException
 public:
     SocketWouldBlockException(string message = "");
 }
+#endif
 )BOLT_LIB"},
 {"<bolt-stdlib>/System/FloatFormatting.bolt", R"BOLT_LIB(import System
 namespace Bolt.Runtime;
@@ -3226,6 +3228,400 @@ public:
     string Format(double value, int precision) { return FromBits(Reinterpret<ulong>(value), 52, 11, precision); }
 }
 )BOLT_LIB"},
+{"<bolt-stdlib>/System/HostedArrayStorage.bolt", R"BOLT_LIB(#if !BoltStandaloneCore && !BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)
+namespace Bolt.Runtime;
+
+// The hosted header starts with data, live count, capacity and (for rank > 1)
+// the address of the axis lengths. Keep the live prefix accurate on failure.
+private static class HostedArrayStorage {
+    byte* Allocate(byte* site, byte* type, byte* ownerSlot, ulong capacity, ulong rank, int mode, byte*& initializer) { return null; }
+    void Init(byte* initializer, byte* slot) {}
+    void DropValue(byte* type, byte* slot) {}
+    void DropIncomplete(byte* type, byte* slot) {}
+    void CloneValue(byte* site, byte* type, byte* destination, byte* source, byte* ownerSlot) {}
+    bool Failed() { return false; }
+    bool EqualElement(byte* site, byte* type, byte* left, byte* right) { return false; }
+    ulong HashElement(byte* site, byte* type, byte* value) { return 0ul; }
+    void OrderedError(byte* site) {}
+    void Bounds(byte* site) {}
+    void SizeError(byte* site) {}
+    void LengthError(byte* site) {}
+    void Changed(byte* destination) {}
+    byte* Owner(byte* address) { return null; }
+    byte* Pointer(byte* p) { return *((byte**)p); }
+    ulong Count(byte* h) { return h == null ? 0ul : *((ulong*)&h[8]); }
+    void SetCount(byte* h, ulong count) { *((ulong*)&h[8]) = count; }
+    ulong* Axes(byte* h) { return *((ulong**)&h[24]); }
+    ulong AxisLength(byte* h, ulong rank, ulong axis) {
+        if (h == null) return 0ul;
+        if (rank == 1ul) return Count(h);
+        ulong* axes = Axes(h);
+        return axes == null ? 0ul : axes[axis];
+    }
+    ulong Mix(ulong hash, ulong value) { return hash ^ (value + 2654435769ul + (hash << 6) + (hash >> 2)); }
+    bool BytesEqual(byte* left, byte* right, ulong n) {
+        for (ulong i = 0ul; i < n; i++) if (left[i] != right[i]) return false;
+        return true;
+    }
+    void CopyBytes(byte* dest, byte* source, ulong count) {
+        for (ulong i = 0ul; i < count; i++) dest[i] = source[i];
+    }
+    void Commit(byte* type, byte* element, byte* dest, byte* value, ulong stride, bool bitwise) {
+        Release(type, element, dest, stride, bitwise);
+        *((byte**)dest) = value;
+    }
+public:
+    void Release(byte* type, byte* element, byte* slot, ulong stride, bool bitwise) {
+        byte* h = Pointer(slot);
+        if (h == null) return;
+        if (!bitwise) {
+            byte* data = Pointer(h);
+            for (ulong n = Count(h); n > 0ul; n--) DropValue(element, &data[(n - 1ul) * stride]);
+            SetCount(h, 0ul);
+        }
+        DropValue(type, slot);
+    }
+    void Create(byte* site, byte* type, byte* element, byte* dest, ulong stride, ulong count,
+                ulong* dimensions, ulong rank, int mode, bool bitwise) {
+        if (dimensions != null) {
+            count = 1ul;
+            for (ulong axis = 0ul; axis < rank; axis++)
+                if (dimensions[axis] == 0ul) { count = 0ul; break; }
+            if (count != 0ul) {
+                for (ulong axis = 0ul; axis < rank; axis++) {
+                    if (count > ulong.MaxValue / dimensions[axis]) { SizeError(site); return; }
+                    count *= dimensions[axis];
+                }
+                if (count > (ulong)long.MaxValue / stride) { SizeError(site); return; }
+            }
+        }
+        byte* initializer = null;
+        byte* staged = Allocate(site, type, dest, count, rank, mode, initializer);
+        if (staged == null) return;
+        if (rank > 1ul) CopyBytes((byte*)Axes(staged), (byte*)dimensions, rank * 8ul);
+        if (mode == 1 && initializer != null) {
+            byte* data = Pointer(staged);
+            for (ulong index = 0ul; index < count; index++) {
+                byte* slot = &data[index * stride];
+                Init(initializer, slot);
+                if (Failed()) {
+                    DropIncomplete(element, slot);
+                    SetCount(staged, index);
+                    Release(type, element, (byte*)&staged, stride, bitwise);
+                    return;
+                }
+            }
+        }
+        SetCount)BOLT_LIB"
+R"BOLT_LIB((staged, count);
+        Commit(type, element, dest, staged, stride, bitwise);
+    }
+    int Length(byte* site, byte* slot, long axis, ulong rank) {
+        if ((ulong)axis >= rank) { Bounds(site); return 0; }
+        ulong n = AxisLength(Pointer(slot), rank, (ulong)axis);
+        if (n > (ulong)int.MaxValue) { LengthError(site); return 0; }
+        return (int)n;
+    }
+    byte* Index(byte* site, byte* slot, long* indices, ulong rank, ulong stride) {
+        byte* h = Pointer(slot);
+        if (h == null) { Bounds(site); return null; }
+        ulong offset = 0ul;
+        ulong* axes = Axes(h);
+        if (axes == null) { Bounds(site); return null; }
+        for (ulong axis = 0ul; axis < rank; axis++) {
+            ulong n = axes[axis], i = (ulong)indices[axis];
+            if (i >= n) { Bounds(site); return null; }
+            offset = offset * n + i;
+        }
+        byte* data = Pointer(h);
+        return &data[offset * stride];
+    }
+    byte* FlatIndex(byte* site, byte* type, byte* slot, long index, ulong rank, ulong stride) {
+        byte* h = Pointer(slot);
+        if (h == null) {
+            byte* ignored = null;
+            h = Allocate(site, type, slot, 0ul, rank, 0, ignored);
+            if (h == null) return null;
+            *((byte**)slot) = h;
+        }
+        if ((ulong)index >= Count(h)) { Bounds(site); return null; }
+        byte* data = Pointer(h);
+        return &data[(ulong)index * stride];
+    }
+    int Compare(byte* site, byte* element, byte* left, byte* right, int op, ulong rank, ulong stride, bool raw) {
+        if (op != 0 && op != 1) { OrderedError(site); return 0; }
+        byte* a = Pointer(left);
+        byte* b = Pointer(right);
+        ulong n = Count(a);
+        if (Count(b) != n) return op;
+        if (rank > 1ul) {
+            for (ulong axis = 0ul; axis < rank; axis++)
+                if (AxisLength(a, rank, axis) != AxisLength(b, rank, axis)) return op;
+        }
+        if (n > 0ul) {
+            byte* x = Pointer(a);
+            byte* y = Pointer(b);
+            if (raw) {
+                if (!BytesEqual(x, y, n * stride)) return op;
+            } else {
+                for (ulong i = 0ul; i < n; i++) {
+                    if (!EqualElement(site, element, &x[i * stride], &y[i * stride])) return op;
+                }
+            }
+        }
+        return 1 - op;
+    }
+    ulong Hash(byte* site, byte* element, byte* slot, ulong rank, ulong stride, bool raw) {
+        byte* h = Pointer(slot);
+        ulong result = 0ul;
+        if (rank > 1ul) {
+            for (ulong axis = 0ul; axis < rank; axis++) result = Mix(result, AxisLength(h, rank, axis));
+        }
+        ulong n = Count(h);
+        if (n > 0ul) {
+            byte* data = Pointer(h);
+            for (ulong i = 0ul; i < n; i++) {
+                byte* value = &data[i * stride];
+                ulong hash = 0ul;
+                if (raw) {
+                    for (ulong b = 0ul; b < stride; b++) hash = Mix(hash, (ulong)value[b]);
+                } else {
+                    hash = HashElement(site, element, value);
+                    if (Failed()) return 0ul;
+                }
+                result = Mix(result, hash);
+            }
+        }
+        return result;
+    }
+    void Clone(byte* site, byte* type, byte* element, byte* dest, byte* source, ulong stride, ulong rank, bool bitwise) {
+        Changed(dest);
+        if (dest == source) return;
+        byte* src = Pointer(source);
+        if (src == null) { Commit(type, element, dest, null, stride, bitwise); return; }
+        byte* ignored = null;
+        ulong n = Count(src);
+        byte* staged = Allocate(site, type, dest, *((ulong*)&src[16]), rank, 0, ignored);
+        if (staged == null) return;
+        if (rank > 1ul && Axes(src) != null) CopyBytes((byte*)Axes(staged), (byte*)Axes(src), rank * 8ul);
+        byte* dstData = Pointer(staged);
+        byte* srcData = Pointer(src);
+        if (bitwise) {
+            if (n != 0ul) CopyBytes(dstData, srcData, n * stride);
+        } else {
+            for (ulong i = 0ul; i < n; i++) {
+                CloneValue(site, el)BOLT_LIB"
+R"BOLT_LIB(ement, &dstData[i * stride], &srcData[i * stride], dest);
+                if (Failed()) {
+                    SetCount(staged, i);
+                    Release(type, element, (byte*)&staged, stride, bitwise);
+                    return;
+                }
+            }
+        }
+        SetCount(staged, n);
+        Commit(type, element, dest, staged, stride, bitwise);
+    }
+    void Take(byte* site, byte* type, byte* element, byte* dest, byte* source, ulong stride, ulong rank, bool bitwise) {
+        if (dest == source) return;
+        byte* h = Pointer(source);
+        if (h != null && Owner(h) != Owner(dest)) {
+            Clone(site, type, element, dest, source, stride, rank, bitwise);
+            return;
+        }
+        Changed(dest);
+        *((byte**)source) = null;
+        Commit(type, element, dest, h, stride, bitwise);
+    }
+}
+#endif
+)BOLT_LIB"},
+{"<bolt-stdlib>/System/HostedBufferStorage.bolt", R"BOLT_LIB(#if !BoltStandaloneCore && !BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)
+namespace Bolt.Runtime;
+
+// A hosted array and a growable buffer share this prefix. The allocator owns
+// the rest of the header, including its arena and multi-dimensional shape.
+private struct HostedBufferHeader {
+public:
+    byte* Data;
+    ulong Count, Capacity;
+}
+
+private static class HostedBufferStorage {
+    HostedBufferHeader* Header(byte* slot) { return *((HostedBufferHeader**)slot); }
+    void Put(byte* slot, HostedBufferHeader* h) { *((HostedBufferHeader**)slot) = h; }
+    ulong Count(HostedBufferHeader* h) { return h == null ? 0ul : h->Count; }
+    ulong Capacity(HostedBufferHeader* h) { return h == null ? 0ul : h->Capacity; }
+
+    // These operations cross into the allocator or the dynamic element's
+    // registered copy, relocation and destruction callbacks.
+    void ReserveStorage(byte* site, byte* type, byte* slot, byte* owner, ulong capacity, bool snapshot) {}
+    void Clone(byte* site, byte* element, byte* dest, byte* source, byte* owner) {}
+    void Relocate(byte* element, byte* dest, byte* source) {}
+    void Drop(byte* type, byte* value) {}
+    byte* ArenaOf(byte* slot) { return null; }
+    void Changed(byte* slot) {}
+    void BadIndex(byte* site) {}
+    void BadCapacity(byte* site) {}
+    void BadTruncation(byte* site) {}
+    void BadRange(byte* site) {}
+    void TooLarge(byte* site) {}
+
+    void CopyBytes(byte* to, byte* from, ulong n) {
+        for (ulong i = 0ul; i < n; i++) to[i] = from[i];
+    }
+    void MoveBytes(byte* to, byte* from, ulong n) {
+        if (MemoryOps.Address(to) > MemoryOps.Address(from)) {
+            while (n > 0ul) { n--; to[n] = from[n]; }
+        } else {
+            for (ulong i = 0ul; i < n; i++) to[i] = from[i];
+        }
+    }
+    ulong Growth(byte* site, ulong capacity, ulong required) {
+        if (required > 2147483647ul) { TooLarge(site); return 0ul; }
+        ulong next = capacity * 2ul;
+        if (next < 4ul) next = 4ul;
+        if (next > 2147483647ul) next = 2147483647ul;
+        return next < required ? required : next;
+    }
+    void Ensure(byte* site, byte* type, byte* slot, ulong required) {
+        ulong capacity = Capacity(Header(slot));
+        if (required > capacity) ReserveStorage(site, type, slot, slot, Growth(site, capacity, required), false);
+    }
+    // A clone constructs directly in an uninitialized slot. Only completed
+    // elements are included in the live prefix, even if a copy constructor throws.
+    void AppendItems(byte* site, byte* element, ulong stride, bool plain, HostedBufferHeader* dest,
+                     byte* source, ulong length, byte* owner) {
+        ulong first = dest->Count;
+        if (plain) {
+            CopyBytes(&dest->Data[first * stride], source, length * stride);
+            dest->Count = first + length;
+            return;
+        }
+        bool committed = false;
+        try {
+            for (ulong i = 0ul; i < length; i++) {
+                Clone(site, element, &dest->Data[(first+i)*stride], &source[i*stride], owner);
+                dest->Count++;
+            }
+            committed = true;
+        } finally {
+            if (!committed) while (dest->Count > first) {
+                dest->Count--;
+                Drop(element, &dest->Data[dest->Count * stride]);
+            }
+        }
+    }
+public:
+    void Reserve(byte* site, byte* type, byte* slot, int n) {
+        Changed(slot);
+        if (n < 0) { BadCapacity(site); return; }
+        if ((ulong)n > Capacity(Header(slot))) ReserveStorage(site, type, slot, slot, (ulong)n, false);
+    }
+    void Append(byte* site, byte* type, byte* element, ulong stride, bool plain, byte* slot,
+                byte* other, int offset, int length) {
+        HostedBufferHeader* source = Header(other);
+        ulong n = Count(source);
+        if (offset < 0 || length < 0 || (ulong)offset > n || (ulong)length > n - (ulong)offset) {
+            BadRange(site); return;
+        }
+        if (length == 0) return;
+        Ensure(site, type, slot, Count(Header(slo)BOLT_LIB"
+R"BOLT_LIB(t)) + (ulong)length);
+        Changed(slot);
+        // The header stays live across growth, even when appending from self.
+        AppendItems(site, element, stride, plain, Header(slot), &source->Data[(ulong)offset*stride], (ulong)length, slot);
+    }
+    void Insert(byte* site, byte* type, byte* element, ulong stride, bool plain, byte* slot,
+                int index, byte* input, byte* staged, bool append) {
+        Changed(slot);
+        ulong n = Count(Header(slot));
+        if (!append && index < 0) { BadIndex(site); return; }
+        ulong at = append ? n : (ulong)index;
+        if (at > n) { BadIndex(site); return; }
+        // The input can alias an element about to move. Stage its complete
+        // value with the destination's arena before relocating any live slots.
+        if (plain) CopyBytes(staged, input, stride);
+        else Clone(site, element, staged, input, slot);
+        bool moved = false;
+        try {
+            Ensure(site, type, slot, n + 1ul);
+            HostedBufferHeader* h = Header(slot);
+            byte* data = h->Data;
+            if (plain) {
+                if (at < n) MoveBytes(&data[(at+1ul)*stride], &data[at*stride], (n-at)*stride);
+                CopyBytes(&data[at*stride], staged, stride);
+            } else {
+                for (ulong i = n; i > at; i--) Relocate(element, &data[i*stride], &data[(i-1ul)*stride]);
+                Relocate(element, &data[at*stride], staged);
+                moved = true;
+            }
+            h->Count = n + 1ul;
+        } finally { if (!plain && !moved) Drop(element, staged); }
+    }
+    void RemoveAt(byte* site, byte* element, ulong stride, bool plain, byte* slot, int index) {
+        Changed(slot);
+        HostedBufferHeader* h = Header(slot);
+        ulong n = Count(h);
+        if (index < 0) { BadIndex(site); return; }
+        ulong at = (ulong)index;
+        if (at >= n) { BadIndex(site); return; }
+        byte* data = h->Data;
+        if (plain) {
+            if (at+1ul < n) MoveBytes(&data[at*stride], &data[(at+1ul)*stride], (n-at-1ul)*stride);
+        } else {
+            Drop(element, &data[at*stride]);
+            for (ulong i = at+1ul; i < n; i++) Relocate(element, &data[(i-1ul)*stride], &data[i*stride]);
+        }
+        h->Count = n - 1ul;
+    }
+    void Truncate(byte* site, byte* element, ulong stride, bool plain, byte* slot, int retained) {
+        Changed(slot);
+        HostedBufferHeader* h = Header(slot);
+        if (retained < 0 || (ulong)retained > Count(h)) { BadTruncation(site); return; }
+        if (h == null) return;
+        if (!plain) while (h->Count > (ulong)retained) {
+            h->Count--; Drop(element, &h->Data[h->Count*stride]);
+        }
+        h->Count = (ulong)retained;
+    }
+    void Swap(byte* site, byte* type, byte* first, byte* second) {
+        Changed(first);
+        if (first == second) return;
+        if (ArenaOf(first) == ArenaOf(second)) {
+            HostedBufferHeader* old = Header(first);
+            Put(first, Header(second)); Put(second, old);
+        } else {
+            HostedBufferHeader* left = null, right = null;
+            try {
+                Clone(site, type, (byte*)&left, second, first);
+                Clone(site, type, (byte*)&right, first, second);
+                Drop(type, first); Drop(type, second);
+                Put(first, left); Put(second, right);
+                left = null; right = null;
+            } finally {
+                if (left != null) Drop(type, (byte*)&left);
+                if (right != null) Drop(type, (byte*)&right);
+            }
+        }
+        Changed(second);
+    }
+    void Snapshot(byte* site, byte* type, byte* element, ulong stride, bool plain, byte* slot, byte* output) {
+        Changed(slot);
+        HostedBufferHeader* source = Header(slot), fresh = null;
+        ulong n = Count(source);
+        try {
+            if (n > 0ul) {
+                ReserveStorage(site, type, (byte*)&fresh, output, n, true);
+                AppendItems(site, element, stride, plain, fresh, source->Data, n, output);
+            }
+            Drop(type, output); Put()BOLT_LIB"
+R"BOLT_LIB(output, fresh); fresh = null;
+        } finally { if (fresh != null) Drop(type, (byte*)&fresh); }
+    }
+}
+#endif
+)BOLT_LIB"},
 {"<bolt-stdlib>/System/HostedDateTimeApi.bolt", R"BOLT_LIB(#if Web || Android || IOS
 namespace Bolt.Runtime.HostTime;
 
@@ -3253,6 +3649,647 @@ extern "C" int ReadClock(int clock, ClockSample* sample);
 extern "C" Calendar* LocalTime(TimeValue* stamp, Calendar* calendar);
 [Header("time.h"), Native("mktime")]
 extern "C" long MakeTime(Calendar* calendar);
+#endif
+)BOLT_LIB"},
+{"<bolt-stdlib>/System/HostedDispatch.bolt", R"BOLT_LIB(#if !BoltStandaloneCore && !BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)
+namespace Bolt.Runtime;
+
+// Read-only view of a registered native type. An interface value contains
+// its interface type followed by a box. A borrowed class is its own receiver.
+private struct DispatchTable {
+public:
+    byte** methods;
+    ulong count;
+    bool boxed, borrowedStruct;
+    DispatchTable* parent;
+}
+private static class HostedDispatch {
+    DispatchTable* Registered(byte* descriptor) { return null; }
+    void Report(byte* site, int reason) {}
+    DispatchTable* Pending() { return null; }
+    DispatchTable* Receiver(byte* site, byte* self, int invalid) {
+        if (self == null) { Report(site, 4); return null; }
+        DispatchTable* table = Registered(*((byte**)self));
+        if (table == null) Report(site, invalid);
+        return table;
+    }
+    byte* Box(byte* site, byte* self) {
+        byte* box = *((byte**)&self[8]);
+        if (box == null) Report(site, 8);
+        return box;
+    }
+public:
+    int MatchException(byte* target) {
+        DispatchTable* actual = Pending();
+        if (actual == null) return 0;
+        if (target == null) return 1;
+        DispatchTable* expected = Registered(target);
+        while (actual != null) {
+            if (actual == expected) return 1;
+            actual = actual->parent;
+        }
+        return 0;
+    }
+    byte* Method(byte* site, byte* self, int slot) {
+        DispatchTable* table = Receiver(site, self, 5);
+        if (table == null) return null;
+        if (table->boxed) {
+            byte* box = Box(site, self);
+            if (box == null) return null;
+            table = Registered(*((byte**)box));
+        }
+        if (table == null || slot < 0 || (ulong)slot >= table->count) { Report(site, 7); return null; }
+        byte* method = table->methods[slot];
+        if (method == null) Report(site, 7);
+        return method;
+    }
+    byte* ConcretePointer(byte* site, byte* self) {
+        return self == null ? null : Unbox(site, self);
+    }
+    byte* Unbox(byte* site, byte* self) {
+        DispatchTable* table = Receiver(site, self, 6);
+        if (table == null) return null;
+        if (table->borrowedStruct) return *((byte**)&self[8]);
+        if (!table->boxed) return self;
+        byte* box = Box(site, self);
+        if (box == null) return null;
+        // The type precedes the 32-byte inline payload. Larger boxes have an
+        // external payload immediately after it (asserted by the native ABI).
+        byte* large = *((byte**)&box[40]);
+        return large == null ? &box[8] : large;
+    }
+}
+#endif
+)BOLT_LIB"},
+{"<bolt-stdlib>/System/HostedExceptions.bolt", R"BOLT_LIB(#if !(BoltStandaloneCore || BoltCppCompatibility)
+namespace System;
+
+// The hosted execution boundary fills in these five fields when a failure is
+// raised. Constructors, property reads and descriptions use ordinary Bolt code.
+public class Exception : IStringable {
+public:
+    const string Message = "";
+    const string StackTrace = "";
+    const string SourceFile = "";
+    const int SourceLine = 0;
+    const int SourceColumn = 0;
+    static bool operator ==(const Exception& a, const Exception& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    Exception(string message = "") : Message(message) {}
+    [ReadOnly] virtual string ToString() {
+        string result = ExceptionName() + ": " + Message;
+        if (SourceFile != "") result += "\n" + SourceFile + ":" + (string)SourceLine + ":" + (string)SourceColumn;
+        if (StackTrace != "") result += "\n" + StackTrace;
+        return result;
+    }
+protected:
+    [ReadOnly] virtual string ExceptionName() { return "Exception"; }
+}
+
+public class SystemException : Exception {
+public:
+    static bool operator ==(const SystemException& a, const SystemException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    SystemException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "SystemException"; }
+}
+
+public class ArgumentException : SystemException {
+public:
+    static bool operator ==(const ArgumentException& a, const ArgumentException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    ArgumentException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "ArgumentException"; }
+}
+
+public class ArgumentNullException : ArgumentException {
+public:
+    static bool operator ==(const ArgumentNullException& a, const ArgumentNullException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    ArgumentNullException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "ArgumentNullException"; }
+}
+
+public class ArgumentOutOfRangeException : ArgumentException {
+public:
+    static bool operator ==(const ArgumentOutOfRangeException& a, const ArgumentOutOfRangeException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    ArgumentOutOfRangeException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "ArgumentOutOfRangeException"; }
+}
+
+public class InvalidOperationException : SystemException {
+public:
+    static bool operator ==(const InvalidOperationException& a, const InvalidOperationException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    InvalidOperationException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "InvalidOperationException"; }
+}
+
+public class NotSupportedException : SystemException {
+public:
+    static bool operator ==(const NotSupportedException& a, const NotSupportedException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    NotSupportedException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "NotSupportedException"; )BOLT_LIB"
+R"BOLT_LIB(}
+}
+
+public class NotImplementedException : SystemException {
+public:
+    static bool operator ==(const NotImplementedException& a, const NotImplementedException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    NotImplementedException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "NotImplementedException"; }
+}
+
+public class ObjectDisposedException : InvalidOperationException {
+public:
+    static bool operator ==(const ObjectDisposedException& a, const ObjectDisposedException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    ObjectDisposedException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "ObjectDisposedException"; }
+}
+
+public class NullReferenceException : SystemException {
+public:
+    static bool operator ==(const NullReferenceException& a, const NullReferenceException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    NullReferenceException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "NullReferenceException"; }
+}
+
+public class IndexOutOfRangeException : SystemException {
+public:
+    static bool operator ==(const IndexOutOfRangeException& a, const IndexOutOfRangeException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    IndexOutOfRangeException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "IndexOutOfRangeException"; }
+}
+
+public class KeyNotFoundException : SystemException {
+public:
+    static bool operator ==(const KeyNotFoundException& a, const KeyNotFoundException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    KeyNotFoundException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "KeyNotFoundException"; }
+}
+
+public class InvalidCastException : SystemException {
+public:
+    static bool operator ==(const InvalidCastException& a, const InvalidCastException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    InvalidCastException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "InvalidCastException"; }
+}
+
+public class FormatException : SystemException {
+public:
+    static bool operator ==(const FormatException& a, const FormatException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    FormatException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "FormatException"; }
+}
+
+public class ArithmeticException : SystemException {
+public:
+    static bool operator ==(const ArithmeticException& a, const ArithmeticException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    ArithmeticException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "ArithmeticException"; }
+}
+
+public class OverflowException : ArithmeticException {
+public:
+    static bool operator ==(const OverflowException& a, cons)BOLT_LIB"
+R"BOLT_LIB(t OverflowException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    OverflowException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "OverflowException"; }
+}
+
+public class DivideByZeroException : ArithmeticException {
+public:
+    static bool operator ==(const DivideByZeroException& a, const DivideByZeroException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    DivideByZeroException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "DivideByZeroException"; }
+}
+
+public class IOException : SystemException {
+public:
+    static bool operator ==(const IOException& a, const IOException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    IOException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "IOException"; }
+}
+
+public class FileNotFoundException : IOException {
+public:
+    static bool operator ==(const FileNotFoundException& a, const FileNotFoundException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    FileNotFoundException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "FileNotFoundException"; }
+}
+
+public class DirectoryNotFoundException : IOException {
+public:
+    static bool operator ==(const DirectoryNotFoundException& a, const DirectoryNotFoundException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    DirectoryNotFoundException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "DirectoryNotFoundException"; }
+}
+
+public class EndOfStreamException : IOException {
+public:
+    static bool operator ==(const EndOfStreamException& a, const EndOfStreamException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    EndOfStreamException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "EndOfStreamException"; }
+}
+
+public class UnauthorizedAccessException : SystemException {
+public:
+    static bool operator ==(const UnauthorizedAccessException& a, const UnauthorizedAccessException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    UnauthorizedAccessException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "UnauthorizedAccessException"; }
+}
+
+public class TimeoutException : SystemException {
+public:
+    static bool operator ==(const TimeoutException& a, const TimeoutException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    TimeoutException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "TimeoutException"; }
+}
+
+public class OperationCanceledException : SystemException {
+public:
+    static bool operator ==(const OperationCanceledException& a, const OperationCanceledException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { retu)BOLT_LIB"
+R"BOLT_LIB(rn Bolt.Runtime.Values.Hash<string>(Message); }
+    OperationCanceledException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "OperationCanceledException"; }
+}
+
+public class JsonException : FormatException {
+public:
+    static bool operator ==(const JsonException& a, const JsonException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    JsonException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "JsonException"; }
+}
+
+public class ReflectionException : SystemException {
+public:
+    static bool operator ==(const ReflectionException& a, const ReflectionException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    ReflectionException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "ReflectionException"; }
+}
+
+public class OutOfMemoryException : SystemException {
+public:
+    static bool operator ==(const OutOfMemoryException& a, const OutOfMemoryException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    OutOfMemoryException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "OutOfMemoryException"; }
+}
+
+public class AssertionException : SystemException {
+public:
+    static bool operator ==(const AssertionException& a, const AssertionException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    AssertionException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "AssertionException"; }
+}
+
+public class SocketException : IOException {
+public:
+    static bool operator ==(const SocketException& a, const SocketException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    SocketException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "SocketException"; }
+}
+
+public class SocketWouldBlockException : SocketException {
+public:
+    static bool operator ==(const SocketWouldBlockException& a, const SocketWouldBlockException& b) {
+        return a.ExceptionName() == b.ExceptionName() && a.Message == b.Message;
+    }
+    [ReadOnly] ulong GetHashCode() { return Bolt.Runtime.Values.Hash<string>(Message); }
+    SocketWouldBlockException(string message = "") : base(message) {}
+protected:
+    [ReadOnly] override string ExceptionName() { return "SocketWouldBlockException"; }
+}
+#endif
+)BOLT_LIB"},
+{"<bolt-stdlib>/System/HostedObjectHeap.bolt", R"BOLT_LIB(#if !BoltStandaloneCore && !BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)
+namespace Bolt.Runtime;
+
+// The payload follows its entry. Look up an address before accessing it so a
+// deleted pointer, an interior pointer or an arena object can be rejected.
+private struct HeapEntry {
+public:
+    HeapEntry* bucketNext;
+    HeapEntry* previous;
+    HeapEntry* next;
+    byte* descriptor;
+    int state; // 0 root, 1 owned, 2 retired during shutdown
+}
+// The first two words of this non-owning interface receiver are also read by the ABI.
+private struct StructBorrow {
+public:
+    byte* descriptor;
+    byte* address;
+    StructBorrow* next;
+}
+private struct ObjectHeap {
+public:
+    ulong gate;
+    HeapEntry** buckets;
+    ulong capacity, count;
+    HeapEntry* firstRoot; HeapEntry* lastRoot;
+    HeapEntry* firstOwned; HeapEntry* lastOwned;
+    HeapEntry* retired;
+    StructBorrow** borrows;
+}
+private static class HostedObjectHeap {
+private:
+    ObjectHeap* Registry() { return null; }
+    void DropValue(byte* type, byte* value) {}
+    void DropIncomplete(byte* type, byte* value) {}
+    void AbandonArena(byte* type, byte* value) {}
+    void Foreign(byte* site, byte* value, int action) {}
+    bool InArena(byte* value) { return false; }
+    void Report(byte* site, int reason) {}
+    void Lock(ObjectHeap* heap) { while (AtomicOps.Cas(heap->gate, 0ul, 1ul) != 0ul) {} }
+    void Unlock(ObjectHeap* heap) { AtomicOps.Exchange(heap->gate, 0ul); }
+    byte* Payload(HeapEntry* entry) { return &((byte*)entry)[sizeof(HeapEntry)]; }
+    ulong Bucket(byte* address, ulong capacity) {
+        ulong key = *(ulong*)&address;
+        key >>= 3;
+        return (key ^ (key >> 17)) & (capacity - 1ul);
+    }
+    HeapEntry** Find(ObjectHeap* heap, byte* value) {
+        if (heap->capacity == 0ul) return null;
+        HeapEntry** link = &heap->buckets[Bucket(value, heap->capacity)];
+        while (*link != null && Payload(*link) != value) link = &(*link)->bucketNext;
+        return link;
+    }
+    bool Grow(ObjectHeap* heap) {
+        if (heap->count < heap->capacity) return true;
+        if (heap->capacity > ulong.MaxValue / 16ul) return true;
+        ulong capacity = heap->capacity == 0ul ? 32ul : heap->capacity * 2ul;
+        HeapEntry** buckets = (HeapEntry**)ResourceStorage.Allocate(capacity * 8ul);
+        if (buckets == null) return heap->capacity != 0ul;
+        for (ulong i = 0ul; i < heap->capacity; i++) {
+            HeapEntry* entry = heap->buckets[i];
+            while (entry != null) {
+                HeapEntry* next = entry->bucketNext;
+                ulong at = Bucket(Payload(entry), capacity);
+                entry->bucketNext = buckets[at]; buckets[at] = entry;
+                entry = next;
+            }
+        }
+        ResourceStorage.Free((byte*)heap->buckets);
+        heap->buckets = buckets; heap->capacity = capacity;
+        return true;
+    }
+    void Append(HeapEntry*& first, HeapEntry*& last, HeapEntry* entry) {
+        entry->previous = last; entry->next = null;
+        if (last == null) first = entry;
+        else last->next = entry;
+        last = entry;
+    }
+    void Unlink(HeapEntry*& first, HeapEntry*& last, HeapEntry* entry) {
+        if (entry->previous == null) first = entry->next;
+        else entry->previous->next = entry->next;
+        if (entry->next == null) last = entry->previous;
+        else entry->next->previous = entry->previous;
+    }
+    void ForgetRoot(ObjectHeap* heap, HeapEntry** link, HeapEntry* entry) {
+        Unlink(heap->firstRoot, heap->lastRoot, entry);
+        *link = entry->bucketNext; heap->count--;
+    }
+public:
+    byte* BorrowStruct(byte* site, byte* descriptor, byte* address) {
+        if (address == null) return null;
+        ObjectHeap* heap = Registry();
+        Lock(heap);
+        if (heap->borrows == null) heap->borrows = (StructBorrow**)ResourceStorage.Allocate(256ul * 8ul);
+        StructBorrow* view = null;
+        if (heap->borrows != null) {
+            ulong bucket = Bucket(address, 256ul);
+            view = heap->borrows[bucket];
+      )BOLT_LIB"
+R"BOLT_LIB(      while (view != null && (view->address != address || view->descriptor != descriptor)) view = view->next;
+            if (view == null) {
+                view = (StructBorrow*)ResourceStorage.Allocate((ulong)sizeof(StructBorrow));
+                if (view != null) {
+                    view->descriptor = descriptor; view->address = address;
+                    view->next = heap->borrows[bucket]; heap->borrows[bucket] = view;
+                }
+            }
+        }
+        Unlock(heap);
+        if (view == null) Report(site, 0);
+        return (byte*)view;
+    }
+    byte* Create(byte* site, byte* type, ulong bytes) {
+        if (bytes > ulong.MaxValue - (ulong)sizeof(HeapEntry)) { Report(site, 0); return null; }
+        HeapEntry* entry = (HeapEntry*)ResourceStorage.Allocate((ulong)sizeof(HeapEntry) + bytes);
+        if (entry == null) { Report(site, 0); return null; }
+        ObjectHeap* heap = Registry();
+        Lock(heap);
+        if (!Grow(heap)) {
+            Unlock(heap); ResourceStorage.Free((byte*)entry); Report(site, 0); return null;
+        }
+        byte* value = Payload(entry);
+        entry->descriptor = type;
+        ulong at = Bucket(value, heap->capacity);
+        entry->bucketNext = heap->buckets[at]; heap->buckets[at] = entry;
+        heap->count++;
+        Append(heap->firstRoot, heap->lastRoot, entry);
+        Unlock(heap);
+        return value;
+    }
+    void Ownership(byte* site, byte* value, int owned) {
+        ObjectHeap* heap = Registry();
+        Lock(heap);
+        HeapEntry** link = Find(heap, value);
+        HeapEntry* entry = link == null ? null : *link;
+        if (entry != null && entry->state == 2 && owned == 0) { Unlock(heap); return; }
+        if (entry == null) { Unlock(heap); Foreign(site, value, owned == 0 ? 1 : 2); return; }
+        if (entry->state != (owned == 0 ? 1 : 0)) { Unlock(heap); Report(site, 1); return; }
+        if (owned != 0) {
+            Unlink(heap->firstRoot, heap->lastRoot, entry);
+            Append(heap->firstOwned, heap->lastOwned, entry);
+        } else {
+            Unlink(heap->firstOwned, heap->lastOwned, entry);
+            Append(heap->firstRoot, heap->lastRoot, entry);
+        }
+        entry->state = owned;
+        Unlock(heap);
+    }
+    void Delete(byte* site, byte* value) {
+        if (value == null) return;
+        ObjectHeap* heap = Registry();
+        Lock(heap);
+        HeapEntry** link = Find(heap, value);
+        HeapEntry* entry = link == null ? null : *link;
+        if (entry == null) {
+            Unlock(heap); Foreign(site, value, 0); return;
+        }
+        if (entry->state != 0) {
+            bool owned = entry->state == 1;
+            Unlock(heap); if (owned) Report(site, 3); return;
+        }
+        ForgetRoot(heap, link, entry);
+        Unlock(heap);
+        DropValue(entry->descriptor, value);
+        ResourceStorage.Free((byte*)entry);
+    }
+    void Abandon(byte* type, byte* value) {
+        if (value == null) return;
+        if (InArena(value)) { AbandonArena(type, value); return; }
+        ObjectHeap* heap = Registry();
+        Lock(heap);
+        HeapEntry** link = Find(heap, value);
+        if (link == null || *link == null || (*link)->state != 0) { Unlock(heap); return; }
+        HeapEntry* entry = *link;
+        ForgetRoot(heap, link, entry);
+        Unlock(heap); DropIncomplete(type, value); ResourceStorage.Free((byte*)entry);
+    }
+    // Run one destructor between worker drains. A cycle's retired nodes must
+    // keep their addresses until the final back-reference has been released.
+    bool Reclaim() {
+        ObjectHeap* heap = Registry();
+        Lock(heap);
+        HeapEntry* entry = heap->firstRoot;
+        if (entry != null) {
+            ForgetRoot(heap, Find(heap, Payload(entry)), entry);
+            Unlock(heap);
+            DropValue(entry->descriptor, Payload(entry)); ResourceStorage.Free((byte*)entry);
+            return true;
+        }
+        entry = heap->firstOwned;
+        if (entry != null) {
+            Unlink(heap->firstOwned, heap->lastOwned, entry);
+            entry->state = 2; entry->next )BOLT_LIB"
+R"BOLT_LIB(= heap->retired; heap->retired = entry;
+            Unlock(heap); DropValue(entry->descriptor, Payload(entry));
+            return true;
+        }
+        entry = heap->retired; heap->retired = null;
+        ResourceStorage.Free((byte*)heap->buckets);
+        heap->buckets = null; heap->capacity = 0ul; heap->count = 0ul;
+        StructBorrow** borrows = heap->borrows; heap->borrows = null;
+        Unlock(heap);
+        if (borrows != null) {
+            for (ulong i = 0ul; i < 256ul; i++) {
+                StructBorrow* view = borrows[i];
+                while (view != null) {
+                    StructBorrow* next = view->next;
+                    ResourceStorage.Free((byte*)view); view = next;
+                }
+            }
+            ResourceStorage.Free((byte*)borrows);
+        }
+        while (entry != null) {
+            HeapEntry* next = entry->next;
+            ResourceStorage.Free((byte*)entry); entry = next;
+        }
+        return false;
+    }
+}
 #endif
 )BOLT_LIB"},
 {"<bolt-stdlib>/System/HostedPlatform.bolt", R"BOLT_LIB(#if Web || Android || IOS
@@ -3314,13 +4351,86 @@ public:
 }
 #endif
 )BOLT_LIB"},
+{"<bolt-stdlib>/System/HostedRecords.bolt", R"BOLT_LIB(#if !BoltStandaloneCore && !BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)
+namespace Bolt.Runtime;
+
+private struct RecordField {
+public:
+    ulong offset;
+    byte* descriptor;
+    ulong scalarBytes;
+    bool text;
+}
+// Ordinary records with no custom copy or destructor. Clone every field before
+// changing the destination: aliases, overlapping references and a failing copy
+// must all observe the original value. Managed children follow the target arena.
+private static class HostedRecords {
+    RecordField* Fields(byte* type, ulong& count) { return null; }
+    void CloneChild(byte* site, byte* type, byte* destination, byte* source, byte* owner) {}
+    void MoveChild(byte* type, byte* destination, byte* source) {}
+    void DropChild(byte* type, byte* value) {}
+    void CopyBytes(byte* destination, byte* source, ulong count) {
+        for(ulong i=0ul; i<count; i++) destination[i]=source[i];
+    }
+    void Zero(byte* value, ulong count) {
+        for(ulong i=0ul; i<count; i++) value[i]=0;
+    }
+    bool Failed() { return false; }
+    void Changed(byte* slot) {}
+    void DropFields(RecordField* fields, ulong count, byte* value) {
+        while(count!=0ul) {
+            RecordField* field=&fields[--count];
+            byte* slot=&value[field->offset];
+            if(field->text)HostedTextStorage.Drop(slot);
+            else if(field->scalarBytes==0ul)DropChild(field->descriptor,slot);
+        }
+    }
+public:
+    void Drop(byte* type, byte* value, ulong size, bool isClass) {
+        if(type==null || value==null)return;
+        ulong count=0ul;
+        RecordField* fields=Fields(type,count);
+        if(isClass)*((byte**)value)=type;
+        DropFields(fields,count,value);
+        Zero(value,size);
+    }
+    void Assign(byte* site, byte* type, byte* dest, byte* source, byte* scratch, ulong size, bool isClass) {
+        Changed(dest);
+        if(dest==source)return;
+        ulong count=0ul;
+        RecordField* fields=Fields(type,count);
+        for(ulong i=0ul; i<count; i++) {
+            RecordField* field=&fields[i];
+            byte* child=&scratch[field->offset], prior=&source[field->offset];
+            if(field->scalarBytes!=0ul)CopyBytes(child,prior,field->scalarBytes);
+            else {
+                if(field->text)HostedTextStorage.Stage(child,prior,dest);
+                else CloneChild(site,field->descriptor,child,prior,dest);
+                if(Failed()){DropFields(fields,i,scratch);return;}
+            }
+        }
+        if(isClass)*((byte**)dest)=type;
+        DropFields(fields,count,dest);
+        Zero(dest,size);
+        if(isClass)*((byte**)dest)=type;
+        for(ulong i=0ul; i<count; i++) {
+            RecordField* field=&fields[i];
+            byte* child=&dest[field->offset], staged=&scratch[field->offset];
+            if(field->scalarBytes!=0ul)CopyBytes(child,staged,field->scalarBytes);
+            else if(field->text)*((byte**)child)=*((byte**)staged);
+            else MoveChild(field->descriptor,child,staged);
+        }
+    }
+}
+#endif
+)BOLT_LIB"},
 {"<bolt-stdlib>/System/HostedTextStorage.bolt", R"BOLT_LIB(#if !BoltStandaloneCore && !BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)
 namespace Bolt.Runtime;
 
 // Allocate in the destination's arena and publish the replacement after copying.
 // The header holds the data pointer, byte length, capacity and flags. The flags
 // can also cache the scalar count. A trailing NUL follows the payload for C interop.
-private static class HostedTextStorage
+static class HostedTextStorage
 {
 private:
     byte* Allocate(byte* destination, ulong required, ulong& reserved, ulong& inArena) { return null; }
@@ -3370,6 +4480,17 @@ public:
             if ((AtomicOps.Load(*((ulong*)&h[24])) & 2ul) == 0ul) Free(h);
         }
     }
+    // Construct in an uninitialized scratch slot with the final owner's arena.
+    void Stage(byte* destination, byte* source, byte* owner) {
+        byte* from = Header(source);
+        ulong size = Size(from);
+        byte* result = null;
+        if (size != 0ul) {
+            result = Create(owner,size,size);
+            Copy(Data(result),Data(from),size);
+        }
+        *((byte**)destination) = result;
+    }
     void Clone(byte* destination, byte* source) {
         if (destination == source) {
             if (HasReaders()) Changed(destination);
@@ -3405,7 +4526,8 @@ public:
         if (length == 0ul) return null;
         ulong& state = *((ulong*)&h[24]);
         ulong old = AtomicOps.Load(state);
-        while ((old & 1ul) == 0ul) {
+ )BOLT_LIB"
+R"BOLT_LIB(       while ((old & 1ul) == 0ul) {
             ulong actual = AtomicOps.Cas(state, old, old | 1ul);
             if (actual == old) break;
             old = actual;
@@ -3415,8 +4537,7 @@ public:
     // Collect widths before allocating, then publish after all aliased inputs have been read.
     void Join(byte* destination, byte** parts, ulong count) {
         ulong length = 0ul;
-        for (ulong i =)BOLT_LIB"
-R"BOLT_LIB( 0ul; i < count; i++) length = CombinedSize(length, Size(parts[i]));
+        for (ulong i = 0ul; i < count; i++) length = CombinedSize(length, Size(parts[i]));
         byte* h = null;
         if (length > 0ul) {
             h = Create(destination, length, length);
@@ -9563,19 +10684,18 @@ public:
     bool Equal<T>(const T& a, const T& b);
     string Format<T>(const T& value);
 }
-[Native("bolt::platform::Failure")]
 public static class Failure
 {
 public:
-    void Argument(string message);
-    void Range(string message);
-    void Index(string message);
-    void MissingKey(string message);
-    void InvalidOperation(string message);
-    void Overflow(string message);
-    void Format(string message);
-    void IO(string message);
-    void DirectoryMissing(string message);
+    void Argument(string message) { throw System.ArgumentException(message); }
+    void Range(string message) { throw System.ArgumentOutOfRangeException(message); }
+    void Index(string message) { throw System.IndexOutOfRangeException(message); }
+    void MissingKey(string message) { throw System.KeyNotFoundException(message); }
+    void InvalidOperation(string message) { throw System.InvalidOperationException(message); }
+    void Overflow(string message) { throw System.OverflowException(message); }
+    void Format(string message) { throw System.FormatException(message); }
+    void IO(string message) { throw System.IOException(message); }
+    void DirectoryMissing(string message) { throw System.DirectoryNotFoundException(message); }
 }
 
 public static class ScalarConversion
@@ -13706,6 +14826,23 @@ R"BOLT_LIB(l, 11263675ul, 16666979ul,
     }
 }
 )BOLT_LIB"},
+{"<bolt-stdlib>/System/ScalarValueHash.bolt", R"BOLT_LIB(#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
+namespace Bolt.Runtime;
+
+// Integer, enum, boolean and pointer hashes use their native byte representation.
+static class ScalarValueHash {
+public:
+    ulong Hash(byte* bytes, ulong size) {
+        ulong hash = 0ul;
+        for (ulong i = 0ul; i < size; i++) {
+            ulong mixed = Bits.Add64((ulong)bytes[i] + 2654435769ul, hash << 6);
+            hash ^= Bits.Add64(mixed, hash >> 2);
+        }
+        return hash;
+    }
+}
+#endif
+)BOLT_LIB"},
 {"<bolt-stdlib>/System/Security/Cryptography/AES.bolt", R"BOLT_LIB(import System
 namespace System.Security.Cryptography;
 
@@ -15101,6 +16238,49 @@ public:
     byte[] Hash384(const string& text) { return Hash384(text.ToUtf8()); }
 }
 )BOLT_LIB"},
+{"<bolt-stdlib>/System/SequenceSearch.bolt", R"BOLT_LIB(#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
+namespace Bolt.Runtime;
+
+// The compiler recognizes a side-effect-free integer search on a rank-one
+// array or buffer. Both native storage layouts expose the same data/count prefix.
+private static class SequenceSearch {
+    int FindIntegerWidth<T>(byte* data, ulong count, byte* key) {
+        // A key borrowed from a packed record can be unaligned.
+        T wanted;
+        byte* copy = (byte*)&wanted;
+        for (ulong b = 0ul; b < (ulong)sizeof(T); b++) copy[b] = key[b];
+        T* values=(T*)data;
+        ulong i=0ul;
+        // Combine independent lane comparisons before resolving the first match.
+        while(count-i>=16ul){
+            T* group=&values[i];
+            uint hits=0u;
+            for(ulong lane=0ul;lane<4ul;lane++){
+                hits |= (group[lane]==wanted ? 1u : 0u) |
+                        (group[4ul+lane]==wanted ? 1u : 0u) |
+                        (group[8ul+lane]==wanted ? 1u : 0u) |
+                        (group[12ul+lane]==wanted ? 1u : 0u);
+            }
+            if(hits!=0u)break;
+            i+=16ul;
+        }
+        for(;i<count;i++)if(values[i]==wanted)return (int)i;
+        return -1;
+    }
+public:
+    int Find(byte* slot, byte* key, ulong stride) {
+        byte* header = *((byte**)slot);
+        if (header == null) return -1;
+        ulong count = *((ulong*)&header[8]);
+        byte* data = *((byte**)header);
+        if (stride == 1ul) return FindIntegerWidth<byte>(data,count,key);
+        if (stride == 2ul) return FindIntegerWidth<ushort>(data,count,key);
+        if (stride == 4ul) return FindIntegerWidth<uint>(data,count,key);
+        return FindIntegerWidth<ulong>(data,count,key);
+    }
+}
+#endif
+)BOLT_LIB"},
 {"<bolt-stdlib>/System/Shared.bolt", R"BOLT_LIB(#ifdef BoltStandaloneCore
 import System
 import Bolt.Runtime
@@ -16441,49 +17621,11 @@ R"BOLT_LIB(    if(k==7ul){
         }
         Mutated(ctx,dest);br_drop(type,dest);Put(dest,0ul,copy);
     }
-    int FindIntegerWidth<T>(byte* data, ulong count, byte* key) {
-        // A key borrowed from a packed record can be unaligned.
-        T wanted;
-        Bytes((byte*)&wanted,key,(ulong)sizeof(T));
-        T* values=(T*)data;
-        ulong i=0ul;
-        // Combine independent lane comparisons before resolving the first match.
-        while(count-i>=16ul){
-            T* group=&values[i];
-            uint hits=0u;
-            for(ulong lane=0ul;lane<4ul;lane++){
-                hits |= (group[lane]==wanted ? 1u : 0u) |
-                        (group[4ul+lane]==wanted ? 1u : 0u) |
-                        (group[8ul+lane]==wanted ? 1u : 0u) |
-                        (group[12ul+lane]==wanted ? 1u : 0u);
-            }
-            if(hits!=0u)break;
-            i+=16ul;
-        }
-        for(;i<count;i++)if(values[i]==wanted)return (int)i;
-        return -1;
-    }
-    void FindInteger(byte* type,byte* slot,byte* output,byte* key) {
-        byte* h=Ptr(slot,0ul);*((int*)output)=-1;if(h==null)return;
-        ulong count=Word(h,8ul);
-        if(count==0ul)return;
-        ulong stride=Word(Ptr(type,16ul),8ul);byte* data=Ptr(h,0ul);
-        // Standalone pointer loads are emitted with byte alignment.
-        if(stride==1ul){*((int*)output)=FindIntegerWidth<byte>(data,count,key);return;}
-        if(stride==2ul){*((int*)output)=FindIntegerWidth<ushort>(data,count,key);return;}
-        if(stride==4ul){*((int*)output)=FindIntegerWidth<uint>(data,count,key);return;}
-        if(stride==8ul){*((int*)output)=FindIntegerWidth<ulong>(data,count,key);return;}
-        for(ulong i=0ul;i<count;i++){
-            ulong n=0ul;while(n<stride && data[i*stride+n]==key[n])n++;
-            if(n==stride){*((int*)output)=(int)i;return;}
-        }
-    }
     ulong Count(byte* h) {return h==null ? 0ul : Word(h,8ul);}
     bool EqualValue(byte* type,byte* a,byte* b) {
         byte* ctx=ExecutionMemory.Context();
         if(*(int*)ctx!=0)return false;
-        ulong kind=Word(type,0ul),s)BOLT_LIB"
-R"BOLT_LIB(ize=Word(type,8ul);
+        ulong kind=Word(type,0ul),size=Word(type,8ul);
         if(kind==13ul){
             byte* left=br_unbox(ctx,null,a),right=br_unbox(ctx,null,b);
             if(left==null || right==null)return false;
@@ -16513,7 +17655,8 @@ R"BOLT_LIB(ize=Word(type,8ul);
             byte* equal=Ptr(type,72ul+16ul*Word(type,40ul));
             if(equal!=null)return InvokeEquality(equal,a,b);
             for(ulong i=0ul;i<Word(type,40ul);i++){
-                ulong field=48ul+i*16ul,n=Word(type,field);
+                ulong fie)BOLT_LIB"
+R"BOLT_LIB(ld=48ul+i*16ul,n=Word(type,field);
                 if(!EqualValue(Ptr(type,field+8ul),&a[n],&b[n]))return false;
             }
             return true;
@@ -16527,9 +17670,7 @@ R"BOLT_LIB(ize=Word(type,8ul);
     ulong Mix(ulong a,ulong b) {return a^(b+2654435769ul+(a<<6)+(a>>2));}
     ulong ScalarHash(byte* value,ulong size) {
         if(*(int*)ExecutionMemory.Context()!=0)return 0ul;
-        ulong hash=0ul;
-        for(ulong i=0ul;i<size;i++)hash=Mix(hash,(ulong)value[i]);
-        return hash;
+        return ScalarValueHash.Hash(value,size);
     }
     ulong ValueHash(byte* type,byte* value) {
         byte* ctx=ExecutionMemory.Context();
@@ -16561,8 +17702,7 @@ R"BOLT_LIB(ize=Word(type,8ul);
                 ulong field=48ul+i*16ul;
                 hash=Mix(hash,ValueHash(Ptr(type,field+8ul),&value[Word(type,field)]));
             }
-    )BOLT_LIB"
-R"BOLT_LIB(        return hash;
+            return hash;
         }
         if(kind==8ul || kind==9ul){
             byte* h=Ptr(value,0ul),element=Ptr(type,16ul);
@@ -16595,7 +17735,8 @@ R"BOLT_LIB(        return hash;
     void InsertBuffer(byte* ctx,byte* site,byte* type,byte* slot,ulong at,byte* input,ulong length) {
         if(length==0ul)return;
         ulong count=Count(Ptr(slot,0ul));
-        if(length>2147483647ul-count){Error(ctx,site,Ptr(ctx,72ul),null);return;}
+        if(length>2147483647ul-count){Error(ctx,site,Ptr(ctx,72ul),null);retu)BOLT_LIB"
+R"BOLT_LIB(rn;}
         byte* element=Ptr(type,16ul);ulong stride=Word(element,8ul);
         byte* current=Ptr(slot,0ul);
         if(at==count && current!=null && count+length<=Word(current,16ul)){
@@ -16634,8 +17775,7 @@ R"BOLT_LIB(        return hash;
     }
     // Opcodes follow the table in Builder::call. ToArray has the same element
     // descriptor and one-dimensional header as a buffer, with an exact capacity.
-    void BufferAction(byte* ctx,byte* site,byte* type,byte* slot,int o)BOLT_LIB"
-R"BOLT_LIB(peration,byte* output,byte* a,byte* b) {
+    void BufferAction(byte* ctx,byte* site,byte* type,byte* slot,int operation,byte* output,byte* a,byte* b) {
         byte* h=Ptr(slot,0ul),element=Ptr(type,16ul);
         ulong count=Count(h),stride=Word(element,8ul);
         if(operation==6){
@@ -16669,7 +17809,8 @@ R"BOLT_LIB(peration,byte* output,byte* a,byte* b) {
         if(index<0l){Bounds(ctx,site);return;}
         ulong at=(ulong)index;
         if(operation==0){ReserveBuffer(ctx,site,type,slot,at,false);return;}
-        if(at>count || (operation==3 && at==count)){Bounds(ctx,site);return;}
+        if(at>cou)BOLT_LIB"
+R"BOLT_LIB(nt || (operation==3 && at==count)){Bounds(ctx,site);return;}
         if(operation==2){InsertBuffer(ctx,site,type,slot,at,b,1ul);return;}
         if(h==null)return;
         byte* data=Ptr(h,0ul);
@@ -16714,8 +17855,7 @@ R"BOLT_LIB(peration,byte* output,byte* a,byte* b) {
         if(Word(type,0ul)!=5ul){
             WordSet(r,48ul,i+1ul);return &data[i*Word(Ptr(type,16ul),8ul)];
         }
-        uint scalar=ReadScal)BOLT_LIB"
-R"BOLT_LIB(ar(data,Word(h,8ul),i);
+        uint scalar=ReadScalar(data,Word(h,8ul),i);
         if(scalar==uint.MaxValue){
             byte* ex=Ptr(ctx,168ul);CheckedFailure(ctx,site,ex,Ptr(ex,48ul));return null;
         }
@@ -16754,7 +17894,8 @@ R"BOLT_LIB(ar(data,Word(h,8ul),i);
     void br_catch_end(byte* ctx) {byte* e=Ptr(ctx,48ul);if(e!=null){Put(ctx,48ul,Ptr(e,0ul));DisposeError(e);}}
     void br_rethrow(byte* ctx,byte* site) {
         byte* e=Ptr(ctx,48ul);
-        if(e!=null)br_raise(ctx,site,Ptr(e,8ul),ErrorValue(e));
+        if(e!=null)BOLT_LIB"
+R"BOLT_LIB()br_raise(ctx,site,Ptr(e,8ul),ErrorValue(e));
     }
     void br_error_suspend(byte* ctx,byte* dest) {Put(dest,0ul,Ptr(ctx,40ul));Put(ctx,40ul,null);*((int*)ctx)=0;}
     void br_error_restore(byte* ctx,byte* dest) {
@@ -16799,8 +17940,7 @@ R"BOLT_LIB(ar(data,Word(h,8ul),i);
         data[previous]=32;data[previous+1ul]=32;data[previous+2ul]=97;data[previous+3ul]=116;data[previous+4ul]=32;
         Bytes(&data[previous+5ul],method,n);ulong at=previous+5ul+n;
         if(site!=null){
-            data[at++]=32;data[at++]=)BOLT_LIB"
-R"BOLT_LIB(97;data[at++]=116;data[at++]=32;
+            data[at++]=32;data[at++]=97;data[at++]=116;data[at++]=32;
             Bytes(&data[at],&site[file],length);at+=length;
             data[at++]=58;Bytes(&data[at],site,line);at+=line;
         }

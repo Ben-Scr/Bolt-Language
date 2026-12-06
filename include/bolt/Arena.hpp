@@ -99,6 +99,11 @@ public:
     Arena(Arena&&)=delete;
     ~Arena(){cleanup();blocks_.clear();auto i=std::find(arenas.begin(),arenas.end(),this);if(i!=arenas.end())arenas.erase(i);}
     void* allocate(std::size_t bytes,std::size_t alignment=alignof(std::max_align_t)){return do_allocate(bytes,alignment);}
+    void remove_root(void* value) noexcept {
+        for(auto i=roots_.end();i!=roots_.begin();){
+            if((--i)->address==value){roots_.erase(i);return;}
+        }
+    }
     void add_root(void* p,std::function<void(void*)> cleanup_fn){check();roots_.push_back({p,std::move(cleanup_fn)});}
     void reset(){check();cleanup();for(auto& b:blocks_)b.offset=0;used_=0;}
     void dispose(){if(disposed_)return;check();cleanup();blocks_.clear();used_=capacity_=0;disposed_=true;}
@@ -112,6 +117,7 @@ public:
     std::size_t peak()const noexcept{return peak_;}
     std::size_t limit()const noexcept{return limit_;}
     bool disposed()const noexcept{return disposed_;}
+    std::size_t BoltHash() const noexcept { return std::hash<const Arena*>{}(this); }
 };
 inline Arena* owner_of(const void* p) noexcept {if(p)for(auto* a:arenas)if(a->owns(p))return a;return nullptr;}
 inline std::pmr::memory_resource* resource(Arena* a) noexcept {return a?static_cast<std::pmr::memory_resource*>(a):std::pmr::new_delete_resource();}

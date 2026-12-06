@@ -905,43 +905,6 @@ public:
         }
         Mutated(ctx,dest);br_drop(type,dest);Put(dest,0ul,copy);
     }
-    int FindIntegerWidth<T>(byte* data, ulong count, byte* key) {
-        // A key borrowed from a packed record can be unaligned.
-        T wanted;
-        Bytes((byte*)&wanted,key,(ulong)sizeof(T));
-        T* values=(T*)data;
-        ulong i=0ul;
-        // Combine independent lane comparisons before resolving the first match.
-        while(count-i>=16ul){
-            T* group=&values[i];
-            uint hits=0u;
-            for(ulong lane=0ul;lane<4ul;lane++){
-                hits |= (group[lane]==wanted ? 1u : 0u) |
-                        (group[4ul+lane]==wanted ? 1u : 0u) |
-                        (group[8ul+lane]==wanted ? 1u : 0u) |
-                        (group[12ul+lane]==wanted ? 1u : 0u);
-            }
-            if(hits!=0u)break;
-            i+=16ul;
-        }
-        for(;i<count;i++)if(values[i]==wanted)return (int)i;
-        return -1;
-    }
-    void FindInteger(byte* type,byte* slot,byte* output,byte* key) {
-        byte* h=Ptr(slot,0ul);*((int*)output)=-1;if(h==null)return;
-        ulong count=Word(h,8ul);
-        if(count==0ul)return;
-        ulong stride=Word(Ptr(type,16ul),8ul);byte* data=Ptr(h,0ul);
-        // Standalone pointer loads are emitted with byte alignment.
-        if(stride==1ul){*((int*)output)=FindIntegerWidth<byte>(data,count,key);return;}
-        if(stride==2ul){*((int*)output)=FindIntegerWidth<ushort>(data,count,key);return;}
-        if(stride==4ul){*((int*)output)=FindIntegerWidth<uint>(data,count,key);return;}
-        if(stride==8ul){*((int*)output)=FindIntegerWidth<ulong>(data,count,key);return;}
-        for(ulong i=0ul;i<count;i++){
-            ulong n=0ul;while(n<stride && data[i*stride+n]==key[n])n++;
-            if(n==stride){*((int*)output)=(int)i;return;}
-        }
-    }
     ulong Count(byte* h) {return h==null ? 0ul : Word(h,8ul);}
     bool EqualValue(byte* type,byte* a,byte* b) {
         byte* ctx=ExecutionMemory.Context();
@@ -990,9 +953,7 @@ public:
     ulong Mix(ulong a,ulong b) {return a^(b+2654435769ul+(a<<6)+(a>>2));}
     ulong ScalarHash(byte* value,ulong size) {
         if(*(int*)ExecutionMemory.Context()!=0)return 0ul;
-        ulong hash=0ul;
-        for(ulong i=0ul;i<size;i++)hash=Mix(hash,(ulong)value[i]);
-        return hash;
+        return ScalarValueHash.Hash(value,size);
     }
     ulong ValueHash(byte* type,byte* value) {
         byte* ctx=ExecutionMemory.Context();

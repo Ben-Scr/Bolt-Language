@@ -56,9 +56,23 @@ public:
 """)
     source = """
 import System.IO
+public class LibraryFault : System.IOException {
+public:
+    int Code;
+    LibraryFault(string message, int code) : base(message), Code(code) {}
+}
+public abstract class Callback { public: abstract void Fail(); }
 public static class Scores {
 public:
     int Value(Shape& shape) { return 10 + Counter.Next() + Counter.Evaluate(shape); }
+    void Rethrow(Callback& callback) {
+        try { callback.Fail(); }
+        catch(System.DirectoryNotFoundException& wrong) { throw System.Exception("wrong catch"); }
+        catch(LibraryFault& error) {
+            if(error.Code!=73 || error.Message!="cross")throw System.Exception("lost library fields");
+            throw;
+        }
+    }
     MemoryStream Append(MemoryStream value) { value.WriteByte(42); return value; }
     int NextByte(Stream& stream) { return stream.ReadByte(); }
 }
@@ -69,6 +83,12 @@ public static class Bridge { public: int Value(Shape& shape) { return Scores.Val
 """, ["Scores"])
     app = project(root, "Game", "executable", """
 import System.IO
+public class ApplicationFault : LibraryFault {
+public:
+    string Detail;
+    ApplicationFault() : base("cross",73), Detail("app") {}
+}
+public class FailingCallback : Callback { public: override void Fail() { throw ApplicationFault(); } }
 public class Derived : Shape { public: override int Score() { return 20; } }
 public static class Program {
 public:
@@ -79,6 +99,13 @@ public:
             throw Exception("Lost the shared stream state across a project library");
         copy.Dispose();
         if(original.CanRead) throw Exception("Copied stream did not close the shared state");
+        FailingCallback callback;
+        bool caught=false;
+        try { Scores.Rethrow(callback); }
+        catch(ApplicationFault& error) {
+            caught=error.Detail=="app" && error.Message=="cross" && error.StackTrace.Contains("Fail");
+        }
+        if(!caught)throw System.Exception("lost rethrown application exception");
         Derived shape;
         Print(Bridge.Value(shape));
         Print(Counter.Echo<int>(Counter.Next()));

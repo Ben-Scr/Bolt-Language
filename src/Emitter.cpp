@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <bolt/Frontend.hpp>
+#include "SourceFailure.hpp"
 #include <bolt/Version.hpp>
 #include <bolt/native/Layout.hpp>
 #include <bolt/Types.hpp>
@@ -233,6 +234,39 @@ namespace bolt {
                 if(!method)throw std::runtime_error("missing Bolt thread operation: "+name);
                 return class_type(kernel->name)+"::"+method_name(*method);
             }
+            // Layout order visits contained types first. Only records whose
+            // fields support a no-throw commit participate in staged assignment.
+            std::map<std::string,bool> staged_records;
+            void record_assignment(const Class& c) {
+                if(c.is_static || c.is_interface || !c.base.empty() || c.name=="Bolt.Runtime.ThreadHandle" ||
+                   c.name=="Bolt.Runtime.IO.StreamHandle") return;
+                for(const auto& method:c.methods) {
+                    if(method.is_destructor || (method.is_constructor && method.parameters.size()==1 &&
+                       referred(method.parameters.front().type)==c.name)) return;
+                }
+                bool managed=false;
+                std::string own_fields,other_fields;
+                for(const auto& field:c.fields) if(!field.is_static) {
+                    const auto& type=field.type;
+                    if(type=="string" || is_array(type) || is_collection(type)) managed=true;
+                    else if(const auto item=staged_records.find(type);item!=staged_records.end()) managed|=item->second;
+                    else if(!is_numeric(type) && type!="bool" && type!="char" && !is_pointer(type) && !program.find_enum(type)) return;
+                    if(!own_fields.empty()){own_fields+=", ";other_fields+=", ";}
+                    own_fields+=field_name(field.name);
+                    other_fields+="other."+field_name(field.name);
+                }
+                staged_records.emplace(c.name,managed);
+                if(!managed) return;
+                const auto type=class_type(c.name);
+                line("public:");
+                line("template<class Next> void bolt_stage_copy(const "+type+"& other, Next& next) {");
+                line("    bolt::native::stage_record_fields(std::tie("+own_fields+"), std::tie("+other_fields+"), next);");
+                line("}");
+                line(type+"& operator=(const "+type+"& other) {");
+                line("    if (this!=&other) { auto done=[]{}; bolt_stage_copy(other,done); }");
+                line("    return *this;");
+                line("}");
+            }
             void handle_lifetime(const Class& owner,const Class& lifetime,const std::string& field) {
                 const auto handle=class_type(owner.name), ptr=field_name(field);
                 const auto operation=[&](const char* name) {
@@ -430,6 +464,8 @@ namespace bolt {
                 }
                 if(!m.operator_symbol.empty())for(auto& t:types)t=referred(t);
                 auto args=add_arguments(body,e.args,1,types,constants);
+                if(const auto* failure=source_failure(*program.find_class(e.owner),m))
+                    return block_expression("void",body+"throw "+cpp_type(failure->type)+"("+args+");");
                 if(m.native_abi=="C") {
                     args.clear();for(std::size_t i=0;i<m.parameters.size();++i){if(i)args+=", ";const auto& p=m.parameters[i];const auto type=referred(p.type);const auto v="b_arg"+std::to_string(i);
                         if(type=="string") {
@@ -884,7 +920,7 @@ namespace bolt {
                     if(s.alternative){--indent;line("} catch (...) { auto b_pending = std::current_exception(); "+guard+".Run(); std::rethrow_exception(b_pending); }");line(guard+".Run();");--indent;line("}");}
                 } else if(s.kind==K::Throw) {
                     if(s.expression && derives_from(program,referred(s.expression->type),"System.Exception"))
-                        line("("+expression(*s.expression)+").BoltThrowCopy();");
+                        line("try { ("+expression(*s.expression)+").BoltThrowCopy(); }"+catch_at(s.token.at));
                     else line(s.expression?"throw "+expression(*s.expression)+";":"throw;");
                 }
                 else if(s.kind==K::Return)line(s.expression?"return "+cast_to(method_return,expression(*s.expression))+";":"return;");
@@ -1062,6 +1098,7 @@ namespace bolt {
                 line("bolt::native::ObjectPointer BoltClone(bolt::memory::Arena* destination=nullptr) const override { return Get().BoltClone(destination); }");
                 line("bool BoltObjectEquals(const bolt::native::ObjectRoot& other) const override { auto copy=other.BoltClone(); return Get().BoltObjectEquals(*copy); }");
                 line("std::size_t BoltObjectHash() const override { return Get().BoltObjectHash(); }");
+                line("std::string BoltFormat() const override { return Get().BoltFormat(); }");
                 line("std::size_t BoltHash() const { return BoltObjectHash(); }");
                 line("bool operator==(const "+box+"& other) const { return Get().BoltObjectEquals(other.Get()); }");
                 for(const auto* m:interface_methods(c))line(cpp_type(m->type)+" "+method_name(*m)+"("+parameters(*m)+")"+accessor_const(*m)+" override;");
@@ -1330,6 +1367,7 @@ namespace bolt {
                         else if(m.is_constructor)line(class_type(c.name)+"("+parameters(m,true)+");");
                         else line(std::string(m.is_static?"static ":m.is_virtual&&!c.is_struct?"virtual ":"")+cpp_type(m.type)+" "+method_name(m)+"("+parameters(m,true)+")"+accessor_const(m)+(m.is_override&&!c.is_struct?" override":"")+(m.is_sealed&&m.is_virtual&&!c.is_struct?" final":"")+(m.is_abstract?" = 0":"")+";");
                     }
+                    record_assignment(c);
                     equality(c);
                     if(!c.is_static&&!c.is_interface&&!c.is_abstract&&!c.is_struct) {
                         line("public:");
@@ -1524,7 +1562,8 @@ namespace bolt {
             return emit_entry(prepare_cpp_emission(program),mobile);
         if(!program.preprocessor.defines.contains("BoltCppCompatibility") &&
            std::any_of(program.classes.begin(), program.classes.end(), [](const Class& c) {
-               return emitted_class(c) && !c.is_native && c.token.at.file=="<bolt-stdlib>/System/Ecs.bolt";
+               return emitted_class(c) && !c.is_native && (c.token.at.file=="<bolt-stdlib>/System/Ecs.bolt" ||
+                      c.token.at.file=="<bolt-stdlib>/System/HostedExceptions.bolt");
            }))
             return emit_entry(prepare_cpp_emission(program),mobile);
         struct ContextGuard { const Program* previous; explicit ContextGuard(const Program& p):previous(type_context){type_context=&p;} ~ContextGuard(){type_context=previous;} } context(program);
