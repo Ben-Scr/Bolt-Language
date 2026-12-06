@@ -8,7 +8,7 @@ Gemessen am 6. Dezember 2026 auf einem AMD EPYC 9V74. Ausgangspunkt war `e528069
 | `LinkedList<int>.Contains` | 358,77 | 40,94 | 36,76 | 8,76× |
 | POSIX-Pfade mit `..` normalisieren | 929,66 | 23,83 | 19,33 | 39,00× |
 | `Span<int>.CopyTo`, überlappend und disjunkt | 44,43 | 26,26 | 13,29 | 1,69× |
-| UTF-8-Rundlauf, 12,288 Wiederholungen | 1230,94 | 489,84 | 437,03 | 2,51× |
+| UTF-8-Rundlauf, 12 288 Wiederholungen | 1230,94 | 489,84 | 437,03 | 2,51× |
 | `StartsWith`/`EndsWith`, 200 Mio. Schleifendurchläufe | 339,16 | 279,11 | 273,27 | 1,22× |
 
 ## Messverfahren
