@@ -1,23 +1,111 @@
 #if Web || Android || IOS
+import System
 namespace Bolt.Runtime;
 
-[Native("bolt::platform::HostConsole")]
 public static class HostConsole
 {
 public:
-    void Write(const string& text);
-    void WriteLine(const string& text);
-    string ReadLine();
-    void ClearDisplay();
+    void Write(const string& text) {
+        ulong length=0ul;
+        byte* data=NativeString.Bytes(text,length);
+        if(length==0ul)return;
+#if X86 || ARM32
+        Bolt.Runtime.PortableConsoleApi.Write(data,1u,(uint)length,Bolt.Runtime.PortableConsoleApi.Output());
+#else
+        Bolt.Runtime.PortableConsoleApi.Write(data,1ul,length,Bolt.Runtime.PortableConsoleApi.Output());
+#endif
+    }
+    void WriteLine(const string& text) {
+        Write(text);
+        Bolt.Runtime.PortableConsoleApi.Put(10);
+        Bolt.Runtime.PortableConsoleApi.Flush(Bolt.Runtime.PortableConsoleApi.Output());
+    }
+    string ReadLine() {
+        // Keep prompts visible and consume exactly one line from the C stream.
+        // getline on these targets removed LF and preserved CR and embedded NUL.
+        Bolt.Runtime.PortableConsoleApi.Flush(Bolt.Runtime.PortableConsoleApi.Output());
+        ConsoleBuffer local;
+        byte* data=(byte*)&local;
+        byte* heap=null;
+        ulong length=0ul, capacity=(ulong)sizeof(ConsoleBuffer);
+        try {
+            while(true) {
+                int unit=Bolt.Runtime.PortableConsoleApi.Get();
+                if(unit<0 || unit==10)break;
+                if(length==capacity) {
+                    ulong maximum=MemoryOps.MaximumSize();
+                    if(capacity==maximum)throw OutOfMemoryException("Console input is too large.");
+                    capacity=capacity>maximum/2ul ? maximum : capacity*2ul;
+#if X86 || ARM32
+                    byte* next=(byte*)Bolt.Runtime.PortableConsoleApi.Resize(heap,(uint)capacity);
+#else
+                    byte* next=(byte*)Bolt.Runtime.PortableConsoleApi.Resize(heap,capacity);
+#endif
+                    if(next==null)throw OutOfMemoryException("Cannot grow the console input buffer.");
+                    if(heap==null)for(ulong i=0ul;i<length;i++)next[i]=data[i];
+                    heap=next;data=next;
+                }
+                data[length++]=(byte)unit;
+            }
+            return NativeString.FromUtf8(data,length);
+        } finally { Bolt.Runtime.PortableConsoleApi.Free(heap); }
+    }
+    void ClearDisplay() {
+#ifdef Web
+        Bolt.Runtime.PortableConsoleApi.ClearBrowser();
+#else
+        if(Bolt.Runtime.PortableConsoleApi.IsTerminal(1)!=0){
+            Bolt.Runtime.PortableConsoleApi.Put(27);
+            Write("[2J");
+            Bolt.Runtime.PortableConsoleApi.Put(27);
+            Write("[H");
+            Bolt.Runtime.PortableConsoleApi.Flush(Bolt.Runtime.PortableConsoleApi.Output());
+        }
+#endif
+    }
 }
 
-[Native("bolt::platform::HostDateTime")]
 public static class HostDateTime
 {
+private:
+    void LocalTime(long seconds, Bolt.Runtime.HostTime.Calendar& calendar)
+    {
+        // The checked cast to the SDK's time_t preserves overflow on 32-bit Android.
+        Bolt.Runtime.HostTime.TimeValue stamp = (Bolt.Runtime.HostTime.TimeValue)seconds;
+        if (Bolt.Runtime.HostTime.LocalTime(&stamp, &calendar) == null)
+            throw ArgumentOutOfRangeException("Local time is outside the platform-supported range.");
+    }
 public:
-    long UtcNowTicks();
-    long OffsetSeconds(long ticks);
-    long LocalMidnightTicks(long ticks);
-}
+    long UtcNowTicks()
+    {
+        Bolt.Runtime.HostTime.ClockSample sample;
+        if (Bolt.Runtime.HostTime.ReadClock(0, &sample) != 0)
+            throw InvalidOperationException("Cannot read the realtime clock.");
+        return sample.tv_sec * 10000000l + sample.tv_nsec / 100l;
+    }
 
+    long OffsetSeconds(long ticks)
+    {
+        Bolt.Runtime.HostTime.Calendar calendar;
+        LocalTime(CalendarMath.FloorDiv(ticks, 10000000l), calendar);
+        return calendar.tm_gmtoff;
+    }
+
+    long LocalMidnightTicks(long ticks)
+    {
+        Bolt.Runtime.HostTime.Calendar calendar, checked;
+        LocalTime(CalendarMath.FloorDiv(ticks, 10000000l), calendar);
+        calendar.tm_sec = 0;
+        calendar.tm_min = 0;
+        calendar.tm_hour = 0;
+        calendar.tm_isdst = -1;
+        long midnight = Bolt.Runtime.HostTime.MakeTime(&calendar);
+        // -1 can be a valid time. Check the normalized date after mktime.
+        LocalTime(midnight, checked);
+        if (checked.tm_year != calendar.tm_year || checked.tm_mon != calendar.tm_mon ||
+            checked.tm_mday != calendar.tm_mday)
+            throw ArgumentOutOfRangeException("Local midnight is outside the platform-supported range.");
+        return midnight * 10000000l;
+    }
+}
 #endif

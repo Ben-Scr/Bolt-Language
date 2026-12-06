@@ -1,4 +1,7 @@
-#if BoltStandaloneCore && (Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64)))
+#if (BoltStandaloneCore && (Windows || MacOS || FreeBSD)) || ((Windows || MacOS || FreeBSD || Linux) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
+#if Android || IOS || Web
+#define BoltPortableStream
+#endif
 import System
 import Bolt.Runtime
 import Bolt.Runtime.IO
@@ -34,6 +37,8 @@ protected:
         uint creation = m == 6 ? 4u : (uint)m;
         s->Handle = Bolt.Runtime.StandaloneWindows.OpenFile((ushort*)&name[0], rights, 3u, null, creation, 128u, null);
         if (*((long*)&s->Handle) == -1l) WindowsPath.Fail(Bolt.Runtime.Windows.GetLastError(), "Open", path);
+#elif BoltPortableStream
+        s->Descriptor = PortableStreamFile.Open(path, mode, access);
 #elif MacOS || FreeBSD
         s->Descriptor = BsdStreamFile.Open(path, mode, access);
 #else
@@ -43,8 +48,12 @@ protected:
         if (m == 1) flags |= 128;
         if (m == 2 || m == 5) flags |= 512;
         if (m == 6) flags |= 1024;
-        s->Descriptor = Bolt.Runtime.LinuxFile.OpenAt(-100, &name[0], flags, 438u);
-        if (s->Descriptor < 0) LinuxPath.Fail(path, LinuxPath.Error());
+        while (true) {
+            s->Descriptor = Bolt.Runtime.LinuxFile.OpenAt(-100, &name[0], flags, 438u);
+            if (s->Descriptor >= 0) break;
+            int error = LinuxPath.Error();
+            if (error != 4) LinuxPath.Fail(path, error);
+        }
 #endif
         s->File = true;
         if (s->Append) s->Cursor = FileSeek(0l, 2);
@@ -52,9 +61,12 @@ protected:
     byte[] Snapshot()
     {
         StreamState* s = resource.State;
-        byte[] result = new byte[(int)s->Size];
-        if (s->Size > 0l) MemoryOps.Copy(&result[0], s->Data, (ulong)s->Size);
-        return result;
+        StreamLifetime.Lock(s);
+        try {
+            byte[] result = new byte[(int)s->Size];
+            if (s->Size > 0l) StreamTransfer.Copy(&result[0], s->Data, (ulong)s->Size);
+            return result;
+        } finally { StreamLifetime.Unlock(s); }
     }
 private:
     void RequireOpen()
@@ -68,10 +80,10 @@ private:
         if (size > int.MaxValue) throw IOException("Memory stream exceeds the array size limit.");
         long capacity = s->Capacity * 2l;
         if (capacity < size || capacity > int.MaxValue) capacity = size;
-        byte* data = StandaloneCore.Allocate((ulong)capacity);
+        byte* data = ResourceStorage.Allocate((ulong)capacity);
         if (data == null) throw OutOfMemoryException("Cannot grow memory stream.");
-        MemoryOps.Copy(data, s->Data, (ulong)s->Size);
-        StandaloneCore.Free(s->Data);
+        StreamTransfer.Copy(data, s->Data, (ulong)s->Size);
+        ResourceStorage.Free(s->Data);
         s->Data = data;
         s->Capacity = capacity;
     }
@@ -88,6 +100,8 @@ private:
         long pos = 0l;
         if (Bolt.Runtime.StandaloneWindows.PositionFile(resource.State->Handle, offset, &pos, (uint)origin) == 0)
             throw IOException("Cannot seek file stream.");
+#elif BoltPortableStream
+        long pos = PortableStreamFile.Seek(resource.State->Descriptor, offset, origin);
 #else
         long pos = Bolt.Runtime.StandalonePosix.Seek(resource.State->Descriptor, offset, origin);
         if (pos < 0l) throw IOException("Cannot seek file stream.");
@@ -101,26 +115,63 @@ private:
         if (Bolt.Runtime.StandaloneWindows.FileSize(resource.State->Handle, (Bolt.Runtime.Windows.LargeInteger*)&length) == 0)
             throw IOException("Cannot read file length.");
         return length;
-#elif MacOS || FreeBSD
-        return BsdStreamFile.Length(resource.State->Descriptor);
+#elif BoltPortableStream
+        return PortableStreamFile.Length(resource.State->Descriptor);
 #else
-        ulong[] status = new ulong[32];
-        if (Bolt.Runtime.LinuxFile.Status(resource.State->Descriptor, &status[0]) != 0) throw IOException("Cannot read file length.");
-        return ((long*)&status[0])[6];
+        PosixFileStatus status;
+        if (PosixFileStatus.Read(resource.State->Descriptor, status) != 0) throw IOException("Cannot read file length.");
+        return status.Size;
 #endif
     }
 #ifndef Windows
-    int FileError()
+    bool Interrupted()
     {
-#ifdef Linux
-        return LinuxPath.Error();
+#ifdef BoltPortableStream
+        return PortableStreamFile.Interrupted();
+#elif Linux
+        return LinuxPath.Error() == 4;
 #else
-        return *Bolt.Runtime.MacOS.ErrnoLocation();
+        return *Bolt.Runtime.MacOS.ErrnoLocation() == 4;
 #endif
     }
 #endif
 protected:
     int ReadRaw(byte* buffer, int count)
+    {
+        StreamState* state = resource.State;
+        StreamLifetime.Lock(state);
+        try { return ReadUnlocked(buffer, count); }
+        finally { StreamLifetime.Unlock(state); }
+    }
+    void WriteRaw(const byte* buffer, int count)
+    {
+        StreamState* state = resource.State;
+        StreamLifetime.Lock(state);
+        try { WriteUnlocked(buffer, count); }
+        finally { StreamLifetime.Unlock(state); }
+    }
+    void WriteTextBytes(const byte* buffer, ulong size)
+    {
+        // Keep one lock for a logical write, even if the OS needs several calls.
+        StreamState* s = resource.State;
+        StreamLifetime.Lock(s);
+        try {
+            if (size <= (ulong)int.MaxValue) {
+                WriteUnlocked(buffer, (int)size);
+                return;
+            }
+            RequireOpen();
+            if (!s->Writable) throw NotSupportedException("The stream is not writable.");
+            if (!s->File) throw IOException("Memory stream exceeds the array size limit.");
+            for (ulong at = 0ul; at < size;) {
+                int count = size - at > (ulong)int.MaxValue ? int.MaxValue : (int)(size - at);
+                WriteUnlocked(&buffer[at], count);
+                at += (ulong)count;
+            }
+        } finally { StreamLifetime.Unlock(s); }
+    }
+private:
+    int ReadUnlocked(byte* buffer, int count)
     {
         RequireOpen();
         StreamState* s = resource.State;
@@ -129,7 +180,7 @@ protected:
         if (!s->File) {
             if (s->Cursor >= s->Size) return 0;
             if (count > s->Size - s->Cursor) count = (int)(s->Size - s->Cursor);
-            MemoryOps.Copy(buffer, &s->Data[s->Cursor], (ulong)count);
+            StreamTransfer.Copy(buffer, &s->Data[s->Cursor], (ulong)count);
         } else {
 #ifdef Windows
             uint received = 0u;
@@ -138,16 +189,20 @@ protected:
             count = (int)received;
 #else
             while (true) {
-                long received = Bolt.Runtime.ProcessApi.Read(s->Descriptor, buffer, (ulong)count);
+#ifdef BoltPortableStream
+                long received = Bolt.Runtime.PortableFileApi.Read(s->Descriptor, buffer, (uint)count);
+#else
+                long received = Bolt.Runtime.ProcessApi.Read(s->Descriptor, buffer, (uint)count);
+#endif
                 if (received >= 0l) { count = (int)received; break; }
-                if (FileError() != 4) throw IOException("File read failed.");
+                if (!Interrupted()) throw IOException("File read failed.");
             }
 #endif
         }
         s->Cursor += count;
         return count;
     }
-    void WriteRaw(const byte* buffer, int count)
+    void WriteUnlocked(const byte* buffer, int count)
     {
         RequireOpen();
         StreamState* s = resource.State;
@@ -156,7 +211,7 @@ protected:
         if (!s->File) {
             if (s->Cursor > int.MaxValue - count) throw IOException("Memory stream exceeds the array size limit.");
             Reserve(s->Cursor + count);
-            MemoryOps.Copy(&s->Data[s->Cursor], buffer, (ulong)count);
+            StreamTransfer.Copy(&s->Data[s->Cursor], buffer, (ulong)count);
             s->Cursor += count;
             if (s->Cursor > s->Size) s->Size = s->Cursor;
             return;
@@ -179,9 +234,13 @@ protected:
             if (Bolt.Runtime.StandaloneWindows.WriteBytes(s->Handle, buffer[offset], (uint)(count - offset), &n, operation) == 0)
                 throw IOException("File write failed.");
 #else
+#ifdef BoltPortableStream
+            long n = Bolt.Runtime.PortableFileApi.Write(s->Descriptor, &buffer[offset], (uint)(count - offset));
+#else
             long n = Bolt.Runtime.StandalonePosix.WriteBytes(s->Descriptor, buffer[offset], (ulong)(count - offset));
+#endif
             if (n < 0l) {
-                if (FileError() == 4) continue;
+                if (Interrupted()) continue;
                 throw IOException("File write failed.");
             }
 #endif
@@ -191,12 +250,67 @@ protected:
         }
         if (s->Append) s->Cursor = FileSeek(0l, 1);
     }
+    long SeekUnlocked(long offset, SeekOrigin origin)
+    {
+        RequireOpen();
+        if ((int)origin < 0 || (int)origin > 2) throw ArgumentException("Invalid seek origin.");
+        StreamState* s = resource.State;
+        long end = origin == SeekOrigin.End ? (s->File ? FileLength() : s->Size) : 0l;
+        long pos = (origin == SeekOrigin.Current ? s->Cursor : end) + offset;
+        if (pos < 0l) throw ArgumentOutOfRangeException("Negative stream position.");
+        resource.State->Cursor = resource.State->File ? FileSeek(pos, 0) : pos;
+        return resource.State->Cursor;
+    }
+    void SetLengthUnlocked(long length)
+    {
+        if (length < 0l) throw ArgumentOutOfRangeException("Negative stream length.");
+        RequireOpen();
+        StreamState* s = resource.State;
+        if (!s->Writable) throw NotSupportedException("The stream is not writable.");
+        if (s->File) {
+#ifdef Windows
+            long old = s->Cursor;
+            FileSeek(length, 0);
+            if (Bolt.Runtime.StandaloneWindows.TruncateFile(s->Handle) == 0) {
+                FileSeek(old, 0); throw IOException("Cannot resize file.");
+            }
+#elif BoltPortableStream
+            PortableStreamFile.Resize(s->Descriptor, length);
+#elif MacOS || FreeBSD
+            if (Bolt.Runtime.BsdStreamApi.Truncate(s->Descriptor, length) != 0) throw IOException("Cannot resize file.");
+#else
+            if (Bolt.Runtime.LinuxFile.Truncate(s->Descriptor, length) != 0) throw IOException("Cannot resize file.");
+#endif
+            s->Cursor = FileSeek(s->Cursor < length ? s->Cursor : length, 0);
+        } else {
+            if (length > int.MaxValue) throw ArgumentOutOfRangeException("Memory stream is too large.");
+            Reserve(length);
+            if (length < s->Size) StreamTransfer.Fill(&s->Data[length], (byte)0, (ulong)(s->Size - length));
+            s->Size = length;
+            if (s->Cursor > length) s->Cursor = length;
+        }
+    }
+    bool Capability(int flag)
+    {
+        StreamState* s = resource.State;
+        if (s == null) return false;
+        StreamLifetime.Lock(s);
+        try { return !s->Closed && (flag == 0 || (flag == 1 ? s->Readable : s->Writable)); }
+        finally { StreamLifetime.Unlock(s); }
+    }
+    long Measure(bool position)
+    {
+        StreamState* s = resource.State;
+        StreamLifetime.Lock(s);
+        try { RequireOpen(); return position ? s->Cursor : (s->File ? FileLength() : s->Size); }
+        finally { StreamLifetime.Unlock(s); }
+    }
 public:
-    bool CanRead => resource.State != null && !resource.State->Closed && resource.State->Readable;
-    bool CanWrite => resource.State != null && !resource.State->Closed && resource.State->Writable;
-    bool CanSeek => resource.State != null && !resource.State->Closed;
-    long Length { get { RequireOpen(); return resource.State->File ? FileLength() : resource.State->Size; } }
-    long Position { get { RequireOpen(); return resource.State->Cursor; } }
+    bool CanRead => Capability(1);
+    bool CanWrite => Capability(2);
+    bool CanSeek => Capability(0);
+    long Length => Measure(false);
+    long Position => Measure(true);
     int Read(byte[]& buffer, int offset = 0, int count = -1)
     {
         count = Count(buffer.Length, offset, count);
@@ -205,18 +319,21 @@ public:
     int ReadByte() { byte value = 0; return ReadRaw(&value, 1) == 0 ? -1 : (int)value; }
     byte[] ReadAllBytes()
     {
-        RequireOpen();
         StreamState* s = resource.State;
-        if (!s->Readable) throw NotSupportedException("The stream is not readable.");
-        if (!s->File) {
-            int remaining = s->Cursor < s->Size ? (int)(s->Size - s->Cursor) : 0;
-            byte[] result = new byte[remaining];
-            if (remaining > 0) {
-                MemoryOps.Copy(&result[0], &s->Data[s->Cursor], (ulong)remaining);
-                s->Cursor = s->Size;
+        StreamLifetime.Lock(s);
+        try {
+            RequireOpen();
+            if (!s->Readable) throw NotSupportedException("The stream is not readable.");
+            if (!s->File) {
+                int remaining = s->Cursor < s->Size ? (int)(s->Size - s->Cursor) : 0;
+                byte[] result = new byte[remaining];
+                if (remaining > 0) {
+                    StreamTransfer.Copy(&result[0], &s->Data[s->Cursor], (ulong)remaining);
+                    s->Cursor = s->Size;
+                }
+                return result;
             }
-            return result;
-        }
+        } finally { StreamLifetime.Unlock(s); }
         Bolt.Runtime.Buffer<byte> data;
         byte[] chunk = new byte[8192];
         while (true) {
@@ -235,39 +352,17 @@ public:
     void WriteByte(byte value) { WriteRaw(&value, 1); }
     long Seek(long offset, SeekOrigin origin = SeekOrigin.Begin)
     {
-        RequireOpen();
-        if ((int)origin < 0 || (int)origin > 2) throw ArgumentException("Invalid seek origin.");
-        long pos = (origin == SeekOrigin.Begin ? 0l : (origin == SeekOrigin.Current ? Position : Length)) + offset;
-        if (pos < 0l) throw ArgumentOutOfRangeException("Negative stream position.");
-        resource.State->Cursor = resource.State->File ? FileSeek(pos, 0) : pos;
-        return resource.State->Cursor;
+        StreamState* state = resource.State;
+        StreamLifetime.Lock(state);
+        try { return SeekUnlocked(offset, origin); }
+        finally { StreamLifetime.Unlock(state); }
     }
     void SetLength(long length)
     {
-        if (length < 0l) throw ArgumentOutOfRangeException("Negative stream length.");
-        RequireOpen();
-        StreamState* s = resource.State;
-        if (!s->Writable) throw NotSupportedException("The stream is not writable.");
-        if (s->File) {
-#ifdef Windows
-            long old = Position;
-            FileSeek(length, 0);
-            if (Bolt.Runtime.StandaloneWindows.TruncateFile(s->Handle) == 0) {
-                FileSeek(old, 0); throw IOException("Cannot resize file.");
-            }
-#elif MacOS || FreeBSD
-            if (Bolt.Runtime.BsdStreamApi.Truncate(s->Descriptor, length) != 0) throw IOException("Cannot resize file.");
-#else
-            if (Bolt.Runtime.LinuxFile.Truncate(s->Descriptor, length) != 0) throw IOException("Cannot resize file.");
-#endif
-            s->Cursor = FileSeek(s->Cursor < length ? s->Cursor : length, 0);
-        } else {
-            if (length > int.MaxValue) throw ArgumentOutOfRangeException("Memory stream is too large.");
-            Reserve(length);
-            if (length < s->Size) MemoryOps.Set(&s->Data[length], (byte)0, (ulong)(s->Size - length));
-            s->Size = length;
-            if (s->Cursor > length) s->Cursor = length;
-        }
+        StreamState* state = resource.State;
+        StreamLifetime.Lock(state);
+        try { SetLengthUnlocked(length); }
+        finally { StreamLifetime.Unlock(state); }
     }
     void CopyTo(Stream& destination, int bufferSize = 81920)
     {
@@ -280,19 +375,19 @@ public:
             destination.Write(chunk, 0, n);
         }
     }
-    void Flush() { RequireOpen(); } // File writes go directly to the OS.
+    void Flush()
+    {
+        // Stream writes already reach the OS before Write returns.
+        StreamState* s = resource.State;
+        StreamLifetime.Lock(s);
+        try { RequireOpen(); } finally { StreamLifetime.Unlock(s); }
+    }
     void Close()
     {
         StreamState* s = resource.State;
-        if (s == null || s->Closed) return;
-        s->Closed = true;
-        if (s->File) {
-#ifdef Windows
-            if (Bolt.Runtime.StandaloneWindows.Close(s->Handle) == 0) throw IOException("Cannot close file.");
-#else
-            if (Bolt.Runtime.ProcessApi.Close(s->Descriptor) != 0) throw IOException("Cannot close file.");
-#endif
-        }
+        StreamLifetime.Lock(s);
+        try { if (StreamLifetime.Close(s) != 0) throw IOException("Cannot close file."); }
+        finally { StreamLifetime.Unlock(s); }
     }
     void Dispose() { Close(); }
 }
@@ -329,31 +424,35 @@ public:
         ConsoleBuffer buffer;
         if (resource.State->File && size < (ulong)sizeof(ConsoleBuffer)) {
             byte* line = (byte*)&buffer;
-            if (size != 0ul) MemoryOps.Copy(line, data, size);
+            if (size != 0ul) StreamTransfer.Copy(line, data, size);
             line[size] = 10;
             WriteRaw(line, (int)size + 1);
         } else {
-            WriteRaw(data, (int)size);
+            WriteTextBytes(data, size);
             WriteByte(10);
         }
     }
     void WriteText(const string& text) {
         ulong size = 0ul;
         const byte* data = TypedMemory.TextData(text, size);
-        WriteRaw(data, (int)size);
+        WriteTextBytes(data, size);
     }
     StreamView() {}
     StreamView(Stream& source) { Bind(source); }
     StreamView(StreamHandle& lease) {
-        if (lease.State == null || lease.State->Closed) throw ObjectDisposedException("The writer is closed.");
-        resource.State = lease.State->Parent;
-        Bolt.Runtime.AtomicOps.Add(resource.State->References,1ul);
+        StreamState* state = lease.State;
+        StreamLifetime.Lock(state);
+        try {
+            if (state == null || state->Closed) throw ObjectDisposedException("The writer is closed.");
+            resource.State = state->Parent;
+            StreamLifetime.Retain(resource.State);
+        } finally { StreamLifetime.Unlock(state); }
     }
     void BindLease(Stream& source, StreamHandle& lease, bool leaveOpen) {
         Bind(source);
         lease.Initialize();
         lease.State->Parent = resource.State;
-        if (resource.State != null) Bolt.Runtime.AtomicOps.Add(resource.State->References,1ul);
+        StreamLifetime.Retain(resource.State);
         lease.State->OwnsParent = !leaveOpen;
     }
 }

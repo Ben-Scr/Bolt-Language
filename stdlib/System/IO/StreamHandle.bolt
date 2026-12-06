@@ -1,4 +1,4 @@
-#if BoltStandaloneCore && (Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64)))
+#if (BoltStandaloneCore && (Windows || MacOS || FreeBSD)) || ((Windows || MacOS || FreeBSD || Linux) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
 import System
 namespace Bolt.Runtime.IO;
 
@@ -13,16 +13,65 @@ public:
     long Size, Capacity, Cursor;
     void* Handle;
     int Descriptor;
+    Bolt.Runtime.LockStorage Gate;
 }
-class StreamHandle {
+static class StreamLifetime {
+public:
+    void Retain(StreamState* state) {
+        if (state != null) Bolt.Runtime.AtomicOps.Add(state->References, 1ul);
+    }
+    void Lock(StreamState* state) {
+        if (state != null) Bolt.Runtime.Threading.MutexLock((void*)&state->Gate);
+    }
+    void Unlock(StreamState* state) {
+        if (state != null) Bolt.Runtime.Threading.MutexUnlock((void*)&state->Gate);
+    }
+    int Close(StreamState* state) {
+        if (state == null || state->Closed) return 0;
+        state->Closed = true;
+        if (!state->File) return 0;
+#ifdef Windows
+        return Bolt.Runtime.StandaloneWindows.Close(state->Handle) == 0 ? -1 : 0;
+#else
+        return Bolt.Runtime.ProcessApi.Close(state->Descriptor);
+#endif
+    }
+    void Release(StreamState* state) {
+        if (state == null || Bolt.Runtime.AtomicOps.Add(state->References, ulong.MaxValue) != 1ul) return;
+        if (state->Parent != null) {
+            if (state->OwnsParent) {
+                Lock(state->Parent);
+                Close(state->Parent);
+                Unlock(state->Parent);
+            }
+            Release(state->Parent);
+        }
+        Close(state);
+#ifndef Windows
+        Bolt.Runtime.Threading.MutexDestroy((void*)&state->Gate);
+#endif
+        Bolt.Runtime.ResourceStorage.Free(state->Data);
+        Bolt.Runtime.ResourceStorage.Free((byte*)state);
+    }
+}
+#ifdef BoltStandaloneCore
+class StreamHandle
+#else
+struct StreamHandle
+#endif
+{
 public:
     StreamState* State;
     void Initialize() {
-        StreamState* fresh=(StreamState*)Bolt.Runtime.StandaloneCore.Allocate((ulong)sizeof(StreamState));
-        if(fresh==null)throw OutOfMemoryException("Cannot allocate stream state.");
-        Bolt.Runtime.StandaloneCore.ReleaseStream(State);
-        State=fresh;
-        State->References=1ul;
+        StreamState* fresh = (StreamState*)Bolt.Runtime.ResourceStorage.Allocate((ulong)sizeof(StreamState));
+        if (fresh == null) throw OutOfMemoryException("Cannot allocate stream state.");
+        if (!Bolt.Runtime.ResourceStorage.InitGate((void*)&fresh->Gate)) {
+            Bolt.Runtime.ResourceStorage.Free((byte*)fresh);
+            throw IOException("Cannot initialize stream lock.");
+        }
+        fresh->References = 1ul;
+        StreamLifetime.Release(State);
+        State = fresh;
     }
 }
 #endif

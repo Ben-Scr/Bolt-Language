@@ -194,6 +194,14 @@ int main() {
         else if(!feature.interpret)test(feature.name,[&]{(void)bolt::compile_source(feature.source,"iteration.bolt");});
         else test(feature.name,[&]{const auto actual=run(feature.source);check(actual==feature.expected,"expected ["+std::string(feature.expected)+"], got ["+actual+"]");});
     }
+    test("interpreter-explicit-byte-comparison-needs-native-code", [] {
+        for(const char* owner : {"Bolt.Runtime.ByteComparison", "Bolt.Runtime.MemoryOps"}) {
+            auto source = wrap("byte a=1,b=2; Print(" + std::string(owner) + ".Compare(&a,&b,1ul));");
+            auto program = bolt::compile_source(source, "bytes.bolt", true, {"Linux","X64","Debug",{}});
+            check(bolt::interpreter_requirement(program) == "raw pointer indexing or reinterpretation",
+                  "explicit byte comparison bypassed the interpreter capability check");
+        }
+    });
     for(const auto& feature:extension_method_cases) {
         if(*feature.error)rejects(feature.name,feature.source,feature.error);
         else test(feature.name,[&]{const auto actual=run(feature.source);check(actual==feature.expected,"expected ["+std::string(feature.expected)+"], got ["+actual+"]");});
@@ -300,6 +308,259 @@ int main() {
         check(runtime.run()==0&&out.str()=="7,8,9\n","var re-resolved a canonical initializer type in the caller's namespace");
     });
     output("utf8-and-escape", "Console.WriteLine(\"Bolt: \\t\\\"hi\\\"\\n\");", "Bolt: \t\"hi\"\n\n");
+    test("portable-filesystem-uses-target-libc", [] {
+        const auto source = R"(
+            import System.IO
+            static class Program { public: int Main() {
+                File.WriteAllText("input","hello"); File.AppendAllText("input","!");
+                Directory.Create("dir"); File.Copy("input","dir/copy"); File.Move("dir/copy","dir/moved");
+                int n=Directory.GetFiles("dir").Length; Directory.Delete("dir",true);
+                return n+File.ReadAllBytes("input").Length+(int)File.GetLength("input");
+            } })";
+        for (const auto& [platform, arch] : std::vector<std::pair<std::string,std::string>>{
+                {"Android","ARM32"}, {"IOS","ARM64"}, {"Web","WASM64"}}) {
+            const auto program = bolt::compile_source(source,"portable-filesystem.bolt",true,
+                {platform,arch,"Release",{{"BoltCppCompatibility",true}}});
+            const auto code = bolt::emit_cpp(program);
+            for (const auto* symbol : {"::bolt_posix_file_open","::bolt_posix_file_stat","::bolt_posix_file_read","::bolt_posix_file_write",
+                                       "::bolt_posix_file_stat_at","::bolt_posix_open_directory_at","::readdir","BOLT_FS_NAME_OFFSET","::unlinkat","::close"})
+                check(code.find(symbol) != code.npos, platform + " missing file operation " + symbol);
+            for (const auto* bridge : {"bolt::library::FileStream","bolt::platform::WriterLease","bolt::platform::DirectoryOps",
+                                       "bolt::platform::FileOps","bolt::platform::DirectoryEntry"})
+                check(code.find(bridge) == code.npos, platform + " filesystem still uses " + bridge);
+            if (platform=="Web")
+                check(code.find("BOLT_FS_RESERVE_FILE")!=code.npos && code.find("::linkat")==code.npos,
+                      "Web file moves require hard-link support");
+        }
+    });
+    test("portable-ecs-runs-source-registry-and-callbacks", [] {
+        const auto source=R"(
+            import Ecs
+            struct Position { public: int X; }
+            class Observer { public: void OnAdd(Registry& r, Entity e, Position& p) { p.X=7; } }
+            static class Program {public: int Main(){
+                Registry r; Observer observer; r.OnAdd<Position>().ConnectRef(observer);
+                Entity e=r.Create<Position>();
+                for(row : r.Query<Position>().Stable()) row.Get<Position>().X++;
+                return r.Get<Position>(e).X;
+            }})";
+        for(const auto& [platform,arch] : std::vector<std::pair<std::string,std::string>>{
+                {"Android","ARM32"},{"Android","X86"},{"Android","ARM64"},{"Android","X64"},
+                {"IOS","ARM64"},{"IOS","X64"},{"Web","WASM64"}}) {
+            const auto program=bolt::compile_source(source,"portable-ecs.bolt",true,
+                {platform,arch,"Release",{{"BoltCppCompatibility",true}}});
+            const auto code=bolt::emit_mobile_cpp(program);
+            check(code.find("bolt::library::ecs::")==code.npos && code.find("bM_GetEnumerator")!=code.npos &&
+                  code.find("bM_Publish")!=code.npos && code.find("return bolt_ecs_world_counter;")!=code.npos,
+                  platform+" must export the source ECS query, signal and shared world identities");
+        }
+    });
+    test("portable-workers-use-source-execution-context", [] {
+        const auto source=R"(
+            import System.Threading
+            import System.Threading.Tasks
+            class Job {public: void Run() {} }
+            static class Program {public:
+                static async Task<int> Answer() {return 42;}
+                static int Main() {Thread worker=Thread.Start(Job());worker.Join();return Answer().Result;}
+            })";
+        for(const auto& [platform,arch] : std::vector<std::pair<std::string,std::string>>{
+                {"Android","ARM32"},{"Android","X86"},{"Android","ARM64"},{"Android","X64"},
+                {"IOS","ARM64"},{"IOS","X64"},{"Web","WASM64"}}) {
+            const auto program=bolt::compile_source(source,"portable-worker.bolt",true,
+                {platform,arch,"Release",{{"BoltCppCompatibility",true}}});
+            const auto* memory=program.find_class("Bolt.Runtime.ExecutionMemory");
+            check(memory && !memory->is_native,platform+" still requires a hosted execution context");
+            const auto code=bolt::emit_mobile_cpp(program);
+            for(const auto* token:{"&bolt::portable_threads::active","::pthread_create","::pthread_join",
+                                   "bolt::native::erased_descriptor<","bM_RunEntry","bM_Activate",
+                                   "sizeof(bC_Bolt_x2e_Runtime_x2e_WorkerRegistry) == 16",
+                                   "alignof(bC_Bolt_x2e_Runtime_x2e_WorkerRegistry) == 8"})
+                check(code.find(token)!=code.npos,platform+" missing exported thread operation "+token);
+            for(const auto* token:{"HostedIntrinsics.hpp","bolt::platform::ExecutionMemory","b_handler = b_arg0"})
+                check(code.find(token)==code.npos,platform+" retained a hosted worker adapter "+token);
+        }
+    });
+    test("portable-streams-use-target-file-offsets-without-workers", [] {
+        const auto source = R"(
+            import System.IO
+            static class Program { public: int Main() {
+                FileStream file = File.OpenRead("input");
+                MemoryStream out;
+                file.CopyTo(out);
+                out.SetLength(file.Length);
+                file.Seek(0);
+                return out.ToArray().Length;
+            } })";
+        for (const auto& [platform, arch] : std::vector<std::pair<std::string,std::string>>{
+                {"Android","ARM32"}, {"IOS","ARM64"}, {"Web","WASM64"}}) {
+            const auto program=bolt::compile_source(source,"mobile-stream.bolt",true,
+                {platform,arch,"Release",{{"BoltCppCompatibility",true}}});
+            const auto code=bolt::emit_cpp(program);
+            for (const auto* symbol : {"::bolt_posix_stream_seek", "::bolt_posix_stream_resize", "::bolt_posix_file_stat"})
+                check(code.find(symbol)!=code.npos,std::string("missing target file ABI operation ")+symbol);
+            for (const auto* old : {"bolt::library::FileStream", "bolt::library::MemoryStream", "#define BOLT_GENERATED_USES_THREADS"})
+                check(code.find(old)==code.npos,std::string("stream-only build contains ")+old);
+        }
+    });
+    test("cpp-export-uses-bolt-string-methods", [] {
+        const auto program = bolt::compile_source(wrap(R"(
+            string value = "a\0ß";
+            value += 'é';
+            for (char scalar : value) if (scalar == 'ß') break;
+            Print(value.Substring(1).ToUpper().Replace('S', 's').Length);
+            Print(value[0] == 'a' && value != "");
+            Print(value.ByteLength + string.Empty.Length);
+        )"));
+        check(std::none_of(program.cpp_features.begin(), program.cpp_features.end(),
+                           [](const auto& feature) { return feature.starts_with("Unicode string"); }),
+              "ordinary string operations still request C++");
+        const auto code = bolt::emit_cpp(program);
+        check(code.find("<bolt-stdlib>/System/PortableStrings.bolt") != code.npos, "missing Bolt string implementation");
+        for (const auto* helper : {"bolt::library::Strings::", "bolt::platform::NativeString::", "bolt::unicode::at(", "bolt::unicode::length("})
+            check(code.find(helper) == code.npos, std::string("export still calls ") + helper);
+    });
+    test("cpp-export-uses-bolt-streams-and-filesystem", [] {
+        bolt::PreprocessorOptions target{"Linux","X64","Debug",{{"BoltCppCompatibility",true}}};
+        const auto program=bolt::compile_source(R"(
+            import System.IO
+            static class Program { public: int Main(string[] args) {
+                Directory.Create(args[0]);
+                string path=Path.Combine(args[0],"data");
+                FileStream file=File.Create(path);
+                BinaryWriter writer=BinaryWriter(file,true);
+                writer.Write<int>(42); writer.Close(); file.Seek(0);
+                BinaryReader reader=BinaryReader(file,true);
+                MemoryStream memory; file.CopyTo(memory);
+                file.Seek(0); int value=reader.ReadInt(); file.Close();
+                return value+Directory.GetFiles(args[0]).Length;
+            } })","cpp-io.bolt",true,target);
+        const auto code=bolt::emit_cpp(program);
+        for (const auto* target : {"::openat","::read","::write","::readdir","::closedir"})
+            check(code.find(target)!=code.npos,std::string("missing platform call ")+target);
+        for (const auto* old : {"bolt::library::Stream","bolt::library::FileStream","bolt::library::MemoryStream",
+                                "bolt::library::BinaryReader","bolt::library::BinaryWriter","bolt::platform::FileOps",
+                                "bolt::platform::DirectoryOps","bolt::platform::WriterLease"})
+            check(code.find(old)==code.npos,std::string("export still uses ")+old);
+    });
+    test("interpreted-source-strings", [] {
+        const auto source = wrap(R"(
+            string text = "ß💡İ";
+            string* receiver = &text;
+            Print(receiver->ToUpper().Replace("SS","é").Substring(0,2));
+            Print(text.ToLower().ToCharArray().Length);
+            string[] words = "é\0//ß".Split('/');
+            Print(string.Join("|",words).IndexOf('ß'));
+            string[] nested = {"a"};
+            Print(Bolt.Runtime.Values.Hash<string[]>(nested)==7402174389321949285ul);
+            byte[] truncated = {226,130};
+            try { string.FromUtf8(truncated); }
+            catch (ArgumentException& e) { Print(e.Message); Print(e.SourceFile); }
+        )");
+        check(run(source) == "é💡\n4\n4\ntrue\ninvalid UTF-8 text\ntest.bolt\n",
+              "interpreted overloads, nested string hashing or UTF-8 diagnostics changed");
+        auto budgeted=bolt::compile_source("static class Program { public: int Main(){ return \"ßKStraße\".ToUpper().Length; } }");
+        bolt::Runtime runtime(std::move(budgeted), {32,1,16});
+        check(runtime.run()==10,"source string helpers spent caller instructions or recursion depth");
+    });
+    test("interpreter-raw-string-storage-needs-native-code", [] {
+        auto source=wrap("string text=\"x\"; ulong size=0ul; Bolt.Runtime.NativeString.Bytes(text,size);");
+        check(bolt::interpreter_requirement(bolt::compile_source(source))=="raw string storage",
+              "an unsupported raw UTF-8 storage pointer escaped into the interpreter");
+    });
+    test("atomic-word-functions-in-interpreter", [] {
+        const auto source=wrap(R"(
+            ulong word=ulong.MaxValue;
+            Print(Bolt.Runtime.AtomicOps.Add(word,2ul)==ulong.MaxValue);
+            Print(Bolt.Runtime.AtomicOps.Cas(word,3ul,10ul));
+            Print(Bolt.Runtime.AtomicOps.Cas(word,1ul,10ul));
+            Print(Bolt.Runtime.AtomicOps.Exchange(word,23ul));
+            Print(Bolt.Runtime.AtomicOps.Load(word));
+        )");
+        check(run(source)=="true\n1\n1\n10\n23\n","word atomics changed their return or wrap semantics");
+    });
+    test("portable-delete-checks-owners-created-by-other-modules", [] {
+        const auto source=R"(
+            [Native("foreign_value")] extern "C" int* ForeignValue();
+            static class Program {public: int Main(){ delete ForeignValue(); return 0; } }
+        )";
+        for(const auto& [platform,arch]:std::vector<std::pair<std::string,std::string>>{
+                {"Android","ARM32"},{"IOS","ARM64"},{"Web","WASM64"}}){
+            const auto program=bolt::compile_source(source,"separate-delete.bolt",true,
+                {platform,arch,"Release",{{"BoltCppCompatibility",true}}});
+            const auto code=bolt::emit_cpp(program);
+            check(code.find("bolt::portable_ownership::checked_delete(")!=code.npos &&
+                  code.find("return bolt::portable_ownership::heads;")!=code.npos &&
+                  code.find("return bolt::portable_ownership::gates;")!=code.npos,
+                  platform+" module with only delete cannot check ownership registered elsewhere");
+        }
+    });
+    test("portable-typed-arena-uses-bolt-policy", [] {
+        const auto source=R"(static class Program { public:
+            void Put(Arena& region) { int* value=new(region) int(7); }
+            int Main() {
+                Arena region=Arena.Growable(16,64);
+                Put(region);region.Reset();region.Dispose();return (int)region.PeakBytes;
+            } })";
+        for(const auto& [platform,arch] : std::vector<std::pair<std::string,std::string>>{
+                {"Android","ARM32"},{"Android","X86"},{"IOS","ARM64"},{"Web","WASM64"}}){
+            const auto program=bolt::compile_source(source,"arena-export.bolt",true,{platform,arch,"Debug",{}});
+            const auto code=bolt::emit_cpp(program);
+            for(const auto* name:{"class bolt_exported_arena final","return bolt_exported_arena(",
+                                  "bC_Bolt_x2e_Runtime_x2e_ArenaBlocks::bM_Reserve",
+                                  "bC_Bolt_x2e_Runtime_x2e_PortableArena::bM_Track",
+                                  "bC_Bolt_x2e_Runtime_x2e_PortableArena::bM_Action",
+                                  "std::numeric_limits<std::uintptr_t>::max()"})
+                check(code.find(name)!=code.npos,platform+" missing generated arena operation "+name);
+            check(code.find("return bolt::memory::Arena(")==code.npos,platform+" uses the SDK arena factory");
+        }
+    });
+    test("portable-console-uses-libc-and-retains-interpreter-streams", [] {
+        const auto source=wrap("Console.Clear(); Console.Write(\">\"); Console.WriteLine(Console.ReadLine());");
+        for(const auto& [platform,arch]:std::vector<std::pair<std::string,std::string>>{
+                {"Android","ARM32"},{"Android","X86"},{"Android","ARM64"},{"IOS","ARM64"},{"Web","WASM64"}}){
+            auto program=bolt::compile_source(source,"portable-console.bolt",true,{platform,arch,"Release",{}});
+            const auto code=bolt::emit_cpp(program);
+            for(const char* name:{"::bolt_console_fwrite","::getchar","::fflush","::realloc",
+                                    platform=="Web" ? "::bolt_web_console_clear" : "::isatty"})
+                check(code.find(name)!=code.npos,platform+" console missing "+name);
+            check(code.find("bolt::platform::HostConsole")==code.npos,platform+" still calls the C++ console");
+            check(code.find("#define BOLT_GENERATED_USES_THREADS")==code.npos,platform+" console starts the worker runtime");
+            const auto requirement=bolt::interpreter_requirement(program);
+            check(requirement.empty(),platform+" console rejects interpreted streams: "+requirement);
+            std::string line(300,'a');
+            line.append("\0é\r",4);
+            std::istringstream input(line+"\n");std::ostringstream output;
+            bolt::Runtime runtime(std::move(program),{},&input,&output);
+            check(runtime.run()==0 && output.str()==">"+line+"\n",platform+" console changed interpreter I/O");
+        }
+    });
+    test("exported-memory-and-atomics-use-bolt", [] {
+        const auto source = R"(
+            import System.Memory
+            static class Program { public: int Main() {
+                Allocator allocator;
+                MemoryBlock block=allocator.Allocate(8ul);
+                Memory.Set(block.Data, 7, block.Length);
+                ulong word=1ul;
+                Bolt.Runtime.AtomicOps.Add(word, 2ul);
+                Bolt.Runtime.AtomicOps.Cas(word, 3ul, 4ul);
+                Bolt.Runtime.AtomicOps.Exchange(word, 9ul);
+                return (int)Bolt.Runtime.AtomicOps.Load(word) + block.Read(0ul);
+            } })";
+        for(const auto& [platform, arch] : std::vector<std::pair<std::string,std::string>>{
+                {"Linux","X64"},{"Windows","X64"},{"MacOS","ARM64"},{"FreeBSD","X64"},
+                {"Android","ARM32"},{"IOS","ARM64"},{"Web","WASM64"}}) {
+            const auto program=bolt::compile_source(source,"exported-memory.bolt",true,
+                {platform,arch,"Release",{{"BoltCppCompatibility",true}}});
+            const auto code=bolt::emit_cpp(program);
+            for(const auto* symbol:{"std::atomic_ref<std::uint64_t>", "location.load()", "location.fetch_add(",
+                                     "location.exchange(", "location.compare_exchange_strong("})
+                check(code.find(symbol)!=code.npos,platform+" missing atomic operation "+symbol);
+            for(const auto* bridge:{"bolt::platform::AtomicOps","bolt::system::Allocator","bolt::system::MemoryBlock","bolt::system::MemoryOps"})
+                check(code.find(bridge)==code.npos,platform+" still uses "+bridge);
+        }
+    });
     test("embedded-null", [] { check(run(wrap("Console.Write(\"a\\0b\");")) == std::string("a\0b",3), "NUL was lost"); });
     output("runtime-statements", "Runtime.Execute(\"int n=3; Console.WriteLine(n*7);\");", "21\n");
     output("runtime-program", "Console.WriteLine(Runtime.ExecuteProgram(\"static class Program {public: int Main(){return 42;}}\"));", "42\n");

@@ -248,6 +248,7 @@ namespace bolt {
         bool prelude_enabled=true, library_mode=false;
         std::vector<std::string> external_sources;
         bool entry_accepts_arguments = false;
+        bool uses_value_operations = false;
         std::vector<std::string> cpp_features, cpp_headers;
         void require_cpp(const std::string& feature) {
             for(const auto& f:cpp_features)if(f==feature)return;

@@ -272,6 +272,9 @@ if(BOLT_BUILD_TESTS)
     set_tests_properties(Bolt.NativeUnit PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 600)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
+        add_test(NAME Bolt.DirectMobileAot
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/direct_mobile_aot.py" "$<TARGET_FILE:Bolt>")
+        set_tests_properties(Bolt.DirectMobileAot PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
         if(WIN32)
             if(TARGET BoltAotRuntime)
                 add_test(NAME Bolt.WindowsAotArguments

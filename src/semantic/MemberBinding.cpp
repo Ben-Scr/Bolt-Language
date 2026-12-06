@@ -421,7 +421,7 @@ void Analyzer::bind_member_access(Expr& e, bool callee) {
         e.owner=base.owner;
         e.binding=B::Builtin;
         e.type="#builtin";
-        if(e.owner=="String"){if(e.text=="MinValue"||e.text=="MaxValue")throw Error(e.token.at,"unknown identifier 'string."+e.text+"'","BLT2001");program.require_cpp("Unicode string methods");e.is_static=true;if(e.text=="Empty"){e.binding=B::Property;e.type="string";e.constant=true;}}else if(e.owner=="Arena") {
+        if(e.owner=="String"){if(e.text=="MinValue"||e.text=="MaxValue")throw Error(e.token.at,"unknown identifier 'string."+e.text+"'","BLT2001");e.is_static=true;if(e.text=="Empty"){e.binding=B::Property;e.type="string";e.constant=true;}}else if(e.owner=="Arena") {
             if(e.arrow)throw Error(e.token.at,"access Arena factories with .", "BLT2300");
             if(e.text!="Fixed"&&e.text!="Growable")throw Error(e.token.at,"unknown Arena factory '"+e.text+"'", "BLT2300");
             if(!e.type_args.empty())throw Error(e.token.at,"Arena factories are not generic", "BLT2300");
@@ -472,13 +472,17 @@ void Analyzer::bind_member_access(Expr& e, bool callee) {
             if(!stringable(t))throw Error(e.token.at,"ToString() requires a primitive, enum, or IStringable value", "BLT2204");
             e.binding=B::Builtin;e.owner="Primitive";e.type="#builtin";
         } else if(!class_receiver&&t=="string"&&e.text=="ByteLength"){
-            program.require_cpp("Unicode string ByteLength");e.binding=B::Property;e.owner="string";e.type="int";e.constant=true;
+            mark_portable_string_helper("ByteLength");
+            mark_native_string_method("ByteLength");
+            e.binding=B::Property;e.owner="string";e.type="int";e.constant=true;
         } else if(!class_receiver&&t=="string"&&e.text!="Length"&&e.text!="Count") {
             e.binding=B::Builtin;e.owner="String";e.type="#builtin";e.is_static=false;
         } else if(!class_receiver&&is_array(t)&&e.text=="GetLength") {
             e.binding=B::Builtin;e.owner="Array";e.type="#builtin";
         } else if(!class_receiver&&(((is_array(t)||is_collection(t)||t=="string")&&(e.text=="Length"||e.text=="Count"||(collection_kind(t)=="List"&&e.text=="Capacity")))||(is_array(t)&&e.text=="Rank"))) {
+            if(t=="string")mark_portable_string_helper("Length");
             if(!e.type_args.empty())throw Error(e.token.at,"collection properties are not generic", "BLT2000");
+            if (t=="string") mark_native_string_method("Length");
             e.binding=B::Property;
             e.owner=t;
 

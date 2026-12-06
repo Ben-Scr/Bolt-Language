@@ -74,27 +74,34 @@ struct ReflectedType {
     std::array<Adapter,static_cast<unsigned>(Slot::NumberOfMethods)> serial{};
     Adapter method(Slot slot)const{return serial[static_cast<unsigned>(slot)];}
 };
-struct BrType {
+struct DispatchTable {
+    void* const* methods=nullptr;
+    std::uint64_t count=0;
+    std::uint8_t boxed=0, borrowed_struct=0;
+    const DispatchTable* parent=nullptr;
+};
+static_assert(offsetof(DispatchTable,count)==8 && offsetof(DispatchTable,boxed)==16 && offsetof(DispatchTable,borrowed_struct)==17 && offsetof(DispatchTable,parent)==24);
+struct BrType : BrHostedTypeHeader {
+    DispatchTable dispatch;
     std::unique_ptr<ReflectedType> metadata;
     ReflectedType& get_metadata(){if(!metadata)metadata=std::make_unique<ReflectedType>();return *metadata;}
     std::string name;
-    std::int32_t kind;
-    std::size_t size;
     std::size_t rank=0;
-    BrType* base=nullptr;
-    std::vector<std::pair<std::size_t,BrType*>> fields;
-    BrType* key=nullptr;
+    std::vector<BrRecordField> fields;
     BrType* value=nullptr;
     void (*initialize)(BrContext*,void*)=nullptr;
     void (*destructor)(BrContext*,void*)=nullptr;
-    std::size_t marker=static_cast<std::size_t>(-1);
+    void (*copy_construct)(BrContext*,void*,const void*)=nullptr;
     std::vector<void*> methods;
     void (*format)(BrContext*,void*,void*)=nullptr;
     void (*retain_resource)(BrContext*,void*)=nullptr, (*release_resource)(BrContext*,void*)=nullptr;
+    void* (*stage_box)(BrContext*,const char*,BrType*,BrType*,const void*,void*,std::uint8_t)=nullptr;
+    void (*release_box)(BrContext*,void*)=nullptr;
     BrContext* context=nullptr;
     std::uint8_t (*equal_value)(BrContext*,const void*,const void*)=nullptr;
     std::uint64_t (*hash_value)(BrContext*,const void*)=nullptr;
 };
+static_assert(offsetof(BrType,size)==0);
 namespace {
 using namespace bolt::native_abi;
 struct Box;
@@ -130,8 +137,86 @@ struct SequenceStorage {
         bytes = size;
     }
 };
+// Nodes in an unordered_map stay at a stable address across rehashes. Keep a
+// list of unowned allocations so teardown can run their destructors before
+// reclaiming any payload. Claim and Release never allocate or run user code.
+class HeapAllocations {
+    enum class State { Root, Owned, Retired };
+    struct Entry {
+        void* address;
+        BrType* type;
+        Entry* previous=nullptr;
+        Entry* next=nullptr;
+        State state=State::Root;
+    };
+    struct Queue {
+        Entry* first=nullptr;
+        Entry* last=nullptr;
+        void append(Entry& entry) {
+            entry.previous=last;
+            entry.next=nullptr;
+            if(last)last->next=&entry;
+            else first=&entry;
+            last=&entry;
+        }
+        void erase(Entry& entry) {
+            if(entry.previous)entry.previous->next=entry.next;
+            else first=entry.next;
+            if(entry.next)entry.next->previous=entry.previous;
+            else last=entry.previous;
+        }
+    };
+    std::unordered_map<void*,Entry> live;
+    Queue roots,owned;
+public:
+    struct Cleanup { void* address=nullptr; BrType* type=nullptr; bool defer_free=false; };
+    ~HeapAllocations() {
+        for(auto& [address,entry]:live)::operator delete(address);
+    }
+    void add(void* address,BrType* type) {
+        auto [it,inserted]=live.emplace(address,Entry{address,type});
+        if(!inserted)throw std::logic_error("allocation already registered");
+        roots.append(it->second);
+    }
+    void set_owned(void* address,bool claim) {
+        auto it=live.find(address);
+        if(it!=live.end() && !claim && it->second.state==State::Retired)return;
+        if(it==live.end() || it->second.state!=(claim?State::Root:State::Owned))
+            throw bolt::library::InvalidOperationException("Invalid allocation ownership transfer.");
+        auto& entry=it->second;
+        (claim?roots:owned).erase(entry);
+        (claim?owned:roots).append(entry);
+        entry.state=claim?State::Owned:State::Root;
+    }
+    // Missing means invalid delete. A present null means that teardown already
+    // invoked the destructor and still reserves this address.
+    std::optional<BrType*> remove(void* address) {
+        auto it=live.find(address);
+        if(it==live.end())return {};
+        if(it->second.state==State::Retired)return nullptr;
+        if(it->second.state==State::Owned)
+            throw bolt::library::InvalidOperationException("Release the owner before deleting its payload.");
+        roots.erase(it->second);
+        auto* type=it->second.type;
+        live.erase(it);
+        return type;
+    }
+    Cleanup take_for_cleanup() {
+        if(roots.first){
+            auto* address=roots.first->address;
+            return {address,*remove(address),false};
+        }
+        if(!owned.first)return {};
+        // A shared-ownership cycle may outlive every root. Leave its address
+        // reserved until all destructors have run: a back edge can release it
+        // again, and new allocations must not reuse this address meanwhile.
+        auto& entry=*owned.first;
+        owned.erase(entry);
+        entry.state=State::Retired;
+        return {entry.address,entry.type,true};
+    }
+};
 struct Context {
-    void (*drain)(BrContext*)=nullptr;
     alignas(8) std::uint64_t thread_registry[2]{};
     SequenceStorage sequence_storage;
     Context* type_owner=nullptr;
@@ -149,7 +234,15 @@ struct Context {
     // Workers borrow their parent execution's type registry and heap lifetime.
     // Entries are detached under the lock; user cleanup always runs after unlocking.
     std::mutex allocation_mutex;
-    std::unordered_map<void*,BrType*> allocations;
+    HeapAllocations allocations; // Binaries compiled before the Bolt object heap.
+    struct {
+        std::unique_ptr<std::byte[]> state;
+        void* (*create)(BrContext*,const char*,BrType*,std::uint64_t)=nullptr;
+        void (*erase)(BrContext*,const char*,void*)=nullptr;
+        void (*abandon)(BrContext*,BrType*,void*)=nullptr;
+        void (*ownership)(BrContext*,const char*,void*,std::int32_t)=nullptr;
+        std::uint8_t (*reclaim)(BrContext*)=nullptr;
+    } heap;
     struct Epoch {std::uint64_t value=0;std::size_t readers=0;};
     std::unordered_map<const void*,Epoch> range_epochs;
     std::vector<std::string> arguments;
@@ -160,12 +253,10 @@ thread_local BrContext* active_worker_context=nullptr;
 Context& impl(BrContext* c){return *static_cast<Context*>(c->implementation);}
 auto& registered_types(Context& c){return c.type_owner?c.type_owner->types:c.types;}
 Context& allocation_owner(Context& c){return c.type_owner?*c.type_owner:c;}
-BrType* remove_allocation(Context& c,void* pointer){
+std::optional<BrType*> remove_allocation(Context& c,void* pointer){
     auto& owner=allocation_owner(c);
     std::lock_guard lock(owner.allocation_mutex);
-    const auto found=owner.allocations.find(pointer);
-    if(found==owner.allocations.end())return nullptr;
-    auto* type=found->second;owner.allocations.erase(found);return type;
+    return owner.allocations.remove(pointer);
 }
 bolt::Location location(const char* p,std::string* source_line=nullptr){
     bolt::Location at{"<native>",1,1};if(!p)return at;
@@ -186,6 +277,7 @@ void failure(BrContext* c,const char* site,const std::string& s)noexcept{
         else if(s.find("index")!=s.npos||s.find("bounds")!=s.npos)state.error_type="System.IndexOutOfRangeException";
         else if(s.find("null pointer")!=s.npos)state.error_type="System.NullReferenceException";
         else if(s.find("optional value is empty")!=s.npos)state.error_type="System.InvalidOperationException";
+        else if(s=="arena capacity exhausted")state.error_type="System.OutOfMemoryException";
     }catch(...){}
     try{std::string source;auto at=location(site,&source);auto diagnostic=bolt::runtime_diagnostic(std::move(at),s);diagnostic.source_line=std::move(source);impl(c).error=std::move(diagnostic);}catch(...){}
 }
@@ -289,7 +381,7 @@ struct Box {
     bolt::memory::Arena* owner=nullptr;
     Box()=default;
     explicit Box(BrType* t,bolt::memory::Arena* a=nullptr):type(t),owner(a){if(t&&t->size>inline_storage.size()){large=static_cast<std::byte*>(bolt::memory::allocate_bytes(a,t->size));std::memset(large,0,t->size);}}
-    Box(BrType* t,const void* p,bolt::memory::Arena* a=nullptr):Box(t,a){try{if(t)clone(t,data(),p,owner);}catch(...){drop(type,data());type=nullptr;bolt::memory::deallocate_bytes(large);large=nullptr;throw;}}
+    Box(BrType* t,const void* p,bolt::memory::Arena* a=nullptr):Box(t,a){try{if(t)clone(t,data(),p,owner);}catch(...){type=nullptr;bolt::memory::deallocate_bytes(large);large=nullptr;throw;}}
     Box(const Box& v):Box(v.type,v.data(),bolt::memory::owner_of(this)){}
     Box(Box&& v)noexcept:type(v.type),large(std::exchange(v.large,nullptr)),owner(v.owner){if(type&&!large)relocate(type,inline_storage.data(),v.inline_storage.data());v.type=nullptr;}
     Box& operator=(Box v)noexcept{swap(v);return *this;}
@@ -306,14 +398,30 @@ struct Box {
 // Interface storage is [static interface descriptor, owning Box*]. References
 // may point directly at a concrete class instead; all interface operations accept both.
 Box* interface_box(const void* p){return read<Box*>(static_cast<const std::byte*>(p)+8);}
+static_assert(offsetof(Box,type)==offsetof(BrHostedInterfaceBox,descriptor) &&
+              offsetof(Box,inline_storage)==offsetof(BrHostedInterfaceBox,inline_payload) &&
+              offsetof(Box,large)==offsetof(BrHostedInterfaceBox,large_payload));
 struct CaptureBox : Box {
     std::atomic<std::size_t> references{1};
     CaptureBox(BrType* t,const void* value):Box(t,value){}
 };
 std::pair<BrType*,const void*> unwrapped(BrType* t,const void* p){
     if(t->kind==Interface||t->kind==Class||t->kind==LibraryValue){
-        if(auto* dynamic=read<BrType*>(p))t=dynamic;
-        if(t->kind==Interface){auto* value=interface_box(p);if(!value)throw std::runtime_error("uninitialized interface value");return {value->type,value->data()};}
+        const bool interface_view=t->kind==Interface;
+        auto* dynamic=read<BrType*>(p);
+        if(interface_view && dynamic!=t){
+            if(!dynamic)throw std::runtime_error("uninitialized interface value");
+            if(!allocation_owner(impl(t->context)).type_addresses.contains(dynamic))
+                throw std::runtime_error("invalid borrowed interface receiver");
+        }
+        if(dynamic)t=dynamic;
+        if(interface_view && t->kind==Struct)return {t,read<const void*>(static_cast<const std::byte*>(p)+8)};
+        if(t->kind==Interface){
+            auto* header=reinterpret_cast<const std::byte*>(interface_box(p));
+            if(!header)throw std::runtime_error("uninitialized interface value");
+            auto* large=read<const void*>(header+offsetof(BrHostedInterfaceBox,large_payload));
+            return {read<BrType*>(header),large ? large : header+offsetof(BrHostedInterfaceBox,inline_payload)};
+        }
     }
     return {t,p};
 }
@@ -328,9 +436,9 @@ bool bitwise_sequence_element(const BrType* t, unsigned depth = 0) noexcept {
     if (scalar_storage(t)) return true;
     if (t->kind != Struct || t->destructor || depth >= 64) return false;
     std::size_t covered = 0;
-    for (const auto& [offset, field] : t->fields) {
-        if (offset != covered || !bitwise_sequence_element(field, depth + 1)) return false;
-        covered += field->size;
+    for (const auto& field : t->fields) {
+        if (field.offset != covered || !bitwise_sequence_element(field.type, depth + 1)) return false;
+        covered += field.type->size;
     }
     return covered == t->size;
 }
@@ -343,29 +451,45 @@ bool needs_element_drop(const BrType* t, unsigned depth = 0) noexcept {
     // Class field tables include the base fields already visited above.
     const auto inherited = t->kind == Class && t->base ? t->base->fields.size() : 0;
     for (auto i = inherited; i < t->fields.size(); ++i)
-        if (needs_element_drop(t->fields[i].second, depth + 1)) return true;
+        if (needs_element_drop(t->fields[i].type, depth + 1)) return true;
     return false;
 }
 // Sequence elements are contiguous raw native values, not interpreter Values.
-struct Sequence : BrSequenceHeader {
+struct Sequence : BrHostedSequenceHeader {
     BrType* element;
     const bool bitwise;
     bool recyclable = false;
     bolt::memory::Arena* owner=nullptr;
-    std::pmr::vector<std::size_t> dimensions;
-    explicit Sequence(BrType* t,bolt::memory::Arena* a=nullptr):element(t),bitwise(bitwise_sequence_element(t)),owner(a),dimensions(bolt::memory::resource(a)){}
+    std::size_t axis_count=0;
+    explicit Sequence(BrType* t,bolt::memory::Arena* a=nullptr):element(t),bitwise(bitwise_sequence_element(t)),owner(a){}
+    void allocate_axes(std::size_t rank) {
+        if(rank<=1)return;
+        auto allocator=std::pmr::polymorphic_allocator<std::size_t>(bolt::memory::resource(owner));
+        axes=allocator.allocate(rank);
+        axis_count=rank;
+        std::fill_n(axes,rank,0);
+    }
+    void release_axes() noexcept {
+        if(axes)std::pmr::polymorphic_allocator<std::size_t>(bolt::memory::resource(owner)).deallocate(axes,axis_count);
+    }
     ~Sequence() {
         clear(false);
         release_storage();
+        release_axes();
     }
-    Sequence(const Sequence& o,bolt::memory::Arena* a):element(o.element),bitwise(o.bitwise),owner(a),dimensions(o.dimensions,bolt::memory::resource(a)){
-        reserve(o.capacity);
-        if (copy_trivial_from(o)) return;
-        try { for (; count < o.count; ++count) clone(element, at(count), o.at(count), owner); }
-        catch (...) {
-            if (count < o.count) drop(element, at(count));
+    Sequence(const Sequence& o,bolt::memory::Arena* a):element(o.element),bitwise(o.bitwise),owner(a) {
+        try {
+            if(o.axes) {
+                allocate_axes(o.axis_count);
+                std::copy_n(o.axes,axis_count,axes);
+            }
+            reserve(o.capacity);
+            if(copy_trivial_from(o))return;
+            for(;count<o.count;++count)clone(element,at(count),o.at(count),owner);
+        } catch(...) {
             clear();
             release_storage();
+            release_axes();
             throw;
         }
     }
@@ -513,7 +637,7 @@ struct Sequence : BrSequenceHeader {
     }
 };
 // Explicit base conversions make the slot ABI independent of the C++ layout
-// of Sequence, including the implementation of the PMR vector.
+// of the private allocator and element metadata in Sequence.
 Sequence* read_sequence(const void* slot) noexcept {
     return static_cast<Sequence*>(read<BrSequenceHeader*>(slot));
 }
@@ -547,6 +671,7 @@ struct RangeState {
         if(i != epochs.end() && !--i->second.readers) epochs.erase(i);
         --context->active_ranges;
     }
+    void check() const;
     void* next();
 };
 void mutated(Context& state, const void* slot) {
@@ -612,7 +737,10 @@ void drop_class(BrType* t,void* p,BrType* ready)noexcept {
     write(p,t);
     if(completed_as(ready,t))run_destructor(t,p);
     const auto inherited=t->base?t->base->fields.size():0;
-    for(std::size_t i=t->fields.size();i>inherited;--i){auto [off,field]=t->fields[i-1];drop(field,static_cast<std::byte*>(p)+off);}
+    for(std::size_t i=t->fields.size();i>inherited;--i){
+        const auto& field=t->fields[i-1];
+        drop(field.type,static_cast<std::byte*>(p)+field.offset);
+    }
     if(t->base)drop_class(t->base,p,ready);
 }
 void drop(BrType* t,void* p)noexcept{
@@ -627,7 +755,9 @@ void drop(BrType* t,void* p)noexcept{
     case String:Text::destroy(read<Text*>(p));break;
     case Interface:
         if(auto* boxed=interface_box(p)) {
-            if(bolt::capture_cell_type(t->name)) {
+            if(t->release_box)
+                bolt::native_backend::detail::call_generated(t->release_box,active_worker_context?active_worker_context:t->context,boxed);
+            else if(bolt::capture_cell_type(t->name)) {
                 auto* cell=static_cast<CaptureBox*>(boxed);
                 if(cell->references.fetch_sub(1,std::memory_order_acq_rel)==1)delete cell;
             }else bolt::memory::destroy(boxed);
@@ -635,7 +765,8 @@ void drop(BrType* t,void* p)noexcept{
         break;
     case Struct:{
         run_destructor(t,p);
-        for(std::size_t i=t->fields.size();i>0;--i){auto [off,field]=t->fields[i-1];drop(field,static_cast<std::byte*>(p)+off);}
+        for(auto it=t->fields.rbegin();it!=t->fields.rend();++it)
+            drop(it->type,static_cast<std::byte*>(p)+it->offset);
         break;
     }
     case Class:{auto* ready=t->marker==static_cast<std::size_t>(-1)?nullptr:read<BrType*>(static_cast<std::byte*>(p)+t->marker);drop_class(t,p,ready);break;}
@@ -656,10 +787,29 @@ void drop(BrType* t,void* p)noexcept{
     }
     std::memset(p,0,t->size);
 }
+// A failed copy has no live subobjects. Callers can release its raw storage.
+// This matters for structs, whose destructors have no construction marker.
+void clone_fields(BrType* type, std::size_t first, void* target, const void* source, bolt::memory::Arena* owner) {
+    auto* dest=static_cast<std::byte*>(target);
+    const auto* src=static_cast<const std::byte*>(source);
+    auto i=first;
+    try {
+        for(;i<type->fields.size();++i){
+            const auto& field=type->fields[i];
+            clone(field.type,dest+field.offset,src+field.offset,owner);
+        }
+    } catch(...) {
+        while(i>first){
+            const auto& field=type->fields[--i];
+            drop(field.type,dest+field.offset);
+        }
+        throw;
+    }
+}
 void clone(BrType* t,void* dest,const void* src,bolt::memory::Arena* owner){
     switch(t->kind){
     case SharedResource:if(auto* value=read<void*>(src)){bolt::native_backend::detail::call_generated(t->retain_resource,nullptr,value);write(dest,value);}break;
-    case Optional:if(read<std::uint8_t>(src)){write(dest,std::uint8_t{1});clone(t->key,static_cast<std::byte*>(dest)+8,static_cast<const std::byte*>(src)+8,owner);}break;
+    case Optional:if(read<std::uint8_t>(src)){clone(t->key,static_cast<std::byte*>(dest)+8,static_cast<const std::byte*>(src)+8,owner);write(dest,std::uint8_t{1});}break;
     case Range:case ErrorState:throw std::runtime_error("internal control state cannot be copied");
     case LibraryValue:if(auto* ops=slot_ops(src)){
         if(ops->bytes>t->size)throw std::runtime_error("native library value does not fit destination storage; use a reference to its base type");
@@ -668,6 +818,12 @@ void clone(BrType* t,void* dest,const void* src,bolt::memory::Arena* owner){
     case Arena:throw std::runtime_error("arena owners cannot be copied");
     case String:if(auto* p=read<Text*>(src))write(dest,p->clone(owner));break;
     case Interface:{
+        if(t->stage_box){
+            auto* c=active_worker_context?active_worker_context:t->context;
+            auto* box=bolt::native_backend::detail::call_generated(t->stage_box,c,nullptr,t,t,src,owner,bolt::capture_cell_type(t->name));
+            if(c->failed)throw std::runtime_error("interface value copy failed");
+            write(dest,t);write(static_cast<std::byte*>(dest)+8,box);break;
+        }
         Box* boxed;
         if(bolt::capture_cell_type(t->name)&&read<BrType*>(src)==t) {
             auto* cell=static_cast<CaptureBox*>(interface_box(src));
@@ -680,13 +836,25 @@ void clone(BrType* t,void* dest,const void* src,bolt::memory::Arena* owner){
         write(dest,t);write(static_cast<std::byte*>(dest)+8,boxed);break;
     }
     case Struct:{
-        for(auto [off,f]:t->fields)clone(f,static_cast<std::byte*>(dest)+off,static_cast<const std::byte*>(src)+off,owner);
+        clone_fields(t,0,dest,src,owner);
         break;
     }
     case Class:{
-        if(t->base)clone(t->base,dest,src,owner);write(dest,t);
-        const auto inherited=t->base?t->base->fields.size():0;
-        for(std::size_t i=inherited;i<t->fields.size();++i){auto [off,f]=t->fields[i];clone(f,static_cast<std::byte*>(dest)+off,static_cast<const std::byte*>(src)+off,owner);}
+        if(t->base)clone(t->base,dest,src,owner);
+        write(dest,t);
+        try {
+            if(t->copy_construct){
+                auto* context=active_worker_context?active_worker_context:t->context;
+                bolt::native_backend::detail::call_generated(t->copy_construct,context,dest,src);
+                if(context->failed)throw std::runtime_error("value copy failed");
+            } else {
+                clone_fields(t,t->base?t->base->fields.size():0,dest,src,owner);
+            }
+        } catch(...) {
+            if(t->base)drop(t->base,dest);
+            std::memset(dest,0,t->size);
+            throw;
+        }
         if(t->marker!=static_cast<std::size_t>(-1))write(static_cast<std::byte*>(dest)+t->marker,t);
         break;
     }
@@ -702,13 +870,17 @@ void relocate(BrType* t,void* dest,void* src)noexcept{
     if(t->kind==Optional){if(read<std::uint8_t>(src)){relocate(t->key,static_cast<std::byte*>(dest)+8,static_cast<std::byte*>(src)+8);write(dest,std::uint8_t{1});}}
     else if(t->kind==LibraryValue){if(auto* ops=slot_ops(src)){ops->move(library_data(dest),library_data(src));write(dest,read<BrType*>(src));set_ops(dest,ops);}else std::memset(dest,0,t->size);}
     else if(t->kind==Struct){
-        for(auto [off,f]:t->fields)relocate(f,static_cast<std::byte*>(dest)+off,static_cast<std::byte*>(src)+off);
+        for(const auto& field:t->fields)
+            relocate(field.type,static_cast<std::byte*>(dest)+field.offset,static_cast<std::byte*>(src)+field.offset);
     }
     else if(t->kind==Class){
         auto* dynamic=read<BrType*>(src);auto* ready=t->marker==static_cast<std::size_t>(-1)?nullptr:read<BrType*>(static_cast<std::byte*>(src)+t->marker);
         if(t->base)relocate(t->base,dest,src);
         write(dest,dynamic);const auto inherited=t->base?t->base->fields.size():0;
-        for(std::size_t i=inherited;i<t->fields.size();++i){auto [off,f]=t->fields[i];relocate(f,static_cast<std::byte*>(dest)+off,static_cast<std::byte*>(src)+off);}
+        for(std::size_t i=inherited;i<t->fields.size();++i){
+            const auto& field=t->fields[i];
+            relocate(field.type,static_cast<std::byte*>(dest)+field.offset,static_cast<std::byte*>(src)+field.offset);
+        }
         if(t->marker!=static_cast<std::size_t>(-1))write(static_cast<std::byte*>(dest)+t->marker,ready);
     }
     else std::memcpy(dest,src,t->size);
@@ -732,8 +904,7 @@ std::size_t size(BrType* t,const void* slot){
 std::size_t array_length(BrType* t,const Sequence* value,std::size_t dimension){
     if(!value)return 0;
     if(t->rank==1)return value->count;
-    if(value->dimensions.empty())return 0;
-    return value->dimensions.at(dimension);
+    return value->axes ? value->axes[dimension] : 0;
 }
 #if defined(__clang__)
 __attribute__((no_sanitize("function")))
@@ -745,7 +916,11 @@ bool equal(BrType* t,const void* a,const void* b){
     if(t->kind==LibraryValue){auto* x=slot_ops(a);auto* y=slot_ops(b);return x==y&&(!x||x->equals(library_data(a),library_data(b)));}
     if(t->kind==String)return text(a)==text(b);
     if(t->kind==Float)return t->size==4?read<float>(a)==read<float>(b):read<double>(a)==read<double>(b);
-    if(t->kind==Class||t->kind==Struct){for(auto [off,f]:t->fields)if(!equal(f,static_cast<const std::byte*>(a)+off,static_cast<const std::byte*>(b)+off))return false;return true;}
+    if(t->kind==Class||t->kind==Struct){
+        for(const auto& field:t->fields)
+            if(!equal(field.type,static_cast<const std::byte*>(a)+field.offset,static_cast<const std::byte*>(b)+field.offset))return false;
+        return true;
+    }
     if(t->kind==Array||t->kind==List){
         if(size(t,a)!=size(t,b))return false;
         auto* x=read_sequence(a);auto* y=read_sequence(b);
@@ -781,10 +956,13 @@ std::size_t hash(BrType* t,const void* p){
     // Opaque value equality is exact; a conservative constant hash is valid
     // even when C++ object padding differs. Future adapters may add semantic hashes.
     if(t->kind==LibraryValue){auto* ops=slot_ops(p);return ops?ops->hash_value(library_data(p)):0;}
-    if(t->kind==String){const auto* value=read<Text*>(p);return value?value->hash():std::hash<std::string_view>{}({});}
+    if(t->kind==String){const auto* value=read<Text*>(p);return value?value->hash():Text::empty_hash;}
     if(t->kind==Float)return t->size==4?std::hash<float>{}(read<float>(p)):std::hash<double>{}(read<double>(p));
     std::size_t h=0;auto mix=[&](std::size_t x){h=bolt::native::hash_combine(h,x);};
-    if(t->kind==Class||t->kind==Struct){for(auto [off,f]:t->fields)mix(hash(f,static_cast<const std::byte*>(p)+off));return h;}
+    if(t->kind==Class||t->kind==Struct){
+        for(const auto& field:t->fields)mix(hash(field.type,static_cast<const std::byte*>(p)+field.offset));
+        return h;
+    }
     if(t->kind==Array||t->kind==List){auto* a=read_sequence(p);if(t->kind==Array&&t->rank>1)for(std::size_t d=0;d<t->rank;++d)mix(array_length(t,a,d));if(a)for(std::size_t i=0;i<a->count;++i)mix(hash(t->key,a->at(i)));return h;}
     if(t->kind==HashSet){auto* a=read<Set*>(p);if(a)for(const auto& v:*a)h^=hash(t->key,v.data());return h;}
     if(t->kind==Dictionary){auto* a=read<Dict*>(p);if(a)for(const auto& [k,v]:*a)h^=bolt::native::hash_combine(hash(t->key,k.data()),hash(t->value,v.data()));return h;}
@@ -976,11 +1154,14 @@ void stream_read_all_bytes(BridgeCall& call) {
 #include "LibraryDispatch.inc"
 
 
-void* RangeState::next(){
+void RangeState::check() const {
     auto& epochs=impl(context).range_epochs;
     auto current=epochs.find(slot);
     if(read<void*>(slot)!=identity||current==epochs.end()||current->second.value!=epoch)
         throw bolt::library::InvalidOperationException("collection was structurally modified during iteration");
+}
+void* RangeState::next(){
+    check();
     if(!identity)return nullptr;
     if(type->kind==Array||type->kind==List){auto* value=read_sequence(slot);return index<value->count?value->at(index++):nullptr;}
     if(type->kind==HashSet){auto* value=static_cast<Set*>(identity);if(*set_iterator==value->end())return nullptr;auto* item=const_cast<void*>((*set_iterator)->data());++*set_iterator;return item;}
@@ -990,8 +1171,8 @@ void* RangeState::next(){
         auto* view=pair_view.type;
         if(!view||(view->kind!=Class&&view->kind!=Struct)||view->fields.size()!=2)throw std::runtime_error("invalid dictionary entry layout");
         const auto& entry=**dict_iterator;if(view->kind==Class)write(pair_view.data(),view);
-        assign(view->fields[0].second,static_cast<std::byte*>(pair_view.data())+view->fields[0].first,entry.first.data());
-        assign(view->fields[1].second,static_cast<std::byte*>(pair_view.data())+view->fields[1].first,entry.second.data());
+        assign(view->fields[0].type,static_cast<std::byte*>(pair_view.data())+view->fields[0].offset,entry.first.data());
+        assign(view->fields[1].type,static_cast<std::byte*>(pair_view.data())+view->fields[1].offset,entry.second.data());
         ++*dict_iterator;return pair_view.data();
     }
     if(type->kind==String){const auto value=text(slot);if(index>=value.size())return nullptr;character=bolt::unicode::decode(value,index);return &character;}
@@ -1044,6 +1225,26 @@ std::string formatted_text(BrContext* c,BrType* t,const void* p){
 __attribute__((no_sanitize("function")))
 #endif
 void initialize(BrContext* c,BrType* t,void* p){if(t->initialize)t->initialize(c,p);else std::memset(p,0,t->size);}
+void initialize_array(BrContext* c,Sequence& sequence,std::size_t count,bool initialize_elements) {
+    auto* element=sequence.element;
+    if(!initialize_elements || !element->initialize){
+        sequence.count=count;
+        return;
+    }
+    while(sequence.count<count){
+        auto* slot=sequence.at(sequence.count);
+        initialize(c,element,slot);
+        if(c->failed){
+            // The failed element is outside the live prefix. Its fields or a
+            // completed base still own resources, but its own destructor must
+            // never observe a partially constructed struct.
+            br_drop_incomplete(element,slot);
+            return;
+        }
+        ++sequence.count;
+    }
+}
+
 std::size_t index(std::int64_t i,std::size_t length,bool end=false){if(i<0||static_cast<std::uint64_t>(i)>length||(!end&&static_cast<std::uint64_t>(i)==length))throw std::runtime_error("index out of range");return static_cast<std::size_t>(i);}
 #ifdef BOLT_WINDOWS_AOT_RUNTIME
 // The wide CRT and CommandLineToArgvW agree on whole, optionally quoted
@@ -1069,6 +1270,32 @@ bool simple_windows_arguments(const wchar_t* p) {
     return true;
 }
 #endif
+// Field order is part of the hosted System.Exception prefix. Use the actual
+// target offsets registered by the compiler. Older images use LibraryValue.
+enum ExceptionField : std::size_t { Message, Trace, File, Line, Column };
+BrType* exception_root_type(BrType* type) {
+    while(type->base)type=type->base;
+    return type;
+}
+bool source_exception(const BrType* root) {
+    return root->kind==Class && root->name=="System.Exception" && root->fields.size()==5;
+}
+std::byte* exception_field(Box& payload,const BrType* root,ExceptionField field) {
+    return static_cast<std::byte*>(payload.data())+root->fields[field].offset;
+}
+void set_exception_site(Box& payload,const BrType* root,const bolt::Location& at) {
+    auto* file=exception_field(payload,root,File);
+    if(!text(file).empty())return;
+    put_text(file,at.file);
+    write(exception_field(payload,root,Line),static_cast<std::int32_t>(at.line));
+    write(exception_field(payload,root,Column),static_cast<std::int32_t>(at.column));
+}
+void append_exception_frame(Box& payload,const BrType* root,const bolt::Location& at,std::string_view name) {
+    set_exception_site(payload,root,at);
+    auto* stack=exception_field(payload,root,Trace);
+    const std::string frame="  at "+std::string(name)+" at "+at.file+":"+std::to_string(at.line)+"\n";
+    put_text(stack,text(stack),frame);
+}
 } // namespace
 #include "ReflectionRuntime.inc"
 extern "C" {
@@ -1139,7 +1366,12 @@ std::int32_t br_memory_compare(BrContext* c, const char* site, const std::uint8_
     checked(c, site, [&] { result = bolt::system::MemoryOps::Compare(a, b, count); });
     return result;
 }
-std::uint32_t br_abi_version() noexcept {return bolt::native_abi::Version;}
+std::uint32_t br_abi_version() noexcept {return bolt::native_abi::LegacyVersion;}
+std::int32_t br_supports_abi(std::uint32_t required) noexcept {
+    return required==bolt::native_abi::LegacyVersion || required==bolt::native_abi::TextStorageVersion ||
+           required==bolt::native_abi::ObjectStorageVersion || required==bolt::native_abi::OwnershipVersion ||
+           required==bolt::native_abi::Version;
+}
 #if defined(BOLT_WINDOWS_AOT_RUNTIME)
 // Individual entries let the COFF linker discard unused adapters and their dependencies.
 #define BOLT_LIBRARY_ENTRY(id, signature) \
@@ -1185,14 +1417,20 @@ BrContext* br_create(std::uint64_t steps,std::uint32_t depth) noexcept {
             p->options.max_call_depth=depth;
         }
         p->budget=std::make_shared<bolt::detail::ExecutionBudget>(p->options.max_steps,steps ? &c->steps : nullptr);
+        c->worker_registry=p->thread_registry;
         c->implementation=p.release();
         return c.release();
     } catch (...) { return nullptr; }
 }
 void br_destructor(BrContext* c,BrType* type,void* function,std::uint64_t marker)noexcept {checked(c,nullptr,[&]{const auto value=static_cast<std::size_t>(marker);if(value==std::numeric_limits<std::size_t>::max()){if(type->kind!=Struct)throw std::runtime_error("a marker-less destructor is only valid for structs");}else if(value>type->size||8>type->size-value)throw std::runtime_error("invalid destructor marker");type->marker=value;type->destructor=reinterpret_cast<void(*)(BrContext*,void*)>(function);});}
 void br_new_failed(BrContext* c,BrType* type,void* p)noexcept {
-    if(!c||!p)return;drop(type,p);if(bolt::memory::owner_of(p))return;
-    if(remove_allocation(impl(c),p))::operator delete(p);
+    if(!c||!p)return;
+    if(auto abandon=allocation_owner(impl(c)).heap.abandon){bolt::native_backend::detail::call_generated(abandon,c,type,p);return;}
+    if(bolt::memory::owner_of(p)){drop(type,p);return;}
+    if(auto removed=remove_allocation(impl(c),p);removed && *removed){
+        drop(type,p);
+        ::operator delete(p);
+    }
 }
 BrContext* br_context_child(BrContext* parent) noexcept {
     auto* child=br_create(0,parent->max_depth);
@@ -1202,23 +1440,55 @@ BrContext* br_context_child(BrContext* parent) noexcept {
         local.options=caller.options;local.budget=caller.budget;local.owns_budget=false;
         parent->flags &= ~BR_PRIVATE_STEPS;
         child->flags=parent->flags;
+        child->object_heap=parent->object_heap;
+        child->worker_registry=parent->worker_registry;
     }
     return child;
 }
 BrContext* br_context_activate(BrContext* c) noexcept {return std::exchange(active_worker_context,c);}
-void* br_context_registry(BrContext* c) noexcept {return allocation_owner(impl(c)).thread_registry;}
+void* br_context_registry(BrContext* c) noexcept {return c->worker_registry;}
 std::uint64_t br_type_size(BrType* t) noexcept {return t->size;}
-void br_context_cleanup(BrContext* c,void* fn) noexcept {impl(c).drain=reinterpret_cast<void(*)(BrContext*)>(fn);}
+void br_context_cleanup(BrContext* c,void* fn) noexcept {c->worker_drain=reinterpret_cast<void(*)(BrContext*)>(fn);}
 void br_shared_hooks(BrContext*,BrType* t,void* retain,void* release) noexcept {
     t->retain_resource=reinterpret_cast<decltype(t->retain_resource)>(retain);
     t->release_resource=reinterpret_cast<decltype(t->release_resource)>(release);
 }
-void br_base(BrContext* c,BrType* type,BrType* base)noexcept {checked(c,nullptr,[&]{if(type==base)throw std::runtime_error("recursive native base");type->base=base;});}
+void br_copy_constructor(BrContext* c,BrType* type,void* function) noexcept {
+    checked(c,nullptr,[&]{
+        if(type->kind!=Class || !function)throw std::runtime_error("invalid class copy constructor");
+        type->copy_construct=reinterpret_cast<void(*)(BrContext*,void*,const void*)>(function);
+    });
+}
+void br_base(BrContext* c,BrType* type,BrType* base)noexcept {checked(c,nullptr,[&]{if(type==base)throw std::runtime_error("recursive native base");type->base=base;type->dispatch.parent=base?&base->dispatch:nullptr;});}
 void br_raise(BrContext* c,const char* site,BrType* type,const void* value)noexcept {
-    checked(c,site,[&]{auto [actual,source]=unwrapped(type,value);auto payload=std::make_shared<Box>(actual,source);
-        std::string message="Bolt exception";auto* root=actual;while(root->base)root=root->base;if(root->kind==LibraryValue)if(auto* ops=slot_ops(source))if(auto* native=ops->exception(library_data(payload->data()))){message=native->what();native->SetSource(location(site));}
+    checked(c,site,[&] {
+        auto [actual,source]=unwrapped(type,value);
+        auto payload=std::make_shared<Box>(actual,source);
+        auto* root=exception_root_type(actual);
+        std::string message="Bolt exception";
+        if(source_exception(root)) {
+            message=text(exception_field(*payload,root,Message));
+            set_exception_site(*payload,root,location(site));
+        } else if(root->kind==LibraryValue) {
+            if(auto* ops=slot_ops(source))if(auto* native=ops->exception(library_data(payload->data()))) {
+                message=native->what();native->SetSource(location(site));
+            }
+        }
         failure(c,site,message);impl(c).error_type=actual->name;impl(c).pending_exception=std::move(payload);
     });
+}
+const void* br_pending_type(BrContext* c) noexcept {
+    if(!c || !c->failed)return nullptr;
+    auto& state=impl(c);
+    if(state.pending_exception)return &state.pending_exception->type->dispatch;
+    const DispatchTable* root=nullptr;
+    for(const auto& item:registered_types(state)) {
+        if(item->name==state.error_type)return &item->dispatch;
+        if(item->name=="System.Exception")root=&item->dispatch;
+    }
+    // A catch-all still matches a failure with no registered descriptor.
+    static constexpr DispatchTable unknown{};
+    return root?root:&unknown;
 }
 std::int32_t br_exception_match(BrContext* c,BrType* target)noexcept {
     if(!c||!c->failed)return 0;if(!target)return 1;auto& state=impl(c);
@@ -1233,10 +1503,24 @@ void* br_catch_begin(BrContext* c,const char* site)noexcept {
         if(!state.pending_exception){BrType* type=nullptr;for(auto& item:registered_types(state))if(item->name==state.error_type){type=item.get();break;}
             if(!type)for(auto& item:registered_types(state))if(item->name=="System.Exception"){type=item.get();break;}
             if(!type)throw std::runtime_error("No exception type descriptor is registered.");
-            auto* implementation=exception_ops("bolt::library::"+type->name.substr(type->name.rfind('.')+1));auto payload=std::make_shared<Box>(type);
-            implementation->make_exception(library_data(payload->data()),state.error?state.error->message:"Bolt runtime failure",state.error?state.error->location:location(site));
-            write(payload->data(),type);set_ops(payload->data(),implementation);state.pending_exception=std::move(payload);
-            if(auto* exception=implementation->exception(library_data(state.pending_exception->data())))if(state.error)for(const auto& frame:state.error->frames)exception->AddFrame(frame.location,frame.message);
+            auto payload=std::make_shared<Box>(type);
+            auto* root=exception_root_type(type);
+            const auto at=state.error ? state.error->location : location(site);
+            const std::string message=state.error ? state.error->message : "Bolt runtime failure";
+            write(payload->data(),type);
+            if(source_exception(root)) {
+                put_text(exception_field(*payload,root,Message),message);
+                set_exception_site(*payload,root,at);
+                if(state.error)for(const auto& frame:state.error->frames)
+                    append_exception_frame(*payload,root,frame.location,frame.message);
+            } else {
+                auto* implementation=exception_ops("bolt::library::"+type->name.substr(type->name.rfind('.')+1));
+                implementation->make_exception(library_data(payload->data()),message,at);
+                set_ops(payload->data(),implementation);
+                if(auto* exception=implementation->exception(library_data(payload->data())))
+                    if(state.error)for(const auto& frame:state.error->frames)exception->AddFrame(frame.location,frame.message);
+            }
+            state.pending_exception=std::move(payload);
         }
         state.caught.push_back({std::move(state.error),std::move(state.error_type),std::move(state.pending_exception)});c->failed=0;
         return state.caught.back().payload->data();
@@ -1259,15 +1543,16 @@ void br_destroy(BrContext* c)noexcept{
         // execution owns that ledger; returning from a worker must not free it.
         for(;;){
             // A user destructor can submit more work while reclaiming the root heap.
-            if(p->drain)bolt::native_backend::detail::call_generated(p->drain,c);
-            void* pointer=nullptr;BrType* type=nullptr;
+            if(c->worker_drain)bolt::native_backend::detail::call_generated(c->worker_drain,c);
+            if(p->heap.reclaim && bolt::native_backend::detail::call_generated(p->heap.reclaim,c))continue;
+            HeapAllocations::Cleanup next;
             {
                 std::lock_guard lock(p->allocation_mutex);
-                if(p->allocations.empty())break;
-                auto node=p->allocations.extract(p->allocations.begin());
-                pointer=node.key();type=node.mapped();
+                next=p->allocations.take_for_cleanup();
             }
-            drop(type,pointer);::operator delete(pointer);
+            if(!next.address)break;
+            drop(next.type,next.address);
+            if(!next.defer_free)::operator delete(next.address);
         }
     }
     delete p;delete c;
@@ -1276,7 +1561,7 @@ std::int32_t br_finish(BrContext* c,std::int32_t status)noexcept{if(!c){write_di
 void br_process_exit(std::int32_t status)noexcept{std::exit(status);}
 void br_fail(BrContext* c,const char* site,const char* msg)noexcept{failure(c,site,msg?msg:"native error");}
 void br_frame(BrContext* c,const char* site,const char* method)noexcept{if(!c||!c->failed)return;try{auto& state=impl(c);auto at=location(site);auto name=method?method:"<native>";if(state.error)state.error->frames.push_back({at,name});
-    if(auto& payload=state.pending_exception){auto* root=payload->type;while(root->base)root=root->base;if(root->kind==LibraryValue)if(auto* ops=slot_ops(payload->data()))if(auto* error=ops->exception(library_data(payload->data())))error->AddFrame(at,name);}
+    if(auto& payload=state.pending_exception){auto* root=exception_root_type(payload->type);if(source_exception(root))append_exception_frame(*payload,root,at,name);else if(root->kind==LibraryValue)if(auto* ops=slot_ops(payload->data()))if(auto* error=ops->exception(library_data(payload->data())))error->AddFrame(at,name);}
 }catch(...) {}}
 void br_tick(BrContext* c,const char* site)noexcept{if(!c||c->failed||!(c->flags&1))return;
     if(!impl(c).budget->consume_step())failure(c,site,"runtime instruction budget exceeded");}
@@ -1296,7 +1581,7 @@ void* br_project_lookup(BrContext* c,const char* key) noexcept {
     failure(c,nullptr,"unresolved Bolt project symbol");
     return nullptr;
 }
-BrType* br_type(BrContext* c,const char* name,std::int32_t kind,std::uint64_t bytes)noexcept{BrType* out=nullptr;checked(c,nullptr,[&]{if(!bytes||bytes>std::numeric_limits<std::size_t>::max())throw std::runtime_error("invalid native type size");auto t=std::make_unique<BrType>();t->context=c;t->name=name;t->kind=kind;t->size=static_cast<std::size_t>(bytes);if(kind==LibraryValue){
+BrType* br_type(BrContext* c,const char* name,std::int32_t kind,std::uint64_t bytes)noexcept{BrType* out=nullptr;checked(c,nullptr,[&]{if(!bytes||bytes>std::numeric_limits<std::size_t>::max())throw std::runtime_error("invalid native type size");auto t=std::make_unique<BrType>();t->context=c;t->name=name;t->kind=kind;t->dispatch.boxed=(kind==Interface);t->dispatch.borrowed_struct=(kind==Struct);t->size=static_cast<std::size_t>(bytes);if(kind==LibraryValue){
         // Layout checks need only sizes. Avoid constructing a map at startup
         // and referencing every library implementation from a static program.
         struct Layout { std::string_view name; std::size_t bytes; };
@@ -1316,10 +1601,20 @@ BrType* br_type(BrContext* c,const char* name,std::int32_t kind,std::uint64_t by
     state.type_addresses.insert(state.types.back().get());
     out=state.types.back().get();
 });return out;}
-void br_field(BrContext* c,BrType* t,std::uint64_t offset,BrType* field)noexcept{checked(c,nullptr,[&]{if(!t||!field||offset>t->size||field->size>t->size-offset)throw std::runtime_error("invalid native field layout");t->fields.emplace_back(static_cast<std::size_t>(offset),field);});}
+void br_field(BrContext* c,BrType* t,std::uint64_t offset,BrType* field) noexcept {
+    checked(c,nullptr,[&]{
+        if(!t || !field || offset>t->size || field->size>t->size-offset)
+            throw std::runtime_error("invalid native field layout");
+        t->fields.push_back({static_cast<std::size_t>(offset),field,scalar_storage_kind(field->kind)?field->size:0,
+            static_cast<std::uint8_t>(field->kind==String),
+            static_cast<std::uint8_t>(field->kind==SharedResource && field->name=="Bolt.Runtime.ThreadHandle")});
+        t->record_fields=t->fields.data();
+        t->field_count=t->fields.size();
+    });
+}
 void br_elements(BrContext* c,BrType* t,BrType* key,BrType* value)noexcept{checked(c,nullptr,[&]{t->key=key;t->value=value;});}
 void br_initializer(BrContext* c,BrType* t,void* fn)noexcept{checked(c,nullptr,[&]{t->initialize=reinterpret_cast<void(*)(BrContext*,void*)>(fn);});}
-void br_virtual(BrContext* c,BrType* t,std::int32_t slot,void* fn)noexcept{checked(c,nullptr,[&]{if(slot<0)throw std::runtime_error("invalid native virtual slot");if(t->methods.size()<=static_cast<std::size_t>(slot))t->methods.resize(static_cast<std::size_t>(slot)+1);t->methods[static_cast<std::size_t>(slot)]=fn;});}
+void br_virtual(BrContext* c,BrType* t,std::int32_t slot,void* fn)noexcept{checked(c,nullptr,[&]{if(slot<0)throw std::runtime_error("invalid native virtual slot");if(t->methods.size()<=static_cast<std::size_t>(slot))t->methods.resize(static_cast<std::size_t>(slot)+1);t->methods[static_cast<std::size_t>(slot)]=fn;t->dispatch.methods=t->methods.data();t->dispatch.count=t->methods.size();});}
 void* br_dispatch(BrContext* c,const char* site,void* self,std::int32_t slot)noexcept{void* result=nullptr;checked(c,site,[&]{
     if(!self)throw std::runtime_error("null pointer dereference");
     auto* t=read<BrType*>(self);
@@ -1330,6 +1625,12 @@ void* br_dispatch(BrContext* c,const char* site,void* self,std::int32_t slot)noe
     result=t->methods[static_cast<std::size_t>(slot)];
 });return result;}
 void br_box(BrContext* c,const char* site,BrType* target,void* dest,BrType* source,const void* value)noexcept{checked(c,site,[&]{
+    if(target->stage_box){
+        auto* box=bolt::native_backend::detail::call_generated(target->stage_box,c,site,target,source,value,
+            bolt::memory::owner_of(dest),bolt::capture_cell_type(target->name));
+        if(c->failed)return;
+        drop(target,dest);write(dest,target);write(static_cast<std::byte*>(dest)+8,box);return;
+    }
     if(bolt::capture_cell_type(target->name)) {
         CaptureBox* boxed;
         if(source->kind==Interface&&read<BrType*>(value)==target) {
@@ -1347,7 +1648,7 @@ void br_box(BrContext* c,const char* site,BrType* target,void* dest,BrType* sour
 void* br_unbox(BrContext* c,const char* site,void* self)noexcept{void* result=nullptr;checked(c,site,[&]{
     if(!self)throw std::runtime_error("null pointer dereference");auto* t=read<BrType*>(self);
     if(!allocation_owner(impl(c)).type_addresses.contains(t))throw std::runtime_error("interface unbox requires an interface receiver");
-    result=const_cast<void*>(unwrapped(t,self).second);
+    result=t->kind==Struct ? read<void*>(static_cast<const std::byte*>(self)+8) : const_cast<void*>(unwrapped(t,self).second);
 });return result;}
 void br_value_contract(BrContext* c,BrType* type,void* eq,void* hash_fn)noexcept{
     checked(c,nullptr,[&]{type->context=c;type->equal_value=reinterpret_cast<std::uint8_t(*)(BrContext*,const void*,const void*)>(eq);type->hash_value=reinterpret_cast<std::uint64_t(*)(BrContext*,const void*)>(hash_fn);});
@@ -1360,12 +1661,120 @@ void br_copy(BrContext* c,const char* site,BrType* t,void* d,const void* s)noexc
 void* br_new(BrContext* c,const char* site,BrType* t)noexcept{
     void* result=nullptr;
     checked(c,site,[&]{
+        if(auto create=allocation_owner(impl(c)).heap.create){
+            result=bolt::native_backend::detail::call_generated(create,c,site,t,static_cast<std::uint64_t>(t->size));
+            return;
+        }
         auto* p=::operator new(t->size);std::memset(p,0,t->size);
-        try{auto& owner=allocation_owner(impl(c));std::lock_guard lock(owner.allocation_mutex);owner.allocations.emplace(p,t);}
+        try{auto& owner=allocation_owner(impl(c));std::lock_guard lock(owner.allocation_mutex);owner.allocations.add(p,t);}
         catch(...){::operator delete(p);throw;}
         result=p;
     });
     return result;
+}
+void br_interface_hooks(BrType* type,void* stage,void* release) noexcept {
+    type->stage_box=reinterpret_cast<decltype(type->stage_box)>(stage);
+    type->release_box=reinterpret_cast<decltype(type->release_box)>(release);
+}
+void* br_allocate_in_arena(BrContext* c,const char* site,void* arena,std::uint64_t bytes) noexcept {
+    void* result=nullptr;
+    checked(c,site,[&]{result=bolt::memory::allocate_bytes(static_cast<bolt::memory::Arena*>(arena),bytes,alignof(std::uint64_t));});
+    return result;
+}
+void* br_allocate_owned(BrContext* c,const char* site,const void* dest,std::uint64_t minimum,std::uint64_t* reserved,std::uint64_t* in_arena) noexcept {
+    void* result=nullptr;
+    checked(c,site,[&]{
+        auto* arena=bolt::memory::owner_of(dest);
+        if (!arena && *reserved>minimum) {
+            try { result=bolt::memory::allocate_bytes(nullptr,*reserved,alignof(std::uint64_t)); }
+            catch (const std::bad_alloc&) { /* Retry at the required capacity. */ }
+        }
+        if (!result) {
+            result=bolt::memory::allocate_bytes(arena,minimum,alignof(std::uint64_t));
+            *reserved=minimum;
+        }
+        *in_arena=arena!=nullptr;
+    });
+    return result;
+}
+void br_free_owned(void* allocation) noexcept {bolt::memory::deallocate_bytes(allocation,alignof(std::uint64_t));}
+void* br_storage_owner(const void* address) noexcept {return bolt::memory::owner_of(address);}
+void br_storage_changed(BrContext* c,const void* slot) noexcept {mutated(c,slot);}
+void br_range_check(BrContext* c,const char* site,void* range) noexcept {
+    checked(c,site,[&]{read<RangeState*>(range)->check();});
+}
+void br_allocation_owner(BrContext* c,const char* site,void* pointer,std::int32_t owned)noexcept{
+    if(c && !c->failed)if(auto op=allocation_owner(impl(c)).heap.ownership){
+        bolt::native_backend::detail::call_generated(op,c,site,pointer,owned);return;
+    }
+    checked(c,site,[&]{
+        auto& owner=allocation_owner(impl(c));
+        std::lock_guard lock(owner.allocation_mutex);
+        owner.allocations.set_owned(pointer,owned!=0);
+    });
+}
+namespace {
+const char* arena_error(std::int32_t reason) noexcept {
+    switch(reason){
+        case 1:return "uninitialized arena";
+        case 2:return "arena belongs to another thread";
+        case 3:return "arena has been disposed";
+        case 4:return "arena cleanup cannot be reentered";
+        case 5:return "invalid arena capacity";
+        default:return "arena capacity exhausted";
+    }
+}
+// Native SDK values take a memory_resource*. This adapter keeps that identity
+// and backing address ranges valid while the generated allocator owns layout,
+// accounting and typed roots. Base Arena remains the implementation for old code.
+class SourceArena final : public bolt::memory::Arena {
+    BrContext* context_;
+    std::unique_ptr<std::byte[]> region_;
+    void* (*reserve_)(BrContext*,void*,std::uint64_t,std::uint64_t,std::int32_t*);
+    void (*finalize_)(BrContext*,void*);
+    void (*abandon_)(BrContext*,void*,BrType*,void*);
+    void* do_allocate(std::size_t bytes,std::size_t alignment) override {
+        std::int32_t error=0;
+        auto* value=bolt::native_backend::detail::call_generated(reserve_,context_,region_.get(),bytes,alignment,&error);
+        if(!value)throw std::runtime_error(arena_error(error));
+        return value;
+    }
+public:
+    SourceArena(BrContext* context,std::size_t bytes,void* const* hooks):
+        Arena(nullptr),context_(context),region_(std::make_unique<std::byte[]>(bytes)),
+        reserve_(reinterpret_cast<decltype(reserve_)>(hooks[0])),
+        finalize_(reinterpret_cast<decltype(finalize_)>(hooks[1])),
+        abandon_(reinterpret_cast<decltype(abandon_)>(hooks[2])) {}
+    ~SourceArena() override { bolt::native_backend::detail::call_generated(finalize_,context_,region_.get()); }
+    void* view() noexcept { return region_.get(); }
+    void* backing(std::size_t bytes) { return append_backing(bytes); }
+    void release(bool all) noexcept { if(all)free_backing();else cancel_backing(); }
+    void abandon(BrType* type,void* value) noexcept {
+        bolt::native_backend::detail::call_generated(abandon_,context_,region_.get(),type,value);
+    }
+};
+}
+void* br_arena_attach(BrContext* c,const char* site,void* slot,std::uint64_t bytes,void* const* hooks) noexcept {
+    void* result=nullptr;
+    checked(c,site,[&]{
+        auto arena=std::make_unique<SourceArena>(c,bytes,hooks);
+        result=arena->view();
+        write(slot,static_cast<bolt::memory::Arena*>(arena.release()));
+    });
+    return result;
+}
+void* br_arena_view(void* resource) noexcept {
+    return resource?static_cast<SourceArena*>(resource)->view():nullptr;
+}
+void* br_arena_backing(void* resource,std::uint64_t bytes) noexcept {
+    try { return static_cast<SourceArena*>(resource)->backing(bytes); }
+    catch(const std::exception&) { return nullptr; }
+}
+void br_arena_release_backing(void* resource,std::int32_t all) noexcept {
+    if(resource)static_cast<SourceArena*>(resource)->release(all!=0);
+}
+void br_arena_error(BrContext* c,const char* site,std::int32_t reason) noexcept {
+    failure(c,site,arena_error(reason));
 }
 void br_arena_create(BrContext* c,const char* site,void* slot,std::uint64_t initial,std::uint64_t maximum,std::int32_t grow)noexcept{checked(c,site,[&]{
     auto owner=std::make_unique<bolt::memory::Arena>(bolt::native::cast<std::size_t>(initial),bolt::native::cast<std::size_t>(maximum),grow!=0);
@@ -1375,12 +1784,65 @@ void br_arena_action(BrContext* c,const char* site,void* slot,std::int32_t dispo
 std::uint64_t br_arena_stat(BrContext* c,const char* site,void* slot,std::int32_t property)noexcept{std::uint64_t result=0;checked(c,site,[&]{auto* owner=read<bolt::memory::Arena*>(slot);if(!owner)throw std::runtime_error("uninitialized arena");result=property==0?owner->used():property==1?owner->capacity():property==2?owner->peak():owner->limit();});return result;}
 void* br_arena_new(BrContext* c,const char* site,void* slot,BrType* t)noexcept{void* result=nullptr;checked(c,site,[&]{auto* owner=read<bolt::memory::Arena*>(slot);if(!owner)throw std::runtime_error("uninitialized arena");auto* p=owner->allocate(t->size,8);std::memset(p,0,t->size);owner->add_root(p,[t](void* object){drop(t,object);});result=p;});return result;}
 void br_delete(BrContext* c,const char* site,void* p)noexcept{
+    if(!c || c->failed || !p)return;
+    if(auto erase=allocation_owner(impl(c)).heap.erase){bolt::native_backend::detail::call_generated(erase,c,site,p);return;}
+    br_heap_foreign(c,site,p,0);
+}
+void br_install_heap(BrContext* c,std::uint64_t bytes,void* const* hooks) noexcept {
+    checked(c,nullptr,[&]{
+        auto& heap=allocation_owner(impl(c)).heap;
+        if(!heap.state){
+            heap.state=std::make_unique<std::byte[]>(bytes);
+            heap.create=reinterpret_cast<decltype(heap.create)>(hooks[0]);
+            heap.erase=reinterpret_cast<decltype(heap.erase)>(hooks[1]);
+            heap.abandon=reinterpret_cast<decltype(heap.abandon)>(hooks[2]);
+            heap.ownership=reinterpret_cast<decltype(heap.ownership)>(hooks[3]);
+            heap.reclaim=reinterpret_cast<decltype(heap.reclaim)>(hooks[4]);
+        }
+        c->object_heap=heap.state.get();
+    });
+}
+const void* br_record_fields(BrType* type,std::uint64_t* count) noexcept {
+    *count=type ? type->fields.size() : 0;
+    return type ? type->fields.data() : nullptr;
+}
+const void* br_dispatch_table(BrContext* c,BrType* type) noexcept {
+    return allocation_owner(impl(c)).type_addresses.contains(type) ? &type->dispatch : nullptr;
+}
+void br_object_error(BrContext* c,const char* site,std::int32_t reason) noexcept {
     checked(c,site,[&]{
+        switch(reason){
+            case 4:throw std::runtime_error("null pointer dereference");
+            case 5:throw std::runtime_error("virtual dispatch requires a class or interface receiver");
+            case 6:throw std::runtime_error("interface unbox requires an interface receiver");
+            case 7:throw std::runtime_error("invalid virtual dispatch");
+            case 8:throw std::runtime_error("uninitialized interface value");
+        }
+        if(reason==0)throw std::bad_alloc();
+        if(reason==1)throw bolt::library::InvalidOperationException("Invalid allocation ownership transfer.");
+        throw bolt::library::InvalidOperationException("Release the owner before deleting its payload.");
+    });
+}
+void br_abandon_arena(BrType* type,void* value) noexcept {
+    if(auto* arena=bolt::memory::owner_of(value)){
+        if(auto* source=dynamic_cast<SourceArena*>(arena)){source->abandon(type,value);return;}
+        arena->remove_root(value);
+        br_drop_incomplete(type,value);
+    }
+}
+void br_heap_foreign(BrContext* c,const char* site,void* p,std::int32_t action) noexcept {
+    checked(c,site,[&]{
+        if(action){
+            auto& owner=allocation_owner(impl(c));
+            std::lock_guard lock(owner.allocation_mutex);
+            owner.allocations.set_owned(p,action==2);
+            return;
+        }
         if(!p)return;
-        if(bolt::memory::owner_of(p))throw std::runtime_error("delete cannot release an arena allocation; use Reset or Dispose");
-        auto* allocated_type=remove_allocation(impl(c),p);
-        if(!allocated_type)throw std::runtime_error("delete requires a live allocation created with new");
-        drop(allocated_type,p);::operator delete(p);
+        if(bolt::memory::owner_of(p))throw bolt::library::InvalidOperationException("delete cannot release an arena allocation; use Reset or Dispose");
+        auto allocated_type=remove_allocation(impl(c),p);
+        if(!allocated_type)throw bolt::library::InvalidOperationException("delete requires a live allocation created with new");
+        if(*allocated_type){drop(*allocated_type,p);::operator delete(p);}
     });
 }
 void br_string(BrContext* c,const char* site,void* dest,const char* bytes,std::uint64_t n)noexcept{checked(c,site,[&]{
@@ -1495,6 +1957,7 @@ void br_read(BrContext* c,const char* site,void* dest) noexcept {bolt_read_strea
 std::int32_t br_count(BrContext* c,const char* site,BrType* t,const void* p)noexcept{std::int32_t result=0;checked(c,site,[&]{result=bolt::native::cast<std::int32_t>(size(t,p));});return result;}
 void br_cast(BrContext* c,const char* site,BrType* target,void* dest,BrType* source,const void* p)noexcept{checked(c,site,[&]{if(target->name=="char"){numeric(source,[&]<class U>(){write(dest,bolt::native::cast<char32_t>(read<U>(p)));});return;}
     numeric(target,[&]<class T>(){numeric(source,[&]<class U>(){write(dest,bolt::native::cast<T>(read<U>(p)));});});});}
+// Retained for previously compiled hosted objects. New programs use ScalarMath.bolt.
 double br_math_atan(double x) noexcept { return std::atan(x); }
 double br_math_exp(double x) noexcept { return std::exp(x); }
 double br_math_log(double x) noexcept { return std::log(x); }
@@ -1512,15 +1975,37 @@ std::int32_t br_try_parse(BrContext* c,const char* site,BrType* target,void* des
     checked(c,site,[&]{numeric(target,[&]<class T>(){T value{};if(bolt::native::try_parse_number<T>(text(input),value)){write(dest,value);result=1;}});});
     return result;
 }
+void br_drop_incomplete(BrType* type,void* slot) noexcept {
+    if(type->kind==Struct) {
+        for(auto field=type->fields.rbegin();field!=type->fields.rend();++field)
+            drop(field->type,static_cast<std::byte*>(slot)+field->offset);
+    } else drop(type,slot);
+}
+void* br_sequence_allocate(BrContext* c,const char* site,BrType* type,const void* owner_slot,
+                           std::uint64_t capacity,std::uint64_t rank,std::int32_t mode,void** initializer) noexcept {
+    void* result=nullptr;
+    checked(c,site,[&]{
+        if(type->kind!=Array || rank!=type->rank)throw std::runtime_error("incorrect array rank");
+        auto* arena=bolt::memory::owner_of(owner_slot);
+        bolt::memory::Unique<Sequence> value(bolt::memory::make<Sequence>(arena,type->key,arena));
+        value->allocate_axes(rank);
+        const bool overwrite=mode==BR_ARRAY_OVERWRITE_BYTES && type->key->name=="byte";
+        value->reserve_fresh(impl(c),capacity,overwrite?4096:64*1024,
+                             overwrite?Sequence::Spare::Overwritten:Sequence::Spare::Zero);
+        *initializer=reinterpret_cast<void*>(type->key->initialize);
+        result=static_cast<BrSequenceHeader*>(value.release());
+    });
+    return result;
+}
 void br_array(BrContext* c,const char* site,BrType* t,void* dest,std::uint64_t n,std::int32_t init) noexcept {
     checked(c,site,[&]{
         auto* owner=bolt::memory::owner_of(dest);
         bolt::memory::Unique<Sequence> a(bolt::memory::make<Sequence>(owner,t->key,owner));
         const auto count=bolt::native::cast<std::size_t>(n);
-        a->reserve_fresh(impl(c),count,64*1024,Sequence::Spare::Zero);
-        a->count=count;
-        if(init && t->key->initialize)
-            for(std::size_t i=0;i<count&&!c->failed;++i)initialize(c,t->key,a->at(i));
+        const bool overwrite = init == BR_ARRAY_OVERWRITE_BYTES && t->key->name == "byte";
+        a->reserve_fresh(impl(c),count,overwrite ? 4096 : 64*1024,
+                         overwrite ? Sequence::Spare::Overwritten : Sequence::Spare::Zero);
+        initialize_array(c,*a,count,init && !overwrite);
         if(c->failed)return;
         drop(t,dest);
         write_sequence(dest,a.release());
@@ -1531,18 +2016,18 @@ void br_array_shape(BrContext* c,const char* site,BrType* t,void* dest,const std
     auto* owner=bolt::memory::owner_of(dest);
     bolt::memory::Unique<Sequence> a(bolt::memory::make<Sequence>(owner,t->key,owner));
     // Rank-one arrays store their only dimension in the sequence count.
-    if (rank > 1) a->dimensions.reserve(t->rank);
+    a->allocate_axes(t->rank);
     std::size_t count = std::find(dimensions, dimensions + rank, 0) == dimensions + rank ? 1 : 0;
     for (std::size_t d = 0; d < t->rank; ++d) {
         if (dimensions[d] > std::numeric_limits<std::size_t>::max()) throw std::runtime_error("array size is too large");
         const auto length = static_cast<std::size_t>(dimensions[d]);
-        if (rank > 1) a->dimensions.push_back(length);
+        if (rank > 1) a->axes[d]=length;
         if (count && count > std::numeric_limits<std::size_t>::max() / length) throw std::runtime_error("array size is too large");
         count *= length;
     }
     if(t->key->size&&count>static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max())/t->key->size)throw std::runtime_error("array size is too large");
-    a->reserve_fresh(impl(c),count,64*1024,Sequence::Spare::Zero);a->count=count;
-    if(init && t->key->initialize)for(std::size_t i=0;i<count&&!c->failed;++i)initialize(c,t->key,a->at(i));
+    a->reserve_fresh(impl(c),count,64*1024,Sequence::Spare::Zero);
+    initialize_array(c,*a,count,init!=0);
     if(c->failed)return;
     drop(t,dest);write_sequence(dest,a.release());
 });}
@@ -1553,7 +2038,7 @@ std::uint64_t br_value_hash(BrContext* c,const char* site,BrType* t,const void* 
     if (c && !c->failed && !t->hash_value && !t->equal_value) {
         if (t->kind == String) {
             const auto* text = read<Text*>(value);
-            return text ? text->hash() : std::hash<std::string_view>{}({});
+            return text ? text->hash() : Text::empty_hash;
         }
         // Fixed widths let the compiler unroll the same byte-wise hash used by hash().
         if (t->kind == Signed || t->kind == Unsigned) {
@@ -1576,6 +2061,26 @@ void* br_array_index(BrContext* c,const char* site,BrType* t,void* slot,const st
 });return result;}
 void* br_index(BrContext* c,const char* site,BrType* t,void* slot,std::int64_t i)noexcept{void* result=nullptr;checked(c,site,[&]{auto& s=sequence(t,slot);result=s.at(index(i,s.count));});return result;}
 void* br_key(BrContext* c,const char* site,BrType* t,void* slot,const void* key,std::int32_t create)noexcept{void* result=nullptr;checked(c,site,[&]{auto& d=container<Dict>(slot);Box k(t->key,key);auto it=d.find(k);if(it==d.end()){if(!create)throw std::runtime_error("dictionary key not found");Box v(t->value);initialize(c,t->value,v.data());if(c->failed)return;auto* owner=bolt::memory::owner_of(slot);it=d.emplace(Box(t->key,key,owner),Box(t->value,v.data(),owner)).first;}result=it->second.data();});return result;}
+void br_buffer_reserve(BrContext* c,const char* site,BrType* t,void* slot,const void* owner,std::uint64_t capacity,std::uint8_t snapshot) noexcept {
+    checked(c,site,[&]{
+        if (auto* value=read_sequence(slot)) {
+            value->reserve(capacity);
+            return;
+        }
+        auto* arena=bolt::memory::owner_of(owner);
+        bolt::memory::Unique<Sequence> value(bolt::memory::make<Sequence>(arena,t->key,arena));
+        if (snapshot) value->reserve_fresh(impl(c),capacity,64*1024,Sequence::Spare::Overwritten);
+        else value->reserve(capacity);
+        write_sequence(slot,value.release());
+    });
+}
+void br_value_clone_owned(BrContext* c,const char* site,BrType* type,void* dest,const void* source,const void* owner) noexcept {
+    checked(c,site,[&]{
+        std::memset(dest,0,type->size);
+        clone(type,dest,source,bolt::memory::owner_of(owner));
+    });
+}
+void br_value_relocate(BrType* type,void* dest,void* source) noexcept { relocate(type,dest,source); }
 void br_buffer_append(BrContext* c,const char* site,BrType* t,void* slot,const void* array,std::int32_t offset,std::int32_t count)noexcept{
     checked(c,site,[&]{
         const auto* input=read_sequence(array);const auto length=input?input->count:0;
@@ -1588,7 +2093,7 @@ void br_buffer_append(BrContext* c,const char* site,BrType* t,void* slot,const v
             std::memcpy(output.at(begin),input->at(offset),static_cast<std::size_t>(count)*t->key->size);output.count+=count;
         }else {
             try{for(std::int32_t i=0;i<count;++i){clone(t->key,output.at(output.count),input->at(offset+i),output.owner);++output.count;}}
-            catch(...){drop(t->key,output.at(output.count));while(output.count>begin){--output.count;drop(t->key,output.at(output.count));}throw;}
+            catch(...){while(output.count>begin){--output.count;drop(t->key,output.at(output.count));}throw;}
         }
     });
 }
@@ -1727,9 +2232,11 @@ std::int32_t br_runtime(BrContext* c,const char* site,std::int32_t mode,const vo
     const std::string s(text(source));
     bolt::PreprocessorOptions preprocessing;
     if(mode<3){
-        if(mode==0)result=bolt::detail::execute_statements_nested(s,parent.options,preprocessing,std::cin,std::cout,parent.budget);
-        else if(mode==1)result=bolt::detail::execute_program_nested(s,parent.options,preprocessing,std::cin,std::cout,parent.budget);
-        else result=bolt::detail::execute_file_nested(bolt::path_from_utf8(s),parent.options,preprocessing,std::cin,std::cout,parent.budget);
+        auto& input=parent.input?*parent.input:std::cin;
+        auto& output=parent.output?*parent.output:std::cout;
+        if(mode==0)result=bolt::detail::execute_statements_nested(s,parent.options,preprocessing,input,output,parent.budget);
+        else if(mode==1)result=bolt::detail::execute_program_nested(s,parent.options,preprocessing,input,output,parent.budget);
+        else result=bolt::detail::execute_file_nested(bolt::path_from_utf8(s),parent.options,preprocessing,input,output,parent.budget);
     } else {
         bolt::JitOptions options;options.execution=parent.options;options.input=parent.input;options.output=parent.output;
         if(mode==3)result=bolt::detail::jit_statements_nested(s,std::move(options),parent.budget);
@@ -1760,8 +2267,11 @@ void streams(BrContext* c,std::istream* in,std::ostream* out){if(in)impl(c).inpu
 std::vector<native_backend::Symbol> symbols(){std::vector<native_backend::Symbol> s;
 #define S(n) s.push_back({#n,reinterpret_cast<void*>(&n)})
 S(br_math_atan);S(br_math_exp);S(br_math_log);S(br_math_log2);S(br_math_log10);S(br_math_sin);S(br_math_cos);
-S(br_string_data);S(br_string_at);S(br_replace_utf8_edits);S(br_edit_utf8_byte);S(br_concat_parts);S(br_append_room);S(br_string_view);
-S(br_context_child);S(br_context_activate);S(br_context_registry);S(br_type_size);S(br_context_cleanup);S(br_shared_hooks);S(br_destructor);S(br_new_failed);S(br_base);S(br_raise);S(br_exception_match);S(br_catch_begin);S(br_catch_end);S(br_rethrow);S(br_error_suspend);S(br_error_restore);S(br_reflected_type);S(br_reflected_field);S(br_reflected_method);S(br_serialization_method);S(br_reflection);S(br_tree_object);S(br_library_schema);S(br_process_arguments);S(br_arguments);S(br_range);S(br_range_next);S(br_abi_version);S(br_library);S(br_create);S(br_destroy);S(br_finish);S(br_process_exit);S(br_fail);S(br_frame);S(br_tick);S(br_enter);S(br_leave);S(br_project_bind);S(br_project_lookup);S(br_type);S(br_field);S(br_elements);S(br_initializer);S(br_virtual);S(br_dispatch);S(br_box);S(br_unbox);S(br_formatter);S(br_value_contract);S(br_memory_copy);S(br_memory_move);S(br_memory_set);S(br_memory_compare);S(br_zero);S(br_drop);S(br_reset);S(br_copy);S(br_new);S(br_arena_create);S(br_arena_action);S(br_arena_stat);S(br_arena_new);S(br_delete);S(br_string);S(br_text);S(br_concat);S(br_compare);S(br_write);S(br_read);S(br_count);S(br_capacity);S(br_value_hash);S(br_cast);S(br_parse);S(br_try_parse);S(br_array);S(br_array_shape);S(br_array_length);S(br_array_index);S(br_index);S(br_key);S(br_buffer_append);S(br_collection);S(br_runtime);
+S(br_buffer_reserve);S(br_value_clone_owned);S(br_value_relocate);
+S(br_arena_attach);S(br_arena_view);S(br_arena_backing);S(br_arena_release_backing);S(br_arena_error);
+S(br_sequence_allocate);S(br_drop_incomplete);S(br_install_heap);S(br_object_error);S(br_dispatch_table);S(br_record_fields);S(br_interface_hooks);S(br_allocate_in_arena);S(br_heap_foreign);S(br_abandon_arena);
+S(br_allocate_owned);S(br_free_owned);S(br_storage_owner);S(br_storage_changed);S(br_range_check);S(br_string_data);S(br_string_at);S(br_replace_utf8_edits);S(br_edit_utf8_byte);S(br_concat_parts);S(br_append_room);S(br_string_view);
+S(br_context_child);S(br_context_activate);S(br_context_registry);S(br_type_size);S(br_context_cleanup);S(br_shared_hooks);S(br_destructor);S(br_copy_constructor);S(br_allocation_owner);S(br_new_failed);S(br_base);S(br_raise);S(br_pending_type);S(br_exception_match);S(br_catch_begin);S(br_catch_end);S(br_rethrow);S(br_error_suspend);S(br_error_restore);S(br_reflected_type);S(br_reflected_field);S(br_reflected_method);S(br_serialization_method);S(br_reflection);S(br_tree_object);S(br_library_schema);S(br_process_arguments);S(br_arguments);S(br_range);S(br_range_next);S(br_abi_version);S(br_supports_abi);S(br_library);S(br_create);S(br_destroy);S(br_finish);S(br_process_exit);S(br_fail);S(br_frame);S(br_tick);S(br_enter);S(br_leave);S(br_project_bind);S(br_project_lookup);S(br_type);S(br_field);S(br_elements);S(br_initializer);S(br_virtual);S(br_dispatch);S(br_box);S(br_unbox);S(br_formatter);S(br_value_contract);S(br_memory_copy);S(br_memory_move);S(br_memory_set);S(br_memory_compare);S(br_zero);S(br_drop);S(br_reset);S(br_copy);S(br_new);S(br_arena_create);S(br_arena_action);S(br_arena_stat);S(br_arena_new);S(br_delete);S(br_string);S(br_text);S(br_concat);S(br_compare);S(br_write);S(br_read);S(br_count);S(br_capacity);S(br_value_hash);S(br_cast);S(br_parse);S(br_try_parse);S(br_array);S(br_array_shape);S(br_array_length);S(br_array_index);S(br_index);S(br_key);S(br_buffer_append);S(br_collection);S(br_runtime);
 #undef S
 return s;}
 } // namespace bolt::native_abi

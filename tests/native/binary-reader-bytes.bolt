@@ -1,0 +1,59 @@
+import System
+import System.IO
+
+class Reading {
+public:
+    MemoryStream Stream;
+}
+static class Program {
+    static Reading[] Copies() {
+        byte[] bytes={11,22,33};
+        MemoryStream original=MemoryStream(bytes);
+        Reading record; record.Stream=original;
+        Reading[] items={record,record};
+        return items;
+    }
+    static byte Pattern(int index) { return (byte)((index * 37 + 11) & 255); }
+    static void ReadCase(BinaryReader& reader, MemoryStream& stream, int count) {
+        stream.Seek(3);
+        byte[] bytes=reader.ReadBytes(count);
+        if(bytes.Length!=count || stream.Position!=3L+(long)count)throw Exception("length or position");
+        for(int i=0;i<count;i++)if(bytes[i]!=Pattern(i+3))throw Exception("wire byte order");
+        if(count>0) {
+            bytes[0]=0;
+            stream.Seek(3);
+            if(reader.ReadUInt8()!=Pattern(3))throw Exception("result aliases stream");
+        }
+    }
+public:
+    int Main() {
+        // The nested handles keep the shared storage alive after local variables
+        // leave scope. Replacing one element must release only its own reference.
+        Reading[] nested=Copies();
+        if(nested[0].Stream.ReadByte()!=11 || nested[1].Stream.Position!=1)return 20;
+        nested[0].Stream=MemoryStream();
+        if(nested[1].Stream.ReadByte()!=22 || nested[0].Stream.Length!=0)return 21;
+
+        byte[] source=new byte[4109];
+        for(int i=0;i<source.Length;i++)source[i]=Pattern(i);
+        MemoryStream stream=MemoryStream(source);
+        BinaryReader reader=BinaryReader(stream,true), alias=reader;
+        for(int n=0;n<=17;n++)ReadCase(reader,stream,n);
+        ReadCase(alias,stream,4097);
+        stream.Seek(4097);
+        try { reader.ReadBytes(16);return 1; } catch(EndOfStreamException& e) {}
+        if(stream.Position!=4109L)return 2;
+        stream.Seek(4104);
+        try { alias.ReadBytes(7);return 3; } catch(EndOfStreamException& e) {}
+        if(stream.Position!=4109L)return 4;
+        try { reader.ReadBytes(-1);return 5; } catch(ArgumentOutOfRangeException& e) {}
+        reader.Close();reader.Dispose();
+        if(reader.ReadBytes(0).Length!=0 || !stream.CanRead)return 6;
+        try { reader.ReadBytes(1);return 7; } catch(ObjectDisposedException& e) {}
+        try { reader.ReadBytes(-1);return 8; } catch(ArgumentOutOfRangeException& e) {}
+        stream.Seek(5);
+        if(alias.ReadBytes(2)[0]!=Pattern(5))return 9;
+        alias.Close();
+        return 0;
+    }
+}

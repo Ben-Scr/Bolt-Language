@@ -1,5 +1,9 @@
 [
   {
+    "name": "wrapping-words",
+    "file": "tests/native/wrapping-words.bolt"
+  },
+  {
     "name": "payload-enums",
     "file": "tests/native/payload-enums.bolt",
     "stdout": "payload enums OK\n"
@@ -25,6 +29,12 @@
     "name": "buffer-sibling-swap",
     "file": "tests/native/buffer-sibling-swap.bolt",
     "stdout": "sibling swap OK\n"
+  },
+  {
+    "name": "object-lifetime",
+    "file": "tests/native/object-lifetime.bolt",
+    "interpreter_unavailable": "destructors and RAII",
+    "stdout": ""
   },
   {
     "name": "buffer-sibling-lifetime",
@@ -186,6 +196,12 @@
     "stdout": ""
   },
   {
+    "name": "packed-pointer-index",
+    "file": "tests/native/packed-pointer-index.bolt",
+    "stdout": "",
+    "interpreter_unavailable": "raw pointer indexing or reinterpretation"
+  },
+  {
     "name": "private-array-ranges",
     "file": "tests/native/private-array-ranges.bolt",
     "stdout": ""
@@ -213,7 +229,7 @@
   {
     "name": "filled-memory-transfer",
     "file": "tests/native/filled-memory-transfer.bolt",
-    "interpreter_unavailable": "native type Bolt.Runtime.MemoryOps",
+    "interpreter_unavailable": "raw pointer indexing or reinterpretation",
     "stdout": "filled memory transfers OK\n"
   },
   {
@@ -313,6 +329,12 @@
     "stdout": ""
   },
   {
+    "name": "invalid-char-search",
+    "file": "tests/native/invalid-char-search.bolt",
+    "interpreter_unavailable": "raw pointer indexing or reinterpretation",
+    "stdout": ""
+  },
+  {
     "name": "malformed-native-text",
     "file": "tests/native/malformed-native-text.bolt",
     "interpreter_unavailable": "native type Bolt.Runtime.NativeString",
@@ -324,9 +346,33 @@
     "stdout": ""
   },
   {
+    "name": "binary-reader-bytes",
+    "interpreter_unavailable": "stream I/O",
+    "file": "tests/native/binary-reader-bytes.bolt",
+    "stdout": ""
+  },
+  {
+    "name": "binary-enum-wire",
+    "interpreter_unavailable": "stream I/O",
+    "file": "tests/native/binary-enum-wire.bolt",
+    "stdout": ""
+  },
+  {
+    "name": "binary-writer-bytes",
+    "interpreter_unavailable": "stream I/O",
+    "file": "tests/native/binary-writer-bytes.bolt",
+    "stdout": ""
+  },
+  {
     "name": "stream-read-remaining",
-    "interpreter_unavailable": "native type System.IO.Stream",
+    "interpreter_unavailable": "stream I/O",
     "file": "tests/native/stream-read-remaining.bolt",
+    "stdout": ""
+  },
+  {
+    "name": "source-memory-ops",
+    "file": "tests/native/source-memory-ops.bolt",
+    "interpreter_unavailable": "raw pointer indexing or reinterpretation",
     "stdout": ""
   }
 ]

@@ -15,7 +15,29 @@ public:
     Buffer<Token> A, B;
     void Exchange() { A.Swap(B); }
 }
+class StringBuffer { public: Buffer<string> Values; }
 static class Program {
+    bool FailedCopiesKeepPrefix() {
+        string large = "1234567890";
+        for (int i = 0; i < 13; i++) large += large;
+        Buffer<string> source;
+        source.Add("one"); source.Add(large);
+        Arena region = Arena.Fixed(8192);
+        StringBuffer* owner = new(region) StringBuffer();
+        owner->Values.Reserve(4);
+        owner->Values.Add("keep");
+        // The first append fits. The second fails while cloning into the arena.
+        try { owner->Values.AppendBuffer(0, 2, source); return false; }
+        catch (System.OutOfMemoryException& e) {}
+        if (owner->Values.Length != 1 || owner->Values[0] != "keep") return false;
+        try { owner->Values.Insert(0, large); return false; }
+        catch (System.OutOfMemoryException& e) {}
+        if (owner->Values.Length != 1 || owner->Values[0] != "keep") return false;
+        owner->Values.Add("next");
+        string[] escaped = owner->Values.ToArray();
+        region.Reset();
+        return escaped.Length == 2 && escaped[1] == "next" && source[1] == large;
+    }
 public:
     int Main() {
         TokenBuffers pair;
@@ -34,6 +56,7 @@ public:
         Token[] outside=owner->A.ToArray();
         region.Reset();
         if(outside.Length!=1 || outside[0].Value!=29 || outside[0].Label!="zweite") return 3;
+        if (!FailedCopiesKeepPrefix()) return 4;
         Print("sibling lifetime OK"); return 0;
     }
 }

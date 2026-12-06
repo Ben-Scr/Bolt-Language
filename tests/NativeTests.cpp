@@ -1,15 +1,19 @@
 #include <bolt/Bolt.hpp>
 #include <bolt/native/Jit.hpp>
 #include <bolt/native/IR.hpp>
+#include <bolt/native/Library.hpp>
 #include "ArenaNativeOwnership.hpp"
 #include "NativeIntegerHash.hpp"
 #include "NativeStorageShift.hpp"
 #include "UnicodeBlockCases.hpp"
+#include <algorithm>
 #include <functional>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -35,9 +39,336 @@ int main(){
     // Keep the last completed case visible if native generated code crashes.
     std::cout.setf(std::ios::unitbuf);
     using namespace bolt;
+    test("binary-writer-extension-preserves-library-schema",[]{
+        check(br_abi_version()==native_abi::LegacyVersion && br_supports_abi(native_abi::Version) &&
+              br_supports_abi(native_abi::LegacyVersion) && br_supports_abi(native_abi::TextStorageVersion) &&
+              br_supports_abi(native_abi::ObjectStorageVersion) && br_supports_abi(native_abi::OwnershipVersion) && !br_supports_abi(native_abi::Version+1),
+              "native runtime layout version negotiation");
+        check(native_abi::library_schema()==0xdfea8f549e9aa4fcull,"old hosted executables would reject the extended runtime");
+        check(native_abi::library_operation("bolt::platform::WriterLease::WriteRaw(System.IO.Stream,string)->void")==391 &&
+              native_abi::library_operation("bolt::library::BinaryWriter::Write(byte[])->void")==392,
+              "the binary writer must append an operation without renumbering older operations");
+    });
+    test("atomic-word-calls-lower-to-machine-operations",[]{
+        const auto program=compile_source(R"(
+            static class Program { public: int Main(){
+                ulong word=1ul;
+                Bolt.Runtime.AtomicOps.Exchange(word,2ul);
+                Bolt.Runtime.AtomicOps.Add(word,3ul);
+                Bolt.Runtime.AtomicOps.Cas(word,5ul,8ul);
+                return (int)Bolt.Runtime.AtomicOps.Load(word);
+            } })","atomic-word.bolt",true,{"Linux","X64","Debug",{}});
+        const auto module=ir::lower(program);
+        std::unordered_set<ir::Op> ops;
+        for(const auto& fn:module.functions) if(fn.display_name=="Program.Main")
+            for(const auto& block:fn.blocks) for(const auto& inst:block.code) ops.insert(inst.op);
+        for(auto op:{ir::Op::AtomicLoad, ir::Op::AtomicExchange, ir::Op::AtomicAdd, ir::Op::AtomicCompareExchange})
+            check(ops.contains(op),"direct atomic call lost its machine operation");
+    });
     test("unicode-block-boundaries",[]{bolt::tests::verify_utf8_block_boundaries();});
     test("native-integer-hash", bolt::tests::verify_native_integer_hash);
     test("native-arena-owned-storage",[]{bolt::tests::verify_native_arena_ownership();});
+    test("hosted-object-lifetime-and-dispatch-use-bolt",[]{
+        const auto program=compile_source(R"BOLT(
+            interface Counter { int Read(); }
+            class Small : Counter { public: int Value; int Read() { return Value; } }
+            struct Parcel { public: string Name; int[] Data; }
+            static class Program {
+            public:
+                int Main(string[] args) {
+                    Small* value=new Small(); value->Value=5;
+                    Counter snapshot=*value;
+                    Parcel first, second;
+                    first.Name=args[0]; first.Data={1,2}; second=first;
+                    delete value;
+                    return snapshot.Read()+second.Data[0];
+                }
+            })BOLT","hosted-objects.bolt",true,{"Linux","X64","Debug",{}});
+        const auto module=ir::lower(program);
+        std::unordered_set<std::string> calls;
+        for(const auto& fn:module.functions) if(fn.display_name=="Program.Main")
+            for(const auto& block:fn.blocks) for(const auto& op:block.code)
+                if(op.op==ir::Op::Call) calls.insert(op.text);
+        for(const auto* name:{"HostedObjectHeap.Create","HostedObjectHeap.Delete","HostedDispatch.Method",
+                             "HostedDispatch.Unbox","HostedDispatch.BoxValue","HostedRecords.Assign","HostedRecords.Drop"}) {
+            const auto display=std::string("Bolt.Runtime.")+name;
+            check(std::any_of(module.functions.begin(),module.functions.end(),[&](const auto& fn){
+                return fn.display_name==display && calls.contains(fn.name);
+            }),"missing direct call to "+display);
+        }
+        for(const auto* name:{"br_new","br_delete","br_dispatch","br_unbox","br_box"})
+            check(!calls.contains(name),std::string("object operation still calls ")+name);
+    });
+    test("worker-entry-uses-bolt-lifetime-and-fault-handling",[]{
+        const auto program=compile_source(R"BOLT(
+            import System.Threading.Tasks
+            static class Program { public:
+                static async Task<int> Work(int number) { return number; }
+                static int Main() { return Work(42).Result; }
+            })BOLT","worker-source.bolt",true,{"Linux","X64","Debug",{}});
+        const auto module=ir::lower(program);
+        for(const auto& external:module.externals)
+            check(external.name!="br_context_registry" && external.name!="br_context_cleanup",
+                  "worker registry still uses "+external.name);
+        const auto run=std::find_if(module.functions.begin(),module.functions.end(),[](const auto& fn){
+            return fn.display_name=="Bolt.Runtime.ThreadKernel.Run";
+        });
+        check(run!=module.functions.end(),"missing Bolt worker body");
+        bool enters_run=false,invokes_worker=false,records_failure=false,finishes=false;
+        for(const auto& fn:module.functions)for(const auto& block:fn.blocks)for(const auto& op:block.code){
+            if(op.op!=ir::Op::Call)continue;
+            if(fn.name=="bolt_thread_entry")enters_run|=op.text==run->name;
+            if(fn.name==run->name){
+                invokes_worker|=op.text.find("ThreadKernel_3a_3aInvokeWorker")!=std::string::npos;
+                finishes|=op.text.find("ThreadKernel_3a_3aFinish")!=std::string::npos;
+            }
+            if(fn.display_name=="Bolt.Runtime.ThreadKernel.InvokeWorker")
+                records_failure|=op.text.find("ThreadKernel_3a_3aRecordFailure")!=std::string::npos;
+        }
+        check(enters_run && invokes_worker && records_failure && finishes,"worker did not enter Bolt fault handling and publication");
+    });
+    test("hosted-native-string-calls",[]{
+        const auto program = compile_source(R"(
+            static class Program {
+            public:
+                int Main(string[] args) {
+                    string a = args[0], b = args[1];
+                    if (string.IsNullOrEmpty(a) || string.IsNullOrWhiteSpace(b)) return 1;
+                    if (a.Trim() == a.TrimStart() && b.TrimEnd() == a) return 2;
+                    if (a.ToUpper() == b.ToLower()) return 3;
+                    if (a.ToUtf8().Length == 0) return 0;
+                    if (a.Contains(b) && a.Contains(b[0])) return 1;
+                    if (a.StartsWith(b) && a.EndsWith(b) && a.Equals(b)) return 0;
+                    return string.Compare(a, b);
+                }
+            })", "ordinal.bolt", true, {"Linux","X64","Debug",{}});
+        const auto module = ir::lower(program);
+        std::unordered_set<std::string> calls;
+        for (const auto& fn : module.functions) if (fn.display_name == "Program.Main")
+            for (const auto& block : fn.blocks) for (const auto& op : block.code)
+                if (op.op == ir::Op::Call) calls.insert(op.text);
+        const auto mapping = std::find_if(module.functions.begin(), module.functions.end(), [](const auto& fn) {
+            return fn.display_name == "Bolt.Runtime.NativeStringMethods.MapCase";
+        });
+        check(mapping != module.functions.end() && calls.contains(mapping->name), "expected a direct call to the Bolt case mapper");
+        for (const auto* name : {"bolt_unicode_upper", "bolt_unicode_lower"})
+            check(std::any_of(module.globals.begin(), module.globals.end(), [&](const auto& g) { return g.name == name; }),
+                  std::string("missing Unicode table ") + name);
+        for (const auto* method : {"StartsWith", "EndsWith", "Equals", "Compare", "ToUtf8", "Contains", "ContainsChar",
+                                   "IsNullOrEmpty", "IsNullOrWhiteSpace", "Trim", "TrimStart", "TrimEnd"}) {
+            const auto name = std::string("Bolt.Runtime.NativeStringMethods.") + method;
+            const bool called = std::any_of(module.functions.begin(), module.functions.end(), [&](const auto& fn) {
+                return fn.display_name == name && calls.contains(fn.name);
+            });
+            check(called, "expected a direct call to " + name);
+        }
+    });
+    test("hosted-string-methods-use-bolt-overloads",[]{
+        const auto program = compile_source(R"(
+            static class Program {
+            public:
+                int Main(string[] args) {
+                    string a=args[0], b=args[1];
+                    int n=a.IndexOf(b)+a.IndexOf('x',1)+a.LastIndexOf(b)+a.LastIndexOf('x');
+                    string s=a.Substring(0,2).Remove(1).Insert(0,b).Replace('x','y').Replace(b,a);
+                    string[] pieces=s.PadLeft(8,' ').PadRight(10).Split(',',true);
+                    string joined=a+string.Join(b,pieces);
+                    joined+=b;
+                    for (char scalar:joined) n+=(int)scalar;
+                    if (joined<b || joined>=a || joined==a) return 7;
+                    return n+joined.Length+joined.Count+joined.ByteLength+(int)joined[0]+
+                        string.FromUtf8(a.ToUtf8()).ToCharArray().Length;
+                }
+            })", "string-overloads.bolt", true, {"Linux","X64","Debug",{}});
+        for (const bool optimize : {false,true}) {
+            const auto module = ir::lower(program,{.optimize_loops=optimize});
+            for (const auto& external : module.externals) {
+                const auto& name=external.name;
+                check(!name.starts_with("br_string") && !name.starts_with("br_concat") &&
+                      name!="br_static_concat3" && name!="br_append_room" &&
+                      name!="br_edit_utf8_byte" && name!="br_replace_utf8_edits",
+                      "new string code imported a legacy string ABI operation: "+name);
+            }
+            for (const auto& fn : module.functions) if (fn.display_name=="Program.Main") {
+                for (const auto& block : fn.blocks) for (const auto& op : block.code) if (op.op==ir::Op::Call) {
+                    check(op.text!="br_library" && op.text!="br_collection" && op.text!="br_count" && op.text!="br_string_at" && op.text!="br_compare",
+                          "string operation escaped to the hosted runtime: "+op.text);
+                }
+            }
+        }
+    });
+    test("hosted-collection-storage-uses-bolt",[]{
+        const auto program=compile_source(R"(
+            import Bolt.Runtime
+            import System.Collections.Generic
+            static class Program { public: int Main() {
+                Buffer<int> a, b;
+                a.Reserve(4); a.Add(7); a.AppendBuffer(0,1,a); a.Insert(1,3);
+                a.RemoveAt(0); a.Truncate(1); a.Swap(b);
+                int[] saved=b.ToArray(); b.Clear(); a.AppendRange(saved,0,saved.Length);
+                List<int> list; list.AddRange(saved);
+                Dictionary<int,int> map; map.Add(1,3);
+                HashSet<int> set; set.Add(3); Queue<int> queue; queue.Enqueue(4);
+                return list.IndexOf(3)+map[1]+queue.Dequeue()+a[0];
+            } })","hosted-collection.bolt",true,{"Linux","X64","Debug",{}});
+        for (bool optimize : {false,true}) {
+            const auto module=ir::lower(program,{.optimize_loops=optimize});
+            std::unordered_map<std::string,std::string> literals;
+            for (const auto& g:module.globals) if (!g.bytes.empty() && g.bytes.back()==0)
+                literals.emplace(g.name,std::string(g.bytes.begin(),g.bytes.end()-1));
+            bool source_insert=false,source_append=false,source_hash=false;
+            for (const auto& f:module.functions) {
+                std::unordered_map<ir::Reg,std::string> addresses;
+                for (const auto& block:f.blocks) for (const auto& op:block.code) {
+                    if (op.op==ir::Op::Address) addresses.emplace(op.result,op.text);
+                    if (op.op!=ir::Op::Call) continue;
+                    source_insert |= op.text.find("HostedBufferStorage_3a_3aInsert")!=std::string::npos;
+                    source_append |= op.text.find("HostedBufferStorage_3a_3aAppend_28")!=std::string::npos;
+                    source_hash |= op.text.find("ScalarValueHash_3a_3aHash")!=std::string::npos;
+                    check(op.text!="br_buffer_append" && op.text!="br_key","collection escaped to "+op.text);
+                    if (f.display_name.find("HashTable<")!=std::string::npos)
+                        check(op.text!="br_value_hash","integer hash table still calls the generic hash bridge");
+                    if (op.text=="br_collection") {
+                        const auto& operation=literals.at(addresses.at(op.args.at(4)));
+                        check(operation=="TakeValue","collection still calls legacy "+operation);
+                    }
+                }
+            }
+            check(source_insert && source_append && source_hash,"expected generated calls to Bolt buffer mutations and hashing");
+        }
+    });
+    test("typed-arena-uses-source-storage",[]{
+        const auto program=compile_source(R"(
+            class Item { public: string Name; }
+            static class Program { public: int Main() {
+                Arena storage=Arena.Growable(256,16384);
+                Item* value=new(storage) Item();
+                value->Name="nontrivial payload in the destination arena";
+                ulong peak=storage.PeakBytes;
+                storage.Reset(); storage.Dispose();
+                return peak==0ul ? 1 : 0;
+            }}
+        )","arena-storage.bolt",true,{"Linux","X64","Debug",{}});
+        for(const bool optimize:{false,true}){
+            const auto module=ir::lower(program,{.optimize_loops=optimize});
+            std::unordered_set<std::string> calls;
+            for(const auto& fn:module.functions)if(fn.display_name=="Program.Main")
+                for(const auto& block:fn.blocks)for(const auto& op:block.code)
+                    if(op.op==ir::Op::Call)calls.insert(op.text);
+            for(const auto* method:{"Create","Allocate","Stat","Action"}){
+                const auto display=std::string("Bolt.Runtime.HostedArena.")+method;
+                check(std::any_of(module.functions.begin(),module.functions.end(),[&](const auto& fn){
+                    return fn.display_name==display && calls.contains(fn.name);
+                }),"expected direct call to "+display);
+            }
+            for(const auto& external:module.externals)
+                check(external.name!="br_arena_create" && external.name!="br_arena_stat" &&
+                      external.name!="br_arena_action" && external.name!="br_arena_new",
+                      "generated module imports an old typed arena operation: "+external.name);
+        }
+    });
+    test("hosted-array-shape-index-and-hash-use-bolt",[]{
+        const auto program=compile_source(R"(
+            import Bolt.Runtime
+            static class Program { public: int Main() {
+                int[] row=[11,12];
+                int[,] matrix=new int[2,3];
+                matrix[1,2]=row[0];
+                int[,] copy=matrix;
+                if (copy!=matrix || Values.Hash<int[,]>(copy)!=Values.Hash<int[,]>(matrix)) return 1;
+                return matrix.GetLength(1)+matrix[1,2];
+            } })","hosted-arrays.bolt",true,{"Linux","X64","Debug",{}});
+        for (const bool optimize : {false,true}) {
+            const auto module=ir::lower(program,{.optimize_loops=optimize});
+            for (const auto& external:module.externals)
+                check(!external.name.starts_with("br_array") && external.name!="br_index",
+                      "array operation imported legacy runtime symbol "+external.name);
+            std::unordered_set<std::string> calls;
+            for (const auto& fn:module.functions) if (fn.display_name=="Program.Main")
+                for (const auto& block:fn.blocks) for (const auto& op:block.code) if (op.op==ir::Op::Call) {
+                    calls.insert(op.text);
+                    check(op.text!="br_value_hash" && op.text!="br_compare",
+                          "array value operation escaped to "+op.text);
+                }
+            for (const auto* method:{"Create","Length","Index","FlatIndex","Clone","Compare","Hash","Release"}) {
+                const auto name=std::string("Bolt.Runtime.HostedArrayStorage.")+method;
+                check(std::any_of(module.functions.begin(),module.functions.end(),[&](const auto& fn) {
+                    return fn.display_name==name && calls.contains(fn.name);
+                }),"expected a direct call to "+name);
+            }
+        }
+    });
+    test("hosted-stream-and-filesystem-operations-use-bolt",[]{
+        const auto program=compile_source(R"(
+            import System.IO
+            static class Program { public: int Main(string[] args) {
+                FileStream file=File.Create(args[0]);
+                MemoryStream copy;
+                BinaryWriter writer=BinaryWriter(file,true);
+                writer.Write<int>(42); writer.Close(); file.Seek(0); file.CopyTo(copy);
+                copy.Seek(0); BinaryReader reader=BinaryReader(copy,true);
+                int result=reader.ReadInt(); reader.Close(); file.Close();
+                try { if (result<0) throw ArgumentException("invalid"); }
+                catch(Exception& error) { return error.Message.Length; }
+                StreamWriter lines=StreamWriter(args[0]); lines.WriteLine("ok"); lines.Close();
+                StreamReader text=StreamReader(args[0]); string line=text.ReadLine(); text.Close();
+                File.Move(args[0],args[1]); File.Delete(args[1]);
+                return result+line.Length+Directory.GetFiles(".").Length;
+            } })","stream-file-methods.bolt",true,{"Linux","X64","Debug",{}});
+        for(const auto* name:{"System.IO.Stream","System.IO.FileStream","System.IO.MemoryStream",
+            "System.IO.BinaryReader","System.IO.BinaryWriter","System.IO.StreamReader","System.IO.StreamWriter",
+            "Bolt.Runtime.IO.WriterLease","Bolt.Runtime.IO.FileOps","Bolt.Runtime.IO.DirectoryOps","Bolt.Runtime.IO.DirectoryEntry"}) {
+            const auto* cls=program.find_class(name);
+            check(cls && cls->reachable && !cls->is_native,std::string("expected source implementation for ")+name);
+        }
+        // Inspect callees too. A Bolt wrapper could still dispatch one operation
+        // through an old ABI slot, including on its exception paths.
+        static constexpr std::string_view manifest[] = {
+#define BOLT_LIBRARY_ENTRY(id, signature) signature,
+#include "../src/native/LibraryManifest.inc"
+#undef BOLT_LIBRARY_ENTRY
+        };
+        const auto module=ir::lower(program);
+        bool caught_in_bolt=false;
+        for(const auto& fn:module.functions) {
+            for(const auto& block:fn.blocks)for(const auto& op:block.code)if(op.op==ir::Op::Call) {
+                check(op.text!="br_exception_match","catch matching still uses the old runtime");
+                caught_in_bolt |= op.text.find("HostedDispatch_3a_3aMatchException")!=op.text.npos;
+            }
+            std::unordered_map<ir::Reg,std::size_t> constants;
+            for(const auto& block:fn.blocks) for(const auto& op:block.code)
+                if(op.op==ir::Op::Constant) constants.emplace(op.result,op.immediate);
+            for(const auto& block:fn.blocks) for(const auto& op:block.code) {
+                if(op.op!=ir::Op::Call || op.text!="br_library") continue;
+                const auto id=constants.at(op.args.at(2));
+                check(id<std::size(manifest),"unknown runtime operation");
+                check(manifest[id].find("Exception::")==std::string_view::npos &&
+                      !manifest[id].starts_with("bolt::platform::Failure::"),
+                      "exception still uses "+std::string(manifest[id]));
+                for(const auto prefix:{"bolt::library::Stream::","bolt::library::FileStream::","bolt::library::MemoryStream::",
+                    "bolt::library::BinaryReader::","bolt::library::BinaryWriter::","bolt::library::StreamReader::",
+                    "bolt::platform::FileOps::","bolt::platform::DirectoryEntry::","bolt::platform::DirectoryOps::","bolt::platform::WriterLease::"})
+                    check(!manifest[id].starts_with(prefix),"I/O still uses "+std::string(manifest[id]));
+            }
+        }
+        check(caught_in_bolt,"no generated exception matching");
+    });
+    test("hosted-scalar-math-without-runtime-imports",[]{
+        const auto program = compile_source(wrap(R"(
+            double sum = 0.0;
+            for (int i = 1; i <= 8; i++) {
+                double x = (double)i / 8.0;
+                sum += Math.Atan(x) + Math.Exp(x) + Math.Sin(x) + Math.Cos(x);
+                sum += Math.Log(x) + Math.Log2(x) + Math.Log10(x) + Math.Sqrt(x);
+            }
+            Print(sum);
+        )"));
+        for (const bool optimize : {false, true}) {
+            const auto module = ir::lower(program, {.optimize_loops=optimize});
+            for (const auto& external : module.externals)
+                check(!external.name.starts_with("br_math_"), "unexpected scalar math bridge: " + external.name);
+        }
+    });
     test("native-ir-private-record-field-updates",[]{
         auto widened=[](const std::string& declaration,const std::string& exposure) {
             const auto code="import System\nstruct Pair { public: int X; int Y; "+declaration+R"( }
@@ -157,6 +488,45 @@ public:
     }
 }
 )BOLT") == "", "unexpected alias test output");
+        });
+        test(prefix+"borrowed-struct-interface-snapshot",[&]{
+            check(execute(R"BOLT(import Bolt.Runtime
+interface IKey { int Read(); }
+struct Key : IKey {
+public:
+    int Value;
+    int Read() { return Value; }
+    [ReadOnly] ulong GetHashCode() { return (ulong)Value; }
+}
+struct Alternate : IKey {
+public:
+    int Value;
+    int Read() { return Value + 100; }
+}
+static class Program {
+    IKey& Borrow(Key& key) { return key; }
+    IKey* Pointer(Key* key) { return key; }
+public:
+    int Main() {
+        Key key; key.Value = 7;
+        IKey& alias = Borrow(key);
+        IKey* address = &alias;
+        IKey copy = alias;
+        if (!Values.Equal<IKey>(alias,copy) || Values.Hash<IKey>(alias) != 7ul) return 1;
+        key.Value = 42;
+        if (alias.Read() != 42 || copy.Read() != 7 || Values.Equal<IKey>(alias,copy)) return 2;
+        if (address != &key || &key != address || (Key*)address != &key) return 3;
+        for (int i = 0; i < 128; i++) if (Pointer(&key) != address) return 4;
+        Alternate* other = (Alternate*)&key;
+        IKey* second = other;
+        if (second == address || second->Read() != 142 || (Alternate*)second != other) return 5;
+        IKey anotherCopy = *second;
+        if (anotherCopy.Read() != 142 || Values.Equal<IKey>(alias,anotherCopy)) return 6;
+        if (Pointer(null) != null || (Key*)Pointer(null) != null) return 7;
+        return 0;
+    }
+}
+)BOLT")=="","unexpected interface borrow output");
         });
         test(prefix+"typed-buffer-to-array",[&]{
             check(execute(R"BOLT(import Bolt.Runtime
@@ -861,6 +1231,16 @@ public:
         output("jit-statements-call","Print(Runtime.ExecuteJit(\"Print(21*2);\"));","42\n0\n");
         output("jit-full-program-call","Print(Runtime.ExecuteProgramJit(\"static class Program {public:int Main(){return 17;}}\"));","17\n");
         output("jit-file-call","Print(Runtime.ExecuteFileJit(\"tests/cases/RuntimeBudgetChild.bolt\"));","0\n");
+        test(prefix+"interpreter-children-inherit-native-streams",[&]{
+            const auto source=wrap(R"BOLT(
+                Runtime.Execute("Print(Console.ReadLine());");
+                Runtime.ExecuteProgram("static class Program {public: void Main(){Print(Console.ReadLine());}}");
+                Runtime.ExecuteFile("tests/cases/RuntimeStreamChild.bolt");
+                Print(Console.ReadLine());
+            )BOLT");
+            const std::string lines="statement\nprogram\nfile\nparent\n";
+            check(execute(source,lines)==lines,"nested interpreter did not use the parent's input and output");
+        });
         test(prefix+"runtime-children-share-step-budget",[&]{
             const std::vector<std::string> calls={
                 R"BOLT(Runtime.Execute("int n=0;for(int i=0;i<1000;i++)n+=i;" );)BOLT",
@@ -960,7 +1340,57 @@ public:
             compare("ulong x=3ul;for(int i=0;i<21;i++) x=(x*33ul)&127ul;return (int)x;",30);
             compare("int x=1;try {for(int i=0;i<40;i++) x=x*2;} catch {return x/1073741824;} return 0;",50);
         });
+        test(prefix+"binary-read-byte-count-does-not-spend-steps",[&]{
+            auto opts=mode;opts.execution.max_steps=7;
+            const auto result=jit_program(R"(
+                import System.IO
+                static class Program { public: int Main() {
+                    byte[] source=new byte[131073];
+                    MemoryStream stream=MemoryStream(source);
+                    BinaryReader reader=BinaryReader(stream,true);
+                    return reader.ReadBytes(131073).Length==131073 ? 0 : 1;
+                } }
+            )",opts);
+            check(result==0,"binary block read exhausted the caller's budget or returned the wrong length");
+        });
+        test(prefix+"case-conversion-step-budget",[&]{
+            auto opts=mode;
+            opts.execution.max_steps=100;
+            opts.execution.max_call_depth=3;
+            const auto result=jit_program(R"(
+                static class Program { public: int Main() {
+                    string text="ß𝒜";
+                    for(int i=0;i<9;i++)text+=text;
+                    return text.ToUpper().ByteLength==3072 ? 0 : 1;
+                } }
+            )",opts);
+            check(result==0,"case conversion consumed user steps or mishandled UTF-8 expansion");
+        });
         test(prefix+"step-budget",[&]{auto opts=mode;opts.execution.max_steps=100;try{jit_program(wrap("while(true){}"),opts);}catch(const Error& e){check(std::string(e.what()).find("budget")!=std::string::npos,"wrong budget error");return;}throw std::runtime_error("step budget was ignored");});
+        test(prefix+"owner-failed-deep-copy",[&]{
+            auto options=mode;
+            options.execution.max_call_depth=32;
+            const auto result=jit_program(R"BOLT(import System
+import System.Memory
+class Node { public: int Id; Owner<Node> Next; }
+static class Program {
+public:
+    int Main() {
+        Owner<Node> source=Owner<Node>.Create(), dest=Owner<Node>.Create();
+        Node* cursor=source.Borrow();
+        for(int i=0;i<48;i++){
+            cursor->Next=Owner<Node>.Create();
+            cursor=cursor->Next.Borrow();
+        }
+        Node* before=dest.Borrow(); before->Id=37;
+        try { dest.Reset(source.Get()); return 1; } catch(Exception& e) {}
+        if(dest.Borrow()!=before || dest.Get().Id!=37 || dest.Get().Next.HasValue)return 2;
+        try { dest=source; return 3; } catch(Exception& e) {}
+        return dest.Borrow()==before && dest.Get().Id==37 && !dest.Get().Next.HasValue ? 0 : 4;
+    }
+})BOLT",options);
+            check(result==0,"failed Owner copy changed the destination or hid the failure");
+        });
         test(prefix+"call-depth-budget",[&]{auto opts=mode;opts.execution.max_call_depth=12;try{jit_program("static class Program {public:int Recurse(){return Recurse();} void Main(){Recurse();}}",opts);}catch(const Error& e){check(std::string(e.what()).find("depth")!=std::string::npos,"wrong call-depth error");return;}throw std::runtime_error("call-depth budget was ignored");});
         test(prefix+"source-diagnostic",[&]{auto opts=mode;auto source=std::string("static class Program {\npublic:\nvoid Main(){\nint zero=0;\nint result=1/zero;\n}\n}\n");try{NativeProgram executable(compile_source(source,"precise.bolt"),opts);executable.run();}catch(const Error& e){check(e.diagnostic.location.file=="precise.bolt"&&e.diagnostic.location.line==5&&!e.diagnostic.source_line.empty(),"missing original source line");return;}throw std::runtime_error("division did not fail");});
     }

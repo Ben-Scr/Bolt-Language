@@ -1,0 +1,12 @@
+import System
+public static class Program {
+public:
+    int Main() {
+        Console.Clear();
+        Console.Write(">");
+        Console.WriteLine(Console.ReadLine());
+        Console.WriteLine(Console.ReadLine());
+        Console.WriteLine(Console.ReadLine());
+        return Console.ReadLine().ByteLength == 0 ? 0 : 1;
+    }
+}

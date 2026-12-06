@@ -17,6 +17,8 @@ public:
     void Main() {
         string first = "original";
         bool ok = ReadOnlyValue(first) && ChangeParameter(first) && first == "original";
+        ok = ok && Values.Hash<string>("") == 14695981039346656037ul &&
+                  Values.Hash<string>("a\0é😀") == 11767059436228180009ul;
         ok = ok && ReadAfterCallback(Shared) && Shared == "changed";
         Dictionary<string,int> values;
         values.Reserve(61);

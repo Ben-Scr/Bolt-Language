@@ -1,0 +1,248 @@
+#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
+namespace Bolt.Runtime;
+
+// The payload follows its entry. Look up an address before accessing it so a
+// deleted pointer, an interior pointer or an arena object can be rejected.
+private struct HeapEntry {
+public:
+    HeapEntry* bucketNext;
+    HeapEntry* previous;
+    HeapEntry* next;
+    byte* descriptor;
+    int state; // 0 root, 1 owned, 2 retired during shutdown
+}
+// The first two words of this non-owning interface receiver are also read by the ABI.
+private struct StructBorrow {
+public:
+    byte* descriptor;
+    byte* address;
+    StructBorrow* next;
+}
+private struct ObjectHeap {
+public:
+    ulong gate;
+    HeapEntry** buckets;
+    ulong capacity, count;
+    HeapEntry* firstRoot; HeapEntry* lastRoot;
+    HeapEntry* firstOwned; HeapEntry* lastOwned;
+    HeapEntry* retired;
+    StructBorrow** borrows;
+}
+static class HostedObjectHeap {
+private:
+#ifdef BoltStandaloneCore
+    ObjectHeap* Registry() {
+        byte* root = StandaloneCore.HeapRoot(ExecutionMemory.Context());
+        return (ObjectHeap*)&root[240];
+    }
+    void DropValue(byte* type, byte* value) { StandaloneCore.br_drop(type,value); }
+    void DropIncomplete(byte* type, byte* value) { StandaloneCore.DropIncomplete(type,value); }
+    // Standalone arena construction unwinds via StandaloneCore.br_arena_failed.
+    bool InArena(byte* value) { return false; }
+    void AbandonArena(byte* type, byte* value) {}
+    void Foreign(byte* site, byte* value, int action) {
+        if (action==0) TypedMemory.InvalidDelete();
+        else TypedMemory.InvalidOwnership();
+    }
+    void Report(byte* site, int reason) {
+        if (reason==0) StandaloneCore.OutOfMemory(ExecutionMemory.Context(),site);
+        else if (reason==1) TypedMemory.InvalidOwnership();
+        else TypedMemory.OwnedDelete();
+    }
+#else
+    ObjectHeap* Registry() { return null; }
+    void DropValue(byte* type, byte* value) {}
+    void DropIncomplete(byte* type, byte* value) {}
+    void AbandonArena(byte* type, byte* value) {}
+    void Foreign(byte* site, byte* value, int action) {}
+    bool InArena(byte* value) { return false; }
+    void Report(byte* site, int reason) {}
+#endif
+    void Lock(ObjectHeap* heap) { while (AtomicOps.Cas(heap->gate, 0ul, 1ul) != 0ul) {} }
+    void Unlock(ObjectHeap* heap) { AtomicOps.Exchange(heap->gate, 0ul); }
+    ulong Prefix() { return ((ulong)sizeof(HeapEntry)+7ul)&~7ul; }
+    byte* Payload(HeapEntry* entry) { return &((byte*)entry)[Prefix()]; }
+    ulong Bucket(byte* address, ulong capacity) {
+        ulong key = MemoryOps.Address(address);
+        key >>= 3;
+        return (key ^ (key >> 17)) & (capacity - 1ul);
+    }
+    HeapEntry** Find(ObjectHeap* heap, byte* value) {
+        if (heap->capacity == 0ul) return null;
+        HeapEntry** link = &heap->buckets[Bucket(value, heap->capacity)];
+        while (*link != null && Payload(*link) != value) link = &(*link)->bucketNext;
+        return link;
+    }
+    bool Grow(ObjectHeap* heap) {
+        if (heap->count < heap->capacity) return true;
+        if (heap->capacity > ulong.MaxValue / 16ul) return true;
+        ulong capacity = heap->capacity == 0ul ? 32ul : heap->capacity * 2ul;
+        HeapEntry** buckets = (HeapEntry**)ResourceStorage.Allocate(capacity * 8ul);
+        if (buckets == null) return heap->capacity != 0ul;
+        for (ulong i = 0ul; i < heap->capacity; i++) {
+            HeapEntry* entry = heap->buckets[i];
+            while (entry != null) {
+                HeapEntry* next = entry->bucketNext;
+                ulong at = Bucket(Payload(entry), capacity);
+                entry->bucketNext = buckets[at]; buckets[at] = entry;
+                entry = next;
+            }
+        }
+        ResourceStorage.Free((byte*)heap->buckets);
+        heap->buckets = buckets; heap->capacity = capacity;
+        return true;
+    }
+    void Append(HeapEntry*& first, HeapEntry*& last, HeapEntry* entry) {
+        entry->previous = last; entry->next = null;
+        if (last == null) first = entry;
+        else last->next = entry;
+        last = entry;
+    }
+    void Unlink(HeapEntry*& first, HeapEntry*& last, HeapEntry* entry) {
+        if (entry->previous == null) first = entry->next;
+        else entry->previous->next = entry->next;
+        if (entry->next == null) last = entry->previous;
+        else entry->next->previous = entry->previous;
+    }
+    void ForgetRoot(ObjectHeap* heap, HeapEntry** link, HeapEntry* entry) {
+        Unlink(heap->firstRoot, heap->lastRoot, entry);
+        *link = entry->bucketNext; heap->count--;
+    }
+    HeapEntry* DetachRoot(byte* value) {
+        ObjectHeap* heap = Registry();
+        Lock(heap);
+        HeapEntry** link = Find(heap,value);
+        HeapEntry* entry = link == null ? null : *link;
+        if (entry != null && entry->state == 0) ForgetRoot(heap,link,entry);
+        else entry = null;
+        Unlock(heap);
+        return entry;
+    }
+public:
+    byte* BorrowStruct(byte* site, byte* descriptor, byte* address) {
+        if (address == null) return null;
+        ObjectHeap* heap = Registry();
+        Lock(heap);
+        if (heap->borrows == null) heap->borrows = (StructBorrow**)ResourceStorage.Allocate(256ul * 8ul);
+        StructBorrow* view = null;
+        if (heap->borrows != null) {
+            ulong bucket = Bucket(address, 256ul);
+            view = heap->borrows[bucket];
+            while (view != null && (view->address != address || view->descriptor != descriptor)) view = view->next;
+            if (view == null) {
+                view = (StructBorrow*)ResourceStorage.Allocate((ulong)sizeof(StructBorrow));
+                if (view != null) {
+                    view->descriptor = descriptor; view->address = address;
+                    view->next = heap->borrows[bucket]; heap->borrows[bucket] = view;
+                }
+            }
+        }
+        Unlock(heap);
+        if (view == null) Report(site, 0);
+        return (byte*)view;
+    }
+    byte* Create(byte* site, byte* type, ulong bytes) {
+        if (bytes > ulong.MaxValue - Prefix()) { Report(site, 0); return null; }
+        HeapEntry* entry = (HeapEntry*)ResourceStorage.Allocate(Prefix() + bytes);
+        if (entry == null) { Report(site, 0); return null; }
+        ObjectHeap* heap = Registry();
+        Lock(heap);
+        if (!Grow(heap)) {
+            Unlock(heap); ResourceStorage.Free((byte*)entry); Report(site, 0); return null;
+        }
+        byte* value = Payload(entry);
+        entry->descriptor = type;
+        ulong at = Bucket(value, heap->capacity);
+        entry->bucketNext = heap->buckets[at]; heap->buckets[at] = entry;
+        heap->count++;
+        Append(heap->firstRoot, heap->lastRoot, entry);
+        Unlock(heap);
+        return value;
+    }
+    void Ownership(byte* site, byte* value, int owned) {
+        ObjectHeap* heap = Registry();
+        Lock(heap);
+        HeapEntry** link = Find(heap, value);
+        HeapEntry* entry = link == null ? null : *link;
+        if (entry != null && entry->state == 2 && owned == 0) { Unlock(heap); return; }
+        if (entry == null) { Unlock(heap); Foreign(site, value, owned == 0 ? 1 : 2); return; }
+        if (entry->state != (owned == 0 ? 1 : 0)) { Unlock(heap); Report(site, 1); return; }
+        if (owned != 0) {
+            Unlink(heap->firstRoot, heap->lastRoot, entry);
+            Append(heap->firstOwned, heap->lastOwned, entry);
+        } else {
+            Unlink(heap->firstOwned, heap->lastOwned, entry);
+            Append(heap->firstRoot, heap->lastRoot, entry);
+        }
+        entry->state = owned;
+        Unlock(heap);
+    }
+    void Delete(byte* site, byte* value) {
+        if (value == null) return;
+        ObjectHeap* heap = Registry();
+        Lock(heap);
+        HeapEntry** link = Find(heap, value);
+        HeapEntry* entry = link == null ? null : *link;
+        if (entry == null) {
+            Unlock(heap); Foreign(site, value, 0); return;
+        }
+        if (entry->state != 0) {
+            bool owned = entry->state == 1;
+            Unlock(heap); if (owned) Report(site, 3); return;
+        }
+        ForgetRoot(heap, link, entry);
+        Unlock(heap);
+        DropValue(entry->descriptor, value);
+        ResourceStorage.Free((byte*)entry);
+    }
+    void DiscardCopy(byte* value) {
+        ResourceStorage.Free((byte*)DetachRoot(value));
+    }
+    void Abandon(byte* type, byte* value) {
+        if (value == null) return;
+        if (InArena(value)) { AbandonArena(type, value); return; }
+        HeapEntry* entry = DetachRoot(value);
+        if (entry != null) { DropIncomplete(type,value); ResourceStorage.Free((byte*)entry); }
+    }
+    // Run one destructor between worker drains. A cycle's retired nodes must
+    // keep their addresses until the final back-reference has been released.
+    bool Reclaim() {
+        ObjectHeap* heap = Registry();
+        Lock(heap);
+        HeapEntry* entry = heap->firstRoot;
+        if (entry != null) {
+            ForgetRoot(heap, Find(heap, Payload(entry)), entry);
+            Unlock(heap);
+            DropValue(entry->descriptor, Payload(entry)); ResourceStorage.Free((byte*)entry);
+            return true;
+        }
+        entry = heap->firstOwned;
+        if (entry != null) {
+            Unlink(heap->firstOwned, heap->lastOwned, entry);
+            entry->state = 2; entry->next = heap->retired; heap->retired = entry;
+            Unlock(heap); DropValue(entry->descriptor, Payload(entry));
+            return true;
+        }
+        entry = heap->retired; heap->retired = null;
+        ResourceStorage.Free((byte*)heap->buckets);
+        heap->buckets = null; heap->capacity = 0ul; heap->count = 0ul;
+        StructBorrow** borrows = heap->borrows; heap->borrows = null;
+        Unlock(heap);
+        if (borrows != null) {
+            for (ulong i = 0ul; i < 256ul; i++) {
+                StructBorrow* view = borrows[i];
+                while (view != null) {
+                    StructBorrow* next = view->next;
+                    ResourceStorage.Free((byte*)view); view = next;
+                }
+            }
+            ResourceStorage.Free((byte*)borrows);
+        }
+        while (entry != null) {
+            HeapEntry* next = entry->next;
+            ResourceStorage.Free((byte*)entry); entry = next;
+        }
+        return false;
+    }
+}
+#endif

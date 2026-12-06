@@ -1,11 +1,24 @@
 namespace Bolt.Runtime;
 
-// Sequentially consistent operations on naturally aligned machine words.
-[Native("bolt::platform::AtomicOps")]
+// Sequentially consistent operations on a naturally aligned word. The bodies
+// specify the single-thread interpreter behavior. Compilers emit an atomic
+// instruction for the entire operation, including when called via a delegate.
 public static class AtomicOps {
 public:
-    ulong Load(ulong& location);
-    ulong Exchange(ulong& location, ulong value);
-    ulong Add(ulong& location, ulong increment);
-    ulong Cas(ulong& location, ulong expected, ulong desired);
+    ulong Load(ulong& location) { return location; }
+    ulong Exchange(ulong& location, ulong value) {
+        ulong previous = location;
+        location = value;
+        return previous;
+    }
+    ulong Add(ulong& location, ulong increment) {
+        ulong previous = location;
+        location = Bits.Add64(previous, increment);
+        return previous;
+    }
+    ulong Cas(ulong& location, ulong expected, ulong desired) {
+        ulong previous = location;
+        if (previous == expected) location = desired;
+        return previous;
+    }
 }

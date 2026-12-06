@@ -6,7 +6,7 @@ runs when MAINTAINING the compiler; its generated sources are checked in.
 from pathlib import Path
 import re,json
 ROOT=Path(__file__).resolve().parents[1]
-FILES=['IO','Random','Converter','Stopwatch','Time','Process','PlatformClock','PlatformEntropy','Platform','ScalarConversion','PlatformIO','PlatformMemory','PlatformMemoryOps','PlatformProcess','NetTypes','PlatformSockets','Exceptions','PlatformDiagnostics']
+FILES=['IO','Random','Converter','Stopwatch','Time','Process','PlatformClock','PlatformEntropy','PlatformBits','Platform','ScalarConversion','PlatformIO','PlatformMemory','PlatformMemoryOps','PlatformProcess','NetTypes','PlatformSockets','Exceptions','PlatformDiagnostics']
 SCALARS={'int':'std::int32_t','short':'std::int16_t','long':'std::int64_t',
 'byte':'std::uint8_t','ushort':'std::uint16_t','uint':'std::uint32_t','ulong':'std::uint64_t',
 'float':'float','double':'double','bool':'bool','char':'char32_t','string':'bolt::native::String','void':'void'}
@@ -15,7 +15,7 @@ extra_owners=set()
 classes={};enums={};records=[]
 for fn in FILES+extra_files:
  # Retain the original operation IDs for already compiled programs.
- directory = ROOT/('tools/legacy-native-abi' if fn in extra_files or fn in ('PlatformClock','PlatformEntropy','ScalarConversion','PlatformDiagnostics','PlatformProcess','PlatformSockets','NetTypes') else 'stdlib/System')
+ directory = ROOT/('tools/legacy-native-abi' if fn in extra_files or fn in ('PlatformClock','PlatformEntropy','PlatformBits','ScalarConversion','PlatformDiagnostics','PlatformProcess','PlatformSockets','NetTypes') else 'stdlib/System')
  source=(directory/f'{fn}.bolt').read_text(); ns=re.search(r'namespace\s+([\w.]+)\s*;',source).group(1)
  for m in re.finditer(r'\[Native\("([^"]+)"\)\]\s*public\s+enum\s+(\w+)',source):enums[m[2]]=(ns+'.'+m[2],m[1])
  for m in re.finditer(r'\[Native\("([^"]+)"\)\]\s*public\s+((?:(?:abstract|static|sealed)\s+)*)class\s+(\w+)(?:\s*:\s*\w+)?\s*\{(.*?)\n\}',source,re.S):
@@ -61,6 +61,7 @@ for name,c in classes.items():
   if any('Task<' in t or t.startswith('Task') for t,_ in params+[ (result,False) ]):continue
   choices=[None] if not gen else list(SCALARS.keys()-{'void'})
   if name=='Random' and gen:choices=[t for t in choices if t not in ('bool','char','string')]
+  if name=='BinaryWriter' and method=='Write' and gen:choices.append('byte[]')
   for choice in choices:
    ps=[(t.replace('T',choice) if choice else t,const) for t,const in params]
    ret=result.replace('T',choice) if choice else result
@@ -86,7 +87,9 @@ unique={key(rec):rec for rec in records}
 previous=[]
 metadata=ROOT/'docs/NativeLibrarySignatures.json'
 if metadata.exists():
- previous=[item['signature'] for item in json.loads(metadata.read_text()) if item['signature'] in unique]
+ previous=[item['signature'] for item in json.loads(metadata.read_text())]
+ missing=set(previous)-unique.keys()
+ if missing:raise RuntimeError('Dropping native operations would reassign existing IDs: '+', '.join(sorted(missing)))
 known=set(previous)
 previous.extend(sorted((k for k in unique if k not in known),key=lambda k:(unique[k]["owner"] in extra_owners,k)))
 records=[unique[k] for k in previous]
@@ -122,6 +125,15 @@ for i,rec in enumerate(records):
   lines=[f'static void library_op_{i}(BridgeCall& call) {{',f'    {helper}(call);']
  if rec['owner']=='bolt::library::Stream' and rec['operation']=='ReadAllBytes':
   lines=[f'static void library_op_{i}(BridgeCall& call) {{','    stream_read_all_bytes(call);']
+ if rec['owner']=='bolt::library::BinaryWriter' and rec['operation']=='Write' and rec['gen']=='byte[]':
+  lines=[f'static void library_op_{i}(BridgeCall& call) {{',
+   '    if(call.count!=1)throw std::runtime_error("binary writer argument count mismatch");',
+   '    auto* type=call.types[0];',
+   '    if(!type||type->kind!=Array||type->rank!=1||!type->key||type->key->kind!=Unsigned||type->key->size!=1||!call.args[0])',
+   '        throw std::runtime_error("binary writer requires byte[] storage");',
+   '    const auto* bytes=read_sequence(call.args[0]);',
+   '    const auto count=bytes?bolt::native::cast<std::int32_t>(bytes->count):0;',
+   '    library_object<bolt::library::BinaryWriter>(call.self).WriteBytes(count?reinterpret_cast<const std::uint8_t*>(bytes->data):nullptr,static_cast<std::size_t>(count));']
  if rec['owner']=='bolt::library::Stream' and rec['operation'] in ('Read','Write') and len(rec['params'])==3:
   reading=rec['operation']=='Read'
   lines=[f'static void library_op_{i}(BridgeCall& call) {{',

@@ -1,0 +1,21 @@
+import Bolt.Runtime
+
+static class Program {
+    static bool Check(ulong a, ulong b, ulong sum, ulong product) {
+        return Bits.Add64(a, b) == sum && Bits.Add64(b, a) == sum &&
+               Bits.Multiply64(a, b) == product && Bits.Multiply64(b, a) == product;
+    }
+public:
+    int Main() {
+        if (!Check(0ul, ulong.MaxValue, ulong.MaxValue, 0ul)) return 1;
+        if (!Check(1ul, ulong.MaxValue, 0ul, ulong.MaxValue)) return 2;
+        if (!Check(ulong.MaxValue, ulong.MaxValue, ulong.MaxValue - 1ul, 1ul)) return 3;
+        if (!Check(4294967296ul, 4294967296ul, 8589934592ul, 0ul)) return 4;
+        if (!Check(4294967295ul, 4294967295ul, 8589934590ul, 18446744065119617025ul)) return 5;
+        if (!Check(18446744069414584321ul, 4294967297ul, 2ul, 1ul)) return 6;
+        if (!Check(18364758544493064720ul, 9920249030613615975ul,
+                   9838263501397129079ul, 705439931065857136ul)) return 7;
+        if (!Check(9223372036854775807ul, 9223372036854775809ul, 0ul, ulong.MaxValue)) return 8;
+        return 0;
+    }
+}

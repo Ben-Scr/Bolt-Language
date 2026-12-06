@@ -17,7 +17,7 @@ public:
         bool failed = Bolt.Runtime.Tls.Allocate(&key, null) != 0;
 #endif
         if (failed) throw InvalidOperationException("Could not allocate a thread-local key.");
-        result.Pointer->NativeId = (ulong)key;
+        result.Pointer->NativeId = key;
         result.Pointer->Kind = ThreadResourceKind.LocalKey;
         return result;
     }
@@ -68,14 +68,14 @@ public:
         }finally{ThreadKernel.Unlock(p);}
     }
     System.Exception* Fault(ThreadResource* p) {
-#if BoltCppCompatibility || Android || IOS || Web
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
         return ExecutionMemory.ExceptionBase(p->FaultType,p->Fault);
 #else
         return (System.Exception*)p->Fault;
 #endif
     }
     void SaveException(ThreadResource* p,System.Exception& error,bool canceled) {
-#if BoltCppCompatibility || Android || IOS || Web
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
         byte* type=ExecutionMemory.ExceptionDescriptor(error);
         byte* data=ThreadKernel.CopyValue(ExecutionMemory.Context(),type,ExecutionMemory.ExceptionAddress(error));
 #else

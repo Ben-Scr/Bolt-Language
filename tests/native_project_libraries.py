@@ -55,9 +55,26 @@ public:
 }
 """)
     source = """
+import System.IO
+public class LibraryFault : System.IOException {
+public:
+    int Code;
+    LibraryFault(string message, int code) : base(message), Code(code) {}
+}
+public abstract class Callback { public: abstract void Fail(); }
 public static class Scores {
 public:
     int Value(Shape& shape) { return 10 + Counter.Next() + Counter.Evaluate(shape); }
+    void Rethrow(Callback& callback) {
+        try { callback.Fail(); }
+        catch(System.DirectoryNotFoundException& wrong) { throw System.Exception("wrong catch"); }
+        catch(LibraryFault& error) {
+            if(error.Code!=73 || error.Message!="cross")throw System.Exception("lost library fields");
+            throw;
+        }
+    }
+    MemoryStream Append(MemoryStream value) { value.WriteByte(42); return value; }
+    int NextByte(Stream& stream) { return stream.ReadByte(); }
 }
 """
     shared = project(root, "Scores", "shared-library", source, ["Base"])
@@ -65,10 +82,30 @@ public:
 public static class Bridge { public: int Value(Shape& shape) { return Scores.Value(shape); } }
 """, ["Scores"])
     app = project(root, "Game", "executable", """
+import System.IO
+public class ApplicationFault : LibraryFault {
+public:
+    string Detail;
+    ApplicationFault() : base("cross",73), Detail("app") {}
+}
+public class FailingCallback : Callback { public: override void Fail() { throw ApplicationFault(); } }
 public class Derived : Shape { public: override int Score() { return 20; } }
 public static class Program {
 public:
     void Main() {
+        MemoryStream original;
+        MemoryStream copy=Scores.Append(original);
+        if(original.Length!=1 || copy.Seek(0)!=0 || Scores.NextByte(original)!=42 || copy.Position!=1)
+            throw Exception("Lost the shared stream state across a project library");
+        copy.Dispose();
+        if(original.CanRead) throw Exception("Copied stream did not close the shared state");
+        FailingCallback callback;
+        bool caught=false;
+        try { Scores.Rethrow(callback); }
+        catch(ApplicationFault& error) {
+            caught=error.Detail=="app" && error.Message=="cross" && error.StackTrace.Contains("Fail");
+        }
+        if(!caught)throw System.Exception("lost rethrown application exception");
         Derived shape;
         Print(Bridge.Value(shape));
         Print(Counter.Echo<int>(Counter.Next()));
@@ -110,6 +147,25 @@ public:
     if os.name == "nt":
         assert artifact(templates).with_suffix(".lib").is_file()
     print(f"PASS {backend} static and shared artifacts, transitive dispatch, shared state, generics and replacement")
+
+
+def exercise_fast_runtime_free(bolt, root):
+    library = project(root, "Counter", "shared-library", """
+public static class Counter {
+public:
+    int Value = 40;
+    int Read() { return ++Value; }
+}
+""")
+    app = project(root, "UseCounter", "executable", """
+static class Program { public: void Main() { Counter.Read(); Print(Counter.Read()); } }
+""", ["Counter"])
+    flags = ["--no-runtime", "--backend", "fast", "--no-debug-info", "--debug"]
+    assert run(bolt, "run", app, *flags).endswith("42\n")
+    exe = project_artifact(bolt, app, "Debug")
+    deployed = exe.parent / project_artifact(bolt, library, "Debug").name
+    assert_runtime_free(exe, deployed)
+    print("PASS Fast calls exported functions and preserves static state across a runtime-free shared library")
 
 
 def exercise_runtime_free(bolt, root):
@@ -258,5 +314,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Bolt native libraries ") as directory:
         for backend in backends:
             exercise(bolt, backend, Path(directory) / backend)
+        if "fast" in backends:
+            exercise_fast_runtime_free(bolt, Path(directory) / "fast-runtime-free")
         if "llvm" in backends:
             exercise_runtime_free(bolt, Path(directory) / "runtime-free")

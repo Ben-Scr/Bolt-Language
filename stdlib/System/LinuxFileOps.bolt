@@ -1,4 +1,4 @@
-#if Linux && (X64 || ARM64 || RISCV64) && BoltStandaloneCore
+#if Linux && (X64 || ARM64 || RISCV64)
 import System
 import System.IO
 import System.Collections.Generic
@@ -13,6 +13,12 @@ public:
         if (path.Contains('\0')) throw ArgumentException("The path contains a NUL character.");
         return (path + "\0").ToUtf8();
     }
+    // Copy an OS-provided NUL-terminated path without the standalone-only ABI.
+    string CString(byte* bytes) {
+        ulong length=0ul;
+        while(bytes[length]!=0)length++;
+        return Bolt.Runtime.NativeString.FromUtf8(bytes,length);
+    }
     int Error() { return *Bolt.Runtime.Linux.ErrnoLocation(); }
     void Fail(const string& path, int code)
     {
@@ -21,23 +27,12 @@ public:
         if (code == 13 || code == 1) throw UnauthorizedAccessException(message);
         throw IOException(message);
     }
-    // Linux LP64 struct stat begins with st_dev and st_ino. x86-64 puts
-    // st_nlink before st_mode; arm64 and riscv64 put it after st_mode.
-    uint Mode(ulong* status)
-    {
-#ifdef X64
-        return ((uint*)status)[6];
-#else
-        return ((uint*)status)[4];
-#endif
-    }
     uint Kind(byte* name, bool follow, bool required, bool allowDangling = false)
     {
-        ulong[] status = new ulong[32];
-        if (Bolt.Runtime.LinuxFile.StatusAt(-100, name, &status[0], follow ? 0 : 256) == 0)
-            return Mode(&status[0]) & 61440u;
-        int code = Error();
-        if (required && !(allowDangling && (code == 2 || code == 20))) Fail(Bolt.Runtime.NativeString.FromUtf8(name, Bolt.Runtime.StandaloneCore.CLength(name)), code);
+        PosixFileStatus status;
+        int code = PosixFileStatus.ReadAt(PosixFileStatus.CurrentDirectoryFd(), name, follow, status);
+        if (code == 0) return status.Kind;
+        if (required && !(allowDangling && (code == 2 || code == 20))) Fail(CString(name), code);
         return 0u;
     }
     void MoveExclusive(byte* sourceName, byte* destinationName, const string& source)
@@ -79,104 +74,10 @@ public:
         }
         LinuxPath.MoveExclusive(&a[0], &b[0], source);
     }
-    void Copy(string source, string destination, bool overwrite)
-    {
-        byte[] a = LinuxPath.Name(source), b = LinuxPath.Name(destination);
-        // O_CLOEXEC | O_NONBLOCK avoids blocking on a named pipe before fstat.
-        int input = Bolt.Runtime.LinuxFile.OpenAt(-100, &a[0], 526336, 0u);
-        if (input < 0) LinuxPath.Fail(source, LinuxPath.Error());
-        try {
-            ulong[] src = new ulong[32], dst = new ulong[32];
-            if (Bolt.Runtime.LinuxFile.Status(input, &src[0]) != 0) LinuxPath.Fail(source, LinuxPath.Error());
-            uint mode = LinuxPath.Mode(&src[0]);
-            if ((mode & 61440u) != 32768u) throw IOException("Source is not a regular file.");
-            // Open without O_TRUNC. First reject non-files and same-inode aliases.
-            int flags = 526336 | 1 | 64;
-            if (!overwrite) flags |= 128;
-            int output = Bolt.Runtime.LinuxFile.OpenAt(-100, &b[0], flags, mode & 511u);
-            if (output < 0) LinuxPath.Fail(destination, LinuxPath.Error());
-            try {
-                if (Bolt.Runtime.LinuxFile.Status(output, &dst[0]) != 0) LinuxPath.Fail(destination, LinuxPath.Error());
-                if ((LinuxPath.Mode(&dst[0]) & 61440u) != 32768u || (src[0] == dst[0] && src[1] == dst[1]))
-                    throw IOException("Invalid copy destination.");
-                if (Bolt.Runtime.LinuxFile.Truncate(output, 0l) != 0) LinuxPath.Fail(destination, LinuxPath.Error());
-                byte[] chunk = new byte[65536];
-                while (true) {
-                    long count = Bolt.Runtime.Linux.Read(input, &chunk[0], 65536ul);
-                    if (count == 0l) break;
-                    if (count < 0l) {
-                        int code = LinuxPath.Error();
-                        if (code == 4) continue;
-                        LinuxPath.Fail(source, code);
-                    }
-                    int offset = 0;
-                    while (offset < count) {
-                        long n = Bolt.Runtime.Linux.Write(output, &chunk[offset], (ulong)(count - offset));
-                        if (n < 0l) {
-                            int code = LinuxPath.Error();
-                            if (code == 4) continue;
-                            LinuxPath.Fail(destination, code);
-                        }
-                        if (n == 0l) throw IOException("Write made no progress.");
-                        offset += (int)n;
-                    }
-                }
-                if (Bolt.Runtime.LinuxFile.Permissions(output, mode & 4095u) != 0) LinuxPath.Fail(destination, LinuxPath.Error());
-            } finally {
-                if (Bolt.Runtime.LinuxFile.Close(output) != 0) LinuxPath.Fail(destination, LinuxPath.Error());
-            }
-        } finally { Bolt.Runtime.LinuxFile.Close(input); }
-    }
+    void Copy(string source, string destination, bool overwrite) { PosixFileCopy.Copy(source, destination, overwrite); }
 }
 public static class DirectoryOps
 {
-private:
-    bool Same(ulong[]& left, ulong[]& right) { return left[0] == right[0] && left[1] == right[1]; }
-    void Changed(const string& path) { throw IOException("Directory entry changed during recursive deletion: " + path); }
-    void RemoveContents(int descriptor, const string& path)
-    {
-        int scan = Bolt.Runtime.LinuxFile.Duplicate(descriptor);
-        if (scan < 0) LinuxPath.Fail(path, LinuxPath.Error());
-        void* directory = Bolt.Runtime.LinuxFile.OpenDirectory(scan);
-        if (directory == null) {
-            int code = LinuxPath.Error(); Bolt.Runtime.LinuxFile.Close(scan); LinuxPath.Fail(path, code);
-        }
-        int* error = Bolt.Runtime.Linux.ErrnoLocation();
-        try {
-            while (true) {
-                *error = 0;
-                byte* record = Bolt.Runtime.LinuxFile.NextEntry(directory);
-                if (record == null) {
-                    if (*error != 0) LinuxPath.Fail(path, *error);
-                    break;
-                }
-                byte* name = &record[19];
-                string item = Bolt.Runtime.NativeString.FromUtf8(name, Bolt.Runtime.StandaloneCore.CLength(name));
-                if (item == "." || item == "..") continue;
-                string childPath = Path.Combine(path, item);
-                ulong[] observed = new ulong[32];
-                if (Bolt.Runtime.LinuxFile.StatusAt(descriptor, name, &observed[0], 256) != 0)
-                    LinuxPath.Fail(childPath, LinuxPath.Error());
-                if ((LinuxPath.Mode(&observed[0]) & 61440u) == 16384u) {
-                    int child = Bolt.Runtime.LinuxFile.OpenAt(descriptor, name, 720896, 0u);
-                    if (child < 0) LinuxPath.Fail(childPath, LinuxPath.Error());
-                    try {
-                        ulong[] opened = new ulong[32];
-                        if (Bolt.Runtime.LinuxFile.Status(child, &opened[0]) != 0) LinuxPath.Fail(childPath, LinuxPath.Error());
-                        if (!Same(observed, opened)) Changed(childPath);
-                        RemoveContents(child, childPath);
-                        ulong[] current = new ulong[32];
-                        if (Bolt.Runtime.LinuxFile.StatusAt(descriptor, name, &current[0], 256) != 0)
-                            LinuxPath.Fail(childPath, LinuxPath.Error());
-                        if (!Same(opened, current)) Changed(childPath);
-                        if (Bolt.Runtime.LinuxFile.UnlinkAt(descriptor, name, 512) != 0)
-                            LinuxPath.Fail(childPath, LinuxPath.Error());
-                    } finally { Bolt.Runtime.LinuxFile.Close(child); }
-                } else if (Bolt.Runtime.LinuxFile.UnlinkAt(descriptor, name, 0) != 0)
-                    LinuxPath.Fail(childPath, LinuxPath.Error());
-            }
-        } finally { Bolt.Runtime.LinuxFile.CloseDirectory(directory); }
-    }
 public:
     bool IsDirectory(string path) { return LinuxPath.Exists(path, 16384u); }
     bool IsLink(string path)
@@ -199,25 +100,7 @@ public:
             ? Bolt.Runtime.LinuxFile.RemoveDirectory(&name[0]) : Bolt.Runtime.LinuxFile.Unlink(&name[0]);
         if (result != 0) LinuxPath.Fail(path, LinuxPath.Error());
     }
-    void RemoveTree(string path)
-    {
-        byte[] name = LinuxPath.Name(path);
-        int root = Bolt.Runtime.LinuxFile.OpenAt(-100, &name[0], 720896, 0u);
-        if (root < 0) {
-            int code = LinuxPath.Error();
-            if ((code == 40 || code == 20) && Bolt.Runtime.LinuxFile.UnlinkAt(-100, &name[0], 0) == 0) return;
-            LinuxPath.Fail(path, code);
-        }
-        try {
-            ulong[] opened = new ulong[32];
-            if (Bolt.Runtime.LinuxFile.Status(root, &opened[0]) != 0) LinuxPath.Fail(path, LinuxPath.Error());
-            RemoveContents(root, path);
-            ulong[] current = new ulong[32];
-            if (Bolt.Runtime.LinuxFile.StatusAt(-100, &name[0], &current[0], 256) != 0) LinuxPath.Fail(path, LinuxPath.Error());
-            if (!Same(opened, current)) Changed(path);
-            if (Bolt.Runtime.LinuxFile.UnlinkAt(-100, &name[0], 512) != 0) LinuxPath.Fail(path, LinuxPath.Error());
-        } finally { Bolt.Runtime.LinuxFile.Close(root); }
-    }
+    void RemoveTree(string path) { PosixDirectory.RemoveTree(path); }
     void Move(string source, string destination)
     {
         if (!IsDirectory(source)) throw DirectoryNotFoundException("Source directory not found.");
@@ -230,41 +113,6 @@ public:
         byte[] name = LinuxPath.Name(path);
         if (Bolt.Runtime.StandalonePosix.SetDirectory(&name[0]) != 0) LinuxPath.Fail(path, LinuxPath.Error());
     }
-    DirectoryEntry[] Entries(string path)
-    {
-        byte[] name = LinuxPath.Name(path);
-        void* directory = Bolt.Runtime.LinuxFile.OpenDirectory(&name[0]);
-        if (directory == null) {
-            int code = LinuxPath.Error();
-            if (code == 20) throw DirectoryNotFoundException("Not a directory: " + path);
-            LinuxPath.Fail(path, code);
-        }
-        List<DirectoryEntry> entries;
-        int* error = Bolt.Runtime.Linux.ErrnoLocation();
-        try {
-            while (true) {
-                *error = 0;
-                byte* record = Bolt.Runtime.LinuxFile.NextEntry(directory);
-                if (record == null) {
-                    if (*error != 0) LinuxPath.Fail(path, *error);
-                    break;
-                }
-                // LP64 Linux dirent: ino64, off64, reclen16, type8, name.
-                byte* start = &record[19];
-                string child = Bolt.Runtime.NativeString.FromUtf8(start, Bolt.Runtime.StandaloneCore.CLength(start));
-                if (child == "." || child == "..") continue;
-                DirectoryEntry entry;
-                entry.Path = Path.Combine(path, child);
-                byte[] childName = LinuxPath.Name(entry.Path);
-                uint kind = LinuxPath.Kind(&childName[0], false, true);
-                entry.IsLink = kind == 40960u;
-                if (entry.IsLink) kind = LinuxPath.Kind(&childName[0], true, true, true);
-                entry.IsFile = kind == 32768u;
-                entry.IsDirectory = kind == 16384u;
-                entries.Add(entry);
-            }
-        } finally { Bolt.Runtime.LinuxFile.CloseDirectory(directory); }
-        return entries.ToArray();
-    }
+    DirectoryEntry[] Entries(string path) { return PosixDirectory.Entries(path); }
 }
 #endif

@@ -1,20 +1,50 @@
 #ifndef Windows
 namespace Bolt.Runtime.StandalonePosix;
-[Header("stdlib.h"), Native("calloc")]
-extern "C" byte* AllocateZeroed(ulong count, ulong bytes);
+[Header("unistd.h"), Native("close")]
+extern "C" int CloseDescriptor(int fd);
+#if Android && (ARM32 || X86)
+[Header("stdlib.h"), Native("malloc")]
+extern "C" byte* AllocateNative(uint bytes);
+byte* Allocate(ulong bytes) {
+    if (bytes > uint.MaxValue) return null;
+    return AllocateNative((uint)bytes);
+}
+#else
+[Header("stdlib.h"), Native("malloc")]
+extern "C" byte* Allocate(ulong bytes);
+#endif
+[Header("stdlib.h"), Native("free")]
+extern "C" void Release(byte* value);
+#if Android && (ARM32 || X86)
+[Header("unistd.h"), Native("getcwd")]
+extern "C" byte* WorkingDirectory(byte* buffer, uint capacity);
+#else
 [Header("unistd.h"), Native("getcwd")]
 extern "C" byte* WorkingDirectory(byte* buffer, ulong capacity);
+#endif
 [Header("unistd.h"), Native("chdir")]
 extern "C" int SetDirectory(byte* path);
 [Header("stdlib.h"), Native("getenv")]
 extern "C" byte* Variable(byte* name);
 [Header("unistd.h"), Native("access")]
 extern "C" int Access(byte* path, int mode);
+#if Android && (ARM32 || X86)
+[Header("unistd.h"), Native("lseek64")]
+#else
 [Header("unistd.h"), Native("lseek")]
+#endif
 extern "C" long Seek(int descriptor, long offset, int origin);
 // A const reference passes the address of the first array byte to the C ABI.
+#if Android && (ARM32 || X86)
+[Header("unistd.h"), Native("write")]
+extern "C" int WriteDescriptor(int descriptor, const byte& first, uint count);
+long WriteBytes(int descriptor, const byte& first, ulong count) {
+    return (long)WriteDescriptor(descriptor,first,(uint)(count>2147483647ul ? 2147483647ul : count));
+}
+#else
 [Header("unistd.h"), Native("write")]
 extern "C" long WriteBytes(int descriptor, const byte& first, ulong count);
+#endif
 #ifdef MacOS
 [Header("fcntl.h"), Native("filesec_init")]
 extern "C" void* NewFileSecurity();

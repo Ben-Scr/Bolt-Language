@@ -82,7 +82,7 @@ inline void bind_library(LibraryImage& lib,Module& app,Function* entry,const Sym
     bind.exported=true;bind.parameters={Type::Ptr};bind.registers.push_back(Type::Ptr);
     auto& code=bind.blocks.emplace_back().code;
     Global table;table.alignment=8;
-    std::string schema="Bolt shared source ABI 1\n"+lib.project->name+"\n";
+    std::string schema="Bolt shared source ABI 2\n"+lib.project->name+"\n";
     for(const auto& name:bindings){
         schema+=name+" ";
         if(auto it=symbols.functions.find(name);it!=symbols.functions.end()){

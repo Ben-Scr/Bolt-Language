@@ -1,4 +1,3 @@
-#if BoltStandaloneCore || !BoltCppCompatibility
 namespace Bolt.Runtime;
 
 static class TypedMemory {
@@ -6,31 +5,39 @@ private:
     // Lowering passes the existing read-only value slot to the copy operation.
     static byte* Address<T>(const T& value) { return null; }
 public:
-#ifdef BoltStandaloneCore
     // Borrow contiguous storage for a synchronous read. Array indexing checks the starting offset.
     byte* ArrayData(const byte[]& bytes, int offset) { return Address<byte>(bytes[offset]); }
     // Reading immutable text does not detach shared storage or invalidate its
     // cached hash. The empty string has no backing allocation.
     byte* TextData(const string& value, ulong& length) {
+#ifdef BoltStandaloneCore
         return StandaloneCore.br_string_data(Address<string>(value), &length);
+#else
+        return NativeString.Bytes(value, length);
+#endif
     }
+#ifdef BoltStandaloneCore
     bool ValidText(const string& value) {
         return StandaloneCore.ValidText(StandaloneCore.Ptr(Address<string>(value), 0ul));
     }
 #endif
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
+    // The export constructs T directly using its generated copy constructor.
+    T* Copy<T>(const T& value) { return null; }
+#else
     void InvalidDelete() { throw System.InvalidOperationException("delete requires a live allocation created with new; an arena allocation is released by Reset or Dispose."); }
+    void InvalidOwnership() { throw System.InvalidOperationException("Invalid allocation ownership transfer."); }
+    void OwnedDelete() { throw System.InvalidOperationException("Release the owner before deleting its payload."); }
     T* Copy<T>(const T& value) {
         byte* ctx=ExecutionMemory.Context(), descriptor=ExecutionMemory.Descriptor<T>();
 #ifdef BoltStandaloneCore
         byte* result=StandaloneCore.br_new(ctx,null,descriptor);
-        try { StandaloneCore.br_copy(ctx,null,descriptor,result,Address<T>(value)); }
-        catch { StandaloneCore.AbandonCopy(ctx,result); throw; }
 #else
         byte* result=ExecutionMemory.Allocate(ctx,descriptor);
-        try { ExecutionMemory.Copy(ctx,descriptor,result,Address<T>(value)); }
-        catch { ExecutionMemory.Abandon(ctx,descriptor,result); throw; }
 #endif
+        try { ExecutionMemory.CloneNew(ctx,descriptor,result,Address<T>(value)); }
+        catch { HostedObjectHeap.DiscardCopy(result); throw; }
         return (T*)result;
     }
-}
 #endif
+}

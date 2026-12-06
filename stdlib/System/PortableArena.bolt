@@ -1,0 +1,66 @@
+#if !BoltStandaloneCore && (Android || IOS || Web)
+namespace Bolt.Runtime;
+
+// PMR and SDK values share one resource identity. Its adapter owns the backing
+// address ranges; this module owns the block layout and typed destructor list.
+static class PortableArena {
+public:
+    byte* Backing(byte* adapter,ulong bytes) { return null; }
+    void CancelBacking(byte* adapter) {}
+    void ReleaseBacking(byte* adapter) {}
+    ulong Address(byte* value) { return 0ul; }
+    ulong AddressLimit() { return 0ul; }
+private:
+    void Callback(byte* descriptor,byte* argument,bool destroy) {}
+    void Validate(Region* state) {
+        int error=ArenaBlocks.Status(state);
+        if(error==2)throw System.InvalidOperationException("arena belongs to another thread");
+        if(error==3)throw System.InvalidOperationException("arena has been disposed");
+        if(error!=0)throw System.InvalidOperationException("arena cleanup cannot be reentered");
+    }
+public:
+    void Open(Region* state,byte* adapter,ulong initial,ulong limit,bool grow) {
+        if(initial==0ul || initial>limit || (!grow && initial!=limit))
+            throw System.ArgumentException("invalid arena capacity");
+        state->Adapter=adapter;
+        if(!ArenaBlocks.Open(state,initial,limit,grow ? 1 : 0))
+            throw System.OutOfMemoryException("Could not allocate arena block.");
+    }
+    byte* Reserve(Region* state,ulong bytes,ulong alignment) {
+        Validate(state);
+        byte* value=ArenaBlocks.Reserve(state,bytes,alignment,false);
+        if(value==null)throw System.OutOfMemoryException("arena capacity exhausted");
+        return value;
+    }
+    void Track(Region* state,byte* key,byte* argument,byte* descriptor) {
+        Validate(state);
+        RegionRoot* entry=(RegionRoot*)ResourceStorage.Allocate((ulong)sizeof(RegionRoot));
+        if(entry==null)throw System.OutOfMemoryException("Could not register arena destructor.");
+        entry->Value=key;entry->Argument=argument;entry->Descriptor=descriptor;
+        entry->Next=state->Roots;state->Roots=entry;
+    }
+    void Forget(Region* state,byte* key) {
+        RegionRoot** link=&state->Roots;
+        while(*link!=null && (*link)->Value!=key)link=&(*link)->Next;
+        if(*link!=null){
+            RegionRoot* root=*link;*link=root->Next;
+            Callback(root->Descriptor,root->Argument,false);
+            ResourceStorage.Free((byte*)root);
+        }
+    }
+    void Action(Region* state,bool dispose) {
+        if(dispose && state->Disposed)return;
+        Validate(state);state->Clearing=true;
+        while(state->Roots!=null){
+            RegionRoot* root=state->Roots;state->Roots=root->Next;
+            Callback(root->Descriptor,root->Argument,true);
+            ResourceStorage.Free((byte*)root);
+        }
+        ArenaBlocks.End(state,dispose ? 1 : 0);
+    }
+    ulong Stat(Region* state,int property) {
+        if(property==4)return state->Disposed ? 1ul : 0ul;
+        return ArenaBlocks.Stat(state,property);
+    }
+}
+#endif

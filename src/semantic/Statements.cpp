@@ -225,7 +225,7 @@ void Analyzer::statement(Stmt& s) {
         const auto protocol=iteration_element(source,current_class,s.token,false,s.expression->constant);
         const auto variable_type=s.type=="var"?protocol.type:resolve(s.type,current_class,s.token);
         if(referred(variable_type)!=protocol.type)throw Error(s.token.at,"range element is '"+protocol.type+"', not '"+variable_type+"'","BLT2021");
-        if(!is_array(source)&&source!="string"&&!is_collection(source)&&!((source=="Ecs.Query"||source=="Ecs.ComponentQuery")&&find_class(source)->is_native)) {
+        if(!is_array(source)&&source!="string"&&!is_collection(source)) {
             // Ordinary structural iteration, lowered once in the shared frontend.
             // A borrowed lvalue is not copied; a temporary is owned for the whole loop.
             const auto suffix=std::to_string(++property_temporary);
@@ -242,14 +242,15 @@ void Analyzer::statement(Stmt& s) {
             statement(block);s=std::move(block);return;
         }
         s.type=variable_type;
-        if((source=="string"||collection_kind(source)=="Dictionary"||(generic_base(source)=="Ecs.Query"||generic_base(source)=="Ecs.ComponentQuery"))&&is_reference(s.type))throw Error(s.token.at,"this range yields value views; omit & and borrow individual components instead","BLT2021");
+        if(source=="string"){mark_portable_string_helper("ToUtf8");mark_portable_string_helper("Next");}
+        if((source=="string"||collection_kind(source)=="Dictionary")&&is_reference(s.type))throw Error(s.token.at,"this range yields value views; omit & and borrow individual components instead","BLT2021");
         if(collection_kind(source)=="HashSet"&&is_reference(s.type)&&!s.constant)throw Error(s.token.at,"HashSet elements cannot be borrowed mutably; use const T& or a value","BLT2021");
         if(is_reference(s.type)&&protocol.constant&&!s.constant)throw Error(s.token.at,"a const range cannot yield mutable references","BLT2021");
         flow.present.clear();scopes.emplace_back();s.local_id=add_symbol(s.name,s.type,s.constant,s.name_token);++loops;scoped(*s.body);--loops;scopes.pop_back();flow.present.clear();
         program.require_cpp("range-for");
     }else if(s.kind==K::Try) {
         program.require_cpp("exception handling");
-        for(auto& type:program.classes)if(type.is_native&&derives(type.name,"System.Exception"))mark_type(type.name);
+        for(auto& type:program.classes)if((type.is_native || type.token.at.file=="<bolt-stdlib>/System/HostedExceptions.bolt") && derives(type.name,"System.Exception"))mark_type(type.name);
         flow.present.clear();scoped(*s.body);flow.present.clear();
         std::vector<std::string> caught;
         for(auto& handler:s.statements) {

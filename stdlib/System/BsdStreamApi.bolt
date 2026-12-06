@@ -1,9 +1,41 @@
-#if BoltStandaloneCore && (MacOS || FreeBSD)
+#if ((MacOS || FreeBSD) && (BoltStandaloneCore || X64 || ARM64 || RISCV64)) || Android || IOS || Web
 namespace Bolt.Runtime.BsdStreamApi;
+#if FreeBSD || BoltStandaloneCore
 [Header("fcntl.h"), Native("open")]
 extern "C" int Open(byte* path, int flags, uint permissions);
+#endif
+#if Android && (ARM32 || X86)
+[Header("unistd.h"), Native("ftruncate64")]
+#else
 [Header("unistd.h"), Native("ftruncate")]
+#endif
 extern "C" int Truncate(int fd, long length);
+[Header("sys/stat.h"), Native("fchmod")]
+extern "C" int SetPermissions(int fd, ushort mode);
+#if MacOS && X64
+[Header("sys/stat.h"), Native("fstatat$INODE64")]
+#else
+[Header("sys/stat.h"), Native("fstatat")]
+#endif
+extern "C" int StatusAt(int directory, byte* path, void* status, int flags);
+[Header("stdio.h"), Native("rename")]
+extern "C" int Rename(byte* source, byte* destination);
+#if MacOS || IOS
+[Header("stdio.h"), Native("renamex_np")]
+extern "C" int MoveExclusive(byte* source, byte* destination, uint flags);
+#elif FreeBSD
+// syscall(2) is available in older libc versions that do not export renameat2.
+[Header("unistd.h"), Native("syscall")]
+extern "C" int RenameAt2(int number, int fromDirectory, byte* source, int toDirectory, byte* destination, int flags);
+[Header("unistd.h"), Native("linkat")]
+extern "C" int LinkAt(int fromDirectory, byte* source, int toDirectory, byte* destination, int flags);
+#endif
+[Header("unistd.h"), Native("unlink")]
+extern "C" int Unlink(byte* path);
+[Header("stdio.h"), Native("remove")]
+extern "C" int Remove(byte* path);
+[Header("sys/stat.h"), Native("mkdir")]
+extern "C" int MakeDirectory(byte* path, ushort permissions);
 #if MacOS && X64
 [Header("sys/stat.h"), Native("fstat64")]
 #else

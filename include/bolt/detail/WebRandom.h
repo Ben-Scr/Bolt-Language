@@ -2,7 +2,12 @@
 #include <emscripten/em_asm.h>
 #include <stddef.h>
 
-static inline int bolt_web_random_fill(void* buffer, size_t length) {
+#ifdef BOLT_PORTABLE_ABI_IMPLEMENTATION
+BOLT_PORTABLE_ABI_IMPLEMENTATION
+#else
+static inline
+#endif
+int bolt_web_random_fill(void* buffer, size_t length) {
     return EM_ASM_INT({
         try {
             const provider = globalThis.crypto || require('node:crypto').webcrypto;

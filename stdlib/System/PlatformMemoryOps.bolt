@@ -1,9 +1,77 @@
-#ifdef BoltStandaloneCore
+#if BoltStandaloneCore || Android || IOS || Web || ((Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 import System
 namespace Bolt.Runtime;
 
-// Address inspection uses the pointer object representation, not a runtime call.
-// All supported Bolt targets have little-endian, 64-bit pointers.
+// Ordinal ordering over raw bytes, including unaligned input and embedded zeroes.
+static class ByteComparison
+{
+private:
+#ifndef BoltCppCompatibility
+    ulong SkipEqualBlocks(byte*& left, byte*& right, ulong& count)
+    {
+        // Unaligned word loads stay within the requested range. Fold the changed bits of
+        // a 128-byte block so equal spans can advance together.
+        ulong firstByte = 0ul;
+        while (count >= 128ul)
+        {
+            ulong* a = (ulong*)left, b = (ulong*)right;
+            ulong differences =
+                (a[0] ^ b[0]) | (a[1] ^ b[1]) | (a[2] ^ b[2]) | (a[3] ^ b[3]) |
+                (a[4] ^ b[4]) | (a[5] ^ b[5]) | (a[6] ^ b[6]) | (a[7] ^ b[7]) |
+                (a[8] ^ b[8]) | (a[9] ^ b[9]) | (a[10] ^ b[10]) | (a[11] ^ b[11]) |
+                (a[12] ^ b[12]) | (a[13] ^ b[13]) | (a[14] ^ b[14]) | (a[15] ^ b[15]);
+            if (differences != 0ul)
+            {
+                // When these four bytes are clear in the mask, they match
+                // in every word, including the first unequal word below.
+                if (*((uint*)&differences) == 0u) firstByte = 4ul;
+                break;
+            }
+            left = &left[128];
+            right = &right[128];
+            count -= 128ul;
+        }
+        return firstByte;
+    }
+
+#endif
+public:
+    int Compare(byte* left, byte* right, ulong count)
+    {
+        if (left == right) return 0;
+#ifdef BoltCppCompatibility
+        // C++ typed word loads from arbitrary byte storage may be unaligned.
+        ulong firstByte = 0ul;
+#else
+        ulong firstByte = count >= 128ul ? SkipEqualBlocks(left, right, count) : 0ul;
+        while (count >= 32ul)
+        {
+            ulong* a = (ulong*)left, b = (ulong*)right;
+            ulong differences = (a[0] ^ b[0]) | (a[1] ^ b[1]) |
+                                (a[2] ^ b[2]) | (a[3] ^ b[3]);
+            if (differences != 0ul) break;
+            left = &left[32];
+            right = &right[32];
+            count -= 32ul;
+        }
+        while (count >= 8ul && *((ulong*)left) == *((ulong*)right))
+        {
+            left = &left[8];
+            right = &right[8];
+            count -= 8ul;
+        }
+#endif
+        for (ulong i = firstByte; i < count; i++)
+        {
+            if (left[i] < right[i]) return -1;
+            if (left[i] > right[i]) return 1;
+        }
+        return 0;
+    }
+}
+
+// Direct backends lower Address to a pointer-to-integer instruction. C++ exports
+// read the unsigned byte representation of their target's pointer.
 public static class MemoryOps
 {
 public:
@@ -12,21 +80,42 @@ public:
         byte* local = (byte*)pointer;
         byte* bits = (byte*)&local;
         ulong result = 0ul;
-        for (int i = 0; i < 8; i++) result |= (ulong)bits[i] << (i * 8);
+        for (int i = 0; i < sizeof(byte*); i++) result |= (ulong)bits[i] << (i * 8);
         return result;
     }
+    ulong MaximumSize() { return sizeof(byte*) == 4 ? 4294967295ul : ulong.MaxValue; }
     void ValidateAlignment(ulong alignment)
     {
         if (alignment == 0ul || (alignment & (alignment - 1ul)) != 0ul)
-            throw ArgumentException("Alignment must be a nonzero power of two.");
+            InvalidAlignment();
     }
 private:
+    void InvalidAlignment() { throw ArgumentException("Alignment must be a nonzero power of two."); }
+    void NullRange() { throw ArgumentNullException("A nonempty memory range needs a non-null pointer."); }
+    void RangeOverflow() { throw OverflowException("Memory address range overflow."); }
+    void OverlappingCopy() { throw ArgumentException("Memory.Copy ranges overlap; use Memory.Move."); }
+
+    // These kernels receive validated ranges. Release LLVM can express the
+    // transfers directly while other targets execute the same Bolt loops.
+    void CopyPayload(byte* destination, const byte* source, ulong byteCount) {
+        for (ulong i = 0ul; i < byteCount; i++) destination[i] = source[i];
+    }
+    void MovePayload(byte* destination, const byte* source, ulong byteCount) {
+        if (Address(destination) > Address(source))
+            for (ulong i = byteCount; i > 0ul; i--) destination[i - 1ul] = source[i - 1ul];
+        else for (ulong i = 0ul; i < byteCount; i++) destination[i] = source[i];
+    }
+
+    void FillPayload(byte* destination, byte value, ulong byteCount) {
+        for (ulong i = 0ul; i < byteCount; i++) destination[i] = value;
+    }
     void Check(const byte* a, const byte* b, ulong count)
     {
         if (count == 0ul) return;
-        if (a == null || b == null) throw ArgumentNullException("A nonempty memory range needs a non-null pointer.");
-        if (Address(a) > ulong.MaxValue - (count - 1ul) || Address(b) > ulong.MaxValue - (count - 1ul))
-            throw OverflowException("Memory address range overflow.");
+        if (a == null || b == null) NullRange();
+        ulong last = count - 1ul, maximum = MaximumSize();
+        if (last > maximum || Address(a) > maximum - last || Address(b) > maximum - last)
+            RangeOverflow();
     }
 public:
     void Copy(byte* destination, const byte* source, ulong byteCount)
@@ -34,32 +123,24 @@ public:
         Check(destination, source, byteCount);
         if (byteCount == 0ul) return;
         ulong a = Address(destination), b = Address(source);
-        if ((a >= b ? a - b : b - a) < byteCount) throw ArgumentException("Memory.Copy ranges overlap; use Memory.Move.");
-        for (ulong i = 0ul; i < byteCount; i++) destination[i] = source[i];
+        if ((a >= b ? a - b : b - a) < byteCount) OverlappingCopy();
+        CopyPayload(destination, source, byteCount);
     }
     void Move(byte* destination, const byte* source, ulong byteCount)
     {
         Check(destination, source, byteCount);
-        if (Address(destination) > Address(source))
-            for (ulong i = byteCount; i > 0ul; i--) destination[i - 1ul] = source[i - 1ul];
-        else for (ulong i = 0ul; i < byteCount; i++) destination[i] = source[i];
+        if (byteCount == 0ul || destination == source) return;
+        MovePayload(destination, source, byteCount);
     }
     void Set(byte* destination, byte value, ulong byteCount)
     {
         Check(destination, destination, byteCount);
-        for (ulong i = 0ul; i < byteCount; i++) destination[i] = value;
+        if (byteCount != 0ul) FillPayload(destination, value, byteCount);
     }
     int Compare(const byte* a, const byte* b, ulong byteCount)
     {
         Check(a, b, byteCount);
-        if (a == b) return 0;
-        ulong i = 0ul;
-        if (byteCount >= 8ul && ((Address(a) | Address(b)) & 7ul) == 0ul) {
-            // Skip equal words. The first differing byte determines the ordering.
-            while (byteCount - i >= 8ul && *((ulong*)&a[i]) == *((ulong*)&b[i])) i += 8ul;
-        }
-        for (; i < byteCount; i++) { if (a[i] < b[i]) return -1; if (a[i] > b[i]) return 1; }
-        return 0;
+        return ByteComparison.Compare((byte*)a, (byte*)b, byteCount);
     }
     bool IsAligned(const byte* pointer, ulong alignment)
     {

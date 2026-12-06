@@ -1,0 +1,183 @@
+#if !BoltStandaloneCore && !BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)
+namespace Bolt.Runtime;
+
+// A hosted array and a growable buffer share this prefix. The allocator owns
+// the rest of the header, including its arena and multi-dimensional shape.
+private struct HostedBufferHeader {
+public:
+    byte* Data;
+    ulong Count, Capacity;
+}
+
+private static class HostedBufferStorage {
+    HostedBufferHeader* Header(byte* slot) { return *((HostedBufferHeader**)slot); }
+    void Put(byte* slot, HostedBufferHeader* h) { *((HostedBufferHeader**)slot) = h; }
+    ulong Count(HostedBufferHeader* h) { return h == null ? 0ul : h->Count; }
+    ulong Capacity(HostedBufferHeader* h) { return h == null ? 0ul : h->Capacity; }
+
+    // These operations cross into the allocator or the dynamic element's
+    // registered copy and destruction callbacks.
+    void ReserveStorage(byte* site, byte* type, byte* slot, byte* owner, ulong capacity, bool snapshot) {}
+    void Clone(byte* site, byte* element, byte* dest, byte* source, byte* owner) {}
+    void Relocate(byte* element, byte* dest, byte* source) { HostedRecords.MoveChild(element,dest,source); }
+    void Drop(byte* type, byte* value) {}
+    byte* ArenaOf(byte* slot) { return null; }
+    void Changed(byte* slot) {}
+    void BadIndex(byte* site) {}
+    void BadCapacity(byte* site) {}
+    void BadTruncation(byte* site) {}
+    void BadRange(byte* site) {}
+    void TooLarge(byte* site) {}
+
+    void CopyBytes(byte* to, byte* from, ulong n) {
+        for (ulong i = 0ul; i < n; i++) to[i] = from[i];
+    }
+    void MoveBytes(byte* to, byte* from, ulong n) {
+        if (MemoryOps.Address(to) > MemoryOps.Address(from)) {
+            while (n > 0ul) { n--; to[n] = from[n]; }
+        } else {
+            for (ulong i = 0ul; i < n; i++) to[i] = from[i];
+        }
+    }
+    ulong Growth(byte* site, ulong capacity, ulong required) {
+        if (required > 2147483647ul) { TooLarge(site); return 0ul; }
+        ulong next = capacity * 2ul;
+        if (next < 4ul) next = 4ul;
+        if (next > 2147483647ul) next = 2147483647ul;
+        return next < required ? required : next;
+    }
+    void Ensure(byte* site, byte* type, byte* slot, ulong required) {
+        ulong capacity = Capacity(Header(slot));
+        if (required > capacity) ReserveStorage(site, type, slot, slot, Growth(site, capacity, required), false);
+    }
+    // A clone constructs directly in an uninitialized slot. Only completed
+    // elements are included in the live prefix, even if a copy constructor throws.
+    void AppendItems(byte* site, byte* element, ulong stride, bool plain, HostedBufferHeader* dest,
+                     byte* source, ulong length, byte* owner) {
+        ulong first = dest->Count;
+        if (plain) {
+            CopyBytes(&dest->Data[first * stride], source, length * stride);
+            dest->Count = first + length;
+            return;
+        }
+        bool committed = false;
+        try {
+            for (ulong i = 0ul; i < length; i++) {
+                Clone(site, element, &dest->Data[(first+i)*stride], &source[i*stride], owner);
+                dest->Count++;
+            }
+            committed = true;
+        } finally {
+            if (!committed) while (dest->Count > first) {
+                dest->Count--;
+                Drop(element, &dest->Data[dest->Count * stride]);
+            }
+        }
+    }
+public:
+    void Reserve(byte* site, byte* type, byte* slot, int n) {
+        Changed(slot);
+        if (n < 0) { BadCapacity(site); return; }
+        if ((ulong)n > Capacity(Header(slot))) ReserveStorage(site, type, slot, slot, (ulong)n, false);
+    }
+    void Append(byte* site, byte* type, byte* element, ulong stride, bool plain, byte* slot,
+                byte* other, int offset, int length) {
+        HostedBufferHeader* source = Header(other);
+        ulong n = Count(source);
+        if (offset < 0 || length < 0 || (ulong)offset > n || (ulong)length > n - (ulong)offset) {
+            BadRange(site); return;
+        }
+        if (length == 0) return;
+        Ensure(site, type, slot, Count(Header(slot)) + (ulong)length);
+        Changed(slot);
+        // The header stays live across growth, even when appending from self.
+        AppendItems(site, element, stride, plain, Header(slot), &source->Data[(ulong)offset*stride], (ulong)length, slot);
+    }
+    void Insert(byte* site, byte* type, byte* element, ulong stride, bool plain, byte* slot,
+                int index, byte* input, byte* staged, bool append) {
+        Changed(slot);
+        ulong n = Count(Header(slot));
+        if (!append && index < 0) { BadIndex(site); return; }
+        ulong at = append ? n : (ulong)index;
+        if (at > n) { BadIndex(site); return; }
+        // The input can alias an element about to move. Stage its complete
+        // value with the destination's arena before relocating any live slots.
+        if (plain) CopyBytes(staged, input, stride);
+        else Clone(site, element, staged, input, slot);
+        bool moved = false;
+        try {
+            Ensure(site, type, slot, n + 1ul);
+            HostedBufferHeader* h = Header(slot);
+            byte* data = h->Data;
+            if (plain) {
+                if (at < n) MoveBytes(&data[(at+1ul)*stride], &data[at*stride], (n-at)*stride);
+                CopyBytes(&data[at*stride], staged, stride);
+            } else {
+                for (ulong i = n; i > at; i--) Relocate(element, &data[i*stride], &data[(i-1ul)*stride]);
+                Relocate(element, &data[at*stride], staged);
+                moved = true;
+            }
+            h->Count = n + 1ul;
+        } finally { if (!plain && !moved) Drop(element, staged); }
+    }
+    void RemoveAt(byte* site, byte* element, ulong stride, bool plain, byte* slot, int index) {
+        Changed(slot);
+        HostedBufferHeader* h = Header(slot);
+        ulong n = Count(h);
+        if (index < 0) { BadIndex(site); return; }
+        ulong at = (ulong)index;
+        if (at >= n) { BadIndex(site); return; }
+        byte* data = h->Data;
+        if (plain) {
+            if (at+1ul < n) MoveBytes(&data[at*stride], &data[(at+1ul)*stride], (n-at-1ul)*stride);
+        } else {
+            Drop(element, &data[at*stride]);
+            for (ulong i = at+1ul; i < n; i++) Relocate(element, &data[(i-1ul)*stride], &data[i*stride]);
+        }
+        h->Count = n - 1ul;
+    }
+    void Truncate(byte* site, byte* element, ulong stride, bool plain, byte* slot, int retained) {
+        Changed(slot);
+        HostedBufferHeader* h = Header(slot);
+        if (retained < 0 || (ulong)retained > Count(h)) { BadTruncation(site); return; }
+        if (h == null) return;
+        if (!plain) while (h->Count > (ulong)retained) {
+            h->Count--; Drop(element, &h->Data[h->Count*stride]);
+        }
+        h->Count = (ulong)retained;
+    }
+    void Swap(byte* site, byte* type, byte* first, byte* second) {
+        Changed(first);
+        if (first == second) return;
+        if (ArenaOf(first) == ArenaOf(second)) {
+            HostedBufferHeader* old = Header(first);
+            Put(first, Header(second)); Put(second, old);
+        } else {
+            HostedBufferHeader* left = null, right = null;
+            try {
+                Clone(site, type, (byte*)&left, second, first);
+                Clone(site, type, (byte*)&right, first, second);
+                Drop(type, first); Drop(type, second);
+                Put(first, left); Put(second, right);
+                left = null; right = null;
+            } finally {
+                if (left != null) Drop(type, (byte*)&left);
+                if (right != null) Drop(type, (byte*)&right);
+            }
+        }
+        Changed(second);
+    }
+    void Snapshot(byte* site, byte* type, byte* element, ulong stride, bool plain, byte* slot, byte* output) {
+        Changed(slot);
+        HostedBufferHeader* source = Header(slot), fresh = null;
+        ulong n = Count(source);
+        try {
+            if (n > 0ul) {
+                ReserveStorage(site, type, (byte*)&fresh, output, n, true);
+                AppendItems(site, element, stride, plain, fresh, source->Data, n, output);
+            }
+            Drop(type, output); Put(output, fresh); fresh = null;
+        } finally { if (fresh != null) Drop(type, (byte*)&fresh); }
+    }
+}
+#endif

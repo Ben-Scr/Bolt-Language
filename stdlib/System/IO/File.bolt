@@ -62,7 +62,7 @@ private:
 #else
                     const byte* data = Bolt.Runtime.NativeString.Bytes(lines[first], length);
 #endif
-                    if (length != 0ul) Bolt.Runtime.MemoryOps.Copy(&batch[offset], data, length);
+                    if (length != 0ul) StreamTransfer.Copy(&batch[offset], data, length);
                     offset += (int)length;
                     batch[offset++] = 10;
                     first++;
@@ -82,7 +82,7 @@ public:
     void Move(string source, string destination, bool overwrite = false) { Bolt.Runtime.IO.FileOps.Move(source, destination, overwrite); }
     long GetLength(string path)
     {
-#if BoltStandaloneCore && (Windows || (Linux && (X64 || ARM64 || RISCV64)))
+#if Android || IOS || Web || (Windows && (BoltStandaloneCore || X64 || ARM64)) || ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
         FileHandle reader;
         reader.Open(path, FileMode.Open);
         try { return reader.Length(path); }

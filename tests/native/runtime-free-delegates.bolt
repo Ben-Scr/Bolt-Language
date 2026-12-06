@@ -26,6 +26,14 @@ public:
     }
 }
 
+struct LargeKey : IKey {
+public:
+    long A,B,C,D,E;
+    string Name;
+    int Read() { return Name.Length; }
+}
+class KeySlot { public: IKey Value=Key(0); }
+
 static class Program {
 private:
     int Twice(int n) { return n*2; }
@@ -49,6 +57,11 @@ public:
         add(19);copy.Invoke(23);
         if(total!=42)return 3;
 
+        // A by-value equality operator can mutate its operands privately, including during lookup.
+        Key left=Key(12),right=Key(22);
+        if(!Bolt.Runtime.Values.Equal<Key>(left,right) || left.Number!=12 || right.Number!=22)return 12;
+        HashSet<Key> concrete;
+        if(!concrete.Add(left) || concrete.Add(right) || !concrete.Contains(left) || left.Number!=12)return 13;
         HashSet<IKey> keys;
         IKey first=Key(12),other=Key(22);
         if(!keys.Add(first) || keys.Add(other) || !keys.Contains(other))return 4;
@@ -72,6 +85,13 @@ public:
         int drops=Tracked.EmptyDrops;
         IKey boxed=tracked;
         if(boxed.Read()!=42 || Tracked.EmptyDrops!=drops)return 11;
+        Arena region=Arena.Fixed(8192);
+        KeySlot* slot=new(region) KeySlot();
+        LargeKey large; large.Name="saved";
+        slot->Value=large;
+        large.Name="changed";
+        IKey escaped=slot->Value; region.Reset();
+        if(escaped.Read()!=5)return 14;
         return 0;
     }
 }

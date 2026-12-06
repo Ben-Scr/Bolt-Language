@@ -52,6 +52,42 @@ void Lower::finish_layouts() {
         const auto& target=target_layouts.get(name);
         value.size=target.size;value.alignment=target.alignment;value.marker=target.marker;value.fields=target.fields;
     }
+    std::set<std::string> classified;
+    auto classify_struct=[&](auto&& self,Layout& result)->void {
+        if(result.kind!=native_abi::Struct || !classified.insert(result.name).second)return;
+        const auto* c=program.find_class(result.name);
+        if(!c)return;
+        // Runtime copies preserve every declared field and zero padding on
+        // assignment to distinct storage. A raw move is valid if the fields
+        // cover the entire object; small padded layouts retain a field map.
+        if (!c->is_native &&
+            std::none_of(c->methods.begin(),c->methods.end(),[](const Method& m){return m.is_destructor;})) {
+            std::size_t end = 0;
+            std::uint64_t field_bytes = 0;
+            bool plain = true;
+            bool scalar_fields = true;
+            for (const auto& f : result.fields) {
+                auto& nested = layouts.at(referred(f.type));
+                // Embedded structs must have their final mask before their parent.
+                if(nested.kind==native_abi::Struct && !is_reference(f.type))self(self,nested);
+                if (is_reference(f.type) || !nested.size ||
+                    (nested.aggregate && !nested.plain_struct && !nested.padded_field_bytes)) {
+                    scalar_fields = false;
+                    break;
+                }
+                plain = plain && f.offset == end && !nested.padded_field_bytes;
+                end = f.offset + nested.size;
+                if (result.size <= 64) {
+                    const auto mask = nested.padded_field_bytes ? nested.padded_field_bytes :
+                        std::numeric_limits<std::uint64_t>::max() >> (64 - nested.size);
+                    field_bytes |= mask << f.offset;
+                }
+            }
+            result.plain_struct = scalar_fields && plain && end == result.size;
+            if (scalar_fields && !result.plain_struct) result.padded_field_bytes = field_bytes;
+        }
+    };
+    for(const auto& name:pending_layouts)classify_struct(classify_struct,layouts.at(name));
     for (const auto& name : pending_layouts) {
         auto& value = layouts.at(name);
         if (value.kind != native_abi::Class || value.size > 64) continue;
@@ -59,6 +95,15 @@ void Lower::finish_layouts() {
             value.class_field_bytes = 0;
             value.class_headers.clear();
         }
+    }
+    for(const auto& name:pending_layouts){
+        auto& value=layouts.at(name);
+        if(core() || (value.kind!=native_abi::Class && value.kind!=native_abi::Struct) || value.size>4096)continue;
+        const auto* cls=program.find_class(name);
+        if(!cls || cls->is_native || !cls->base.empty() || value.marker!=native_abi::no_marker)continue;
+        if(std::any_of(cls->methods.begin(),cls->methods.end(),[](const auto& m){return m.is_destructor;}) ||
+           std::any_of(value.fields.begin(),value.fields.end(),[](const auto& f){return is_reference(f.type);}))continue;
+        value.source_record=true;
     }
     // Class copy plans must be complete before classifying optional payloads.
     for (const auto& name : pending_layouts) {
@@ -113,12 +158,16 @@ Layout& Lower::layout_raw(std::string t) {
             auto [it,inserted]=layouts.emplace(t,std::move(l));(void)inserted;
             module.globals.push_back({it->second.symbol,std::vector<std::uint8_t>(8),true,8,{}});if(!c->base.empty())layout(c->base);return it->second;
         }
-        if(c->name=="Bolt.Runtime.ThreadHandle" && c->token.at.file=="<bolt-stdlib>/System/ThreadKernel.bolt"){
+        const bool thread_handle=c->name=="Bolt.Runtime.ThreadHandle" && c->token.at.file=="<bolt-stdlib>/System/ThreadKernel.bolt";
+        const bool stream_handle=!options.source_core && c->name=="Bolt.Runtime.IO.StreamHandle" &&
+                                 c->token.at.file=="<bolt-stdlib>/System/IO/StreamHandle.bolt";
+        if(thread_handle || stream_handle){
+            const auto& state=c->fields.front();
             l.kind=SharedResource;l.ir=Type::Ptr;l.aggregate=true;l.size=8;l.alignment=8;
-            l.fields.push_back({c->name,"Pointer","Bolt.Runtime.ThreadResource*",0});
+            l.fields.push_back({c->name,state.name,state.type,0});
             auto [it,inserted]=layouts.emplace(t,std::move(l));(void)inserted;
             module.globals.push_back({it->second.symbol,std::vector<std::uint8_t>(8),true,8,{}});
-            layout("Bolt.Runtime.ThreadResource*");return it->second;
+            layout(state.type);return it->second;
         }
         if(c->is_interface){l.kind=native_abi::Interface;l.ir=Type::Ptr;l.aggregate=true;l.size=16;l.alignment=8;auto [it,inserted]=layouts.emplace(t,std::move(l));(void)inserted;module.globals.push_back({it->second.symbol,std::vector<std::uint8_t>(8),true,8,{}});return it->second;}
         // Reserve the descriptor before discovering fields. Classes may own
@@ -147,33 +196,6 @@ Layout& Lower::layout_raw(std::string t) {
                 const auto& nested = layouts.at(referred(field.type));
                 return !nested.aggregate || nested.zero_default;
             });
-        }
-        // Runtime copies preserve every declared field and zero padding on
-        // assignment to distinct storage. A raw move is valid if the fields
-        // cover the entire object; small padded layouts retain a field map.
-        if (c->is_struct && !c->is_native &&
-            std::none_of(c->methods.begin(),c->methods.end(),[](const Method& m){return m.is_destructor;})) {
-            std::size_t end = 0;
-            std::uint64_t field_bytes = 0;
-            bool plain = true;
-            bool scalar_fields = true;
-            for (const auto& f : result.fields) {
-                const auto& nested = layouts.at(referred(f.type));
-                if (is_reference(f.type) || !nested.size ||
-                    (nested.aggregate && !nested.plain_struct && !nested.padded_field_bytes)) {
-                    scalar_fields = false;
-                    break;
-                }
-                plain = plain && f.offset == end && !nested.padded_field_bytes;
-                end = f.offset + nested.size;
-                if (result.size <= 64) {
-                    const auto mask = nested.padded_field_bytes ? nested.padded_field_bytes :
-                        std::numeric_limits<std::uint64_t>::max() >> (64 - nested.size);
-                    field_bytes |= mask << f.offset;
-                }
-            }
-            result.plain_struct = scalar_fields && plain && end == result.size;
-            if (scalar_fields && !result.plain_struct) result.padded_field_bytes = field_bytes;
         }
         return result;
     }else throw std::runtime_error("no native layout for type '"+t+"'");

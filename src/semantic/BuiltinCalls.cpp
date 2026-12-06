@@ -3,6 +3,14 @@
 
 namespace bolt::semantic {
 
+void Analyzer::mark_portable_string_helper(std::string_view name) {
+    auto* cls = find_class("Bolt.Runtime.PortableStrings");
+    if (!cls || cls->token.at.file != "<bolt-stdlib>/System/PortableStrings.bolt") return;
+    mark_type(cls->name);
+    for (auto& method : cls->methods)
+        if (method.is_public && method.name == name) method.referenced = true;
+}
+
 void Analyzer::collection_call(Expr& e,Expr& target) {
     const auto t=target.owner;
     const auto kind=collection_kind(t);
@@ -144,7 +152,24 @@ void Analyzer::builtin_call(Expr& e,Expr& target) {
         for(const auto& signature:signatures) {
             if(signature.parameters.size()!=n)continue;bool matches=true;
             for(std::size_t i=0;i<n;++i)matches&=can_convert(signature.parameters[i],*e.args[i+1]);
-            if(matches){e.type=signature.result;e.type_args=signature.parameters;program.require_cpp("Unicode string methods");return;}
+            if(matches){
+                e.type=signature.result;e.type_args=signature.parameters;
+                mark_portable_string_helper(e.text);
+                // These native helpers are called implicitly by string lowering.
+                if(auto* cls=find_class("Bolt.Runtime.NativeStringMethods");
+                   cls && cls->token.at.file=="<bolt-stdlib>/System/NativeString.bolt") {
+                    const bool map_case = e.text == "ToUpper" || e.text == "ToLower";
+                    const std::string_view helper = map_case ? "MapCase" : e.text == "Contains" && signature.parameters.front() == "char"
+                        ? "ContainsChar" : std::string_view(e.text);
+                    for(auto& method:cls->methods)if(method.is_public && method.name==helper){
+                        e.resolved=map_case?e.text:method.name;mark_type(cls->name);method.referenced=true;break;
+                    }
+                }
+                if (e.resolved.empty()) mark_native_string_method(e.text);
+                if (e.text=="FromUtf8")
+                    mark_native_string_method("EditUtf8Byte");
+                return;
+            }
         }
         if(!target.is_static&&target.kind==Expr::Kind::Member&&!extension_methods(target.text,target.token).empty()) {lower_extension_call(e,{});return;}
         throw Error(e.token.at,"no matching "+std::string(e.is_static?"static ":"")+"string method '"+e.text+"' for the supplied argument types","BLT2006");
@@ -176,6 +201,11 @@ void Analyzer::builtin_call(Expr& e,Expr& target) {
             for(std::size_t i=1;i<e.args.size();++i) {
                 if(!is_integer(e.args[i]->type))throw Error(e.args[i]->token.at,"Arena capacity must be an integer", "BLT2300");
                 convertible("ulong",*e.args[i]);
+            }
+            if(auto* portable=find_class("Bolt.Runtime.PortableArena");
+               portable && portable->token.at.file=="<bolt-stdlib>/System/PortableArena.bolt") {
+                mark_type(portable->name);
+                for(auto& method:portable->methods)method.referenced=true;
             }
             e.type="Arena";
         }else {

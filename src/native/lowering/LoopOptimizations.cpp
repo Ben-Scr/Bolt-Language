@@ -67,18 +67,12 @@ struct FloatLoopProof {
             const auto* method=method_by_id(*scalar_math,e.resolved);
             const auto input=bound(*e.args[1]);
             if (!method || !method->is_static || !std::isfinite(input)) return unknown;
-            if (method->name=="Sin" || method->name=="Cos" || method->name=="Atan") {
-                proven.insert(&e);
+            // These bounds apply when the Bolt method returns. Its own domain
+            // checks still run, even if later arithmetic can omit a finite check.
+            if (method->name=="Sin" || method->name=="Cos" || method->name=="Atan")
                 return method->name=="Atan" ? 2.0 : 1.0;
-            }
-            if (method->name=="Exp" && input<=48.0) {
-                proven.insert(&e);
-                return 0x1p70; // exp(48) < 2^70
-            }
-            if (method->name=="Log" || method->name=="Log2" || method->name=="Log10") {
-                if (minimum(*e.args[1])>0.0) proven.insert(&e);
-                return 1075.0;
-            }
+            if (method->name=="Exp" && input<=48.0) return 0x1p70; // exp(48) < 2^70
+            if (method->name=="Log" || method->name=="Log2" || method->name=="Log10") return 1075.0;
             if (method->name=="Sqrt") {
                 if (minimum(*e.args[1])>=0.0) proven.insert(&e);
                 return std::nextafter(std::sqrt(input),unknown);
@@ -387,10 +381,12 @@ bool Builder::optimize_search(const Stmt& loop, const Stmt& test) {
 
     const auto slot = reference(source);
     const auto key = wanted->kind == K::Name ? reference(*wanted) : memory(expression(*wanted));
-    const auto result = temp("int", false);
     at = test.token.at;
-    call("br_collection", Type::Void, {context, site(), type(source.type), slot, string("FindInteger"), result, key, null()});
-    const auto index = load(Type::I32, result);
+    const auto* search = lower.program.find_class("Bolt.Runtime.SequenceSearch");
+    const auto* method = search ? find_method(*search, "Find") : nullptr;
+    if (!method || !method->analyzed) throw Error(at,"missing Bolt integer search","BLT4001");
+    const auto width = integer(Type::I64,lower.layout(indexed->type).size);
+    const auto index = call(method_symbol(*search,*method),Type::I32,{context,slot,key,width},true,false);
     const auto hit = block(), miss = block();
     branch(cmp("sge", index, integer(Type::I32, 0)), hit, miss);
     current = hit; store(return_slot, index); leave_actions(0); if (!ended()) jump(exit);

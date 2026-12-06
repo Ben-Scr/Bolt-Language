@@ -1,0 +1,16 @@
+#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
+namespace Bolt.Runtime;
+
+// Integer, enum, boolean and pointer hashes use their native byte representation.
+static class ScalarValueHash {
+public:
+    ulong Hash(byte* bytes, ulong size) {
+        ulong hash = 0ul;
+        for (ulong i = 0ul; i < size; i++) {
+            ulong mixed = Bits.Add64((ulong)bytes[i] + 2654435769ul, hash << 6);
+            hash ^= Bits.Add64(mixed, hash >> 2);
+        }
+        return hash;
+    }
+}
+#endif

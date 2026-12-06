@@ -1,7 +1,10 @@
 import System.IO
 import System
 namespace Bolt.Runtime.IO;
-#ifdef BoltStandaloneCore
+#if Android || IOS || Web
+#define BoltPortableFile
+#endif
+#if BoltStandaloneCore || BoltPortableFile || ((Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 // The caller owns one open handle from Open through Close, including on errors.
 struct FileHandle
 {
@@ -15,10 +18,14 @@ private:
 #endif
     int LastError()
     {
-#ifdef Linux
-        return *Bolt.Runtime.Linux.ErrnoLocation();
+        return Bolt.Runtime.SystemCalls.Error();
+    }
+    bool Interrupted(int code)
+    {
+#ifdef BoltPortableFile
+        return code == (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_EINTR;
 #else
-        return *Bolt.Runtime.MacOS.ErrnoLocation();
+        return code == 4;
 #endif
     }
 #endif
@@ -28,6 +35,10 @@ private:
 #ifdef Windows
         if (code == 2 || code == 3) throw FileNotFoundException(message);
         if (code == 5 || code == 32) throw UnauthorizedAccessException(message);
+#elif BoltPortableFile
+        if (code == (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_ENOENT) throw FileNotFoundException(message);
+        if (code == (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_EACCES ||
+            code == (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_EPERM) throw UnauthorizedAccessException(message);
 #else
         if (code == 2) throw FileNotFoundException(message);
         if (code == 13 || code == 1) throw UnauthorizedAccessException(message);
@@ -39,6 +50,8 @@ private:
 #ifdef Windows
         long size = 0l;
         if (Bolt.Runtime.StandaloneWindows.FileSize(handle, (Bolt.Runtime.Windows.LargeInteger*)&size) != 0) return size;
+#elif BoltPortableFile
+        return Length(path);
 #else
         // Seek on the open descriptor. Pipes and some virtual files have no size.
         long size = Bolt.Runtime.StandalonePosix.Seek(descriptor, 0l, 2);
@@ -64,12 +77,14 @@ private:
         while (received < 0l) {
 #ifdef Linux
             received = Bolt.Runtime.Linux.Read(descriptor, data, (ulong)count);
+#elif BoltPortableFile
+            received = Bolt.Runtime.PortableFileApi.Read(descriptor, data, (uint)count);
 #else
             received = Bolt.Runtime.MacOS.Read(descriptor, data, (ulong)count);
 #endif
             if (received < 0l) {
                 int code = LastError();
-                if (code != 4) Fail(path, "Read", code); // Retry EINTR.
+                if (!Interrupted(code)) Fail(path, "Read", code);
             }
         }
         return (int)received;
@@ -95,27 +110,17 @@ public:
         if (path.Contains('\0')) throw ArgumentException("The path contains a NUL character.");
         byte[] name = (path + "\0").ToUtf8();
 #ifdef MacOS
-        // openx_np has a fixed C ABI, including on Darwin arm64. Set the
-        // creation mode explicitly and request O_CLOEXEC in the same open.
-        void* security = null;
-        if (!reading) {
-            security = Bolt.Runtime.StandalonePosix.NewFileSecurity();
-            if (security == null) Fail(path, "Open", LastError());
-        }
-        try {
-            ushort permissions = (ushort)438; // 0666, subject to umask
-            if (!reading && Bolt.Runtime.StandalonePosix.SetFileSecurity(security, 4, &permissions) != 0)
-                Fail(path, "Open", LastError());
-            int flags = 16777216; // O_CLOEXEC
-            if (!reading) flags |= 1 | 512 | (append ? 8 : 1024); // O_WRONLY | O_CREAT | (O_APPEND or O_TRUNC)
-            while (true) {
-                descriptor = Bolt.Runtime.StandalonePosix.OpenFile(&name[0], flags, security);
-                if (descriptor >= 0) break;
-                int code = LastError();
-                if (code != 4) Fail(path, "Open", code);
-            }
-        } finally {
-            if (security != null) Bolt.Runtime.StandalonePosix.FreeFileSecurity(security);
+        int flags = 16777216; // O_CLOEXEC
+        if (!reading) flags |= 1 | 512 | (append ? 8 : 1024);
+        descriptor = BsdStreamFile.OpenDescriptor(path, &name[0], flags, 438u);
+#elif BoltPortableFile
+        int flags = reading ? (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_READ :
+            (append ? (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_APPEND : (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_CREATE);
+        while (true) {
+            descriptor = Bolt.Runtime.PortableFileApi.Open(&name[0], flags, 438u); // 0666, subject to umask
+            if (descriptor >= 0) break;
+            int code = LastError();
+            if (!Interrupted(code)) Fail(path, "Open", code);
         }
 #else
         // 'w' truncates and 'a' requests O_APPEND. Both create subject to umask.
@@ -125,13 +130,13 @@ public:
             file = Bolt.Runtime.StandalonePosix.OpenFile(&name[0], &flags[0]);
             if (file != null) break;
             int code = LastError();
-            if (code != 4) Fail(path, "Open", code);
+            if (!Interrupted(code)) Fail(path, "Open", code);
         }
         descriptor = Bolt.Runtime.StandalonePosix.Descriptor(file);
 #endif
 #endif
     }
-#if Windows || (Linux && (X64 || ARM64 || RISCV64))
+#if Windows || BoltPortableFile || ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
     long Length(const string& path)
     {
 #ifdef Windows
@@ -139,11 +144,18 @@ public:
         if (Bolt.Runtime.StandaloneWindows.FileSize(handle, (Bolt.Runtime.Windows.LargeInteger*)&size) == 0)
             Fail(path, "Read length", (int)Bolt.Runtime.Windows.GetLastError());
         return size;
+#elif BoltPortableFile
+        Bolt.Runtime.PortableFileApi.Status status;
+        while (Bolt.Runtime.PortableFileApi.Inspect(descriptor, &status) != 0) {
+            int code = LastError();
+            if (!Interrupted(code)) Fail(path, "Read length", code);
+        }
+        return status.st_size;
 #else
-        ulong[] status = new ulong[32];
-        if (Bolt.Runtime.LinuxFile.Status(descriptor, &status[0]) != 0) Fail(path, "Read length", LastError());
-        // st_size is a signed 64-bit off_t at offset 48 on all three Linux ABIs.
-        return ((long*)&status[0])[6];
+        PosixFileStatus status;
+        int error = PosixFileStatus.Read(descriptor, status);
+        if (error != 0) Fail(path, "Read length", error);
+        return status.Size;
 #endif
     }
 #endif
@@ -196,10 +208,14 @@ private:
                 Fail(path, "Write", code);
             }
 #else
+#ifdef BoltPortableFile
+            long written = Bolt.Runtime.PortableFileApi.Write(descriptor, &data[offset], (uint)remaining);
+#else
             long written = Bolt.Runtime.StandalonePosix.WriteBytes(descriptor, data[offset], (ulong)remaining);
+#endif
             if (written < 0l) {
                 int code = LastError();
-                if (code == 4) continue; // EINTR
+                if (Interrupted(code)) continue;
                 Fail(path, "Write", code);
             }
 #endif
@@ -216,7 +232,13 @@ public:
     {
         ulong length = 0ul;
         const byte* data = Bolt.Runtime.TypedMemory.TextData(text, length);
-        WriteBuffer(path, data, (int)length);
+        ulong offset = 0ul;
+        while (offset < length) {
+            ulong remaining = length - offset;
+            int chunk = remaining > (ulong)int.MaxValue ? int.MaxValue : (int)remaining;
+            WriteBuffer(path, &data[offset], chunk);
+            offset += (ulong)chunk;
+        }
     }
     void Close(const string& path)
     {
@@ -227,6 +249,8 @@ public:
         }
 #elif MacOS
         if (Bolt.Runtime.StandalonePosix.Close(descriptor) != 0) Fail(path, "Close", LastError());
+#elif BoltPortableFile
+        if (Bolt.Runtime.StandalonePosix.CloseDescriptor(descriptor) != 0) Fail(path, "Close", LastError());
 #else
         if (Bolt.Runtime.StandalonePosix.Close(file) != 0) Fail(path, "Close", LastError());
 #endif
@@ -257,7 +281,7 @@ public:
     void Close(const string& path) { stream.Close(); }
 }
 #endif
-#if (Windows || (Linux && (X64 || ARM64 || RISCV64))) && BoltStandaloneCore
+#if Android || IOS || Web || ((Windows || ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))) && BoltStandaloneCore) || ((Windows && (X64 || ARM64)) || ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)))
 public struct DirectoryEntry
 {
 public:
@@ -301,7 +325,7 @@ public:
     DirectoryEntry[] Entries(string path);
 }
 #endif
-#if !(BoltStandaloneCore && (Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64))))
+#if !((BoltStandaloneCore && (Windows || MacOS || FreeBSD)) || ((Windows || MacOS || FreeBSD || Linux) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web)
 [Native("bolt::platform::WriterLease")]
 public class WriterLease
 {

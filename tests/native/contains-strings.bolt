@@ -1,0 +1,38 @@
+static class Program
+{
+    static char Change(string& text) { text = "changed"; return 'b'; }
+
+public:
+    static int Main()
+    {
+        string empty;
+        if (!empty.Contains("") || empty.Contains("x") || empty.Contains('\0')) return 1;
+        string text = "é\0middle\0😀";
+        if (!text.Contains("é\0") || !text.Contains("\0middle\0") || !text.Contains("\0😀") ||
+            !text.Contains('é') || !text.Contains('\0') || !text.Contains('😀')) return 2;
+        if (text.Contains("middle😀") || text.Contains('😁') || text.Contains(text + "x") ||
+            !"a€b".Contains('€') || "a€b".Contains('ℂ')) return 3;
+        text = "before";
+        if (!text.Contains(Change(text)) || text != "changed") return 4;
+        string run = "";
+        for (int i = 0; i < 80; i++)
+        {
+            // Every byte offset at and around the word and pattern cutoffs.
+            string hay = run + "b" + run;
+            if (!hay.Contains(run + "b") || !hay.Contains("b" + run) || hay.Contains("bb")) return 5;
+            if (!(hay + "b").Contains(run + "b") || (hay + "c").Contains(run + "b" + run + "b")) return 6;
+            run += "a";
+        }
+        string periodic = "abcababcababcababcababcababcab";
+        string prefix = "abcababcababcababcab", shifted = "bcababcababcababcaba";
+        if (!(periodic + periodic).Contains(shifted) || !periodic.Contains(prefix) ||
+            (periodic + periodic).Contains(prefix + "d")) return 7;
+        string hard = run + run + run;
+        if (hard.Contains(run + "b" + run) || !(hard + "b" + run).Contains(run + "b" + run)) return 8;
+        string wave = "ab";
+        for (int i = 0; i < 7; i++) wave += wave;
+        string needle = wave + "aa" + wave;
+        if ((wave + wave + wave).Contains(needle) || !(wave + wave + "aa" + wave).Contains(needle)) return 9;
+        return 0;
+    }
+}

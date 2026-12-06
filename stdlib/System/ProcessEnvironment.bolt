@@ -47,7 +47,10 @@ public:
             byte*** address=(byte***)Bolt.Runtime.ProcessApi.Environment();
 #else
             byte[] symbol="environ\0".ToUtf8();
-#ifdef FreeBSD
+#if Android && (ARM32 || X86)
+            uint defaultScope = uint.MaxValue; // Bionic ILP32 RTLD_DEFAULT.
+            byte*** address=Bolt.Runtime.ProcessApi.FindVariable(*((void**)&defaultScope),&symbol[0]);
+#elif FreeBSD
             long defaultScope = -2l;
             byte*** address=Bolt.Runtime.ProcessApi.FindVariable(*((void**)&defaultScope),&symbol[0]);
 #else

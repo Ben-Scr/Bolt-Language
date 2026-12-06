@@ -8,6 +8,18 @@ public:
     NestedFailure(int code) : base("worker error") { Code = code; }
 }
 
+public struct UnwrittenResult {
+public:
+    static int Destructions;
+    ~UnwrittenResult() { Destructions++; }
+}
+
+public class WorkerCanceled : System.OperationCanceledException {
+public:
+    int Code;
+    WorkerCanceled(int code) : base("canceled inside worker") { Code=code; }
+}
+
 public class Job {
 public:
     Semaphore Signal;
@@ -32,6 +44,16 @@ public:
     void Run() { Total.Add(Pending.Result); }
 }
 
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
+class RegistryJob {
+public:
+    byte* Expected;
+    Atomic<int> Confirmed;
+    RegistryJob(byte* expected, Atomic<int> confirmed) : Expected(expected), Confirmed(confirmed) {}
+    void Run() { if(Bolt.Runtime.ExecutionMemory.Context()==Expected)Confirmed.Add(1); }
+}
+#endif
+
 static class Program {
 public:
     static void Add(Atomic<int> count, int amount) { count.Add(amount); }
@@ -40,6 +62,8 @@ public:
         return n + 1;
     }
     static async Task<int> Nested(int n) { return await Work(n); }
+    static async Task<UnwrittenResult> FailBeforeReturn() { throw NestedFailure(19); }
+    static async Task<int> Cancel() { throw WorkerCanceled(27); }
     static int Main() {
         Atomic<int> count;
         Semaphore gate(0, 2);
@@ -82,6 +106,47 @@ public:
         Thread named = Thread.Start(Add, count, 3);
         Thread closure = Thread.Start(() => { count.Add(2); });
         if (!named.Join(3000) || !closure.Join(3000) || count.Load() != 53) return 15;
+        {
+            Task<UnwrittenResult> unwritten=FailBeforeReturn();
+            try { unwritten.Wait(); return 16; }
+            catch (NestedFailure& error) { if(error.Code!=19)return 17; }
+        }
+        // Starting the next worker joins completed entries and releases their results.
+        Task<int> canceled=Cancel();
+        for(int i=0;i<2;i++){
+            try { canceled.Wait(); return 18; }
+            catch (WorkerCanceled& error) { if(error.Code!=27)return 19; }
+        }
+        if(!canceled.IsCanceled || canceled.IsFaulted || UnwrittenResult.Destructions!=0)return 20;
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
+        // An embedded host can invoke another entry while its own registry is active.
+        Bolt.Runtime.WorkerRegistry registry;
+        byte* nested=(byte*)&registry;
+        byte* outer=Bolt.Runtime.ExecutionMemory.Context();
+        byte* previous=Bolt.Runtime.ExecutionMemory.Activate(nested);
+        try {
+            Atomic<int> confirmed;
+            Thread check=Thread.Start(RegistryJob(nested,confirmed));
+            if(previous!=outer || !check.Join(3000) || confirmed.Load()!=1)return 21;
+        } finally {
+            Bolt.Runtime.ThreadKernel.Sweep(nested,true);
+            Bolt.Runtime.ExecutionMemory.Activate(previous);
+        }
+        if(Bolt.Runtime.ExecutionMemory.Context()!=outer || registry.Head!=null)return 22;
+        previous=Bolt.Runtime.ExecutionMemory.Activate(null);
+        byte* fallback=Bolt.Runtime.ExecutionMemory.Context();
+        try {
+            Atomic<int> confirmed;
+            Thread check=Thread.Start(RegistryJob(fallback,confirmed));
+            if(fallback==outer || !check.Join(3000) || confirmed.Load()!=1)return 24;
+        } finally {
+            Bolt.Runtime.ThreadKernel.Sweep(fallback,true);
+            Bolt.Runtime.ExecutionMemory.Activate(previous);
+        }
+#if Android && (ARM32 || X86)
+        if(Bolt.Runtime.ThreadKernel.Create(Bolt.Runtime.ThreadResourceKind.Word,536870912ul)!=null)return 23;
+#endif
+#endif
         return 0;
     }
 }

@@ -1,0 +1,37 @@
+import System
+import Bolt.Runtime
+struct Field {
+public:
+    static int Drops;
+    static bool Counting;
+    int Id;
+    ~Field() { if (Counting) Drops=Drops*10+Id; }
+}
+struct Envelope {
+public:
+    static int Drops;
+    Field Head;
+    string Text;
+    Field Tail;
+    ~Envelope() { if (Field.Counting) Drops++; }
+}
+struct Store { public: Buffer<Envelope> Rows; }
+static class Program {
+public:
+    int Main() {
+        Envelope source; source.Head.Id=1; source.Tail.Id=2;
+        source.Text="1234567890";
+        for(int i=0;i<13;i++)source.Text+=source.Text;
+        Buffer<Envelope> batch; batch.Add(source);
+        Arena region=Arena.Fixed(8192);
+        Store* target=new(region) Store();
+        target->Rows.Reserve(4);
+        // Only Head has been copied when cloning Text exhausts the arena.
+        // Tail and the incomplete Envelope must never run their destructors.
+        Field.Counting=true;
+        try { target->Rows.AppendBuffer(0,1,batch); return 1; }
+        catch(OutOfMemoryException& e) {}
+        Field.Counting=false;
+        return (Envelope.Drops==0 && Field.Drops==1 && target->Rows.Length==0) ? 0 : 2;
+    }
+}

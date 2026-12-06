@@ -83,7 +83,8 @@ std::vector<std::uint8_t> elf_object(const Image& image,DwarfSections* debug) {
             case RelocKind::ArmLo12: type=277;break;    // R_AARCH64_ADD_ABS_LO12_NC
             default: throw std::runtime_error("unexpected ARM64 ELF relocation");
             }
-        } else type=r.kind==RelocKind::Absolute64?1u:2u;
+        } else if(r.kind==RelocKind::Absolute64)type=1; // R_X86_64_64
+        else type=r.branch?4u:2u; // R_X86_64_PLT32 for calls, PC32 for local data.
         bytes.u64((std::uint64_t(indices.at(r.symbol))<<32)|type);
         bytes.u64(static_cast<std::uint64_t>(r.addend+(r.kind==RelocKind::Relative32?-4:0)));
     }

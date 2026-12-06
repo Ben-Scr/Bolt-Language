@@ -1,0 +1,100 @@
+name: Run portable AOT exports
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/portable-aot.yml'
+      - 'include/bolt/**'
+      - 'src/**'
+      - 'stdlib/**'
+      - 'tests/portable/**'
+      - 'tests/mobile_aot_host.c'
+      - 'tests/direct_mobile_aot.py'
+      - 'tests/portable_device_aot.py'
+      - 'tools/*aot.py'
+      - 'tools/apple_xcframework.py'
+      - 'tools/bolt-web-build.py'
+      - 'tests/web_debug_export.py'
+      - 'tests/native/runtime-free-threading.bolt'
+      - 'tests/native/runtime-free-filesystem.bolt'
+      - 'tests/native/runtime-free-streams.bolt'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  device:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android-x64
+            runner: ubuntu-24.04
+            android_api: 35
+            android_arch: x86_64
+          - platform: android-x86
+            runner: ubuntu-24.04
+            android_api: 29
+            android_arch: x86
+          - platform: ios
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Linux LLVM and enable the Android emulator
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libllvm19
+          sudo chmod a+rw /dev/kvm
+      - name: Select Apple host LLVM
+        if: runner.os == 'macOS'
+        run: |
+          brew list llvm@19 >/dev/null 2>&1 || brew install llvm@19
+          echo "BOLT_LLVM_LIBRARY=$(brew --prefix llvm@19)/lib/libLLVM.dylib" >> "$GITHUB_ENV"
+      - name: Build the host compiler
+        run: |
+          cmake -S . -B build -DBOLT_BUILD_TESTS=OFF -DBOLT_BUILD_EMBEDDING=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG"
+          cmake --build build --target Bolt --parallel 3
+      - name: Verify mobile object formats, ABI and exported entry points
+        if: matrix.platform == 'android-x64'
+        run: python3 tests/direct_mobile_aot.py build/bin/bolt
+      - name: Run the XCFramework on iOS Simulator
+        if: runner.os == 'macOS'
+        run: python3 tests/portable_device_aot.py ios --bolt build/bin/bolt
+      - name: Run the NDK archive on Android
+        if: runner.os == 'Linux'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.android_api }}
+          arch: ${{ matrix.android_arch }}
+          target: google_apis
+          script: python3 tests/portable_device_aot.py android --bolt build/bin/bolt
+
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the host compiler with LLVM available
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libllvm19
+          cmake -S . -B build -DBOLT_BUILD_TESTS=OFF -DBOLT_BUILD_EMBEDDING=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG"
+          cmake --build build --target Bolt --parallel 3
+      - name: Run direct WebAssembly in Node and Chromium
+        run: |
+          git clone --depth 1 --branch 3.1.69 https://github.com/emscripten-core/emsdk "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install 3.1.69
+          "$RUNNER_TEMP/emsdk/emsdk" activate 3.1.69
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          sdk="$RUNNER_TEMP/bolt-web-sdk"
+          mkdir -p "$sdk"
+          cp tools/bolt-web-build.py "$sdk/"
+          ln -s "$PWD/include" "$sdk/include"
+          python3 tests/web_debug_export.py "$sdk" --backend llvm --bolt "$PWD/build/bin/bolt" --browser "$(command -v google-chrome)"

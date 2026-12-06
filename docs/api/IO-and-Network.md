@@ -6,7 +6,7 @@
 
 ### BinaryReader
 
-`public class BinaryReader` · [Declaration](../../stdlib/System/IO.bolt#L93)
+`public class BinaryReader` · [Declaration](../../stdlib/System/IO/StandaloneReaders.bolt#L231)
 
 ```text
 BinaryReader(Stream& stream, bool leaveOpen = false)
@@ -30,7 +30,7 @@ string ReadString()
 
 ### BinaryWriter
 
-`public class BinaryWriter` · [Declaration](../../stdlib/System/IO.bolt#L81)
+`public class BinaryWriter` · [Declaration](../../stdlib/System/IO/StandaloneReaders.bolt#L203)
 
 ```text
 BinaryWriter(Stream& stream, bool leaveOpen = false)
@@ -89,7 +89,7 @@ async Task<void> WriteAllBytesAsync(string path, byte[] bytes)
 
 ### FileAccess
 
-`public enum FileAccess : int` · [Declaration](../../stdlib/System/IO.bolt#L4)
+`public enum FileAccess : int` · [Declaration](../../stdlib/System/IO.bolt#L14)
 
 ```text
 Read=1, Write=2, ReadWrite=3
@@ -97,7 +97,7 @@ Read=1, Write=2, ReadWrite=3
 
 ### FileMode
 
-`public enum FileMode : int` · [Declaration](../../stdlib/System/IO.bolt#L3)
+`public enum FileMode : int` · [Declaration](../../stdlib/System/IO.bolt#L10)
 
 ```text
 CreateNew=1, Create=2, Open=3, OpenOrCreate=4, Truncate=5, Append=6
@@ -105,7 +105,7 @@ CreateNew=1, Create=2, Open=3, OpenOrCreate=4, Truncate=5, Append=6
 
 ### FileStream
 
-`public sealed class FileStream : Stream` · [Declaration](../../stdlib/System/IO.bolt#L31)
+`public sealed class FileStream : Stream` · [Declaration](../../stdlib/System/IO/StandaloneStreams.bolt#L403)
 
 ```text
 FileStream()
@@ -114,7 +114,7 @@ FileStream(string path, FileMode mode = FileMode.Open, FileAccess access = FileA
 
 ### MemoryStream
 
-`public sealed class MemoryStream : Stream` · [Declaration](../../stdlib/System/IO.bolt#L40)
+`public sealed class MemoryStream : Stream` · [Declaration](../../stdlib/System/IO/StandaloneStreams.bolt#L395)
 
 ```text
 MemoryStream()
@@ -125,7 +125,7 @@ byte[] ToArray()
 
 ### Path
 
-`public static class Path` · [Declaration](../../stdlib/System/IO.bolt#L51)
+`public static class Path` · [Declaration](../../stdlib/System/IO/Path.bolt#L5)
 
 ```text
 string Combine(string left, string right)
@@ -158,7 +158,7 @@ string ReadAllText(int maximumBytes = 16777216)
 
 ### SeekOrigin
 
-`public enum SeekOrigin : int` · [Declaration](../../stdlib/System/IO.bolt#L5)
+`public enum SeekOrigin : int` · [Declaration](../../stdlib/System/IO.bolt#L18)
 
 ```text
 Begin=0, Current=1, End=2
@@ -166,7 +166,7 @@ Begin=0, Current=1, End=2
 
 ### Stream
 
-`public abstract class Stream` · [Declaration](../../stdlib/System/IO.bolt#L8)
+`public abstract class Stream` · [Declaration](../../stdlib/System/IO/StandaloneStreams.bolt#L10)
 
 ```text
 const bool CanRead
@@ -189,7 +189,7 @@ void Dispose()
 
 ### StreamReader
 
-`public class StreamReader` · [Declaration](../../stdlib/System/IO.bolt#L67)
+`public class StreamReader` · [Declaration](../../stdlib/System/IO/StandaloneReaders.bolt#L134)
 
 ```text
 StreamReader(string path)

@@ -34,6 +34,20 @@ public:
         catch (ArithmeticException& e) { if(!e.Message.Contains("zero"))return 9; }
         try { int[] a=[1]; Print(a[-1]); return 10; }
         catch (IndexOutOfRangeException& e) { if(e.Message!="index out of range")return 11; }
+        ArgumentException before("same");
+        try { throw ArgumentException("same"); }
+        catch(ArgumentException& caught) {
+            if(!Bolt.Runtime.Values.Equal<ArgumentException>(before,caught) ||
+               Bolt.Runtime.Values.Hash<ArgumentException>(before)!=Bolt.Runtime.Values.Hash<ArgumentException>(caught))return 12;
+            ArgumentException[] pair=[caught,before];
+            if(pair[0].SourceLine<=0 || pair[1].SourceLine!=0 || pair[1].ToString()!="ArgumentException: same")return 13;
+        }
+        ArgumentException other("another message");
+        if(Bolt.Runtime.Values.Hash<ArgumentException>(before)==Bolt.Runtime.Values.Hash<ArgumentException>(other))return 15;
+        try { Bolt.Runtime.Failure.Index("bad index"); }
+        catch(IndexOutOfRangeException& e) {
+            if(e.Message!="bad index" || !e.SourceFile.EndsWith("exceptions.bolt"))return 14;
+        }
         Print("portable-exceptions-ok");
         return 0;
     }

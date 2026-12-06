@@ -1,9 +1,12 @@
-#if BoltStandaloneCore || !BoltCppCompatibility
 import System
 import System.Memory
 import System.Collections.Generic
 import Bolt.Runtime
 namespace Ecs;
+
+#if BoltStandaloneCore && (Android || IOS || Web)
+[Native("bolt_aot_ecs_world")] extern "C" ulong* WorldCounter();
+#endif
 
 // ECS policy is ordinary Bolt code. Only allocation, typed storage and value
 // lifetime use the same compiler primitives as other source-authored libraries.
@@ -117,9 +120,25 @@ public:
     override void Remove(uint index) { if(!Has(index)) return; T* value=cells[(int)index]; cells[(int)index]=null; delete value; }
     override void Clear() { for(int i=0;i<cells.Length;i++) if(cells[i]!=null) { delete cells[i]; cells[i]=null; } }
 }
+static class ComponentKeys {
+public:
+    bool Same(byte* left,byte* right) {
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
+        return ExecutionMemory.SameType(left,right);
+#else
+        return left==right;
+#endif
+    }
+    bool Contains(const List<byte*>& values,byte* key) {
+        for(int i=0;i<values.Length;i++) if(Same(values.ItemAt(i),key))return true;
+        return false;
+    }
+}
 public struct State {
 private:
+#if !BoltStandaloneCore || !(Android || IOS || Web)
     static ulong nextWorld;
+#endif
 public:
     ulong World;
     // Capacity and logical length are separate: Create writes reserved slots
@@ -138,11 +157,16 @@ public:
     int Iterators=0;
     int Dispatch=0;
     State() {
-        ulong observed=Bolt.Runtime.AtomicOps.Load(nextWorld);
+#if BoltStandaloneCore && (Android || IOS || Web)
+        ulong& counter=*WorldCounter();
+#else
+        ulong& counter=nextWorld;
+#endif
+        ulong observed=Bolt.Runtime.AtomicOps.Load(counter);
         while(true) {
             if(observed==ulong.MaxValue) throw OverflowException("ECS world identity exhausted.");
             ulong next=observed+1ul;
-            ulong actual=Bolt.Runtime.AtomicOps.Cas(nextWorld,observed,next);
+            ulong actual=Bolt.Runtime.AtomicOps.Cas(counter,observed,next);
             if(actual==observed) { World=next; return; }
             observed=actual;
         }
@@ -159,7 +183,7 @@ public:
         if(Dispatch!=0) throw InvalidOperationException("Structural ECS changes are not allowed inside OnAdd callbacks.");
         if(Iterators!=0) throw InvalidOperationException("Structural ECS changes during normal query iteration require .Stable().");
     }
-    Pool* FindKey(byte* key) { for(int i=0;i<Pools.Length;i++) if(Pools[i]->Key==key) return Pools[i]; return null; }
+    Pool* FindKey(byte* key) { for(int i=0;i<Pools.Length;i++) if(ComponentKeys.Same(Pools[i]->Key,key)) return Pools[i]; return null; }
     TypedPool<T>* Find<T>() { return (TypedPool<T>*)FindKey(ExecutionMemory.Descriptor<T>()); }
     TypedPool<T>* Ensure<T>() {
         TypedPool<T>* pool=Find<T>(); if(pool!=null) return pool;
@@ -231,8 +255,8 @@ public:
     bool IsStable=false;
     QueryData() {}
     QueryData(Shared<Ecs.State> value) { State=value; }
-    void RequireKeys(byte*... keys) { for(int i=0;i<keys.Length;i++) if(!Required.Contains(keys[i])) Required.Add(keys[i]); }
-    void ExcludeKeys(byte*... keys) { for(int i=0;i<keys.Length;i++) if(!Excluded.Contains(keys[i])) Excluded.Add(keys[i]); }
+    void RequireKeys(byte*... keys) { for(int i=0;i<keys.Length;i++) if(!ComponentKeys.Contains(Required,keys[i])) Required.Add(keys[i]); }
+    void ExcludeKeys(byte*... keys) { for(int i=0;i<keys.Length;i++) if(!ComponentKeys.Contains(Excluded,keys[i])) Excluded.Add(keys[i]); }
 private:
     bool MatchesIndex(Ecs.State& state, uint index) {
         for(int i=0;i<Required.Length;i++) { Pool* pool=state.FindKey(Required[i]); if(pool==null || !pool->Has(index)) return false; }
@@ -363,7 +387,7 @@ private:
     Shared<State> state;
     bool RemoveOne<T>(Entity entity) { TypedPool<T>* pool=state.Get().Find<T>(); if(pool!=null) pool->Remove(entity.Index); return true; }
     bool AddDefault<T>(Entity entity) { Add<T>(entity); return true; }
-    void Unique(byte*... keys) { for(int i=0;i<keys.Length;i++) for(int j=0;j<i;j++) if(keys[i]==keys[j]) throw ArgumentException("Duplicate component types."); }
+    void Unique(byte*... keys) { for(int i=0;i<keys.Length;i++) for(int j=0;j<i;j++) if(ComponentKeys.Same(keys[i],keys[j])) throw ArgumentException("Duplicate component types."); }
     void AddMany(Entity entity, bool... added) {}
     void AddTypes<T...>(Entity entity) { AddMany(entity,AddDefault<T>(entity)...); }
     void EnsureAbsent(Entity entity, byte*... keys) { for(int i=0;i<keys.Length;i++) { Pool* pool=state.Get().FindKey(keys[i]); if(pool!=null && pool->Has(entity.Index)) throw InvalidOperationException("One or more components already exist."); } }
@@ -460,73 +484,3 @@ public:
 private:
     Registry(Shared<State> value) { state=value; }
 }
-#else
-namespace Ecs;
-[Native("bolt::library::ecs::Entity")] public struct Entity {
-public:
-    const uint Index;
-    const uint Generation;
-    string ToString();
-}
-[Native("bolt::library::ecs::ComponentSignal")] public class ComponentSignal<T> {
-public:
-    ulong Connect<H>(H handler);
-    ulong ConnectRef<H>(H& handler);
-    bool Disconnect(ulong token);
-    void Clear();
-    [NativeProperty("Count")] const int Count;
-}
-[Native("bolt::library::ecs::Components")] public class Components {
-public:
-    T& Get<T>();
-    T* TryGet<T>();
-    [NativePack(1)] bool Has<T...>();
-    bool IsValid();
-}
-[Native("bolt::library::ecs::Row")] public class Row : Components {
-public:
-    [NativeProperty("Entity")] const Entity Entity;
-}
-[Native("bolt::library::ecs::Query")] public class Query {
-public:
-    [NativePack(1)] Query With<T...>();
-    [NativePack(1)] Query Without<T...>();
-    ComponentQuery WithoutEntity();
-    Query Stable();
-    [NativeProperty("Count")] const long Count;
-    bool IsEmpty();
-}
-[Native("bolt::library::ecs::ComponentQuery")] public class ComponentQuery {
-public:
-    [NativePack(1)] ComponentQuery With<T...>();
-    [NativePack(1)] ComponentQuery Without<T...>();
-    ComponentQuery WithoutEntity();
-    ComponentQuery Stable();
-    [NativeProperty("Count")] const long Count;
-    bool IsEmpty();
-}
-[Native("bolt::library::ecs::Registry")] public class Registry {
-public:
-    Registry();
-    void Reserve(long capacity);
-    Entity Create();
-    [NativePack(1)] Entity Create<T...>();
-    void Destroy(Entity entity);
-    bool IsValid(Entity entity);
-    long GetEntityCount();
-    [NativeProperty("EntityCount")] const long EntityCount;
-    T& Add<T>(Entity entity);
-    T& Add<T>(Entity entity, const T& initialValue);
-    [NativePack(2)] Row Add<T...>(Entity entity);
-    T& Get<T>(Entity entity);
-    [NativePack(2)] Row Get<T...>(Entity entity);
-    T* TryGet<T>(Entity entity);
-    T& GetOrAdd<T>(Entity entity);
-    [NativePack(1)] bool Has<T...>(Entity entity);
-    [NativePack(1)] void Remove<T...>(Entity entity);
-    ComponentSignal<T> OnAdd<T>();
-    [NativePack] Query Query<T...>();
-    void Clear();
-    void Reset();
-}
-#endif

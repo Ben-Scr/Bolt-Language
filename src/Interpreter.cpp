@@ -3,11 +3,13 @@
 #include "RuntimeInternal.hpp"
 #include <bolt/Path.hpp>
 #include <bolt/Frontend.hpp>
+#include "SourceFailure.hpp"
 #include <bolt/Std.hpp>
 #include <bolt/Platform.hpp>
 #include <bolt/SecureRandom.hpp>
 #include <array>
-#include <bolt/library/Strings.hpp>
+#include <bolt/library/Exceptions.hpp>
+#include <bolt/library/detail/UnicodeCase.hpp>
 #include <unordered_set>
 #include <bolt/Types.hpp>
 #include <algorithm>
@@ -47,7 +49,8 @@ namespace bolt {
             if(!file.starts_with("<bolt-stdlib>"))return false;
             return file.ends_with("/System/WindowsApi.bolt")||file.ends_with("/System/LinuxApi.bolt")||
                    file.ends_with("/System/MacOSApi.bolt")||file.ends_with("/System/PosixThreadApi.bolt")||
-                   file.ends_with("/System/ThreadLocalApi.bolt")||file.ends_with("/System/PlatformRandomApi.bolt");
+                   file.ends_with("/System/ThreadLocalApi.bolt")||file.ends_with("/System/PlatformRandomApi.bolt")||
+                   file.ends_with("/System/HostedDateTimeApi.bolt")||file.ends_with("/System/PortableConsoleApi.bolt");
         }
         // The interpreter is itself a C++ execution engine and cannot execute the
         // raw platform FFI used by compiled Console. Keep only its host-stream
@@ -174,6 +177,7 @@ namespace bolt {
         }
         class Engine {
             std::unordered_map<std::string,int> static_state;
+            std::size_t string_builtin_depth = 0;
             std::unordered_map<Value*,std::unique_ptr<Value>> heap;
             bool derives(const std::string& from,const std::string& to)const {
                 return derives_from(program,from,to);
@@ -458,42 +462,40 @@ namespace bolt {
                 }
                 throw std::runtime_error("unknown collection operation");
             }
+            Value string_operation(std::string_view name, std::vector<Value> args, const Location* site=nullptr) {
+                const auto* owner = program.find_class("Bolt.Runtime.PortableStrings");
+                if (owner && owner->token.at.file == "<bolt-stdlib>/System/PortableStrings.bolt") {
+                    for (const auto& method : owner->methods) {
+                        if (!method.analyzed || method.name != name || method.parameters.size() != args.size()) continue;
+                        bool matches = true;
+                        for (std::size_t i = 0; i < args.size(); ++i)
+                            matches &= referred(method.parameters[i].type) == referred(args[i].type);
+                        if (matches) {
+                            // Built-ins consume the caller's instruction. Their internal helpers
+                            // have no callbacks and are independent of user recursion budgets.
+                            CounterGuard implementing(string_builtin_depth);
+                            try { return invoke(*owner, method, nullptr, std::move(args)); }
+                            catch (InterpretedException& error) {
+                                if (!site) throw;
+                                throw InterpretedException(std::move(error.payload), *site);
+                            }
+                        }
+                    }
+                }
+                throw std::runtime_error("missing Bolt implementation for string operation " + std::string(name));
+            }
             Value builtin(const Expr& e,Frame& frame) {
                 if(e.owner=="String") {
                     std::vector<Value> args;
-                    if(!e.is_static)args.push_back(evaluate(*e.args[0]->args[0],frame));
-                    auto params=arguments(e.args,1,nullptr,frame);for(auto& v:params)args.push_back(std::move(v));
-                    using S=bolt::library::Strings;
-                    auto text=[&](std::size_t i){return native::String(args.at(i).as_string());};
-                    auto num=[&](std::size_t i){return scalar<std::int32_t>(args.at(i));};
-                    auto chr=[&](std::size_t i){return scalar<char32_t>(args.at(i));};
-                    auto string_array=[&](const auto& array){auto result=Value::collection_value("string[]");for(int i=0;i<array.Count();++i)result.collection().values.emplace_back(std::string(array.At(i)));return result;};
-                    if(e.text=="Join"){auto parts=native::Array<native::String>::Create(static_cast<std::int32_t>(args.at(1).collection().values.size()));for(int i=0;i<parts.Count();++i)parts.At(i)=native::String(args.at(1).collection().values[i].as_string());return Value(std::string(S::Join(text(0),parts)));}
-                    if(e.text=="IsNullOrEmpty")return Value(S::IsNullOrEmpty(text(0)));
-                    if(e.text=="IsNullOrWhiteSpace")return Value(S::IsNullOrWhiteSpace(text(0)));
-                    if(e.text=="Equals")return Value(S::Equals(text(0),text(1)));
-                    if(e.text=="Compare")return Value(S::Compare(text(0),text(1)));
-                    if(e.text=="Contains")return Value(args[1].type=="char"?S::Contains(text(0),chr(1)):S::Contains(text(0),text(1)));
-                    if(e.text=="StartsWith")return Value(S::StartsWith(text(0),text(1)));
-                    if(e.text=="EndsWith")return Value(S::EndsWith(text(0),text(1)));
-                    if(e.text=="IndexOf")return Value(args[1].type=="char"?S::IndexOf(text(0),chr(1),args.size()>2?num(2):0):S::IndexOf(text(0),text(1),args.size()>2?num(2):0));
-                    if(e.text=="LastIndexOf")return Value(args[1].type=="char"?S::LastIndexOf(text(0),chr(1)):S::LastIndexOf(text(0),text(1)));
-                    if(e.text=="Substring")return Value(std::string(args.size()>2?S::Substring(text(0),num(1),num(2)):S::Substring(text(0),num(1))));
-                    if(e.text=="Remove")return Value(std::string(args.size()>2?S::Remove(text(0),num(1),num(2)):S::Remove(text(0),num(1))));
-                    if(e.text=="Insert")return Value(std::string(S::Insert(text(0),num(1),text(2))));
-                    if(e.text=="Replace")return Value(std::string(args[1].type=="char"?S::Replace(text(0),chr(1),chr(2)):S::Replace(text(0),text(1),text(2))));
-                    if(e.text=="Trim")return Value(std::string(S::Trim(text(0))));
-                    if(e.text=="TrimStart")return Value(std::string(S::TrimStart(text(0))));
-                    if(e.text=="TrimEnd")return Value(std::string(S::TrimEnd(text(0))));
-                    if(e.text=="ToUpper")return Value(std::string(S::ToUpper(text(0))));
-                    if(e.text=="ToLower")return Value(std::string(S::ToLower(text(0))));
-                    if(e.text=="PadLeft")return Value(std::string(S::PadLeft(text(0),num(1),args.size()>2?chr(2):U' ')));
-                    if(e.text=="PadRight")return Value(std::string(S::PadRight(text(0),num(1),args.size()>2?chr(2):U' ')));
-                    if(e.text=="Split")return string_array(args[1].type=="char"?S::Split(text(0),chr(1),args.size()>2&&args[2].as_bool()):S::Split(text(0),text(1),args.size()>2&&args[2].as_bool()));
-                    if(e.text=="ToUtf8"){auto data=S::ToUtf8(text(0));auto result=Value::collection_value("byte[]");for(int i=0;i<data.Count();++i)result.collection().values.emplace_back(data.At(i));return result;}
-                    if(e.text=="ToCharArray"){auto data=S::ToCharArray(text(0));auto result=Value::collection_value("char[]");for(int i=0;i<data.Count();++i)result.collection().values.push_back(Value::signed_integer("char",data.At(i)));return result;}
-                    if(e.text=="FromUtf8"){auto data=native::Array<std::uint8_t>::Create(static_cast<std::int32_t>(args.at(0).collection().values.size()));for(int i=0;i<data.Count();++i)data.At(i)=scalar<std::uint8_t>(args.at(0).collection().values[i]);return Value(std::string(S::FromUtf8(data)));}
-                    throw std::runtime_error("unsupported interpreter string operation: "+e.text);
+                    if(!e.is_static) {
+                        const auto& target=*e.args[0];
+                        auto receiver=evaluate(*target.args[0],frame);
+                        if(target.arrow)args.push_back(receiver.dereference());
+                        else args.push_back(std::move(receiver));
+                    }
+                    for(std::size_t i=1;i<e.args.size();++i)
+                        args.push_back(convert(e.type_args.at(i-1),evaluate(*e.args[i],frame)));
+                    return string_operation(e.text,std::move(args),&e.token.at);
                 }
                 if(e.owner=="Array"&&e.text=="GetLength") {
                     const auto& target=*e.args[0];
@@ -572,6 +574,10 @@ namespace bolt {
                 }
                 auto args=arguments(e.args,1,&method,frame);
                 auto [actual_owner,actual_method]=dispatch(owner,method,self);
+                if(source_failure(*actual_owner,*actual_method)) {
+                    try { return invoke(*actual_owner,*actual_method,self,std::move(args)); }
+                    catch(InterpretedException& error) { throw InterpretedException(std::move(error.payload),e.token.at); }
+                }
                 return invoke(*actual_owner,*actual_method,self,std::move(args));
             }
             public: Program program;
@@ -590,7 +596,7 @@ namespace bolt {
                 state->budget->reset();
             }
             void charge_steps(std::size_t count,const Location& at) {
-                if(!state->budget->consume_steps(count))
+                if(!string_builtin_depth && !state->budget->consume_steps(count))
                     throw Error(at,"runtime instruction budget exceeded", "BLT3000");
             }
             void tick(const Location& at) {
@@ -701,11 +707,12 @@ namespace bolt {
                 return invoke(*owner,*actual,&raw,{}).as_string();
             }
             Value arithmetic(const std::string& op,const Value& a,const Value& b) {
-                if(op=="+"&&(a.type=="string"||b.type=="string"))return Value(format(a)+format(b));
+                if(op=="+"&&(a.type=="string"||b.type=="string"))return string_operation("Concat",{Value(format(a)),Value(format(b))});
                 return numeric_binary(op,(op=="<<"||op==">>")?promoted(a.type):common_numeric(a.type,b.type),a,b);
             }
             bool logical_equal(const Value& a,const Value& b) {
                 if(a.type!=b.type)return equal_values(a,b);
+                if(a.type=="string")return string_operation("Equals",{a,b}).as_bool();
                 if(a.type=="Arena")return std::get<std::unique_ptr<ValueArena>>(a.data)==std::get<std::unique_ptr<ValueArena>>(b.data);
                 if(auto* c=program.find_class(a.type)) {
                     if(auto* method=equality_contract(*c))return invoke(*c,*method,nullptr,{a,b}).as_bool();
@@ -731,11 +738,46 @@ namespace bolt {
                     std::uint64_t result=0;for(const auto& value:v.collection().values)result=result*16777619ull+logical_hash(value);
                     for(const auto size:v.collection().dimensions)result=result*16777619ull+size;return result;
                 }
-                if(v.type=="string")return std::hash<std::string>{}(v.as_string());
+                if(v.type=="string")return scalar<std::uint64_t>(string_operation("Hash",{v}));
                 return std::visit([](const auto& x)->std::uint64_t {using T=std::decay_t<decltype(x)>;if constexpr(std::is_arithmetic_v<T>)return static_cast<std::uint64_t>(std::hash<T>{}(x));else if constexpr(std::is_same_v<T,Pointer>)return std::hash<void*>{}(x.address);else return 0;},v.data);
             }
             Value invoke(const Class& owner,const Method& method,Value* self,std::vector<Value> args) {
                 try {
+                if (owner.name == "Bolt.Runtime.PortableStrings" &&
+                    owner.token.at.file == "<bolt-stdlib>/System/PortableStrings.bolt") {
+                    const auto value = [&](std::size_t i) -> const Value& {
+                        return is_reference(args[i].type) ? args[i].dereference() : args[i];
+                    };
+                    if (method.name == "ByteLength")
+                        return Value(native::cast<std::int32_t>(value(0).as_string_view().size()));
+                    if (method.name == "BytesOf") {
+                        const auto bytes = value(0).as_string_view();
+                        auto result = Value::collection_value("byte[]");
+                        auto& array = result.collection();
+                        array.dimensions[0] = bytes.size();
+                        array.values.reserve(bytes.size());
+                        for (unsigned char byte : bytes) array.values.emplace_back(static_cast<std::uint8_t>(byte));
+                        return result;
+                    }
+                    if (method.name == "TextOf") {
+                        const auto& bytes = value(0).collection().values;
+                        const auto start = native::checked_index(value(1).as_int(),bytes.size(),true);
+                        const auto count = native::checked_index(value(2).as_int(),bytes.size()-start,true);
+                        std::string text(count,'\0');
+                        for (std::size_t i=0;i<count;++i) text[i]=static_cast<char>(bytes[start+i].as_int());
+                        return Value(std::move(text));
+                    }
+                    if (method.name == "CaseSize")
+                        return Value(static_cast<std::int32_t>(value(0).as_bool() ? library::unicode_case::Upper.size() : library::unicode_case::Lower.size()));
+                    if (method.name == "CaseWord") {
+                        const auto row = scalar<std::size_t>(value(1));
+                        const auto field = scalar<std::size_t>(value(2));
+                        const auto& entry = value(0).as_bool() ? library::unicode_case::Upper.at(row) : library::unicode_case::Lower.at(row);
+                        return Value(static_cast<std::uint32_t>(field==0 ? entry.from : field==1 ? entry.count : entry.to.at(field-2)));
+                    }
+                }
+                if (owner.name=="Bolt.Runtime.NativeString" && owner.token.at.file=="<bolt-stdlib>/System/NativeString.bolt")
+                    throw std::runtime_error("raw string storage requires a native backend");
                 // The interpreter retains its supplied streams. Native backends
                 // compile the ordinary WindowsConsole Bolt bodies instead.
                 if (native_exception(owner) && self) {
@@ -834,22 +876,6 @@ namespace bolt {
                         if(method.name=="Hash")return Value(logical_hash(value(0)));
                         if(method.name=="Format")return Value(format(value(0)));
                     }
-                    if(owner.name=="Bolt.Runtime.Bits") {
-                        auto a=scalar<std::uint64_t>(value(0)),b=scalar<std::uint64_t>(value(1));return Value(method.name=="Add64"?a+b:a*b);
-                    }
-                    if(owner.name=="Bolt.Runtime.Failure") {
-                        const auto message=value(0).as_string();
-                        if(method.name=="IO")platform::Failure::IO(message);
-                        if(method.name=="DirectoryMissing")platform::Failure::DirectoryMissing(message);
-                        if(method.name=="Argument")platform::Failure::Argument(message);
-                        if(method.name=="Range")platform::Failure::Range(message);
-                        if(method.name=="Index")platform::Failure::Index(message);
-                        if(method.name=="MissingKey")platform::Failure::MissingKey(message);
-                        if(method.name=="InvalidOperation")platform::Failure::InvalidOperation(message);
-                        if(method.name=="Overflow")platform::Failure::Overflow(message);
-                        if(method.name=="Format")platform::Failure::Format(message);
-                        throw Error(method.token.at,"unrecognized failure primitive","BLT3000");
-                    }
                     if(owner.name=="Bolt.Runtime.TimeZone")return Value(method.name=="OffsetSeconds"?platform::TimeZone::OffsetSeconds(scalar<std::int64_t>(value(0))):platform::TimeZone::LocalMidnightTicks(scalar<std::int64_t>(value(0))));
                     if(owner.name=="Bolt.Runtime.Clock")return Value(method.name=="UnixTicks"?platform::Clock::UnixTicks():platform::Clock::MonotonicTicks());
                     throw std::runtime_error("unsupported interpreter primitive "+owner.name+"."+method.name);
@@ -862,7 +888,7 @@ namespace bolt {
                     return invoke(*actual_owner,*actual_method,self,std::move(args));
                 }
                 if(args.size()>method.parameters.size())throw Error(method.token.at,"incorrect argument count", "BLT3000");
-                if(state->calls>=options.max_call_depth)throw Error(method.token.at,"runtime call-depth limit exceeded", "BLT3000");
+                if(!string_builtin_depth && state->calls>=options.max_call_depth)throw Error(method.token.at,"runtime call-depth limit exceeded", "BLT3000");
                 CounterGuard counter(state->calls);
                 Frame frame;
                 frame.owner=&owner;
@@ -969,7 +995,7 @@ namespace bolt {
                             temp=evaluate(*e.args[0],frame);
                             v=&temp;
                         }
-                        if(v->type=="string")return Value(native::cast<std::int32_t>(e.text=="ByteLength"?v->as_string().size():unicode::length(v->as_string())));
+                        if(v->type=="string")return string_operation(e.text=="ByteLength"?"ByteLength":"Length", {Value::pointer_value("string&",v)},&e.token.at);
                         if(is_array(v->type)&&e.text=="Rank")return Value(native::cast<std::int32_t>(array_rank(v->type)));
                         auto& c=v->collection();
                         return Value(native::cast<std::int32_t>(e.text=="Capacity"?c.values.capacity():collection_kind(v->type)=="Dictionary"?c.entries.size():c.values.size()));
@@ -1000,7 +1026,7 @@ namespace bolt {
                     }
                     if(e.kind==K::Index) {
                         auto base=evaluate(*e.args[0],frame);
-                        if(base.type=="string"){auto key=evaluate(*e.args[1],frame).as_int();if(key<0)throw std::runtime_error("string index is out of range");return Value::signed_integer("char",unicode::at(base.as_string(),static_cast<std::size_t>(key)));}
+                        if(base.type=="string")return string_operation("CharAt",{std::move(base),convert("int",evaluate(*e.args[1],frame))},&e.token.at);
                         if(is_array(base.type)) {const auto offset=array_index(e,frame,base);return base.collection().values.at(offset);}
                         auto key=evaluate(*e.args[1],frame);
                         if(collection_kind(base.type)=="Dictionary") {
@@ -1113,8 +1139,8 @@ namespace bolt {
                     if(e.kind==K::Binary) {
                         if(e.text=="+"&&(e.args[0]->type=="string"||e.args[1]->type=="string")) {
                             auto left=format(evaluate(*e.args[0],frame));
-                            left += format(evaluate(*e.args[1],frame));
-                            return Value(std::move(left));
+                            auto right=format(evaluate(*e.args[1],frame));
+                            return string_operation("Concat",{Value(std::move(left)),Value(std::move(right))});
                         }
                         auto a=evaluate(*e.args[0],frame);
                         if(e.text=="??"&&is_optional(a.type))return a.has_value()?convert(e.type,is_optional(e.type)?a:a.optional_payload()):convert(e.type,evaluate(*e.args[1],frame));
@@ -1124,7 +1150,11 @@ namespace bolt {
                         auto b=evaluate(*e.args[1],frame);
                         if(e.text==",")return b;
                         if(e.text=="&&"||e.text=="||")return Value(b.as_bool());
-                        if(e.text=="=="||e.text=="!="||e.text=="<"||e.text==">"||e.text=="<="||e.text==">=")return compare_values(e.text,a,b);
+                        if(e.text=="=="||e.text=="!="||e.text=="<"||e.text==">"||e.text=="<="||e.text==">=") {
+                            if(a.type=="string"&&b.type=="string")
+                                return compare_values(e.text,string_operation("Compare",{std::move(a),std::move(b)}),Value(0));
+                            return compare_values(e.text,a,b);
+                        }
                         return arithmetic(e.text,a,b);
                     }
                     throw Error(e.token.at,"internal error: unsupported expression", "BLT3000");
@@ -1147,7 +1177,8 @@ namespace bolt {
                 const auto version=source->range_version;
                 const bool text=source->type=="string";
                 const bool dictionary=collection_kind(source->type)=="Dictionary";
-                const auto characters=text?source->as_string():std::string();
+                auto bytes=text?string_operation("ToUtf8",{Value::pointer_value("string&",source)}):Value{};
+                Value byte_cursor(0);
                 std::size_t index=0;
                 while(true) {
                     tick(s.token.at);
@@ -1156,8 +1187,8 @@ namespace bolt {
                     Value element;
                     Value* address=&element;
                     if(text) {
-                        if(index==characters.size())break;
-                        element=Value::signed_integer("char",unicode::decode(characters,index));
+                        if(static_cast<std::size_t>(byte_cursor.as_int())==bytes.collection().values.size())break;
+                        element=string_operation("Next",{Value::pointer_value("byte[]&",&bytes),Value::pointer_value("int&",&byte_cursor)},&s.token.at);
                     } else if(dictionary) {
                         const auto& entries=source->collection().entries;
                         if(index==entries.size())break;
@@ -1384,18 +1415,39 @@ namespace bolt {
                 for(const auto& child:s->statements)visit(visit,child.get());
             };
             auto headers=[&](const auto& attributes){for(const auto& attribute:attributes)if(attribute.name=="Header"&&!platform_api_source(attribute.token.at.file))needs_interop=true;};
-            for(const auto& c:program.classes) {
-                if(platform_console(c)||platform_datetime(c)||desktop_clock_or_thread_ops(c)||windows_counter_frequency(c)||random_word(c))continue;
+            // Native lowering marks its storage kernels and their transitive dependencies
+            // reachable. Inspect a shared helper only when interpreted code actually uses it.
+            const auto deferred_helper=[](const Class& c) {
+                // Native new/delete also mark the generated ownership registry reachable.
+                // Inspect it only when interpreted code actually references that type.
+                return c.token.at.file=="<bolt-stdlib>/System/PortableOwnership.bolt" ||
+                       c.token.at.file=="<bolt-stdlib>/System/PlatformMemoryOps.bolt" ||
+                       c.token.at.file=="<bolt-stdlib>/System/StandaloneStrings.bolt" ||
+                       c.token.at.file=="<bolt-stdlib>/System/ResourceStorage.bolt" ||
+                       c.token.at.file=="<bolt-stdlib>/System/ThreadApi.bolt";
+            };
+            auto inspect_class=[&](const Class& c) {
+                // The interpreter executes the pointer-free PortableStrings overloads.
+                if(c.name=="Bolt.Runtime.NativeStringMethods" && c.token.at.file=="<bolt-stdlib>/System/NativeString.bolt")return;
+                if(c.token.at.file=="<bolt-stdlib>/System/HostedBufferStorage.bolt" || c.token.at.file=="<bolt-stdlib>/System/SequenceSearch.bolt" ||
+                   c.token.at.file=="<bolt-stdlib>/System/ScalarValueHash.bolt")return;
+                if(c.name=="Bolt.Runtime.HostedArrayStorage" && c.token.at.file=="<bolt-stdlib>/System/HostedArrayStorage.bolt")return;
+                if(c.token.at.file=="<bolt-stdlib>/System/HostedRecords.bolt" ||
+                   c.token.at.file=="<bolt-stdlib>/System/HostedArena.bolt" ||
+                   c.token.at.file=="<bolt-stdlib>/System/NativeArena.bolt")return;
+                if(c.token.at.file=="<bolt-stdlib>/System/HostedObjectHeap.bolt" || c.token.at.file=="<bolt-stdlib>/System/HostedDispatch.bolt")return;
+                if(c.name=="Bolt.Runtime.HostedTextStorage" && c.token.at.file=="<bolt-stdlib>/System/HostedTextStorage.bolt")return;
+                if(platform_console(c)||platform_datetime(c)||desktop_clock_or_thread_ops(c)||windows_counter_frequency(c)||random_word(c))return;
                 // The standard library is embedded as one program. Imports on
                 // unused platform types do not belong to the interpreted code.
-                if(c.token.at.file.starts_with("<bolt-stdlib>") && !emitted_class(c))continue;
+                if(c.token.at.file.starts_with("<bolt-stdlib>") && !emitted_class(c))return;
                 headers(c.attributes);
                 // Headers and extern signatures are prepared even on types
                 // whose method bodies are not reachable.
                 for(const auto& method:c.methods)if(!platform_api_source(method.token.at.file)) {
                     headers(method.attributes);needs_interop|=!method.native_abi.empty();
                 }
-                if(!emitted_class(c)||c.is_native)continue;
+                if(!emitted_class(c)||c.is_native)return;
                 type(type,c.base);for(const auto& base:c.interfaces)type(type,base);
                 for(const auto& field:c.fields){type(type,field.type);expression(expression,field.initializer.get());}
                 for(const auto& method:c.methods) {
@@ -1408,15 +1460,33 @@ namespace bolt {
                     for(const auto& initializer:method.field_initializers)expression(expression,initializer.second.get());
                     statement(statement,method.body.get());
                 }
+            };
+            std::vector<const Class*> deferred;
+            for(const auto& c:program.classes){
+                if(deferred_helper(c))deferred.push_back(&c);
+                else inspect_class(c);
+            }
+            for(bool changed=true;changed;){
+                changed=false;
+                for(auto& helper:deferred)if(helper && used_types.contains(helper->name)){
+                    inspect_class(*helper);
+                    helper=nullptr;
+                    changed=true;
+                }
             }
         }
+        if(const auto* stream=program.find_class("System.IO.Stream");stream && stream->reachable &&
+           (stream->token.at.file=="<bolt-stdlib>/System/IO/StandaloneStreams.bolt" ||
+            stream->token.at.file=="<bolt-stdlib>/System/IO.bolt") && used_types.contains(stream->name))
+            return "stream I/O";
         if(needs_raw_pointer)return "raw pointer indexing or reinterpretation";
+        if(used_types.contains("Bolt.Runtime.NativeString"))return "raw string storage";
         for(const auto& feature:program.cpp_features)if(!supported.contains(feature)) {
             if(feature=="destructors and RAII"&&!needs_destructor)continue;
             if(platform_interop&&feature=="native C/C++ interoperability"&&!needs_interop)continue;
             return feature;
         }
-        for(const auto& c:program.classes)if(c.is_native&&c.reachable&&c.name!="Bolt.Runtime.Values"&&c.name!="Bolt.Runtime.Bits"&&c.name!="Bolt.Runtime.Failure"&&c.name!="Bolt.Runtime.Clock"&&c.name!="Bolt.Runtime.TimeZone"&&c.name!="Bolt.Runtime.ThreadOps") {
+        for(const auto& c:program.classes)if(c.is_native&&c.reachable&&c.name!="Bolt.Runtime.Values"&&c.name!="Bolt.Runtime.Clock"&&c.name!="Bolt.Runtime.TimeZone"&&c.name!="Bolt.Runtime.ThreadOps") {
             if(platform_console(c)||platform_datetime(c)||native_exception(c)||generic_base(c.name)=="System.Collections.Generic.KeyValuePair")continue;
             if((console_fallback||datetime_fallback||crypto_fallback||scheduler_fallback)&&!used_types.contains(c.name)&&c.token.at.file.starts_with("<bolt-stdlib>")&&
                (c.name=="Bolt.Runtime.NativeString"||c.token.at.file.ends_with("/System/Exceptions.bolt")||platform_api_source(c.token.at.file)))continue;

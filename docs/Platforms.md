@@ -10,7 +10,13 @@ Choose the host that will run the compiler and the target that will run the resu
 | FreeBSD desktop | FreeBSD toolchain and matching SDK/runtime | FreeBSD executable or library |
 | Android | Desktop Bolt emitter and Android NDK toolchain | Static script archive for one Android ABI |
 | iOS and simulator | Desktop emitter and Apple toolchain or supported cross toolchain | Script XCFramework archive |
-| Browser | Desktop emitter linked by Emscripten, or the browser interpreter SDK | ES module and WebAssembly companion, or source executed through the interpreter |
+| Browser | Bolt LLVM object and Emscripten C linker, C++ compatibility export, or browser interpreter SDK | ES module with WebAssembly companion, or an interpreter instance |
+
+## Memory and threads in Android, iOS and Web exports
+
+Bolt source implements arena allocation and growth, registers typed destructors, checks explicit deletes against live owners and manages worker contexts and joins. The direct LLVM exporter compiles this code into the target object. The C++20 compatibility exporter uses an SDK memory resource for arena backing blocks, concrete C++ copy and destructor operations, thread-local storage and a callback that enters Bolt from pthreads. The browser export uses Emscripten's pthread implementation and Web Workers. The console reads and writes buffered libc streams. Clearing the browser console calls JavaScript.
+
+Rebuild script modules, separately compiled project libraries, and their SDK dependencies together when upgrading to this version. Project libraries emitted as C++ now use the inline namespace `abi_v6`. The C++ project entry binds the world counter, ownership tables, shared-value finalizer and worker context across its library dependencies before initializing Bolt statics. A foreign host loading project libraries individually can use `<bolt/CppProject.h>` and `BOLT_DECLARE_CPP_PROJECT(Name)`. Call the first binder with `NULL`, pass its returned domain to every other binder, and check every result before invoking Bolt. Serialize these initial calls. An incompatible graph returns `NULL` and can be retried with the established domain. Keep these libraries loaded through finalization. Exported names preserve ASCII letters and digits and encode each other UTF-8 byte as `_xhh_`. Statically linked C++ script modules share ownership checks and the worker context. Mobile modules share a counter that gives each ECS registry a distinct world ID. Each mobile module retains its own script statics across calls to its entry point. [Ownership and arena semantics](Types-and-Ownership.md)
 
 ## Desktop builds
 
@@ -26,13 +32,19 @@ For a linked cross executable, supply the required target runtime with `--runtim
 
 ## Browser export
 
-For a precompiled browser program, put `bolt` and Emscripten's `em++` on the path and use a Bolt SDK with the current headers under `include/bolt`. From the Bolt source directory, substitute your SDK path in the following command.
+For a direct browser build, install a desktop Bolt compiler with LLVM WebAssembly target support, matching Bolt SDK headers and an Emscripten toolchain supporting `-sMEMORY64=2`. Bolt emits a wasm64 object and compiles its reachable runtime operations from Bolt source. Emscripten's C driver links the object, a small C adapter for SDK types and functions, and the C system libraries with `-nostdlib++`. Emscripten lowers the resulting module to wasm32 while preserving Bolt's 64-bit pointer layout. Browsers and Node can load the resulting module without a native memory64 feature flag.
 
 ```sh
-python tools/bolt-web-build.py examples/Projects12/Hello --sdk /path/to/Bolt-Web -o out/hello.mjs
+python tools/bolt-web-build.py examples/Projects12/Hello --sdk /path/to/Bolt-Web --backend llvm -o out/hello.mjs
 ```
 
+The default `--backend llvm` requires the direct path and surfaces compilation or linking failures. Opting into `--backend auto` tries LLVM first, reports any failure and retries through the C++ emitter with `em++`. Select `--backend cpp` to request that compatibility path explicitly. Use `--emcc` or `EMCC` for the C driver and `--emxx` or `EMXX` for the C++ driver.
+
+Bolt streams and file operations use Emscripten's virtual filesystem inside each module. The default in-memory filesystem lasts for that module instance. Browser console output and secure randomness use the host APIs.
+
 Deploy `hello.mjs` and `hello.wasm` together. Serve them over HTTP from the same directory. The ES module exports an initializer. After initialization, `callMain` accepts an array of script arguments. With `--debug` the exporter also produces a source map. [Web build tool](../tools/bolt-web-build.py)
+
+Each initialized module keeps its own statics across repeated calls to `callMain`. Call `app.shutdown()` when the embedding application has finished using the module. It runs Bolt destructors, reclaims owned allocations and terminates the module’s worker pool. Repeated shutdown calls are safe. Under Node the same cleanup also runs at process exit.
 
 Threaded exports create their worker pool during module initialization. Serve them with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` so the browser enables shared memory. The exporter preloads eight workers by default. Set `--workers N` for workloads that need more simultaneous blocking threads. A full pool reports a thread-start failure. For responsive UI during blocking Bolt calls, invoke `callMain` from an application Web Worker. SDKs that expose the interpreter to threaded Web programs can provide a `lib/libBoltInterpreter-mt.a` built with `-pthread`.
 
@@ -47,19 +59,19 @@ For an interactive source editor, the **browser interpreter** exposes a differen
 
 ## Android and iOS
 
-For Android, extract a Bolt Android SDK and install the NDK. Each invocation produces one architecture's archive. The helper accepts `arm64-v8a`, `armeabi-v7a`, `x86_64` and `x86` as ABI names.
+For Android, extract a Bolt Android SDK and install the NDK. Each invocation produces one architecture's archive. The default LLVM backend accepts `arm64-v8a`, `x86_64`, `armeabi-v7a` and `x86`. The two 32-bit targets use four-byte pointers and target struct alignment, including arguments, arrays, ownership handles and arenas.
 
 ```sh
 python tools/bolt-android-aot.py examples/iOSAot/Scene.bolt --abi arm64-v8a --sdk /path/to/Bolt-Android --ndk /path/to/android-ndk -o out/libscene.a
 ```
 
-Link that archive and the matching SDK runtime into the native application. For iOS the exporter builds device and simulator slices and packages them as an XCFramework. Use an Apple development environment with the required SDKs, or configure the cross toolchain accepted by the helper.
+Link the direct archive into the native application. It contains the script, its reachable Bolt runtime code and a C object built against the target SDK. For iOS the exporter builds device and simulator slices and packages them as an XCFramework. Use an Apple development environment with the required SDKs, or configure the cross toolchain accepted by the helper.
 
 ```sh
 python tools/build-ios-aot.py examples/iOSAot/Scene.bolt --output Scene-iOS.zip
 ```
 
-Add the script XCFramework and the required matching runtime to the application. Call the symbol declared in `bolt/MobileAot.h`. Pass `0, NULL` for no script arguments. If your application links multiple scripts, assign each one a distinct C entry point with `--symbol`. The sample scene returns `17` without arguments and `19` with two. [Sample C host](../examples/iOSAot/host.c) · [Android helper](../tools/bolt-android-aot.py) · [iOS helper](../tools/build-ios-aot.py)
+Add the direct script XCFramework to the application. Both exporters also accept `--backend cpp` for programs requiring the compatibility backend. Those exports use the matching SDK runtime and C++ standard library. Call the symbol declared in `bolt/MobileAot.h`. Pass `0, NULL` for no script arguments. If your application links multiple scripts, assign each one a distinct C entry point with `--symbol`. The sample scene returns `17` without arguments and `19` with two. [Sample C host](../examples/iOSAot/host.c) · [Android helper](../tools/bolt-android-aot.py) · [iOS helper](../tools/build-ios-aot.py)
 
 ## Check platform-specific source before exporting
 

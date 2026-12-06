@@ -1,11 +1,51 @@
-#if BoltStandaloneCore && (MacOS || FreeBSD)
+#if (MacOS || FreeBSD) && (BoltStandaloneCore || (X64 || ARM64 || RISCV64))
 import System
 import System.IO
 namespace Bolt.Runtime.IO;
 
 static class BsdStreamFile
 {
+private:
+    void FailOpen(const string& path, int code) {
+        string message = "Open '" + path + "': OS error " + (string)code;
+        if (code == 2) throw FileNotFoundException(message);
+        if (code == 13 || code == 1) throw UnauthorizedAccessException(message);
+        throw IOException(message);
+    }
 public:
+    int OpenDescriptor(const string& path, byte* name, int flags, uint mode) {
+        int fd = -1;
+#ifdef MacOS
+        // Darwin arm64 passes variadic arguments on the stack. openx_np has a
+        // fixed ABI, and an explicit mode preserves the process umask.
+        void* security = null;
+        if ((flags & 512) != 0) {
+            security = Bolt.Runtime.StandalonePosix.NewFileSecurity();
+            if (security == null) FailOpen(path, *Bolt.Runtime.MacOS.ErrnoLocation());
+        }
+        try {
+            ushort permissions = (ushort)mode;
+            if (security != null && Bolt.Runtime.StandalonePosix.SetFileSecurity(security, 4, &permissions) != 0)
+                FailOpen(path, *Bolt.Runtime.MacOS.ErrnoLocation());
+            while (fd < 0) {
+                fd = Bolt.Runtime.StandalonePosix.OpenFile(name, flags, security);
+                if (fd < 0) {
+                    int error = *Bolt.Runtime.MacOS.ErrnoLocation();
+                    if (error != 4) FailOpen(path, error);
+                }
+            }
+        } finally { if (security != null) Bolt.Runtime.StandalonePosix.FreeFileSecurity(security); }
+#else
+        while (fd < 0) {
+            fd = Bolt.Runtime.BsdStreamApi.Open(name, flags, mode);
+            if (fd < 0) {
+                int error = *Bolt.Runtime.MacOS.ErrnoLocation();
+                if (error != 4) FailOpen(path, error);
+            }
+        }
+#endif
+        return fd;
+    }
     int Open(const string& path, FileMode mode, FileAccess access)
     {
         if (path == "" || path.Contains('\0')) throw ArgumentException("Invalid file path.");
@@ -23,28 +63,7 @@ public:
         if (mode == FileMode.CreateNew) flags |= 2048; // O_EXCL
         if (mode == FileMode.Create || mode == FileMode.Truncate) flags |= 1024; // O_TRUNC
         if (mode == FileMode.Append) flags |= 8; // O_APPEND
-        int fd = -1;
-        while (fd < 0) {
-            fd = Bolt.Runtime.BsdStreamApi.Open(&name[0], flags, 438u); // 0666, subject to umask
-            if (fd >= 0) break;
-            int code = *Bolt.Runtime.MacOS.ErrnoLocation();
-            if (code == 4) continue;
-            string message = "'" + path + "': OS error " + (string)code;
-            if (code == 2) throw FileNotFoundException(message);
-            if (code == 13 || code == 1) throw UnauthorizedAccessException(message);
-            throw IOException(message);
-        }
-        return fd;
-    }
-    long Length(int fd)
-    {
-        ulong[] status = new ulong[32];
-        if (Bolt.Runtime.BsdStreamApi.Status(fd, &status[0]) != 0) throw IOException("Cannot read file length.");
-#ifdef MacOS
-        return ((long*)&status[0])[12]; // Darwin LP64 struct stat with 64-bit inodes
-#else
-        return ((long*)&status[0])[14]; // FreeBSD 12+ LP64 struct stat
-#endif
+        return OpenDescriptor(path, &name[0], flags, 438u); // 0666, subject to umask
     }
 }
 #endif

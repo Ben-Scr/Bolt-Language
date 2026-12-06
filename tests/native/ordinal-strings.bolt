@@ -1,0 +1,57 @@
+static class Program {
+    static string ReplaceText(string& value) {
+        value = "changed";
+        return "initial";
+    }
+
+    static bool Affixes(const string& text, const string& prefix, const string& suffix) {
+        return text.StartsWith(prefix) && text.EndsWith(suffix);
+    }
+
+public:
+    static int Main() {
+        string empty;
+        if (!Affixes(empty, "", empty) || !string.Equals(empty, "")) return 1;
+        if (empty.StartsWith("x") || empty.EndsWith("x")) return 2;
+
+        string text = "é\0middle\0😀";
+        if (!Affixes(text, "é\0", "\0😀") || !Affixes(text, text, text) ||
+            !Affixes(text, empty, empty)) return 3;
+        if (text.StartsWith(text + "x") || text.EndsWith("x" + text)) return 4;
+        if (text.StartsWith("é\0x") || text.EndsWith("x\0😀")) return 5;
+        if (!text.Equals("é\0middle\0😀") || string.Equals(text, "é\0middle\0😁")) return 6;
+        if (string.Compare("a\0z", "a\0y") != 1 || text.CompareTo(text) != 0 ||
+            string.Compare("z", "é") != -1 || string.Compare("é", "é\0") != -1) return 7;
+
+        // Test word boundaries with distinct strings that share a long prefix.
+        string run = "";
+        for (int i = 0; i < 136; i++) {
+            string a = run + "A", b = run + "B";
+            if (!Affixes(a, run, "A") || b.StartsWith(a) || a.EndsWith(b)) return 8;
+            if (a.Equals(b) || string.Compare(a, b) != -1 || b.CompareTo(a) != 1) return 9;
+            run += "x";
+        }
+        for (int i = 0; i < 128; i++) {
+            string prefix = run.Substring(0, i), suffix = run.Substring(i + 2);
+            string a = prefix + "az" + suffix, b = prefix + "za" + suffix;
+            string unaligned = "!" + a;
+            if (string.Compare(a, b) != -1 || b.CompareTo(a) != 1) return 10;
+            if (!unaligned.EndsWith(a) || unaligned.EndsWith(b) || (a + "!").StartsWith(b)) return 11;
+        }
+
+        text = "initial text";
+        if (!text.StartsWith(ReplaceText(text)) || text != "changed") return 12;
+        text = "initial";
+        if (string.Compare(text, ReplaceText(text)) != 0 || text != "changed") return 13;
+        string copy = string.FromUtf8(run.ToUtf8());
+        if (!Affixes(run, copy, copy) || !run.Equals(copy) || run.CompareTo(copy) != 0) return 14;
+        // Both differences are in the upper four bytes of separate words.
+        // The first chooses the order even when the later difference is reversed.
+        string head = run.Substring(0, 4), gap = run.Substring(0, 79);
+        string left = run + run + head + "z" + gap + "a" + run;
+        string right = run + run + head + "a" + gap + "z" + run;
+        if (left.CompareTo(right) != 1 || right.CompareTo(left) != -1 ||
+            ("offset!" + left).EndsWith(right) || !(left + "!").StartsWith(left)) return 15;
+        return 0;
+    }
+}

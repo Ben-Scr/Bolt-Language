@@ -24,7 +24,12 @@ public:
 
         File.WriteAllBytes("reader-invalid", [(byte)255, (byte)10, (byte)65]);
         reader = StreamReader("reader-invalid");
+#ifdef BoltStandaloneCore
         try { reader.ReadLine(); return 6; } catch (FormatException& e) {}
+#else
+        byte[] malformed = reader.ReadLine().ToUtf8();
+        if (malformed.Length != 1 || malformed[0] != 255) return 6;
+#endif
         if (reader.ReadLine() != "A" || !reader.EndOfStream) return 7;
         reader.Close();
 
@@ -34,6 +39,45 @@ public:
         reader.Close();
         if (stream.ReadByte() != 120) return 9;
         stream.Close();
+
+        // The first byte of the scalar ends one 8 KiB block. Both a line
+        // and the remaining text must preserve its continuation and embedded NUL.
+        string split = prefix + "😀\0" + block + "ü";
+        File.WriteAllText("reader-boundaries", split + "\rX" + split);
+        reader = StreamReader("reader-boundaries");
+        if (reader.ReadLine() != split || reader.ReadToEnd() != "X" + split) return 14;
+        reader.Close();
+        stream = File.OpenRead("reader-boundaries");
+        reader = StreamReader(stream, true);
+        if (reader.EndOfStream || reader.ReadLine() != split || reader.ReadToEnd() != "X" + split) return 15;
+        reader.Close();
+        stream.Seek(0l);
+        reader = StreamReader(stream, true);
+        if (reader.EndOfStream || reader.ReadToEnd() != split + "\rX" + split) return 16;
+        reader.Close();
+        stream.Close();
+
+        byte[] bad = new byte[8194];
+        bad[8191] = 240; bad[8192] = 255; bad[8193] = 10;
+        File.WriteAllBytes("reader-invalid", bad);
+        for (int mode = 0; mode < 4; mode++) {
+            stream = File.OpenRead("reader-invalid");
+            reader = mode < 2 ? StreamReader("reader-invalid") : StreamReader(stream, true);
+            if (reader.EndOfStream) return 17;
+#ifdef BoltStandaloneCore
+            try {
+                string invalid = mode % 2 == 0 ? reader.ReadLine() : reader.ReadToEnd();
+                return 18;
+            } catch (FormatException& error) {}
+#else
+            string raw = mode % 2 == 0 ? reader.ReadLine() : reader.ReadToEnd();
+            byte[] encoded = raw.ToUtf8();
+            if (encoded.Length != 8193 + mode % 2 || encoded[8190] != 0 ||
+                encoded[8191] != 240 || encoded[8192] != 255) return 18;
+#endif
+            if (!reader.EndOfStream) return 19;
+            reader.Close(); stream.Close();
+        }
 
         string[] lines = new string[4096];
         for (int i = 0; i < lines.Length; i++) lines[i] = "ü\0😀";

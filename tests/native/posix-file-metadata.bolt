@@ -1,0 +1,35 @@
+import System
+import System.IO
+
+static class Program
+{
+public:
+    int Main()
+    {
+        if (File.Exists("") || Directory.Exists("") || Directory.Exists("missing")) return 1;
+        if (!File.Exists("file-link") || Directory.Exists("file-link") || File.Exists("dir-link")) return 2;
+        if (!Directory.Exists("dir-link") || File.Exists("dangling") || Directory.Exists("dangling")) return 3;
+        if (File.Exists("pipe") || Directory.Exists("pipe")) return 4;
+        try { File.Exists("file\0suffix"); return 5; } catch (ArgumentException& error) {}
+        try { Directory.Exists("dir\0suffix"); return 6; } catch (ArgumentException& error) {}
+        try { File.Delete("dir-link"); return 7; } catch (IOException& error) {}
+        if (!Directory.Exists("dir-link")) return 8;
+
+        Directory.Create("dir/子/ä");
+        Directory.Create("dir/子/ä");
+        try { Directory.Delete("dir/子", false); return 9; } catch (IOException& error) {}
+        string original = Directory.GetCurrentDirectory();
+        Directory.SetCurrentDirectory("dir/子/ä");
+        if (Path.GetFileName(Directory.GetCurrentDirectory()) != "ä") return 10;
+        Directory.SetCurrentDirectory(original);
+        try { Directory.SetCurrentDirectory("missing"); return 11; } catch (FileNotFoundException& error) {}
+        Directory.Delete("dir/子/ä", false);
+        Directory.Delete("dir/子", false);
+        Directory.Delete("dir-link", false);
+        if (!Directory.Exists("dir") || Directory.Exists("dir-link")) return 12;
+        File.Delete("dangling");
+        File.Delete("dangling");
+        File.Delete("file-link");
+        return File.Exists("file") && !File.Exists("file-link") ? 0 : 13;
+    }
+}

@@ -6,6 +6,9 @@ static class Program
 public:
     int Main()
     {
+        if (File.GetLength("empty") != 0l || File.GetLength("ü😀.txt") != 16l) return 13;
+        try { File.GetLength("missing"); return 14; } catch (FileNotFoundException& e) {}
+        try { File.GetLength("plain\0suffix"); return 15; } catch (ArgumentException& e) {}
         if (File.ReadAllBytes("empty").Length != 0 || File.ReadAllText("empty") != "") return 1;
         byte[] raw = File.ReadAllBytes("ü😀.txt");
         if (raw.Length != 16 || raw[0] != (byte)239 || raw[1] != (byte)187 || raw[2] != (byte)191) return 2;
@@ -19,6 +22,7 @@ public:
         try { File.ReadAllBytes("plain\0suffix"); return 9; } catch (ArgumentException& e) {}
         try { File.ReadAllBytes(""); return 10; } catch (ArgumentException& e) {}
 #if Linux || MacOS || FreeBSD
+        if (File.GetLength("too-large") != 2147483648l) return 16;
         string pipe = File.ReadAllText("/dev/stdin");
         if (pipe.Length != 24579 || pipe[24575] != 's' || !pipe.EndsWith("end")) return 11;
         try { File.ReadAllBytes("too-large"); return 12; } catch (IOException& e) {}

@@ -1,3 +1,4 @@
+#include "../AtomicWord.hpp"
 #include "Lower.hpp"
 #include "lowering/Lowering.hpp"
 #include <algorithm>
@@ -24,6 +25,36 @@ static constexpr std::pair<std::size_t,const char*> core_errors[]{
 std::string mangle(const std::string& text){static constexpr char hex[]="0123456789abcdef";std::string s="b_";for(unsigned char c:text){if((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9'))s+=static_cast<char>(c);else{s+='_';s+=hex[c>>4];s+=hex[c&15];}}return s;}
 std::string method_symbol(const Class& c,const Method& m){return mangle(c.name+"::"+m.id);}
 bool concrete(const Method& m){return m.generic_parameters.empty()&&m.pack_parameter.empty()&&(m.analyzed||m.is_abstract||m.is_extern);}
+
+// Dynamic callers pass borrowed addresses even when the language operator takes a copy.
+static std::string equality_entry(Lower& lower,const Class& owner,const Method& equal) {
+    auto symbol=method_symbol(owner,equal);
+    if (is_reference(equal.parameters[0].type) && is_reference(equal.parameters[1].type)) return symbol;
+    symbol+="_boxed";
+    Builder adapter(lower,symbol,Type::I8,{Type::Ptr,Type::Ptr,Type::Ptr},equal.token.at);
+    adapter.return_slot=adapter.alloc(1);
+    const auto value=adapter.invoke_operator(owner,equal,{{owner.name,2},{owner.name,3}});
+    adapter.store(adapter.return_slot,value.value);
+    adapter.finish();
+    return symbol;
+}
+
+Reg Lower::hosted_array_call(Builder& b,std::string_view name,Type result,std::vector<Reg> args,bool inspect) {
+    const auto* storage=program.find_class("Bolt.Runtime.HostedArrayStorage");
+    const auto* method=storage ? find_method(*storage,std::string(name)) : nullptr;
+    if(!method || !method->analyzed || storage->token.at.file!="<bolt-stdlib>/System/HostedArrayStorage.bolt")
+        throw Error(b.at,"missing hosted Bolt array operation '"+std::string(name)+"'","BLT4001");
+    args.insert(args.begin(),b.context);
+    return b.call(method_symbol(*storage,*method),result,std::move(args),inspect,false);
+}
+Reg Lower::hosted_text_call(Builder& b,std::string_view name,Type result,std::vector<Reg> args,bool inspect) {
+    const auto* storage=program.find_class("Bolt.Runtime.HostedTextStorage");
+    const auto* method=storage ? find_method(*storage,std::string(name)) : nullptr;
+    if (!method || !method->analyzed || storage->token.at.file!="<bolt-stdlib>/System/HostedTextStorage.bolt")
+        throw Error(b.at,"missing hosted Bolt text operation '"+std::string(name)+"'","BLT4001");
+    args.insert(args.begin(),b.context);
+    return b.call(method_symbol(*storage,*method),result,std::move(args),inspect,false);
+}
 
 Reg Lower::core_call(Builder& b,const std::string& name,Type result,std::vector<Reg> args,bool inspect) {
     const auto* c=core();
@@ -61,7 +92,7 @@ void Lower::core_descriptors() {
         if(l.kind==Interface)word(40,capture_cell_type(name));
         if(l.kind==Array || l.kind==Optional){
             d.relocations.push_back({16,layouts.at(element_type(name)).symbol+"_core",0});
-            if(l.kind==Array)word(40,array_rank(name));
+            word(40,l.kind==Array?array_rank(name):l.alignment);
         }
         if(l.kind==List){
             d.relocations.push_back({16,layouts.at(generic_args(name).front()).symbol+"_core",0});
@@ -96,18 +127,8 @@ void Lower::core_descriptors() {
                 d.relocations.push_back({offset,target,0});
             };
             const auto* equal=equality_contract(*c);
-            if(equal && concrete(*equal)){
-                auto symbol=method_symbol(*c,*equal);
-                if(!is_reference(equal->parameters[0].type) || !is_reference(equal->parameters[1].type)){
-                    symbol+="_boxed";
-                    Builder adapter(*this,symbol,Type::I8,{Type::Ptr,Type::Ptr,Type::Ptr},equal->token.at);
-                    adapter.return_slot=adapter.alloc(1);
-                    const auto value=adapter.invoke_operator(*c,*equal,{{name,2},{name,3}});
-                    adapter.store(adapter.return_slot,value.value);
-                    adapter.finish();
-                }
-                contract(tail+24,symbol,"InvokeEquality");
-            }
+            if(equal && concrete(*equal))
+                contract(tail+24,equality_entry(*this,*c,*equal),"InvokeEquality");
             if(const auto* hash=hash_contract(*c);hash && concrete(*hash) && !hash->is_abstract)
                 contract(tail+32,method_symbol(*c,*hash),"InvokeHash");
             else if(equal)contract(tail+32,method_symbol(*core(),*find_method(*core(),"ZeroHash")),"InvokeHash");
@@ -140,7 +161,8 @@ std::string Lower::text_literal(const std::string& value) {
     const auto bytes = literal(value);
     const auto name = bytes + "_text";
     if (text_literals.insert(name).second) {
-        std::vector<std::uint8_t> header(sizeof(BrTextHeader));
+        std::vector<std::uint8_t> header(32);
+        header[24]=1; // Borrowed literal. It has no writable spare capacity.
         const auto length = static_cast<std::uint64_t>(value.size());
         // Supported native ABIs use little-endian 64-bit descriptors.
         for (std::size_t i = 0; i < sizeof(length); ++i)
@@ -198,7 +220,7 @@ Module Lower::run() {
     // alone just preserves and restores the existing error state.
     if (std::any_of(module.externals.begin(),module.externals.end(),
         [](const External& e){return e.name=="br_catch_begin";}))
-        for(const auto& c:program.classes)if(c.is_native&&c.token.at.file.find("Exceptions.bolt")!=std::string::npos)(void)layout(c.name);
+        for(const auto& c:program.classes)if(c.token.at.file=="<bolt-stdlib>/System/Exceptions.bolt" || c.token.at.file=="<bolt-stdlib>/System/HostedExceptions.bolt")(void)layout(c.name);
     native_initializers();native_virtual_adapters();stringable_adapters();
     if(!program.library_mode)entry();
     else if(options.source_core)module.runtime_free_library=prove_runtime_free(nullptr,nullptr);
@@ -231,7 +253,7 @@ std::string Lower::job_adapter(const Class& owner,const Method& method){
     const auto target=method_symbol(owner,method), adapter=target+"_job";
     if(thread_entries.insert(adapter).second){
         worker_callbacks.insert(target);
-        Builder b(*this,adapter,Type::Void,{Type::Ptr,Type::Ptr,Type::Ptr},method.token.at);
+        Builder b(*this,adapter,Type::Void,{Type::Ptr,Type::Ptr,Type::Ptr,Type::Ptr},method.token.at);
         b.frames=false;
         b.call(target,Type::Void,{b.context,b.load(Type::Ptr,3)},false,false);
         b.finish();
@@ -250,22 +272,13 @@ std::string Lower::thread_entry(){
     auto activate=[&](Reg ctx){return core()?core_call(b,"br_context_activate",Type::Ptr,{ctx},false):
         b.call("br_context_activate",Type::Ptr,{ctx},false);};
     const auto previous=activate(b.context);
-    b.instruction(Op::CallIndirect,Type::Void,{get("Body"),b.context,get("Result"),get("Arguments")});
-    const auto fault=b.block(),finish=b.block();
-    b.branch(b.load(Type::I32,b.context),fault,finish);b.current=fault;
-    b.store(slot("Failed"),b.integer(Type::I8,1));
-    auto canceled=b.call("br_exception_match",Type::I32,{b.context,b.type("System.OperationCanceledException")},false);
-    b.store(slot("Canceled"),b.boolean(canceled));
-    auto error=b.call("br_catch_begin",Type::Ptr,{b.context,b.site()},false);
-    const auto capture=b.block();
-    b.branch(b.cmp("ne",error,b.null()),capture,finish);b.current=capture;
-    auto actual=b.load(Type::Ptr,error);
-    b.store(slot("FaultType"),actual);
-    b.store(slot("Fault"),thread_call(b,"CopyValue",Type::Ptr,{b.context,actual,error}));
-    b.call("br_catch_end",Type::Void,{b.context},false);
-    b.jump(finish);b.current=finish;
-    thread_call(b,"Finish",Type::Void,{1});thread_call(b,"Release",Type::Void,{1});
-    activate(previous);b.finish();return name;
+    const auto* kernel=program.find_class("Bolt.Runtime.ThreadKernel");
+    b.call(method_symbol(*kernel,*find_method(*kernel,"Run")),Type::Void,{b.context,1},false,false);
+    // An inline continuation may hold the final reference to its child
+    // context. Restore the parent before freeing the worker and that context.
+    activate(previous);
+    thread_call(b,"Release",Type::Void,{1});
+    b.finish();return name;
 }
 
 // The public method snapshots all operands before scheduling. The worker sees only
@@ -281,18 +294,19 @@ void Lower::async_method(const Class& c,const Method& m){
     const auto state=ctor->parameters[0].type;
     Builder start(*this,symbol,Type::Void,parameters(m),m.token.at);
     start.fn.display_name=c.name+"."+m.name;
-    Builder body(*this,symbol+"_body",Type::Void,{Type::Ptr,Type::Ptr,Type::Ptr},m.token.at);
-    body.owner=c.name;body.fn.display_name=start.fn.display_name;body.return_type=payload;body.structure_return=2;
+    Builder body(*this,symbol+"_body",Type::Void,{Type::Ptr,Type::Ptr,Type::Ptr,Type::Ptr},m.token.at);
+    body.owner=c.name;body.fn.display_name=start.fn.display_name;body.return_type=payload;body.structure_return=2;body.async_result_live=4;
     const auto count=m.parameters.size()+!m.is_static;
-    const auto types=count?start.alloc(count*8,false):start.null();
-    const auto values=count?start.alloc(count*8,false):start.null();
+    const auto pointer_bytes=layout("null").size;
+    const auto types=count?start.alloc(count*pointer_bytes,false):start.null();
+    const auto values=count?start.alloc(count*pointer_bytes,false):start.null();
     Reg next=3;
     auto capture=[&](const std::string& t){
         const auto index=next-3;
         const auto source=start.memory({t,next++});
-        start.store(start.offset(types,index*8),start.type(t));
-        start.store(start.offset(values,index*8),source);
-        return body.load(Type::Ptr,body.offset(3,index*8));
+        start.store(start.offset(types,index*pointer_bytes),start.type(t));
+        start.store(start.offset(values,index*pointer_bytes),source);
+        return body.load(Type::Ptr,body.offset(3,index*pointer_bytes));
     };
     if(!m.is_static)body.self=capture(c.name);
     for(const auto& p:m.parameters)body.locals[p.local_id]=capture(p.type);
@@ -337,7 +351,9 @@ void Lower::project_functions(){
         auto symbol=symbols.find(fn.name);
         if(symbol==symbols.end())continue;
         const bool imported=symbol->second;
-        const auto exported="bolt_lib_"+fn.name;
+        // Hosted libraries share stream, exception and ownership layouts with their
+        // executable. Refuse to link binaries compiled for earlier layouts.
+        const auto exported="bolt_lib_v4_"+fn.name;
         const auto callee=imported?exported:fn.name;
         Function thunk;
         thunk.name=imported?fn.name:exported;thunk.at=fn.at;thunk.result=fn.result;
@@ -366,25 +382,48 @@ void Lower::methods(){
         method(c,m);
     }
 }
-Reg Builder::scalar_math(const std::string& method,Reg value) {
-    if (method=="Sqrt") return instruction(Op::FSqrt,Type::F64,{value});
-    if (lower.core()) return 0;
-    static const std::map<std::string,std::string> hosted={
-        {"Atan","br_math_atan"},{"Exp","br_math_exp"},{"Log","br_math_log"},
-        {"Log2","br_math_log2"},{"Log10","br_math_log10"},{"Sin","br_math_sin"},{"Cos","br_math_cos"}};
-    const auto found=hosted.find(method);
-    return found==hosted.end() ? 0 : call(found->second,Type::F64,{value},false);
-}
 void Lower::method(const Class& c,const Method& m) {
     if(m.is_async){async_method(c,m);return;}
     Builder b(*this,method_symbol(c,m),result_type(m),parameters(m),m.token.at);b.fn.display_name=c.name+"."+m.name;b.return_type=m.type;b.owner=c.name;if(m.is_constructor)b.completes_type=c.name;
+    if (!module.instrument_budget && c.name == "Bolt.Runtime.MemoryOps" &&
+        c.token.at.file == "<bolt-stdlib>/System/PlatformMemoryOps.bolt" &&
+        m.is_static && !m.is_public && !m.is_protected && m.type == "void") {
+        if (m.name == "InvalidAlignment" || m.name == "NullRange" || m.name == "RangeOverflow" || m.name == "OverlappingCopy")
+            b.fn.cold = true;
+        if (m.id == "CopyPayload(byte*,const byte*,ulong,)") b.fn.byte_transfer = Function::ByteTransfer::Copy;
+        if (m.id == "MovePayload(byte*,const byte*,ulong,)") b.fn.byte_transfer = Function::ByteTransfer::Move;
+        if (m.id == "FillPayload(byte*,byte,ulong,)") b.fn.byte_transfer = Function::ByteTransfer::Fill;
+    }
     if (!module.instrument_budget && c.token.at.file == "<bolt-stdlib>/System/Text/Encoding.bolt" &&
         m.id == "EncodeBlocks(const byte&,byte&,ulong,bool,)" && m.type == "ulong" &&
         m.is_static && !m.is_public && !m.is_protected) {
         if (c.name == "System.Text.Base64Encoder") b.fn.codec_blocks = Function::CodecBlocks::Base64;
         if (c.name == "System.Text.HexEncoding") b.fn.codec_blocks = Function::CodecBlocks::Hex;
     }
-    if (&c==core() || c.name=="Bolt.Runtime.ThreadKernel" || c.name=="Bolt.Runtime.SystemLifetime") { b.kernel_body=true; b.frames=false; }
+    if(c.name=="Bolt.Runtime.ArenaBlocks" && c.token.at.file=="<bolt-stdlib>/System/NativeArena.bolt") {
+        b.kernel_body=true;b.frames=false;b.unmetered=true;
+        if(m.name=="Fill")b.fn.byte_transfer=Function::ByteTransfer::Fill;
+    }
+    if(c.name=="Bolt.Runtime.HostedObjectHeap" && c.token.at.file=="<bolt-stdlib>/System/HostedObjectHeap.bolt"){
+        b.kernel_body=true;b.frames=false;b.unmetered=true;
+    }
+    const bool hosted_dispatch=c.name=="Bolt.Runtime.HostedDispatch" && c.token.at.file=="<bolt-stdlib>/System/HostedDispatch.bolt";
+    const bool hosted_records=c.name=="Bolt.Runtime.HostedRecords" && c.token.at.file=="<bolt-stdlib>/System/HostedRecords.bolt";
+    if(hosted_records || hosted_dispatch){b.kernel_body=true;b.frames=false;b.unmetered=true;}
+    const bool stream_lifetime = c.name=="Bolt.Runtime.IO.StreamLifetime" &&
+                                 c.token.at.file=="<bolt-stdlib>/System/IO/StreamHandle.bolt";
+    const bool resource_storage = c.name=="Bolt.Runtime.ResourceStorage" &&
+                                  c.token.at.file=="<bolt-stdlib>/System/ResourceStorage.bolt";
+    if (&c==core() || c.name=="Bolt.Runtime.ThreadKernel" || c.name=="Bolt.Runtime.SystemLifetime" || stream_lifetime || resource_storage) { b.kernel_body=true; b.frames=false; }
+    // These handlers need ordinary Bolt catch/finally control flow even if
+    // the worker exhausted its step budget. They must not debit it a second time.
+    if(c.token.at.file=="<bolt-stdlib>/System/ThreadKernel.bolt" && c.name=="Bolt.Runtime.ThreadKernel" &&
+       (m.name=="InvokeWorker" || m.name=="RecordFailure")){
+        b.kernel_body=false;b.unmetered=true;b.frames=false;
+    }
+    if(c.name=="Bolt.Runtime.ThreadHandles" && c.token.at.file=="<bolt-stdlib>/System/PlatformThreading.bolt" && m.name=="SaveException"){
+        b.unmetered=true;b.frames=false;
+    }
     // These source-runtime routines construct an exception or append an error
     // frame. Keep them out of the normal path even when a caller is inlined.
     if (&c==core())
@@ -399,7 +438,249 @@ void Lower::method(const Class& c,const Method& m) {
     if(!m.is_static)b.self=next++;
     if(b.fn.result!=Type::Void)b.return_slot=b.alloc(width(b.fn.result));
     for(const auto& p:m.parameters){auto reg=next++;if(is_reference(p.type))b.locals[p.local_id]=reg;else if(layout(p.type).aggregate)b.locals[p.local_id]=reg;else{auto slot=b.temp(p.type,false);b.store(slot,reg);b.locals[p.local_id]=slot;}}
-    if(module.instrument_budget && !b.kernel_body){b.entered_slot=b.alloc(4);auto entered=b.call("br_enter",Type::I32,{b.context,b.site()},false);b.store(b.entered_slot,entered);b.check();}
+    if(c.name=="Bolt.Runtime.HostedArena" && c.token.at.file=="<bolt-stdlib>/System/HostedArena.bolt") {
+        b.kernel_body=true;b.frames=false;b.unmetered=true;
+        if(m.name=="Attach"){
+            auto hooks=b.alloc(3*8,false);
+            std::size_t i=0;
+            for(const char* operation:{"ReserveRaw","Finalize","Abandon"})
+                b.store(b.offset(hooks,i++*8),b.address(method_symbol(c,*find_method(c,operation))));
+            b.store(b.return_slot,b.call("br_arena_attach",Type::Ptr,{b.context,2,3,
+                b.integer(Type::I64,layout("Bolt.Runtime.Region").size),hooks},false));
+            b.finish();return;
+        }
+        if(m.name=="View" || m.name=="Backing"){
+            std::vector<Reg> args{2};
+            if(m.name=="Backing")args.push_back(3);
+            b.store(b.return_slot,b.call(m.name=="View"?"br_arena_view":"br_arena_backing",Type::Ptr,std::move(args),false));
+            b.finish();return;
+        }
+        if(m.name=="CancelBacking" || m.name=="ReleaseBacking"){
+            b.call("br_arena_release_backing",Type::Void,{2,b.integer(Type::I32,m.name=="ReleaseBacking")},false);b.finish();return;
+        }
+        if(m.name=="Drop" || m.name=="DropIncomplete"){
+            b.call(m.name=="Drop"?"br_drop":"br_drop_incomplete",Type::Void,{2,3},false);b.finish();return;
+        }
+        if(m.name=="Report"){b.call("br_arena_error",Type::Void,{b.context,2,3},false);b.finish();return;}
+    }
+    if(const auto op=atomic_word_operation(c,m)){
+        b.frames=false; b.unmetered=true;
+        std::vector<Reg> operands;
+        for(Reg argument=2;argument<next;++argument)operands.push_back(argument);
+        b.store(b.return_slot,b.instruction(*op,Type::I64,std::move(operands)));
+        b.finish();return;
+    }
+    if (c.name=="Bolt.Runtime.ScalarValueHash" && c.token.at.file=="<bolt-stdlib>/System/ScalarValueHash.bolt") { b.unmetered=true; b.frames=false; }
+    if (c.name=="Bolt.Runtime.SequenceSearch" && c.token.at.file=="<bolt-stdlib>/System/SequenceSearch.bolt") { b.unmetered=true; b.frames=false; }
+    if (c.name=="Bolt.Runtime.HostedBufferStorage" && c.token.at.file=="<bolt-stdlib>/System/HostedBufferStorage.bolt") {
+        b.frames=false; b.unmetered=true;
+        if (m.name=="CopyBytes") b.fn.byte_transfer=Function::ByteTransfer::Copy;
+        if (m.name=="MoveBytes") b.fn.byte_transfer=Function::ByteTransfer::Move;
+        if (m.name=="ReserveStorage") { b.call("br_buffer_reserve",Type::Void,{b.context,2,3,4,5,6,7}); b.finish();return; }
+        if (m.name=="Clone") { b.call("br_value_clone_owned",Type::Void,{b.context,2,3,4,5,6}); b.finish();return; }
+        if (m.name=="Drop") { b.call("br_drop",Type::Void,{2,3},false); b.finish();return; }
+        if (m.name=="ArenaOf") { b.store(b.return_slot,b.call("br_storage_owner",Type::Ptr,{2},false)); b.finish();return; }
+        if (m.name=="Changed") { b.call("br_storage_changed",Type::Void,{b.context,2},false); b.finish();return; }
+        const char* message=m.name=="BadIndex" ? "index out of range" :
+            m.name=="BadCapacity" ? "capacity must be nonnegative" :
+            m.name=="BadTruncation" ? "invalid buffer truncation" :
+            m.name=="BadRange" ? "invalid buffer source range" :
+            m.name=="TooLarge" ? "buffer size overflow" : nullptr;
+        if (message) { b.call("br_fail",Type::Void,{b.context,2,b.string(message)},false); b.finish();return; }
+        if (m.name=="MoveBytes") b.fn.byte_transfer=Function::ByteTransfer::Move;
+        if (m.name=="CopyBytes") b.fn.byte_transfer=Function::ByteTransfer::Copy;
+    }
+    if(!core() && c.name=="Bolt.Runtime.HostedObjectHeap" && c.token.at.file=="<bolt-stdlib>/System/HostedObjectHeap.bolt"){
+        if(m.name=="Registry"){
+            b.store(b.return_slot,b.load(Type::Ptr,b.offset(b.context,offsetof(BrContext,object_heap))));b.finish();return;
+        }
+        if(m.name=="DropValue" || m.name=="DropIncomplete" || m.name=="AbandonArena"){
+            const auto name=m.name=="DropValue"?"br_drop":m.name=="DropIncomplete"?"br_drop_incomplete":"br_abandon_arena";
+            b.call(name,Type::Void,{2,3},false);b.finish();return;
+        }
+        if(m.name=="InArena"){
+            b.store(b.return_slot,b.boolean(b.cmp("ne",b.call("br_storage_owner",Type::Ptr,{2},false),b.null())));b.finish();return;
+        }
+        if(m.name=="Report" || m.name=="Foreign"){
+            if(m.name=="Report")b.call("br_object_error",Type::Void,{b.context,2,3},false);
+            else b.call("br_heap_foreign",Type::Void,{b.context,2,3,4},false);
+            b.finish();return;
+        }
+    }
+    if (c.name=="Bolt.Runtime.HostedArrayStorage" && c.token.at.file=="<bolt-stdlib>/System/HostedArrayStorage.bolt") {
+        // These functions implement the old single-step ABI operations. Cleanup
+        // must still run with an exception active, including during construction.
+        b.kernel_body=true; b.frames=false; b.unmetered=true;
+        if(m.name=="Allocate") {
+            b.store(b.return_slot,b.call("br_sequence_allocate",Type::Ptr,{b.context,2,3,4,5,6,7,8},false)); b.finish(); return;
+        }
+        if(m.name=="Init") {
+            b.instruction(Op::CallIndirect,Type::Void,{2,b.context,3}); b.finish(); return;
+        }
+        if(m.name=="DropValue" || m.name=="DropIncomplete") {
+            b.call(m.name=="DropValue"?"br_drop":"br_drop_incomplete",Type::Void,{2,3},false); b.finish(); return;
+        }
+        if(m.name=="CloneValue") {
+            b.call("br_value_clone_owned",Type::Void,{b.context,2,3,4,5,6},false); b.finish(); return;
+        }
+        if(m.name=="Failed") {
+            b.store(b.return_slot,b.boolean(b.cmp("ne",b.load(Type::I32,b.context),b.integer(Type::I32,0)))); b.finish(); return;
+        }
+        if(m.name=="Changed") {
+            const auto update=b.block(),done=b.block();
+            b.branch(b.cmp("ne",b.load(Type::I64,b.offset(b.context,offsetof(BrContext,active_ranges))),b.integer(Type::I64,0)),update,done);
+            b.current=update; b.call("br_storage_changed",Type::Void,{b.context,2},false); b.jump(done);
+            b.current=done; b.finish(); return;
+        }
+        if(m.name=="Owner") {
+            b.store(b.return_slot,b.call("br_storage_owner",Type::Ptr,{2},false)); b.finish(); return;
+        }
+        if(m.name=="EqualElement") {
+            const auto value=b.call("br_compare",Type::I32,{b.context,2,3,4,5,b.integer(Type::I32,0)},false);
+            b.store(b.return_slot,b.boolean(value)); b.finish(); return;
+        }
+        if(m.name=="HashElement") {
+            b.store(b.return_slot,b.call("br_value_hash",Type::I64,{b.context,2,3,4},false)); b.finish(); return;
+        }
+        if(m.name=="BytesEqual") {
+            b.store(b.return_slot,b.bytes_equal(2,3,4)); b.finish(); return;
+        }
+        if(m.name=="OrderedError") {
+            b.call("br_fail",Type::Void,{b.context,2,b.string("ordered comparison is not defined for this type")},false); b.finish(); return;
+        }
+        if(m.name=="Bounds" || m.name=="SizeError" || m.name=="LengthError") {
+            auto message=m.name=="Bounds"?"index out of range":m.name=="SizeError"?"array size is too large":"integer conversion out of range";
+            b.call("br_fail",Type::Void,{b.context,2,b.string(message)},false); b.finish(); return;
+        }
+        if(m.name=="CopyBytes") b.fn.byte_transfer=Function::ByteTransfer::Copy;
+    }
+    if(hosted_records){
+        if(m.name=="StageThread" || m.name=="DropThread"){
+            const auto* kernel=program.find_class("Bolt.Runtime.ThreadKernel");
+            if(kernel && emitted_class(*kernel)){
+                if(m.name=="StageThread")thread_call(b,"StageHandle",Type::Void,{4,5});
+                else thread_call(b,"ClearHandle",Type::Void,{3});
+            } else if(m.name=="StageThread"){
+                b.call("br_value_clone_owned",Type::Void,{b.context,2,3,4,5,6},false);
+            } else b.call("br_drop",Type::Void,{2,3},false);
+            b.finish();return;
+        }
+        if(m.name=="CloneChild"){b.call("br_value_clone_owned",Type::Void,{b.context,2,3,4,5,6},false);b.finish();return;}
+        if(m.name=="DropChild"){b.call("br_drop",Type::Void,{2,3},false);b.finish();return;}
+        if(m.name=="MoveLibraryValue"){b.call("br_value_relocate",Type::Void,{2,3,4},false);b.finish();return;}
+        if(m.name=="Failed"){b.store(b.return_slot,b.boolean(b.cmp("ne",b.load(Type::I32,b.context),b.integer(Type::I32,0))));b.finish();return;}
+        if(m.name=="Changed"){
+            auto changed=b.block(),done=b.block();
+            b.branch(b.cmp("ne",b.load(Type::I64,b.offset(b.context,offsetof(BrContext,active_ranges))),b.integer(Type::I64,0)),changed,done);
+            b.current=changed;b.call("br_storage_changed",Type::Void,{b.context,2},false);b.jump(done);
+            b.current=done;b.finish();return;
+        }
+        if(m.name=="CopyBytes")b.fn.byte_transfer=Function::ByteTransfer::Copy;
+    }
+    if(hosted_dispatch){
+        if(m.name=="AllocateBox"){
+            b.store(b.return_slot,b.call("br_allocate_in_arena",Type::Ptr,{b.context,2,3,4},false));b.finish();return;
+        }
+        if(m.name=="FreeBox"){b.call("br_free_owned",Type::Void,{2},false);b.finish();return;}
+        if(m.name=="ClonePayload"){b.call("br_value_clone_owned",Type::Void,{b.context,2,3,4,5,6},false);b.finish();return;}
+        if(m.name=="DropPayload"){b.call("br_drop",Type::Void,{2,3},false);b.finish();return;}
+        if(m.name=="ArenaOf"){b.store(b.return_slot,b.call("br_storage_owner",Type::Ptr,{2},false));b.finish();return;}
+        if(m.name=="Failed"){b.store(b.return_slot,b.boolean(b.cmp("ne",b.load(Type::I32,b.context),b.integer(Type::I32,0))));b.finish();return;}
+        if(m.name=="Pending"){
+            b.store(b.return_slot,b.call("br_pending_type",Type::Ptr,{b.context},false));b.finish();return;
+        }
+        if(m.name=="Registered"){
+            b.store(b.return_slot,b.call("br_dispatch_table",Type::Ptr,{b.context,2},false));b.finish();return;
+        }
+        if(m.name=="Report"){
+            b.call("br_object_error",Type::Void,{b.context,2,3},false);b.finish();return;
+        }
+    }
+    if (c.name=="Bolt.Runtime.HostedTextStorage" && c.token.at.file=="<bolt-stdlib>/System/HostedTextStorage.bolt") {
+        b.frames=false;
+        b.unmetered=true;
+        if (m.name=="Allocate") {
+            b.store(b.return_slot,b.call("br_allocate_owned",Type::Ptr,{b.context,b.site(),2,3,4,5}));
+            b.finish();return;
+        }
+        if (m.name=="HasReaders") {
+            b.store(b.return_slot,b.boolean(b.cmp("ne",b.load(Type::I64,b.offset(b.context,offsetof(BrContext,active_ranges))),b.integer(Type::I64,0))));
+            b.finish();return;
+        }
+        if (m.name=="Free") {
+            b.call("br_free_owned",Type::Void,{2},false);b.finish();return;
+        }
+        if (m.name=="ArenaOf") {
+            b.store(b.return_slot,b.call("br_storage_owner",Type::Ptr,{2},false));b.finish();return;
+        }
+        if (m.name=="Changed") {
+            b.call("br_storage_changed",Type::Void,{b.context,2},false);b.finish();return;
+        }
+        // Cleanup also runs with a pending exception. These functions only touch
+        // initialized record fields and the allocator and cannot raise a new error.
+        if (m.name=="Drop" || m.name=="Commit" || m.name=="Header") b.kernel_body=true;
+        if (m.name=="Copy") b.fn.byte_transfer=Function::ByteTransfer::Copy;
+    }
+    if (c.name=="Bolt.Runtime.NativeString" && c.token.at.file=="<bolt-stdlib>/System/NativeString.bolt") {
+        if (m.name=="Bytes") {
+            const auto data=core() ? core_call(b,"ExposeText",Type::Ptr,{b.context,b.site(),2,3},true)
+                                   : hosted_text_call(b,"Expose",Type::Ptr,{2,3},false);
+            b.store(b.return_slot,b.instruction(Op::Select,Type::Ptr,{b.cmp("ne",data,b.null()),data,b.string("")}));
+        } else {
+            b.call("br_string",Type::Void,{b.context,b.site(),b.structure_return,3,4});
+        }
+        b.finish();return;
+    }
+    // These private adapters borrow storage, allocate the return array or
+    // perform one bulk transfer. They have the same call-depth and step cost
+    // as the native operations they lower to.
+    const bool string_methods=c.name=="Bolt.Runtime.NativeStringMethods" && c.token.at.file=="<bolt-stdlib>/System/NativeString.bolt";
+    // These methods replace atomic hosted library calls. UTF-8 input length
+    // and the number of matches must not consume the application's JIT budget.
+    const bool shared_strings = c.name=="Bolt.Runtime.StandaloneStrings" &&
+                                c.token.at.file=="<bolt-stdlib>/System/StandaloneStrings.bolt";
+    if (!core() && (shared_strings || (string_methods && (m.name=="MapCase" || m.name=="FindCaseMapping"))))
+        b.unmetered=true;
+    if (c.name=="Bolt.Runtime.IO.StreamTransfer" && c.token.at.file=="<bolt-stdlib>/System/IO/StreamTransfer.bolt") {
+        if (!core()) b.unmetered=true;
+        if (m.name=="Copy") b.fn.byte_transfer=Function::ByteTransfer::Copy;
+        if (m.name=="Fill") b.fn.byte_transfer=Function::ByteTransfer::Fill;
+    }
+    // Hosted stream primitives used to be single runtime calls. Internal work
+    // such as filling a binary block must not consume the caller's step budget.
+    if (!core() && (c.token.at.file=="<bolt-stdlib>/System/IO/StandaloneStreams.bolt" ||
+                    c.token.at.file=="<bolt-stdlib>/System/IO/StandaloneReaders.bolt" ||
+                    c.token.at.file=="<bolt-stdlib>/System/IO/StandaloneWriterLease.bolt" ||
+                    c.token.at.file=="<bolt-stdlib>/System/IO/StreamHandle.bolt")) b.unmetered=true;
+    if(c.token.at.file=="<bolt-stdlib>/System/HostedExceptions.bolt") {
+        b.unmetered=true;
+        b.frames=false;
+    }
+    if(string_methods && m.name=="AllocateBytes"){
+        b.call("br_array",Type::Void,{b.context,b.site(),b.type("byte[]"),2,
+            b.cast(3,Type::I64,"zext"),b.integer(Type::I32,core()?0:BR_ARRAY_OVERWRITE_BYTES)});
+        b.finish();return;
+    }
+    if (shared_strings && m.name=="LengthState" && !core()) {
+        const auto header=b.load(Type::Ptr,2);
+        b.store(b.return_slot,b.instruction(Op::Select,Type::Ptr,
+                {b.cmp("ne",header,b.null()),b.offset(header,24),b.null()}));
+        b.finish();return;
+    }
+    if ((string_methods || shared_strings) && m.name=="ReadBytes") {
+        const auto header=b.text_header(b.load(Type::Ptr,2));
+        b.store(3,b.load(Type::I64,b.offset(header,offsetof(BrTextHeader,size))));
+        b.store(b.return_slot,b.load(Type::Ptr,b.offset(header,offsetof(BrTextHeader,data))));
+        b.finish();return;
+    }
+    if(string_methods){
+        if(m.name=="CopyBytes" && !core()){
+            b.call("br_memory_move",Type::Void,{b.context,b.site(),2,3,b.cast(4,Type::I64,"zext")},false);
+            b.fn.blocks[b.current].code.back().disjoint_copy=true;
+            b.finish();return;
+        }
+    }
+    if(module.instrument_budget && !b.kernel_body && !b.unmetered){b.entered_slot=b.alloc(4);auto entered=b.call("br_enter",Type::I32,{b.context,b.site()},false);b.store(b.entered_slot,entered);b.check();}
     // Generic value cleanup is reachable even in a program that never opens a
     // socket. Only the owning socket type can acquire a Winsock reference.
     if(c.name=="Bolt.Runtime.SystemLifetime" && m.name=="CloseSystemSocket" && !layouts.contains("Bolt.Runtime.Net.SocketHandle")){
@@ -417,13 +698,9 @@ void Lower::method(const Class& c,const Method& m) {
         if (m.name=="PositiveRoot") {
             b.store(b.return_slot,b.instruction(Op::FSqrt,Type::F64,{2}));b.finish();return;
         }
-        if (m.type=="double" && m.parameters.size()==1 && m.parameters[0].type=="double") {
-            const auto result=b.scalar_math(m.name,2);
-            if (result) {
-                // Invalid domains and overflow yield nonfinite results. atan of
-                // either infinity and exp of minus infinity remain valid.
-                b.store(b.return_slot,b.check_finite(result));b.finish();return;
-            }
+        if (m.name=="Sqrt" && m.type=="double" && m.parameters.size()==1 && m.parameters[0].type=="double") {
+            auto root=b.instruction(Op::FSqrt,Type::F64,{2});
+            b.store(b.return_slot,b.check_finite(root));b.finish();return;
         }
     }
     if(&c==core() && m.name=="InvokeLifetime"){
@@ -487,7 +764,17 @@ void Lower::static_initializers(){
         auto storage=static_name(c->name,f->name);
         auto address=[&](const std::string& key){return program.library_mode&&!options.source_core?b.project_symbol(key):b.address(key);};
         auto data=address(storage);b.store(b.return_slot,data);auto state=address(storage+"_state");auto loaded=b.load(Type::I32,state);auto init=b.block();b.branch(b.cmp("eq",loaded,b.integer(Type::I32,2)),b.exit,init);b.current=init;b.guard(b.cmp("eq",loaded,b.integer(Type::I32,1)),"recursive static initialization");b.store(state,b.integer(Type::I32,1));
-        if(f->initializer)b.assign(f->type,data,b.expression(*f->initializer));else b.initialize(f->type,data);b.store(state,b.integer(Type::I32,2));b.finish();
+        const bool retry=persistent_entry();
+        const auto failed=retry?b.block():b.error;
+        b.failure=failed;
+        if(f->initializer)b.assign(f->type,data,b.expression(*f->initializer));else b.initialize(f->type,data);
+        b.store(state,b.integer(Type::I32,2));
+        if(retry){
+            b.jump(b.exit);b.current=failed;
+            if(layout(f->type).aggregate)core_call(b,"br_drop",Type::Void,{b.type(f->type),data},false);
+            b.store(state,b.integer(Type::I32,0));b.jump(b.error);
+        }
+        b.finish();
     }
 }
 void Lower::stringable_adapters(){
@@ -549,7 +836,7 @@ bool Lower::prove_runtime_free(const Class* owner, const Method* main) {
         module.runtime_requirement = std::move(reason);
         return false;
     };
-    if (module.instrument_budget) return requires_runtime("execution budget accounting");
+    if (module.instrument_budget && !core()) return requires_runtime("execution budget accounting");
     if (program.entry_accepts_arguments && !core()) return requires_runtime("the string[] argument to Main");
     if (core()) core_descriptors();
     std::map<std::string, std::string> static_getters;
@@ -590,8 +877,10 @@ bool Lower::prove_runtime_free(const Class* owner, const Method* main) {
         for(const auto& f:module.functions)
             if(!f.at.file.starts_with("<") && !dependencies.contains(f.at.file))pending.push_back(f.name);
     }
+    std::string worker_invoke;
     if(core() && !thread_entries.empty()){
         const auto* kernel=program.find_class("Bolt.Runtime.ThreadKernel");
+        worker_invoke=method_symbol(*kernel,*find_method(*kernel,"InvokeWorker"));
         pending.push_back(method_symbol(*kernel,*find_method(*kernel,"Sweep")));
     }
     if(const auto* c=core()){
@@ -645,7 +934,7 @@ bool Lower::prove_runtime_free(const Class* owner, const Method* main) {
         const auto& function = *found->second;
         const auto& label = function.display_name.empty() ? name : function.display_name;
         for (const auto& block : function.blocks) for (const auto& op : block.code) {
-            if (op.op == Op::CallIndirect && function.name!="bolt_thread_entry" && function.name!=lifetime_call &&
+            if (op.op == Op::CallIndirect && function.name!=worker_invoke && function.name!=lifetime_call &&
                 !contract_targets.contains(function.name)) return requires_runtime("indirect dispatch in " + label);
             if (op.op == Op::Address) {
                 if(thread_entries.contains(op.text))pending.push_back(op.text);
@@ -662,7 +951,10 @@ bool Lower::prove_runtime_free(const Class* owner, const Method* main) {
                 live_data.insert(slot->second);
             else if (foreign.contains(op.text)) imports.insert(op.text);
             else if (definitions.contains(op.text)) pending.push_back(op.text);
-            else return requires_runtime(label + " calls " + op.text);
+            else if(op.text=="br_runtime"){
+                return requires_runtime(label+" calls br_runtime for nested source execution at "+
+                    op.at.file+":"+std::to_string(op.at.line)+"; this operation needs the Bolt compiler and execution engine");
+            } else return requires_runtime(label + " calls " + op.text);
         }
     }
     // With no operation that can set the error flag, frame capture is dead.
@@ -685,14 +977,41 @@ bool Lower::prove_runtime_free(const Class* owner, const Method* main) {
     for(auto& g:module.globals)
         std::erase_if(g.relocations,[&](const auto& r){return value_contract_invokers.contains(r.symbol) && !live.contains(r.symbol);});
     if(!main)return true;
+    const bool mobile=program.preprocessor.platform=="Android" || program.preprocessor.platform=="IOS";
     Builder start(*this, "bolt_program_entry", Type::I32, {Type::I32, Type::Ptr}, main->token.at);
     start.fn.exported = true;
     start.frames = false;
     start.return_slot = start.alloc(4);
-    auto ctx = start.alloc(core()?2296:sizeof(BrContext));
+    // Standalone workers share the root registry beginning at byte 240.
+    const auto context_size=core()?240+layout("Bolt.Runtime.ObjectHeap").size:sizeof(BrContext);
+    const bool module_context=persistent_entry();
+    const std::string registry="bolt_hosted_registry";
+    if(module_context)module.globals.push_back({registry,std::vector<std::uint8_t>(context_size),true});
+    const auto ctx=module_context?start.address(registry):start.alloc(context_size);
     start.context=ctx;
     const auto cleanup=start.block();
     start.failure=cleanup;
+    if(mobile){
+        // The embedding API accepts the entire argument vector, including argv[0].
+        // Reject malformed vectors before initializing statics or invoking user code.
+        const auto invalid=start.block(), vector=start.block(), first=start.block(), loop=start.block(),
+                   element=start.block(), advance=start.block(), ready=start.block();
+        start.branch(start.cmp("slt",1,start.integer(Type::I32,0)),invalid,vector);
+        start.current=vector;start.branch(start.cmp("eq",1,start.integer(Type::I32,0)),ready,first);
+        start.current=first;start.branch(start.cmp("eq",2,start.null()),invalid,loop);
+        const auto index=start.alloc(4);
+        start.current=loop;
+        const auto i=start.load(Type::I32,index);
+        start.branch(start.cmp("ult",i,1),element,ready);
+        start.current=element;
+        const auto stride=(program.preprocessor.architecture=="X86" || program.preprocessor.architecture=="ARM32")?4:8;
+        const auto bytes=start.instruction(Op::Mul,Type::I64,{start.cast(i,Type::I64,"zext"),start.integer(Type::I64,stride)});
+        const auto item=start.load(Type::Ptr,start.instruction(Op::Offset,Type::Ptr,{2,bytes}));
+        start.branch(start.cmp("eq",item,start.null()),invalid,advance);
+        start.current=advance;start.store(index,start.instruction(Op::Add,Type::I32,{i,start.integer(Type::I32,1)}));start.jump(loop);
+        start.current=invalid;start.store(start.return_slot,start.integer(Type::I32,1));start.jump(start.exit);
+        start.current=ready;
+    }
     if(core()){
         for(const auto& [offset,type]:core_errors)start.store(start.offset(ctx,offset),start.type(type));
         // The source runtime shares the sequence and active-range prefixes.
@@ -712,6 +1031,14 @@ bool Lower::prove_runtime_free(const Class* owner, const Method* main) {
             start.store(start.offset(ctx,offsetof(BrContext,flags)),start.instruction(Op::Or,Type::I32,{avx2,avx512}));
         }
     }
+    if(module.instrument_budget){
+        start.store(start.offset(ctx,offsetof(BrContext,steps)),start.integer(Type::I64,options.standalone_steps));
+        start.store(start.offset(ctx,offsetof(BrContext,max_depth)),start.integer(Type::I32,options.standalone_call_depth));
+        if(options.standalone_steps){
+            const auto flags=start.offset(ctx,offsetof(BrContext,flags));
+            start.store(flags,start.instruction(Op::Or,Type::I32,{start.load(Type::I32,flags),start.integer(Type::I32,1)}));
+        }
+    }
     for (const auto& [type, field] : statics) {
         const auto slot = static_name(type->name, field->name);
         if(core())start.call(getter(type->name,field->name),Type::Ptr,{ctx},true,false);
@@ -727,7 +1054,7 @@ bool Lower::prove_runtime_free(const Class* owner, const Method* main) {
     if(async_entry){
         auto args=start.null();
         if(inputs.size()>1){args=start.alloc(8);start.store(args,inputs.back());}
-        start.call(root,Type::Void,{ctx,start.return_slot,args},false,false);
+        start.call(root,Type::Void,{ctx,start.return_slot,args,start.alloc(1)},false,false);
     } else {
         auto value = start.call(root, main->type == "void" ? Type::Void : Type::I32, inputs, false, false);
         if (main->type == "void") value=start.integer(Type::I32,0);
@@ -736,23 +1063,41 @@ bool Lower::prove_runtime_free(const Class* owner, const Method* main) {
     start.jump(cleanup);
     start.current=cleanup;
     if(core()){
-        if(std::any_of(thread_entries.begin(),thread_entries.end(),[&](const auto& entry){return live.contains(entry);}))
-            thread_call(start,"Sweep",Type::Void,{ctx,start.integer(Type::I8,1)});
-        for(auto it=statics.rbegin();it!=statics.rend();++it){
-            const auto& [type,field]=*it;
-            if(layout(field->type).aggregate)
-                core_call(start,"br_drop",Type::Void,{start.type(field->type),start.address(static_name(type->name,field->name))},false);
-        }
-        // Destructors may delete another allocation, allocate again, or start a
-        // worker. Re-read the ledger after each callback, joining workers first.
-        const auto drain=start.block(),drained=start.block();
-        start.jump(drain);start.current=drain;
-        if(std::any_of(thread_entries.begin(),thread_entries.end(),[&](const auto& entry){return live.contains(entry);}))
-            thread_call(start,"Sweep",Type::Void,{ctx,start.integer(Type::I8,1)});
-        start.branch(core_call(start,"ReclaimAllocation",Type::I8,{ctx},false),drain,drained);
-        start.current=drained;
+        const bool workers=std::any_of(thread_entries.begin(),thread_entries.end(),
+            [&](const auto& entry){return live.contains(entry);});
+        auto sweep=[&](Builder& b){
+            if(workers)thread_call(b,"Sweep",Type::Void,{b.context,b.integer(Type::I8,1)});
+        };
+        auto release_storage=[&](Builder& b){
+            for(auto it=statics.rbegin();it!=statics.rend();++it){
+                const auto& [owner,field]=*it;
+                if(layout(field->type).aggregate)
+                    core_call(b,"br_drop",Type::Void,{b.type(field->type),b.address(static_name(owner->name,field->name))},false);
+            }
+            // Destructors may start workers or allocate/delete additional objects.
+            const auto drain=b.block(),drained=b.block();
+            b.jump(drain);b.current=drain;sweep(b);
+            b.branch(core_call(b,"ReclaimAllocation",Type::I8,{b.context},false),drain,drained);
+            b.current=drained;
+        };
+        sweep(start);
+        if(module_context){
+            Builder end(*this,"bolt_hosted_finalize",Type::Void,{},main->token.at);
+            end.frames=false;end.context=end.address(registry);
+            const auto release=end.block();
+            end.branch(end.cmp("eq",end.load(Type::Ptr,end.offset(end.context,core_errors[0].first)),end.null()),end.exit,release);
+            end.current=release;sweep(end);release_storage(end);
+            core_call(end,"Finish",Type::I32,{end.context,end.integer(Type::I32,0)},false);
+            end.finish();
+        }else release_storage(start);
         auto status=core_call(start,"Finish",Type::I32,{ctx,start.load(Type::I32,start.return_slot)},false);
         start.store(start.return_slot,status);
+        if(module_context){
+            // Finish consumed this invocation's error. Keep the module's arenas,
+            // heap ledger, thread registry and static fields for its next call.
+            start.store(start.offset(ctx,40),start.null());
+            start.store(ctx,start.integer(Type::I32,0));
+        }
     }
     start.finish();
     return true;
@@ -771,6 +1116,7 @@ void Lower::entry(){
     const auto* entry=program.find_class(program.entry_class.empty()?"Program":program.entry_class);const auto* main=entry?find_method(*entry,"Main"):nullptr;if(!main)throw std::runtime_error("native compilation requires Program.Main");
     if ((program.external_sources.empty() || options.source_core) && prove_runtime_free(entry, main)) {
         module.runtime_free_entry=true;
+        if(module.instrument_budget || program.preprocessor.platform=="Android" || program.preprocessor.platform=="IOS" || program.preprocessor.platform=="Web")return;
 #if defined(_WIN32)
         Builder os(*this,"bolt_pure_start",Type::Void,{},main->token.at);
         os.fn.exported=true;os.frames=false;
@@ -787,15 +1133,30 @@ void Lower::entry(){
     if(program.entry_accepts_arguments)(void)layout("string[]");
     // Register all native layouts before executing any user initializers.
     Builder init(*this,"bolt_module_initialize",Type::Void,{Type::Ptr},entry->token.at);init.fn.exported=true;init.frames=false;
-    auto abi=init.call("br_abi_version",Type::I32,{},false);
-    init.guard(init.cmp("ne",abi,init.integer(Type::I32,native_abi::Version)),"Bolt runtime ABI version mismatch; rebuild compiler and runtime together");
+    auto compatible=init.call("br_supports_abi",Type::I32,{init.integer(Type::I32,native_abi::Version)},false);
+    init.guard(init.cmp("eq",compatible,init.integer(Type::I32,0)),"Bolt runtime ABI version mismatch; rebuild compiler and runtime together");
     auto schema=init.call("br_library_schema",Type::I64,{},false);
     init.guard(init.cmp("ne",schema,init.integer(Type::I64,native_abi::library_schema())),"Bolt native library schema mismatch; install the matching runtime");
+    if(const auto* heap=program.find_class("Bolt.Runtime.HostedObjectHeap");heap && heap->token.at.file=="<bolt-stdlib>/System/HostedObjectHeap.bolt"){
+        auto hooks=init.alloc(5*8,false);
+        std::size_t n=0;
+        for(const char* op:{"Create","Delete","Abandon","Ownership","Reclaim"})
+            init.store(init.offset(hooks,8*n++),init.address(method_symbol(*heap,*find_method(*heap,op))));
+        init.call("br_install_heap",Type::Void,{init.context,init.integer(Type::I64,layout("Bolt.Runtime.ObjectHeap").size),hooks});
+    }
     for(const auto& [name,l]:layouts){(void)name;init.store(init.address(l.symbol),init.null());}
     for(auto [c,f]:statics){auto slot=init.address(static_name(c->name,f->name));init.instruction(Op::Zero,Type::Void,{slot},layout(f->type).size);init.store(init.address(static_name(c->name,f->name)+"_state"),init.integer(Type::I32,0));}
     for(const auto& [name,l]:layouts){auto t=init.call("br_type",Type::Ptr,{init.context,init.string(name),init.integer(Type::I32,static_cast<std::uint64_t>(l.kind)),init.integer(Type::I64,l.size)});init.store(init.address(l.symbol),t);}
-    for(const auto& [name,l]:layouts){auto t=init.type(name);if(l.kind==native_abi::SharedResource){
-        const auto* kernel=program.find_class("Bolt.Runtime.ThreadKernel");
+    for(const auto& [name,l]:layouts){auto t=init.type(name);
+    if(l.kind==native_abi::Interface){
+        const auto* dispatch=program.find_class("Bolt.Runtime.HostedDispatch");
+        if(dispatch && dispatch->token.at.file=="<bolt-stdlib>/System/HostedDispatch.bolt")
+            init.call("br_interface_hooks",Type::Void,{t,init.address(method_symbol(*dispatch,*find_method(*dispatch,"StageBox"))),
+                                                       init.address(method_symbol(*dispatch,*find_method(*dispatch,"ReleaseBox")))});
+    }
+    if(l.kind==native_abi::SharedResource){
+        const auto* kernel=program.find_class(name=="Bolt.Runtime.IO.StreamHandle"
+            ? "Bolt.Runtime.IO.StreamLifetime" : "Bolt.Runtime.ThreadKernel");
         init.call("br_shared_hooks",Type::Void,{init.context,t,init.address(method_symbol(*kernel,*find_method(*kernel,"Retain"))),
             init.address(method_symbol(*kernel,*find_method(*kernel,"Release")))});
     }
@@ -809,6 +1170,10 @@ void Lower::entry(){
             const Method* destructor=nullptr;for(const auto& m:c->methods)if(m.is_destructor&&concrete(m))destructor=&m;
             if(l.marker!=static_cast<std::size_t>(-1)||destructor)
                 init.call("br_destructor",Type::Void,{init.context,t,destructor?init.address(method_symbol(*c,*destructor)):init.null(),init.integer(Type::I64,l.marker)});
+            if((c->token.at.file=="<bolt-stdlib>/System/Ownership.bolt" && generic_base(c->name)=="System.Memory.Owner") ||
+               (c->token.at.file=="<bolt-stdlib>/System/Shared.bolt" && generic_base(c->name)=="System.Memory.Shared"))
+                if(const auto* copy=find_method(*c,"CopyFrom");copy && concrete(*copy))
+                    init.call("br_copy_constructor",Type::Void,{init.context,t,init.address(method_symbol(*c,*copy))});
         }
         if(c&&c->is_native){if(!c->is_static&&!c->is_abstract)init.call("br_initializer",Type::Void,{init.context,t,init.address(init_name(name))});}
         if(c && !c->is_static && !c->is_interface){
@@ -829,7 +1194,7 @@ void Lower::entry(){
     for(const auto& [name,l]:layouts)if(const auto* c=program.find_class(name);c&&!c->is_native&&!c->is_static&&!c->is_interface){
         auto* eq=equality_contract(*c);auto* h=hash_contract(*c);
         if(h && h->is_abstract)h=nullptr;
-        if(eq||h)init.call("br_value_contract",Type::Void,{init.context,init.type(name),eq?init.address(method_symbol(*c,*eq)):init.null(),h?init.address(method_symbol(*c,*h)):init.null()});
+        if(eq||h)init.call("br_value_contract",Type::Void,{init.context,init.type(name),eq?init.address(equality_entry(*this,*c,*eq)):init.null(),h?init.address(method_symbol(*c,*h)):init.null()});
     }
     const auto* stringable=program.find_class("System.IStringable");const auto* stringify=stringable?find_method(*stringable,"ToString"):nullptr;
     if(stringify)for(const auto& [name,l]:layouts){
@@ -848,7 +1213,7 @@ void Lower::entry(){
         drain.frames=false;
         thread_call(drain,"Sweep",Type::Void,{drain.context,drain.integer(Type::I8,1)});
         drain.finish();
-        init.call("br_context_cleanup",Type::Void,{init.context,init.address("bolt_drain_jobs")},false);
+        init.store(init.offset(init.context,offsetof(BrContext,worker_drain)),init.address("bolt_drain_jobs"));
     }
     if(!program.external_sources.empty()){
         auto bind=[&](const std::string& key,Reg address){

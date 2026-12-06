@@ -5,7 +5,20 @@
 #include <limits>
 
 namespace bolt::ir::lowering {
+void Builder::hosted_array_transfer(const std::string& array,Reg destination,Reg source,std::string_view method) {
+    const auto element=element_type(array);
+    const auto& entry=lower.layout(element);
+    lower.hosted_array_call(*this,method,Type::Void,{site(),type(array),type(element),destination,source,
+        integer(Type::I64,entry.size),integer(Type::I64,array_rank(array)),integer(Type::I8,!entry.aggregate || entry.plain_struct)},true);
+}
 void Builder::take_handle(Reg destination, Value source) {
+    if(!lower.core() && is_array(source.type)) {
+        hosted_array_transfer(source.type,destination,source.value,"Take"); return;
+    }
+    if (!lower.core() && source.type=="string") {
+        lower.hosted_text_call(*this,"Take",Type::Void,{destination,source.value},true);
+        return;
+    }
     if(lower.core()) {
         lower.core_call(*this,"Take",Type::Void,{context,type(source.type),destination,source.value},true);
         return;
@@ -62,9 +75,43 @@ Reg Builder::memory(Value v) {
     return slot;
 }
 void Builder::copy_value(const std::string& t,Reg destination,Reg source) {
+    if(t=="Bolt.Runtime.ThreadHandle" && lower.layout(t).kind==native_abi::SharedResource){
+        lower.thread_call(*this,"AssignHandle",Type::Void,{destination,source});
+        return;
+    }
+    if(!lower.core() && is_array(t)) {
+        hosted_array_transfer(t,destination,source,"Clone"); return;
+    }
+    if (!lower.core() && t=="string") {
+        lower.hosted_text_call(*this,"Clone",Type::Void,{destination,source},true);
+        return;
+    }
     const auto& layout = lower.layout(t);
+    if(!lower.core() && layout.marker!=native_abi::no_marker){
+        const auto* cls=lower.program.find_class(t);
+        if(cls && ((cls->token.at.file=="<bolt-stdlib>/System/Ownership.bolt" && generic_base(t)=="System.Memory.Owner") ||
+                   (cls->token.at.file=="<bolt-stdlib>/System/Shared.bolt" && generic_base(t)=="System.Memory.Shared"))){
+            // A fresh destination needs a receiver for Bolt method dispatch.
+            // Assigning through a base reference must preserve the derived header.
+            const auto descriptor=type(t),header=load(Type::Ptr,destination);
+            store(destination,instruction(Op::Select,Type::Ptr,{cmp("eq",header,null()),descriptor,header}));
+            call(method_symbol(*cls,*find_method(*cls,"AssignFrom")),Type::Void,{context,destination,source},true,false);
+            const auto marker_slot=offset(destination,layout.marker),marker=load(Type::Ptr,marker_slot);
+            store(marker_slot,instruction(Op::Select,Type::Ptr,{cmp("eq",marker,null()),descriptor,marker}));
+            return;
+        }
+    }
     const bool fieldwise = !layout.class_headers.empty() || layout.padded_field_bytes || layout.inline_optional;
     if (!layout.plain_struct && !fieldwise) {
+        if(layout.source_record && !kernel_body){
+            const auto* storage=lower.program.find_class("Bolt.Runtime.HostedRecords");
+            if(storage && storage->token.at.file=="<bolt-stdlib>/System/HostedRecords.bolt"){
+                call(method_symbol(*storage,*find_method(*storage,"Assign")),Type::Void,
+                    {context,site(),type(t),destination,source,alloc(layout.size,false),integer(Type::I64,layout.size),
+                     integer(Type::I8,layout.kind==native_abi::Class)},true,false);
+                return;
+            }
+        }
         call("br_copy",Type::Void,{context,site(),type(t),destination,source});
         return;
     }
@@ -109,7 +156,7 @@ void Builder::copy_value(const std::string& t,Reg destination,Reg source) {
         current = present;
         const auto& payload = lower.layout(element_type(t));
         // Snapshot the payload before changing the tag: references can partially overlap.
-        copy_small_value(payload,offset(destination,8),offset(source,8));
+        copy_small_value(payload,offset(destination,layout.alignment),offset(source,layout.alignment));
         store(destination,integer(Type::I64,1));
         const auto end = 8 + payload.size;
         if (end < layout.size) instruction(Op::Zero,Type::Void,{offset(destination,end)},layout.size-end);
@@ -149,10 +196,36 @@ void Builder::copy_small_value(const Layout& layout,Reg destination,Reg source) 
     for (const auto& [pos,name] : layout.class_headers) store(offset(destination,pos),type(name));
 }
 void Builder::clear_value(const std::string& t,Reg address,const char* operation) {
+    if(t=="Bolt.Runtime.ThreadHandle" && lower.layout(t).kind==native_abi::SharedResource){
+        lower.thread_call(*this,"ClearHandle",Type::Void,{address});
+        return;
+    }
+    if(!lower.core() && is_array(t)) {
+        const auto element=element_type(t);
+        const auto& entry=lower.layout(element);
+        lower.hosted_array_call(*this,"Release",Type::Void,{type(t),type(element),address,integer(Type::I64,entry.size),
+            integer(Type::I8,!entry.aggregate || entry.plain_struct)},false);
+        return;
+    }
+    if (!lower.core() && t=="string") {
+        lower.hosted_text_call(*this,"Drop",Type::Void,{address},false);
+        return;
+    }
     const auto& layout = lower.layout(t);
     if (layout.plain_struct || layout.padded_field_bytes || !layout.class_headers.empty() || layout.inline_optional) {
         instruction(Op::Zero,Type::Void,{address},layout.size);
         return;
+    }
+    if(layout.source_record && !kernel_body){
+        if(layout.kind==native_abi::Struct && std::string_view(operation)=="br_reset"){
+            instruction(Op::Zero,Type::Void,{address},layout.size);return;
+        }
+        const auto* storage=lower.program.find_class("Bolt.Runtime.HostedRecords");
+        if(storage && storage->token.at.file=="<bolt-stdlib>/System/HostedRecords.bolt"){
+            call(method_symbol(*storage,*find_method(*storage,"Drop")),Type::Void,
+                 {context,type(t),address,integer(Type::I64,layout.size),integer(Type::I8,layout.kind==native_abi::Class)},false,false);
+            return;
+        }
     }
     // These values have one nullable owning handle. Error-path temporaries
     // often stay empty throughout a successful call. Expose that fact to LLVM.
@@ -174,12 +247,7 @@ Reg Builder::text_header(Reg object) {
 Value Builder::byte_length(Reg slot) {
     const auto header = text_header(load(Type::Ptr, slot));
     const auto n = load(Type::I64, offset(header, offsetof(BrTextHeader, size)));
-    const auto fast = block(), slow = block(), done = block();
-    const auto result = temp("int", false);
-    branch(cmp("ule", n, integer(Type::I64, std::numeric_limits<std::int32_t>::max())), fast, slow);
-    current = fast; store(result, cast(n, Type::I32, "trunc")); jump(done);
-    current = slow; store(result, string_call("ByteLength", "int", {{"string",slot}}).value); jump(done);
-    current = done; return {"int", load(Type::I32, result)};
+    return converted({"ulong",n},"int");
 }
 
 // Compare equal-length short strings in place. Overlapping first/last words
@@ -377,7 +445,7 @@ Value Builder::new_vector(const Expr& e, Reg* length) {
 Value Builder::snapshot(Value v){if(!lower.layout(v.type).aggregate)return v;auto p=temp(v.type);copy_value(v.type,p,v.value);return {v.type,p};}
 Value Builder::concat_operand(const Expr& expr) {
     if (!lower.core() && lower.options.optimize_loops && expr.kind == K::Literal && expr.type == "string") {
-        // The hosted concatenation bridges only read the public literal header.
+        // Concatenation reads only the public literal header.
         const auto slot = alloc(sizeof(void*),false);
         store(slot,address(lower.text_literal(literal_value(expr).as_string())));
         return {"string",slot};
@@ -419,13 +487,16 @@ Reg Builder::checked_float_to_integer(Reg value, const Layout& src, const Layout
 }
 
 Reg Builder::borrow(const std::string& source,const std::string& target,Reg address){
-    if(!lower.core() || source==target || !is_interface(lower.program,target))return address;
+    if(source==target || !is_interface(lower.program,target))return address;
     const auto* c=lower.program.find_class(source);
     if(!c || c->is_interface)return address;
-    if(stringable_type(lower.program,source))lower.boxed_formatters.insert(source);
+    if(lower.core() && stringable_type(lower.program,source))lower.boxed_formatters.insert(source);
     // Classes already carry their descriptor. Struct storage starts at the
     // first field and needs a typed view when borrowed through an interface.
-    return c->is_struct ? lower.core_call(*this,"BorrowStruct",Type::Ptr,{context,site(),type(source),address},true) : address;
+    if (!c->is_struct) return address;
+    if (const auto* heap=lower.program.find_class("Bolt.Runtime.HostedObjectHeap"))
+        return call(method_symbol(*heap,*find_method(*heap,"BorrowStruct")),Type::Ptr,{context,site(),type(source),address},true,false);
+    return address;
 }
 
 Value Builder::converted(Value v,const std::string& t){
@@ -437,17 +508,20 @@ Value Builder::converted(Value v,const std::string& t){
         if(v.type=="null")return {t,p};
         if(is_optional(v.type)) {
             auto present=block(),done=block();branch(load(Type::I8,v.value),present,done);current=present;
-            assign(payload,offset(p,8),from_memory(element_type(v.type),offset(v.value,8)));
+            assign(payload,offset(p,dst.alignment),from_memory(element_type(v.type),offset(v.value,src.alignment)));
             store(p,integer(Type::I8,1));jump(done);current=done;
-        } else {assign(payload,offset(p,8),v);store(p,integer(Type::I8,1));}
+        } else {assign(payload,offset(p,dst.alignment),v);store(p,integer(Type::I8,1));}
         return {t,p};
     }
     if(dst.kind==native_abi::Pointer&&(src.kind==native_abi::Pointer||v.type=="null")){
-        if(lower.core() && is_pointer(v.type) && is_pointer(t)){
+        if(is_pointer(v.type) && is_pointer(t)){
             const auto source=element_type(v.type),target=element_type(t);
             if(is_interface(lower.program,source))
-                if(const auto* c=lower.program.find_class(target);c && !c->is_interface)
-                    return {t,lower.core_call(*this,"ConcretePointer",Type::Ptr,{context,site(),v.value},true)};
+                if(const auto* c=lower.program.find_class(target);c && !c->is_interface) {
+                    if (lower.core()) return {t,lower.core_call(*this,"ConcretePointer",Type::Ptr,{context,site(),v.value},true)};
+                    if (const auto* dispatch=lower.program.find_class("Bolt.Runtime.HostedDispatch"))
+                        return {t,call(method_symbol(*dispatch,*find_method(*dispatch,"ConcretePointer")),Type::Ptr,{context,site(),v.value},true,false)};
+                }
             return {t,borrow(source,target,v.value)};
         }
         return {t,v.value};
@@ -555,7 +629,7 @@ Reg Builder::reference(const Expr& e){
             element_tags.emplace(result,ElementTag{fn.name+".array."+std::to_string(e.args[0]->local_id),e.type});
         return result;
     };
-    if (auto it = affine_data.find(&e); it != affine_data.end() && utf8_write_index.first != &e) {
+    if (auto it = affine_data.find(&e); it != affine_data.end()) {
         const auto index = expression(*e.args[1]).value;
         const auto bytes = instruction(Op::Mul,Type::I64,
             {cast(index,Type::I64,"zext"),integer(Type::I64,lower.layout(e.type).size)});
@@ -564,7 +638,7 @@ Reg Builder::reference(const Expr& e){
     if(e.binding==B::Local)return locals.at(e.local_id);
     if(e.binding==B::This)return self;
     if(e.binding==B::Field){if(e.is_static)return call(lower.getter(e.owner,e.text),Type::Ptr,{context},true,false);auto object=e.kind==K::Member?receiver(e):self;return lower.field(*this,e.owner,e.text,object);}
-    if(e.kind==K::OptionalValue){auto p=expression(*e.args[0]).value;at=e.token.at;guard(cmp("eq",load(Type::I8,p),integer(Type::I8,0)),"optional value is empty");return offset(p,8);}
+    if(e.kind==K::OptionalValue){auto p=expression(*e.args[0]).value;at=e.token.at;guard(cmp("eq",load(Type::I8,p),integer(Type::I8,0)),"optional value is empty");return offset(p,lower.layout(e.args[0]->type).alignment);}
     if(e.kind==K::Unary&&e.text=="*"){auto p=expression(*e.args[0]).value;at=e.token.at;guard(cmp("eq",p,null()),"null pointer dereference");return p;}
     if(e.kind==K::Call&&is_reference(e.declared_type))return call_expr(e).value;
     if(e.kind==K::Index){auto container=expression(*e.args[0]);
@@ -600,7 +674,6 @@ Reg Builder::reference(const Expr& e){
         auto key=expression(*e.args[1]);at=e.token.at;
         if(collection_kind(e.owner)=="Dictionary"){key=converted(std::move(key),generic_args(e.owner)[0]);return call("br_key",Type::Ptr,{context,site(),type(e.owner),container.value,memory(key),integer(Type::I32,e.is_static?1:0)});}
         key=converted(std::move(key),"long");
-        if (utf8_write_index.first == &e) utf8_write_index.second = key.value;
         if (auto* fact = private_array(e); fact && fact->data) {
             const auto invalid = cmp("uge", key.value, fact->length);
             if (fact->nullable) {

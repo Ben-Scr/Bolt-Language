@@ -52,7 +52,11 @@ std::string Analyzer::binary_type(const std::string& op,const Expr& a,const Expr
         return "bool";
     }
     if(op=="+"&&(a.type=="string"||b.type=="string")) {
+        mark_portable_string_helper("Concat");
+        if(a.type=="char"||b.type=="char")mark_portable_string_helper("ScalarText");
         if(!stringable(a.type)||!stringable(b.type))throw Error(at.at,"string concatenation requires primitive, enum, or IStringable values", "BLT2204");
+        require_primitive_formatter(a);
+        require_primitive_formatter(b);
         return "string";
     }
     if(op=="??") {
@@ -76,11 +80,17 @@ std::string Analyzer::binary_type(const std::string& op,const Expr& a,const Expr
     }
     bool equality=op=="=="||op=="!=";
     bool comparison=equality||op=="<"||op==">"||op=="<="||op==">=";
+    if (comparison && a.type=="string" && b.type=="string") {
+        mark_portable_string_helper("Compare");
+        if (!equality) mark_native_string_method("Compare");
+    }
     if(equality&&(is_optional(a.type)||is_optional(b.type))) {
         if((is_optional(a.type)&&(b.type=="null"||b.type==a.type))||(is_optional(b.type)&&a.type=="null"))return "bool";
         throw Error(at.at,"compare compatible optionals, or compare an optional with null; use .Value for its payload", "BLT2401");
     }
     if(equality&&((is_pointer(a.type)&&(b.type=="null"||can_convert(a.type,b)))||(a.type=="null"&&(is_pointer(b.type)||b.type=="null"))))return "bool";
+    if(equality && is_pointer(a.type) && is_pointer(b.type) &&
+       is_interface(program,element_type(b.type)) && can_convert(b.type,a))return "bool";
     if(equality&&a.type==b.type&&!is_numeric(a.type))return "bool";
     if(comparison&&a.type==b.type&&(a.type=="string"||a.type=="char"||find_enum(a.type)))return "bool";
     auto t=common_numeric(a.type,b.type);
@@ -290,10 +300,12 @@ void Analyzer::expression(Expr& e,bool callee,const std::string& expected,bool a
             }else if(args.size()>1)throw Error(e.token.at,"scalar allocation expects zero or one argument", "BLT2000");
             else if(args.size()==1)convertible(t,*args[0]);
             e.type=t+"*";
+            if(!e.arena)mark_portable_ownership_method("Register");
         }
     }else if(e.kind==K::Delete) {
         expression(*e.args[0]);narrow(*e.args[0]);
         if(!is_pointer(e.args[0]->type)||element_type(e.args[0]->type)=="void")throw Error(e.token.at,"delete requires a typed pointer", "BLT2000");
+        mark_portable_ownership_method("CheckDelete");
         e.type="void";
     } else if(e.kind==K::Index) {
         auto& base=*e.args[0];
@@ -337,8 +349,11 @@ void Analyzer::expression(Expr& e,bool callee,const std::string& expected,bool a
                 e.type=a[1];
             }else throw Error(e.token.at,"this collection has no indexer", "BLT2000");
         } else if(base.type=="string") {
+            mark_portable_string_helper("CharAt");
             if(e.args.size()!=2||!is_integer(index.type))throw Error(e.token.at,"string indexing expects one integer index","BLT2020");
-            e.type="char";e.constant=true;e.lvalue=false;program.require_cpp("Unicode string indexing");return;
+            mark_native_string_method("At");
+            mark_native_string_method("TryScalarView");
+            e.type="char";e.constant=true;e.lvalue=false;return;
         } else throw Error(e.token.at,"indexing requires an array, string, List, or Dictionary", "BLT2000");
         e.lvalue=base.lvalue;
         e.constant=base.constant;

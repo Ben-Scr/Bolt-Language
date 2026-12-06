@@ -1,0 +1,119 @@
+#if !BoltStandaloneCore && !BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)
+namespace Bolt.Runtime;
+
+private struct RecordField {
+public:
+    ulong offset;
+    byte* descriptor;
+    ulong scalarBytes;
+    bool text, thread;
+}
+// Matches BrHostedTypeHeader. The field array belongs to the type registry.
+struct HostedTypeHeader {
+public:
+    ulong size;
+    RecordField* fields;
+    ulong count;
+    int kind;
+    HostedTypeHeader* parent;
+    HostedTypeHeader* element;
+    ulong marker;
+}
+// Ordinary records with no custom copy or destructor. Clone every field before
+// changing the destination: aliases, overlapping references and a failing copy
+// must all observe the original value. Managed children follow the target arena.
+static class HostedRecords {
+    void CloneChild(byte* site, byte* type, byte* destination, byte* source, byte* owner) {}
+    void MoveLibraryValue(byte* type, byte* destination, byte* source) {}
+    void DropChild(byte* type, byte* value) {}
+    void StageThread(byte* site, byte* type, byte* dest, byte* source, byte* owner) {}
+    void DropThread(byte* type, byte* slot) {}
+    void CopyBytes(byte* destination, byte* source, ulong count) {
+        for(ulong i=0ul; i<count; i++) destination[i]=source[i];
+    }
+    void Zero(byte* value, ulong count) {
+        for(ulong i=0ul; i<count; i++) value[i]=0;
+    }
+    bool Failed() { return false; }
+    void Changed(byte* slot) {}
+    void DropFields(RecordField* fields, ulong count, byte* value) {
+        while(count!=0ul) {
+            RecordField* field=&fields[--count];
+            byte* slot=&value[field->offset];
+            if(field->text)HostedTextStorage.Drop(slot);
+            else if(field->thread)DropThread(field->descriptor,slot);
+            else if(field->scalarBytes==0ul)DropChild(field->descriptor,slot);
+        }
+    }
+public:
+    // Relocation transfers a value into uninitialized storage. Only an opaque
+    // SDK value has a C++ move constructor. All source slots finish cleared.
+    void MoveChild(byte* type, byte* dest, byte* source) {
+        if(type==null || dest==source)return;
+        HostedTypeHeader* t=(HostedTypeHeader*)type;
+        if(t->kind==15) { MoveLibraryValue(type,dest,source); return; }
+        if(t->kind==17) {
+            if(source[0]!=0) {
+                MoveChild((byte*)t->element,&dest[8],&source[8]);
+                dest[0]=1;
+            }
+        } else if(t->kind==7 || t->kind==19) {
+            ulong first=0ul;
+            byte* ready=null;
+            if(t->kind==7) {
+                byte* actual=*((byte**)source);
+                if(t->marker!=ulong.MaxValue)ready=*((byte**)&source[t->marker]);
+                if(t->parent!=null) {
+                    MoveChild((byte*)t->parent,dest,source);
+                    first=t->parent->count;
+                }
+                *((byte**)dest)=actual;
+            }
+            for(ulong i=first;i<t->count;i++) {
+                RecordField* field=&t->fields[i];
+                MoveChild(field->descriptor,&dest[field->offset],&source[field->offset]);
+            }
+            if(t->kind==7 && t->marker!=ulong.MaxValue)*((byte**)&dest[t->marker])=ready;
+        } else CopyBytes(dest,source,t->size);
+        Zero(source,t->size);
+    }
+    void Drop(byte* type, byte* value, ulong size, bool isClass) {
+        if(type==null || value==null)return;
+        HostedTypeHeader* descriptor=(HostedTypeHeader*)type;
+        ulong count=descriptor->count;
+        RecordField* fields=descriptor->fields;
+        if(isClass)*((byte**)value)=type;
+        DropFields(fields,count,value);
+        Zero(value,size);
+    }
+    void Assign(byte* site, byte* type, byte* dest, byte* source, byte* scratch, ulong size, bool isClass) {
+        Changed(dest);
+        if(dest==source)return;
+        HostedTypeHeader* descriptor=(HostedTypeHeader*)type;
+        ulong count=descriptor->count;
+        RecordField* fields=descriptor->fields;
+        for(ulong i=0ul; i<count; i++) {
+            RecordField* field=&fields[i];
+            byte* child=&scratch[field->offset], prior=&source[field->offset];
+            if(field->scalarBytes!=0ul)CopyBytes(child,prior,field->scalarBytes);
+            else {
+                if(field->text)HostedTextStorage.Stage(child,prior,dest);
+                else if(field->thread)StageThread(site,field->descriptor,child,prior,dest);
+                else CloneChild(site,field->descriptor,child,prior,dest);
+                if(Failed()){DropFields(fields,i,scratch);return;}
+            }
+        }
+        if(isClass)*((byte**)dest)=type;
+        DropFields(fields,count,dest);
+        Zero(dest,size);
+        if(isClass)*((byte**)dest)=type;
+        for(ulong i=0ul; i<count; i++) {
+            RecordField* field=&fields[i];
+            byte* child=&dest[field->offset], staged=&scratch[field->offset];
+            if(field->scalarBytes!=0ul)CopyBytes(child,staged,field->scalarBytes);
+            else if(field->text || field->thread)*((byte**)child)=*((byte**)staged);
+            else MoveChild(field->descriptor,child,staged);
+        }
+    }
+}
+#endif

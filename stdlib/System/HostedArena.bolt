@@ -1,0 +1,68 @@
+#if !BoltStandaloneCore && !BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)
+namespace Bolt.Runtime;
+
+// The one-word public slot stores a native memory_resource identity. C++
+// clients of that resource call ReserveRaw for their own aligned payloads.
+static class HostedArena {
+    Region* Attach(byte* site,byte* slot) { return null; }
+    Region* View(byte* resource) { return null; }
+    void Report(byte* site,int error) {}
+    void Drop(byte* descriptor,byte* value) {}
+    void DropIncomplete(byte* descriptor,byte* value) {}
+    void Clear(Region* state,int dispose) {
+        state->Clearing=true;
+        while(state->Roots!=null){
+            RegionRoot* root=state->Roots;state->Roots=root->Next;
+            Drop(root->Descriptor,root->Value);ResourceStorage.Free((byte*)root);
+        }
+        ArenaBlocks.End(state,dispose);
+    }
+public:
+    byte* Backing(byte* resource,ulong bytes) { return null; }
+    void CancelBacking(byte* resource) {}
+    void ReleaseBacking(byte* resource) {}
+
+    void Create(byte* site,byte* slot,ulong initial,ulong maximum,int grow) {
+        if(initial==0ul || initial>maximum || (grow==0 && initial!=maximum)){Report(site,5);return;}
+        Region* state=Attach(site,slot);
+        if(state==null)return;
+        state->Adapter=*((byte**)slot);
+        if(!ArenaBlocks.Open(state,initial,maximum,grow))Report(site,6);
+    }
+    byte* Allocate(byte* site,byte* slot,byte* descriptor,ulong size) {
+        Region* state=View(*((byte**)slot));
+        int status=ArenaBlocks.Status(state);
+        if(status!=0){Report(site,status);return null;}
+        byte* result=ArenaBlocks.Root(state,size,descriptor);
+        if(result==null)Report(site,6);
+        return result;
+    }
+    byte* ReserveRaw(Region* state,ulong bytes,ulong alignment,int& status) {
+        status=ArenaBlocks.Status(state);
+        if(status!=0)return null;
+        byte* result=ArenaBlocks.Reserve(state,bytes,alignment,false);
+        if(result==null)status=6;
+        return result;
+    }
+    void Abandon(Region* state,byte* descriptor,byte* value) {
+        ArenaBlocks.Forget(state,value);
+        DropIncomplete(descriptor,value);
+    }
+    void Action(byte* site,byte* slot,int dispose) {
+        Region* state=View(*((byte**)slot));
+        if(state!=null && dispose!=0 && state->Disposed)return;
+        int status=ArenaBlocks.Status(state);
+        if(status!=0){Report(site,status);return;}
+        Clear(state,dispose);
+    }
+    // Called even while an outer exception is in flight.
+    void Finalize(Region* state) {
+        if(!state->Disposed)Clear(state,1);
+    }
+    ulong Stat(byte* site,byte* slot,int property) {
+        Region* state=View(*((byte**)slot));
+        if(state==null){Report(site,1);return 0ul;}
+        return ArenaBlocks.Stat(state,property);
+    }
+}
+#endif

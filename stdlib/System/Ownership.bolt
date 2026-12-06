@@ -1,4 +1,3 @@
-#ifdef BoltStandaloneCore
 import System
 namespace System.Memory;
 
@@ -7,36 +6,58 @@ public class Owner<T>
 {
 private:
     T* pointer = null;
-    void CopyValue() { T* previous = pointer; pointer = null; if (previous != null) pointer = Bolt.Runtime.TypedMemory.Copy<T>(*previous); }
+    static T* Own(T* fresh) {
+#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
+        Bolt.Runtime.ExecutionMemory.Claim((byte*)fresh);
+#elif BoltCppCompatibility || Android || IOS || Web
+        try { Bolt.Runtime.PortableOwnership.Claim((byte*)fresh); }
+        catch { delete fresh; throw; }
+#endif
+        return fresh;
+    }
+#ifdef BoltStandaloneCore
+    void CopyValue() { T* previous = pointer; pointer = null; if (previous != null) pointer = Own(Bolt.Runtime.TypedMemory.Copy<T>(*previous)); }
+#else
+    // The compiler passes a fresh, zeroed instance to the copy constructor.
+    void CopyFrom(const Owner<T>& source) {
+        if (source.pointer != null) pointer = Own(Bolt.Runtime.TypedMemory.Copy<T>(*source.pointer));
+    }
+    void AssignFrom(const Owner<T>& source) {
+        if (source.pointer == pointer) return;
+        if (source.pointer == null) Reset();
+        else Reset(*source.pointer);
+    }
+#endif
 public:
     Owner() {}
-    Owner(const T& value) { pointer = Bolt.Runtime.TypedMemory.Copy<T>(value); }
+    Owner(const T& value) { pointer = Own(Bolt.Runtime.TypedMemory.Copy<T>(value)); }
     ~Owner() { Reset(); }
-    static Owner<T> Create() { Owner<T> result; result.pointer = new T(); return result; }
+    static Owner<T> Create() { Owner<T> result; result.pointer = Own(new T()); return result; }
     [ReadOnly] bool HasValue => pointer != null;
     [ReadOnly] T& Get() { if (pointer == null) throw InvalidOperationException("The Owner is empty."); return *pointer; }
     [ReadOnly] T* Borrow() { return pointer; }
-    void Reset() { T* old = pointer; pointer = null; delete old; }
-    void Reset(const T& value) { T* next = Bolt.Runtime.TypedMemory.Copy<T>(value); Reset(); pointer = next; }
-    T* Release() { T* result = pointer; pointer = null; return result; }
+    void Reset() {
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
+        T* old=pointer; pointer=null;
+        Bolt.Runtime.PortableOwnership.DestroyOwned((byte*)old);
+#else
+        T* old=Release(); delete old;
+#endif
+    }
+    void Reset(const T& value) { T* next = Own(Bolt.Runtime.TypedMemory.Copy<T>(value)); Reset(); pointer = next; }
+    T* Release() {
+        T* result = pointer;
+#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
+        if (result != null) Bolt.Runtime.ExecutionMemory.Relinquish((byte*)result);
+#elif BoltCppCompatibility || Android || IOS || Web
+        Bolt.Runtime.PortableOwnership.Relinquish((byte*)result);
+#endif
+        pointer = null;
+        return result;
+    }
     static bool operator ==(const Owner<T>& a, const Owner<T>& b) {
         if(a.pointer==null || b.pointer==null)return a.pointer==b.pointer;
         return Bolt.Runtime.Values.Equal<T>(*a.pointer,*b.pointer);
     }
     [ReadOnly] ulong GetHashCode() { return pointer==null ? 0ul : Bolt.Runtime.Values.Hash<T>(*pointer); }
 }
-#else
-namespace System.Memory;
-[Native("bolt::library::Owner")] public class Owner<T> {
-public:
-    Owner();
-    Owner(const T& value);
-    static Owner<T> Create();
-    [NativeProperty("HasValue")] const bool HasValue;
-    T& Get();
-    T* Borrow();
-    void Reset();
-    void Reset(const T& value);
-    T* Release();
-}
-#endif

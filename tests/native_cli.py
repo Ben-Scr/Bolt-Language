@@ -11,6 +11,68 @@ import subprocess
 import tempfile
 
 ROOT=Path(__file__).resolve().parents[1]
+COPY_BYTES = (bytes(range(256)) * 513)[:131113]
+
+
+def prepare_file_copy(work):
+    source = work/'source'
+    source.write_bytes(COPY_BYTES)
+    source.chmod(0o751)
+    os.link(source, work/'hard')
+    (work/'linked').symlink_to('source')
+    (work/'dir').mkdir()
+    os.mkfifo(work/'pipe')
+    (work/'empty').touch()
+    (work/'other').write_bytes(b'old')
+    (work/'existing').write_bytes(COPY_BYTES + b'old tail')
+
+
+def check_file_copy(work):
+    for name in ('source', 'hard', 'via', 'dest', 'existing'):
+        copied = work/name
+        assert copied.read_bytes() == COPY_BYTES, name
+        assert copied.stat().st_mode & 0o7777 == 0o751, name
+    assert (work/'other').stat().st_size == 0
+    assert not (work/'unused').exists()
+
+
+def prepare_file_move(work):
+    for name in ('src', 'existing', 'target'):
+        (work/name).write_text(name)
+    (work/'link').symlink_to('target')
+    (work/'dangling').symlink_to('missing')
+    (work/'adir').mkdir()
+    (work/'adir'/'marker').touch()
+    (work/'targetdir').mkdir()
+    (work/'linked-dir').symlink_to('targetdir', target_is_directory=True)
+
+
+def check_file_move(work):
+    assert (work/'existing').read_text() == 'src'
+    assert (work/'moved-link').is_symlink() and (work/'moved-link').read_text() == 'target'
+    assert (work/'dangling').is_symlink() and not (work/'link').is_symlink()
+    assert (work/'moved-dir'/'marker').is_file()
+    assert (work/'moved-dir-link').is_symlink() and (work/'moved-dir-link').is_dir()
+    assert not (work/'linked-dir').is_symlink() and (work/'targetdir').is_dir()
+
+
+def prepare_directory_entries(work):
+    tree = work/'tree'
+    tree.mkdir()
+    (tree/'子').mkdir()
+    (tree/'子'/'ä').touch()
+    (tree/'file').touch()
+    (tree/'dangling').symlink_to('missing')
+    (tree/'ghost').symlink_to('missing2')
+    (tree/'link-dir').symlink_to('子', target_is_directory=True)
+    (tree/'link-file').symlink_to('file')
+    (work/'keep').mkdir()
+    (work/'keep'/'marker').touch()
+    (tree/'outside').symlink_to('../keep', target_is_directory=True)
+    (work/'outer-link').symlink_to('keep', target_is_directory=True)
+    os.mkfifo(tree/'pipe')
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--bolt',type=Path,required=True);a=p.parse_args();bolt=a.bolt.resolve();count=0
     def passed(name):
@@ -43,7 +105,52 @@ def main():
         passed('native LLVM-readable IR can be inspected')
         obj=project/'bin/Debug/object-only.o';r=run('compile',project,'--backend',backend,'--object-only','--runtime-dir',tmp/'absent','-o',obj)
         assert r.returncode==0 and obj.stat().st_size>64,r.stdout+r.stderr
+        closed=ROOT/'tests/native/shared-ownership.bolt'
+        r=run('emit-ir',closed,'--no-runtime','-o',ir)
+        assert r.returncode==0,r.stderr
+        declarations=[line for line in ir.read_text().splitlines() if line.startswith('declare ')]
+        assert 'bolt_program_entry' in ir.read_text() and not any('@br_' in line.replace('"', '') for line in declarations),declarations
+        r=run('compile',closed,'--backend',backend,'--no-runtime','--object-only','--runtime-dir',tmp/'absent','-o',obj)
+        assert r.returncode==0 and obj.stat().st_size>64,r.stdout+r.stderr
         passed('object-only code generation does not require the runtime shared library or linker')
+        for engine,available in [('fast',fast), ('llvm',llvm)]:
+            if available:
+                r=run('exec','Print("Grüße 😀");','--no-runtime','--jit','--backend',engine)
+                assert r.returncode==0 and r.stdout=='Grüße 😀\n',(engine,r.stdout,r.stderr)
+                r=run('exec','for(;;){}','--no-runtime','--jit','--backend',engine,'--steps','40')
+                assert r.returncode==1 and 'runtime instruction budget exceeded' in r.stderr,(engine,r.stderr)
+                jit_source=tmp/'ClosedJit.bolt'
+                jit_source.write_text('static class Program{public:int Main(string[] args){Print(args[0]);return 17;}}')
+                r=run('run',jit_source,'--no-runtime','--jit','--backend',engine,'--','Grüße 😀')
+                assert r.returncode==17 and r.stdout=='Grüße 😀\n',(engine,r.stdout,r.stderr)
+                jit_source.write_text('static class Program{public:void Main(){for(;;){}}}')
+                r=run('run',jit_source,'--no-runtime','--jit','--backend',engine,'--steps','40')
+                assert r.returncode==1 and 'runtime instruction budget exceeded' in r.stderr,(engine,r.stderr)
+                jit_source.write_text('static class Program{public:void Recur(){Recur();} void Main(){Recur();}}')
+                r=run('run',jit_source,'--no-runtime','--jit','--backend',engine)
+                assert r.returncode==1 and 'runtime call-depth limit exceeded' in r.stderr,(engine,r.stderr)
+                r=run('run',ROOT/'tests/native/hosted-owner.bolt','--jit','--backend',engine)
+                assert r.returncode==0 and r.stdout=='owner payload retired\n', (engine,r.stdout,r.stderr)
+                r=run('run',ROOT/'tests/native/shared-ownership.bolt','--jit','--backend',engine)
+                assert r.returncode==0 and r.stdout=='shared cycle reclaimed\n', (engine,r.returncode,r.stdout,r.stderr)
+                writer=ROOT/'tests/native/binary-writer-bytes.bolt'
+                r=run('run',writer,'--jit','--backend',engine,'--',writer)
+                assert r.returncode==0, (engine,r.stdout,r.stderr)
+                for fixture in ('contended-atomic-word','partial-struct-array','runtime-free-memory-ecs','object-lifetime','record-copy-rollback','typed-arena-storage'):
+                    r=run('run',ROOT/'tests/native'/f'{fixture}.bolt','--jit','--backend',engine)
+                    assert r.returncode==0, (engine,fixture,r.stdout,r.stderr)
+        passed('Hosted owners deep-copy, release, roll back failed assignments and reclaim remaining payloads')
+        passed('Hosted heap growth, failed construction and record copy rollback preserve object lifetimes')
+        passed('Hosted arrays unwind partial constructors and arena growth raises OutOfMemoryException')
+        if fast:
+            native=tmp/('fast-source.exe' if os.name=='nt' else 'fast-source')
+            for fixture,expected in [('shared-ownership','shared cycle reclaimed\n'),('runtime-free-threading',''),
+                                     ('runtime-free-memory-ecs',''),('runtime-free-collection-values','')]:
+                r=run('compile',ROOT/f'tests/native/{fixture}.bolt','--backend','fast','--no-debug-info','-o',native)
+                assert r.returncode==0,(fixture,r.stderr)
+                r=run('run',ROOT/f'tests/native/{fixture}.bolt','--backend','fast','--no-compile','--no-runtime','-o',native)
+                assert r.returncode==0 and r.stdout==expected,(fixture,r.returncode,r.stdout,r.stderr)
+            passed('Fast AOT selects the source runtime and its saved executables pass the dependency check')
         if llvm:
             ecs=tmp/('ecs.exe' if os.name=='nt' else 'ecs')
             r=run('run',ROOT/'tests/native/runtime-free-memory-ecs.bolt','--release','--require-native','-o',ecs)
@@ -51,6 +158,14 @@ def main():
             r=run('run',ROOT/'tests/native/runtime-free-memory-ecs.bolt','--release','--no-compile','--no-runtime','-o',ecs)
             assert r.returncode==0,r.stdout+r.stderr
             passed('Native selection builds the source ECS and ownership implementations together')
+            r=run('run',ROOT/'tests/native/partial-struct-array.bolt','--release','--no-runtime','-o',tmp/'partial-array')
+            assert r.returncode==0,r.stdout+r.stderr
+            passed('Standalone arrays unwind completed elements in reverse construction order')
+            ownership_exe=tmp/('shared-ownership.exe' if os.name=='nt' else 'shared-ownership')
+            r=run('compile',ROOT/'tests/native/shared-ownership.bolt','--release','--no-runtime','-o',ownership_exe)
+            assert r.returncode==0,r.stdout+r.stderr
+            assert subprocess.check_output([ownership_exe],text=True,timeout=20)=='shared cycle reclaimed\n'
+            passed('Standalone shared aliases retain payloads, reject borrowed deletes and reclaim cycles at shutdown')
             hosted_ecs=tmp/'HostedEcs.bolt'
             hosted_ecs.write_text('import Ecs\nstatic class Program { public: int Main() { Registry world; world.Create(); '
                                   'int n=Runtime.ExecuteProgram("static class Program {public:int Main(){return 7;}}"); '
@@ -94,12 +209,51 @@ def main():
             (minimal/'binary').write_bytes(bytes(range(256))*96)
             if os.name!='nt':
                 with (minimal/'too-large').open('wb') as sparse:sparse.truncate(1<<31)
+                hosted = subprocess.run(
+                    [bolt, 'run', ROOT/'tests/native/runtime-free-file-read.bolt', '--jit', '--backend', backend],
+                    cwd=minimal, input=b's'*24576+b'end', capture_output=True, timeout=90)
+                assert hosted.returncode == 0, (hosted.returncode, hosted.stdout, hosted.stderr)
+                passed('Hosted file reads handle empty, Unicode, non-seekable and large files')
+                metadata = tmp/'hosted-posix-metadata'
+                metadata.mkdir()
+                (metadata/'file').write_bytes(b'x')
+                (metadata/'dir').mkdir()
+                (metadata/'file-link').symlink_to('file')
+                (metadata/'dir-link').symlink_to('dir', target_is_directory=True)
+                (metadata/'dangling').symlink_to('missing')
+                os.mkfifo(metadata/'pipe')
+                hosted = subprocess.run([bolt, 'run', ROOT/'tests/native/posix-file-metadata.bolt',
+                                         '--jit', '--backend', backend], cwd=metadata, capture_output=True, timeout=90)
+                assert hosted.returncode == 0, (hosted.returncode, hosted.stdout, hosted.stderr)
+                assert not (metadata/'dangling').is_symlink()
+                passed('Hosted POSIX metadata handles links, special files, Unicode and typed errors')
+                prepare_directory_entries(metadata)
+                hosted = subprocess.run([bolt, 'run', ROOT/'tests/native/posix-directory-entries.bolt',
+                                         '--jit', '--backend', backend], cwd=metadata, capture_output=True, timeout=90)
+                assert hosted.returncode == 0, (hosted.returncode, hosted.stdout, hosted.stderr)
+                passed('Hosted POSIX enumeration classifies symlinks without recursing through them')
+                copying = tmp/'hosted-posix-copy'
+                copying.mkdir()
+                prepare_file_copy(copying)
+                hosted = subprocess.run([bolt, 'run', ROOT/'tests/native/posix-file-copy.bolt',
+                                         '--jit', '--backend', backend], cwd=copying, capture_output=True, timeout=90)
+                assert hosted.returncode == 0, (hosted.returncode, hosted.stdout, hosted.stderr)
+                check_file_copy(copying)
+                passed('Hosted POSIX copies preserve contents and permissions across multiple blocks')
+                moving = tmp/'hosted-posix-move'
+                moving.mkdir()
+                prepare_file_move(moving)
+                hosted = subprocess.run([bolt, 'run', ROOT/'tests/native/posix-file-move.bolt',
+                                         '--jit', '--backend', backend], cwd=moving, capture_output=True, timeout=90)
+                assert hosted.returncode == 0, (hosted.returncode, hosted.stdout, hosted.stderr)
+                check_file_move(moving)
+                passed('Hosted POSIX moves preserve links and refuse existing destinations')
             cases={'native/path-components':'','native/scalar-math':'','native/runtime-free-numeric-parsing':'','native/runtime-free-collection-values':'','native/runtime-free-values':'','native/runtime-free-systems':'',
                    'native/gcm-authentication':'',
                    'native/runtime-free-float-formatting':'','native/runtime-free-integer-formatting':'',
                    'native/runtime-free-bool-char-formatting':'',
                    'native/runtime-free-file-read':'','native/runtime-free-file-write':'',
-                   'native/runtime-free-memory-ecs':'','systems14/Memory':'MEMORY14:46\n',
+                   'native/contended-atomic-word':'','native/typed-arena-storage':'','native/runtime-free-memory-ecs':'','systems14/Memory':'MEMORY14:46\n',
                    'native/runtime-free-file-lines':'','systems14/Diagnostics':'DIAGNOSTICS14:passed\n',
                    'native/runtime-free-threading':'','native/runtime-free-continuations':'',
                    'fixtures/HostedTaskCompletion':'','systems14/Threading':'THREADING14:24\n',
@@ -110,7 +264,11 @@ def main():
                    'native/string-equality-widths':'true\n','portable/exceptions':'portable-exceptions-ok\n'}
             if os.name == "nt" or platform.system() in ("Linux", "Darwin", "FreeBSD"):
                 cases.update(dict.fromkeys(('native/runtime-free-streams', 'native/stream-read-remaining',
-                                            'native/buffered-file-lines'), ''))
+                                            'native/binary-reader-bytes', 'native/buffered-file-lines'), ''))
+            if platform.system() in ("Linux", "Darwin", "FreeBSD"):
+                cases.update(dict.fromkeys(('native/posix-directory-entries', 'native/posix-file-copy', 'native/posix-file-move'), ''))
+            if platform.system() == "Darwin":
+                cases['native/runtime-free-filesystem'] = ''
             if os.name == "nt" or platform.system() == "Linux":
                 cases.update(dict.fromkeys(('native/runtime-free-filesystem', 'native/runtime-free-file-async'), ''))
             if os.name == 'nt' or platform.system() == 'Linux':
@@ -140,9 +298,15 @@ def main():
                     pipe_input='s'*24576+'end' if fixture=='native/runtime-free-file-read' and os.name!='nt' else None
                     work=minimal
                     if fixture in ('native/runtime-free-file-write','native/runtime-free-file-lines','native/runtime-free-filesystem',
-                                   'native/runtime-free-streams','native/runtime-free-file-async','native/buffered-file-lines'):
+                                   'native/runtime-free-streams','native/runtime-free-file-async','native/posix-directory-entries','native/posix-file-copy','native/posix-file-move','native/buffered-file-lines'):
                         work=tmp/(Path(fixture).name+profile)
                         work.mkdir()
+                    if fixture == 'native/posix-file-move':
+                        prepare_file_move(work)
+                    if fixture == 'native/posix-file-copy':
+                        prepare_file_copy(work)
+                    if fixture == 'native/posix-directory-entries':
+                        prepare_directory_entries(work)
                     if fixture == 'native/runtime-free-file-async' and platform.system() == 'Linux':
                         os.mkfifo(work/'waiting-pipe')
                     if fixture == 'native/runtime-free-filesystem':
@@ -160,6 +324,10 @@ def main():
                                              encoding='utf-8' if fixture=='systems14/Diagnostics' else None,timeout=20)
                     assert execution.returncode==0 and execution.stdout==expected, (
                         f'{fixture} {profile} returned {execution.returncode}\n'+execution.stdout+execution.stderr)
+                    if fixture == 'native/posix-file-move':
+                        check_file_move(work)
+                    if fixture == 'native/posix-file-copy':
+                        check_file_copy(work)
                     if fixture=='systems14/Diagnostics':
                         assert execution.stderr=='TRACE14:real-stderr\nTRACE14:Grüße\x00😀\n42\n',repr(execution.stderr)
                     if fixture=='native/runtime-free-streams':
@@ -173,7 +341,7 @@ def main():
                     if fixture=='native/runtime-free-file-lines':
                         assert (work/'Zeilen-ü😀.txt').read_bytes()=='Grüße😀\n\nA\0B\noffen+Ende\n\nΩ\n'.encode('utf-8')
                         assert (work/'opaque').read_bytes()==b'\xff\x00\xc3\xa9x\n'
-                    if (fixture in interface_cases or fixture in ('native/runtime-free-memory-ecs','systems14/Memory','systems14/Diagnostics','native/runtime-free-systems','native/runtime-free-threading','native/runtime-free-continuations','fixtures/HostedTaskCompletion','systems14/Threading','native/path-components','native/runtime-free-filesystem','native/runtime-free-streams',
+                    if (fixture in interface_cases or fixture in ('native/contended-atomic-word','native/typed-arena-storage','native/runtime-free-memory-ecs','systems14/Memory','systems14/Diagnostics','native/runtime-free-systems','native/runtime-free-threading','native/runtime-free-continuations','fixtures/HostedTaskCompletion','systems14/Threading','native/path-components','native/runtime-free-filesystem','native/runtime-free-streams',
                                     'native/scalar-math','native/runtime-free-numeric-parsing','native/runtime-free-collection-values','native/runtime-free-float-formatting','native/runtime-free-integer-formatting','native/runtime-free-bool-char-formatting','native/runtime-free-reflection-json','features/variadic-reflection','nine/PropertyReflection') or fixture.startswith('native/runtime-free-file-')) and profile=='--release':
                         inspect=shutil.which('dumpbin') if os.name=='nt' else shutil.which('readelf')
                         if inspect:
@@ -256,7 +424,9 @@ def main():
             assert subprocess.run([pure_exe],timeout=20).returncode==27
             r=minimal_build(pure)
             assert r.returncode==0 and 'Up to date' in r.stdout,r.stdout+r.stderr
-            r=minimal_build(project)
+            hosted=tmp/'hosted.bolt'
+            hosted.write_text('static class Program { public: int Main(){ return Runtime.ExecuteProgram("invalid"); } }')
+            r=minimal_build(hosted)
             assert r.returncode!=0 and 'native runtime not found' in r.stderr,r.stdout+r.stderr
             assert subprocess.run([pure_exe],timeout=20).returncode==27
             passed('OS imports and Thread.Yield link without BoltRuntime; runtime-dependent builds preserve the output')
@@ -276,8 +446,6 @@ def main():
                                   'static class Program {public: void Main(){Hosted* p=new Hosted(); delete p;}}')
             r=run('compile',destructor,'--release','--no-runtime','-o',pure_exe)
             assert r.returncode!=0 and 'Hosted.~Hosted calls br_runtime' in r.stderr,r.stdout+r.stderr
-            hosted=tmp/'hosted.bolt'
-            hosted.write_text('static class Program { public: int Main(){ return Runtime.ExecuteProgram("invalid"); } }')
             r=run('compile',hosted,'--release','--no-runtime','-o',pure_exe)
             assert r.returncode!=0 and '--no-runtime' in r.stderr,r.stdout+r.stderr
             assert subprocess.run([pure_exe],timeout=20).returncode==27
@@ -364,7 +532,8 @@ static class Program {
             if gnu:
                 r=run('compile',project,'--backend',backend,'--linker',gnu,'--rebuild');assert r.returncode==0,r.stdout+r.stderr
                 passed('GNU ld is also supported as the native linker')
-            deployment=tmp/'deployed';deployment.mkdir();shutil.copy2(target,deployment/'app');shutil.copy2(target.parent/'libBoltRuntime.so',deployment/'libBoltRuntime.so')
+            deployment=tmp/'deployed';deployment.mkdir();shutil.copy2(target,deployment/'app')
+            assert 'libboltruntime' not in subprocess.check_output(['ldd',str(deployment/'app')],text=True).lower()
             env=os.environ.copy();env['PATH']='';env['BOLT_LLVM_LIBRARY']=str(tmp/'absent-llvm')
             r=subprocess.run([str(deployment/'app')],capture_output=True,text=True,env=env,cwd=deployment,timeout=20)
             assert r.returncode==0 and r.stdout=='42\n',r.stdout+r.stderr

@@ -1,4 +1,4 @@
-#if BoltStandaloneCore && (Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64)))
+#if (BoltStandaloneCore && (Windows || MacOS || FreeBSD)) || ((Windows || MacOS || FreeBSD || Linux) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
 import System
 import System.IO
 namespace Bolt.Runtime.IO;
@@ -15,14 +15,22 @@ public:
     void WriteLine(const string& text) { StreamView view=StreamView(lease); view.WriteLine(text); }
     void Flush() { StreamView view=StreamView(lease); view.Flush(); }
     void Close() {
-        if (lease.State == null || lease.State->Closed) return;
-        StreamView view=StreamView(lease);
-        view.Flush();
-        if (lease.State->OwnsParent) view.Close();
-        lease.State->Closed = true;
-        lease.State->OwnsParent = false;
-        Bolt.Runtime.StandaloneCore.ReleaseStream(lease.State->Parent);
-        lease.State->Parent = null;
+        StreamState* state = lease.State;
+        if (state == null) return;
+        StreamLifetime.Lock(state);
+        try {
+            if (state->Closed) return;
+            StreamState* parent = state->Parent;
+            StreamLifetime.Lock(parent);
+            try {
+                if (parent == null || parent->Closed) throw ObjectDisposedException("The stream is closed.");
+                if (state->OwnsParent && StreamLifetime.Close(parent) != 0) throw IOException("Cannot close file.");
+            } finally { StreamLifetime.Unlock(parent); }
+            state->Closed = true;
+            state->OwnsParent = false;
+            state->Parent = null;
+            StreamLifetime.Release(parent);
+        } finally { StreamLifetime.Unlock(state); }
     }
 }
 #endif

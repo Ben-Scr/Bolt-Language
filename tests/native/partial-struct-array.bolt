@@ -1,0 +1,69 @@
+import System
+
+class Resource {
+public:
+    static int Created, Released;
+    int Id;
+    Resource() { Id=++Created; }
+    ~Resource() { Released=10*Released+Id; }
+}
+struct Element {
+public:
+    static int Created, Released, FailAt;
+    Resource Field;
+    int Id;
+    Element() {
+        Id=++Created;
+        if(Id==FailAt)throw ArgumentException("element constructor failed");
+    }
+    ~Element() { Released=10*Released+Id; }
+}
+static class Program {
+    static void Reset(int failAt) {
+        Resource.Created=0;Resource.Released=0;
+        Element.Created=0;Element.Released=0;Element.FailAt=failAt;
+    }
+public:
+    int Main() {
+        Reset(0);
+        Element[] values=new Element[1];
+        int original=values[0].Id;
+        Reset(3);
+        try { values=new Element[5];return 1; } catch(ArgumentException& e) {}
+        if(values.Length!=1 || values[0].Id!=original)return 2;
+        if(Element.Created!=3 || Element.Released!=21)return 3;
+        if(Resource.Created!=3 || Resource.Released!=321)return 4;
+        Reset(1);
+        try { Element[,] grid=new Element[2,3];return 5; } catch(ArgumentException& e) {}
+        if(Element.Created!=1 || Element.Released!=0)return 6;
+        if(Resource.Created!=1 || Resource.Released!=1)return 7;
+        Reset(4);
+        try { Element[,] grid=new Element[2,3];return 16; } catch(ArgumentException& e) {}
+        if(Element.Created!=4 || Element.Released!=321)return 17;
+        if(Resource.Created!=4 || Resource.Released!=4321)return 18;
+        Reset(0);
+        {
+            Element[,] empty=new Element[2,0];
+            if(empty.Length!=0 || Element.Created!=0)return 8;
+            Element[,] grid=new Element[1,3];
+            if(grid[0,2].Id!=3 || Element.Released!=0)return 9;
+        }
+        // Preserve all axis lengths through value copies even when the total
+        // element count is zero and one axis exceeds the public int return type.
+        int[,,] empty=new int[2147483648ul,0ul,9ul];
+        int[,,] emptyCopy=empty;
+        if(emptyCopy.Length!=0 || emptyCopy.GetLength(1)!=0 || emptyCopy.GetLength(2)!=9)return 10;
+        try { int length=emptyCopy.GetLength(0);return 11; } catch(Exception& e) {}
+        try { int value=emptyCopy[0,0,0];return 12; } catch(IndexOutOfRangeException& e) {}
+        string[,] source=new string[2,3];
+        source[1,2]="hello";
+        string[,] copy=source;
+        if(!Bolt.Runtime.Values.Equal<string[,]>(source,copy) ||
+           Bolt.Runtime.Values.Hash<string[,]>(source)!=Bolt.Runtime.Values.Hash<string[,]>(copy))return 14;
+        copy[1,2]="independent";
+        if(source[1,2]!="hello" || copy.GetLength(0)!=2 || copy.GetLength(1)!=3 || source==copy)return 13;
+        int[,] narrow=new int[2147483648ul,0ul], wide=new int[2147483649ul,0ul];
+        if(narrow==wide || Bolt.Runtime.Values.Hash<int[,]>(narrow)==Bolt.Runtime.Values.Hash<int[,]>(wide))return 15;
+        return 0;
+    }
+}

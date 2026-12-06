@@ -43,6 +43,8 @@ struct Block {
     bool cold = false;
 };
 struct Function {
+    enum class ByteTransfer { None, Copy, Move, Fill };
+    ByteTransfer byte_transfer = ByteTransfer::None;
     enum class CodecBlocks { None, Hex, Base64 };
     CodecBlocks codec_blocks = CodecBlocks::None;
     std::string name, display_name;
@@ -105,6 +107,8 @@ struct LowerOptions {
     bool try_runtime_free_entry = false;
     bool source_core = false;
     EditData* edit_data = nullptr;
+    std::uint64_t standalone_steps = 0;
+    std::uint32_t standalone_call_depth = 0;
 };
 Module lower(const Program&, LowerOptions = {});
 Module lower_methods(const Program&,const Class&,const std::vector<Method*>&,const MethodEnvironment&);

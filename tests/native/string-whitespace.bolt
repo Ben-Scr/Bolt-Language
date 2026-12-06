@@ -1,0 +1,43 @@
+static class Program {
+public:
+    int Main() {
+        string empty;
+        if (!string.IsNullOrEmpty(empty) || !string.IsNullOrWhiteSpace(empty)) return 1;
+        if (string.IsNullOrEmpty("\0") || string.IsNullOrWhiteSpace("\0")) return 2;
+
+        int[] white = [9, 10, 11, 12, 13, 32, 133, 160, 5760, 8192, 8193, 8194, 8195,
+            8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288];
+        string padding = "";
+        for (int i = 0; i < white.Length; i++) padding += (string)(char)white[i];
+        if (!string.IsNullOrWhiteSpace(padding) || string.IsNullOrEmpty(padding)) return 3;
+        if (padding.Trim() != "" || padding.TrimStart() != "" || padding.TrimEnd() != "") return 4;
+
+        string interior = "é" + padding + "\0😀";
+        string decorated = padding + interior + padding;
+        if (string.IsNullOrWhiteSpace(decorated) || decorated.Trim() != interior) return 5;
+        if (decorated.TrimStart() != interior + padding || decorated.TrimEnd() != padding + interior) return 6;
+        int[] visible = [8, 14, 31, 127, 134, 159, 161, 6158, 8191, 8203, 8204, 8234, 8288, 65279];
+        for (int i = 0; i < visible.Length; i++) {
+            string text = (string)(char)visible[i];
+            if (string.IsNullOrWhiteSpace(text) || (padding + text + padding).Trim() != text) return 7;
+        }
+        string blanks = "", word = "";
+        for (int n = 0; n <= 33; n++) {
+            string core = "a" + blanks + "😀" + word + "z";
+            string around = blanks + "　" + core + " " + blanks;
+            if (around.Trim() != core || around.TrimStart() != core + " " + blanks ||
+                around.TrimEnd() != blanks + "　" + core || !string.IsNullOrWhiteSpace(blanks + "　")) return 8;
+            blanks += n % 3 == 0 ? "\t" : " ";
+            word += "x";
+        }
+        // Vary the order and width of Unicode whitespace across a long run.
+        string mixed = "";
+        uint sequence = 31u;
+        for (int i = 0; i < 96; i++) {
+            sequence = (sequence * 7u + 11u) % 1009u;
+            mixed += (string)(char)white[6 + (int)(sequence % 19u)];
+        }
+        if (!string.IsNullOrWhiteSpace(mixed) || (mixed + "…" + mixed).Trim() != "…") return 9;
+        return 0;
+    }
+}

@@ -68,6 +68,14 @@ public:
         return -1;
     }
 
+    bool IsUnicodeWhitespace(uint scalar)
+    {
+        return (scalar >= 9u && scalar <= 13u) || scalar == 32u ||
+               scalar == 133u || scalar == 160u || scalar == 5760u ||
+               (scalar >= 8192u && scalar <= 8202u) || scalar == 8232u ||
+               scalar == 8233u || scalar == 8239u || scalar == 8287u || scalar == 12288u;
+    }
+
     bool IsAsciiWhitespace(char value)
     {
         return value == ' ' || value == '\t' || value == '\r' || value == '\n';

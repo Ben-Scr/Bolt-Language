@@ -1,0 +1,82 @@
+import System
+import System.Memory
+
+static class Program {
+    static bool CheckUnalignedRanges() {
+        byte[] left = new byte[276], right = new byte[276];
+        byte* a = &left[3];
+        byte* b = &right[1];
+        int[] lengths = [7, 8, 9, 31, 32, 33, 127, 128, 129, 255, 256, 257];
+        for (int k = 0; k < lengths.Length; k++) {
+            int n = lengths[k];
+            Memory.Set(b, (byte)85, (ulong)n);
+            a[n] = 240;
+            Memory.Copy(a, b, (ulong)n);
+            if (a[n] != 240 || left[2] != 0 || Memory.Compare(a, b, (ulong)n) != 0) return false;
+            for (int i = 0; i < n; i++) {
+                b[i] = 86;
+                if (Memory.Compare(a, b, (ulong)n) != -1 || Memory.Compare(b, a, (ulong)n) != 1) return false;
+                b[i] = 85;
+            }
+            a[0] = 31;
+            Memory.Move(&a[1], a, (ulong)(n - 1));
+            if (a[1] != 31) return false;
+            Memory.Move(a, &a[1], (ulong)(n - 1));
+            if (a[0] != 31 || a[n] != 240 || left[2] != 0) return false;
+        }
+        return true;
+    }
+public:
+    int Main() {
+        byte[] left = new byte[40];
+        byte[] right = new byte[40];
+        byte* a = &left[0];
+        byte* b = &right[0];
+
+        Memory.Set(a, (byte)173, 40ul);
+        Memory.Copy(b, a, 40ul);
+        for (int i = 0; i < 40; i++)
+            if (left[i] != (byte)173 || right[i] != (byte)173) return 1;
+        if (Memory.Compare(a, b, 40ul) != 0) return 2;
+        right[17] = (byte)174;
+        if (Memory.Compare(a, b, 40ul) != -1 || Memory.Compare(b, a, 40ul) != 1) return 3;
+        if (Memory.Compare(&left[1], &right[1], 16ul) != 0) return 4;
+
+        for (int i = 0; i < 40; i++) left[i] = (byte)i;
+        Memory.Move(&left[3], a, 32ul);
+        for (int i = 0; i < 32; i++) if (left[i + 3] != (byte)i) return 5;
+        Memory.Move(a, &left[3], 32ul);
+        for (int i = 0; i < 32; i++) if (left[i] != (byte)i) return 6;
+        Memory.Move(a, a, 32ul);
+        for (int i = 0; i < 32; i++) if (left[i] != (byte)i) return 7;
+        Memory.Set(&left[1], (byte)255, 31ul);
+        if (left[0] != (byte)0 || left[32] != (byte)29) return 8;
+        for (int i = 1; i < 32; i++) if (left[i] != (byte)255) return 9;
+
+        Memory.Copy(null, null, 0ul);
+        Memory.Move(null, null, 0ul);
+        Memory.Set(null, (byte)0, 0ul);
+        if (Memory.Compare(null, null, 0ul) != 0) return 10;
+        if (!Memory.IsAligned(a, 1ul) || !Memory.IsAligned(null, 8ul)) return 11;
+
+        bool caught = false;
+        try { Memory.Copy(a, &left[1], 8ul); }
+        catch (ArgumentException& error) { caught = true; }
+        if (!caught) return 12;
+        caught = false;
+        try { Memory.Set(null, (byte)0, 1ul); }
+        catch (ArgumentNullException& error) { caught = true; }
+        if (!caught) return 13;
+        caught = false;
+        try { Memory.IsAligned(a, 3ul); }
+        catch (ArgumentException& error) { caught = true; }
+        if (!caught) return 14;
+        caught = false;
+        try { Memory.Compare(a, b, ulong.MaxValue); }
+        catch (OverflowException& error) { caught = true; }
+        if (!caught) return 15;
+        if (left[1] != (byte)255 || right[17] != (byte)174) return 16;
+        if (!CheckUnalignedRanges()) return 17;
+        return 0;
+    }
+}

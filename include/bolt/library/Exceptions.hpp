@@ -133,7 +133,7 @@ namespace bolt::library {
             e.SetSource(location);
             throw e;
         };
-        if(dynamic_cast<const std::bad_alloc*>(&error))raise.template operator()<OutOfMemoryException>();
+        if(dynamic_cast<const std::bad_alloc*>(&error)||message=="arena capacity exhausted")raise.template operator()<OutOfMemoryException>();
         if(message.find("division by zero")!=message.npos||message.find("remainder by zero")!=message.npos)raise.template operator()<DivideByZeroException>();
         if(message.find("overflow")!=message.npos||message.find("underflow")!=message.npos||message.find("conversion out of range")!=message.npos)raise.template operator()<OverflowException>();
         if(message.find("null pointer")!=message.npos)raise.template operator()<NullReferenceException>();

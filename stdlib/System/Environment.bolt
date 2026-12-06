@@ -35,7 +35,7 @@ public:
             int capacity=256;
             while(true){
                 byte[] buffer=new byte[capacity];
-                if(Bolt.Runtime.StandalonePosix.WorkingDirectory(&buffer[0],(ulong)capacity)!=null)
+                if(Bolt.Runtime.StandalonePosix.WorkingDirectory(&buffer[0],(uint)capacity)!=null)
                     return NativeString.FromUtf8(&buffer[0],SystemCalls.CLength(&buffer[0]));
                 if(SystemCalls.Error()!=rangeError || capacity>int.MaxValue/2)break;
                 capacity*=2;

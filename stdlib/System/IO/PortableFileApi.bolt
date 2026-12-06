@@ -1,0 +1,66 @@
+#if Android || IOS || Web
+namespace Bolt.Runtime.PortableFileApi;
+
+#ifdef BoltStandaloneCore
+[Native("bolt_aot_file_constant")] extern "C" int Constant(int index);
+static class Constants {
+public:
+    int BOLT_FILE_READ => Bolt.Runtime.PortableFileApi.Constant(0);
+    int BOLT_FILE_CREATE => Bolt.Runtime.PortableFileApi.Constant(1);
+    int BOLT_FILE_APPEND => Bolt.Runtime.PortableFileApi.Constant(2);
+    int BOLT_FILE_EINTR => Bolt.Runtime.PortableFileApi.Constant(3);
+    int BOLT_FILE_ENOENT => Bolt.Runtime.PortableFileApi.Constant(4);
+    int BOLT_FILE_EACCES => Bolt.Runtime.PortableFileApi.Constant(5);
+    int BOLT_FILE_EPERM => Bolt.Runtime.PortableFileApi.Constant(6);
+}
+struct Status { public: long st_size; ulong st_dev, st_ino; uint st_mode; }
+#else
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_constants")]
+enum Constants : int {
+    BOLT_FILE_READ, BOLT_FILE_CREATE, BOLT_FILE_APPEND, BOLT_FILE_EINTR,
+    BOLT_FILE_ENOENT, BOLT_FILE_EACCES, BOLT_FILE_EPERM
+}
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_status")]
+struct Status { public: long st_size; ulong st_dev, st_ino; uint st_mode; }
+#endif
+
+#ifdef BoltStandaloneCore
+[Native("bolt_aot_open")]
+#else
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_open")]
+#endif
+extern "C" int Open(byte* path, int flags, uint permissions);
+#ifdef BoltStandaloneCore
+[Native("bolt_aot_fstat")]
+#else
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_stat")]
+#endif
+extern "C" int Inspect(int fd, Status* status);
+#if ARM32 || X86
+#ifdef BoltStandaloneCore
+[Native("read")]
+#else
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_read")]
+#endif
+extern "C" int Read(int fd, byte* data, uint size);
+#ifdef BoltStandaloneCore
+[Native("write")]
+#else
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_write")]
+#endif
+extern "C" int Write(int fd, const byte* data, uint size);
+#else
+#ifdef BoltStandaloneCore
+[Native("read")]
+#else
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_read")]
+#endif
+extern "C" long Read(int fd, byte* data, ulong size);
+#ifdef BoltStandaloneCore
+[Native("write")]
+#else
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_write")]
+#endif
+extern "C" long Write(int fd, const byte* data, ulong size);
+#endif
+#endif

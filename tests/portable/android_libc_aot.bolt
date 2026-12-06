@@ -1,0 +1,37 @@
+#ifdef Android
+import System
+import System.Diagnostics
+import System.IO
+
+public static class Program {
+public:
+    static int Main() {
+        byte value = 0;
+        if (Bolt.Runtime.DiagnosticApi.Write(-1, &value, 1u) != -1 ||
+            Bolt.Runtime.PortableFileApi.Read(-1, &value, 1u) != -1 ||
+            Bolt.Runtime.PortableFileApi.Write(-1, &value, 1u) != -1 ||
+            Bolt.Runtime.ProcessApi.Read(-1, &value, 1u) != -1 ||
+            Bolt.Runtime.NetApi.ReceiveBytes(-1, &value, 1u, 0) != -1 ||
+            Bolt.Runtime.NetApi.SendBytes(-1, value, 1u, 0) != -1 ||
+            Bolt.Runtime.NetApi.ReceiveMessage(-1, null, 0) != -1 ||
+            Bolt.Runtime.NetApi.SendPacket(-1, value, 1u, 0, null, 0) != -1) return 1;
+#if ARM32 || X86
+        if (Bolt.Runtime.StandalonePosix.Allocate(4294967296ul) != null ||
+            Bolt.Runtime.ResourceStorage.Allocate(4294967297ul) != null) return 2;
+#endif
+        if (StackTrace.Capture(0, 4).Length == 0 || Environment.ProcessorCount < 1) return 3;
+        string path = "bolt-sparse.bin";
+        long offset = 4294967301l;
+        FileStream file = File.Create(path);
+        try {
+            file.SetLength(offset + 1);
+            if (file.Length != offset + 1 || file.Seek(offset) != offset) return 4;
+            file.WriteByte(91);
+            if (file.Position != offset + 1 || file.Seek(offset) != offset || file.ReadByte() != 91) return 5;
+            file.SetLength(3);
+            if (file.Length != 3 || file.Position != 3) return 6;
+        } finally { file.Close(); File.Delete(path); }
+        return 0;
+    }
+}
+#endif

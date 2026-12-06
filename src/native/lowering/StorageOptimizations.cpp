@@ -514,16 +514,16 @@ bool Builder::single_utf8_edit(const Stmt& scope,std::size_t start,std::size_t f
     guard(cmp("uge",index,length),"index out of range");
     const auto value=converted(expression(*write.args[1]),"byte").value;
     at=statements[finish]->expression->args[1]->token.at;
-    call("br_edit_utf8_byte",Type::Void,{context,site(),text_slot,cast(index,Type::I64,"zext"),value});
+    const auto* strings = lower.program.find_class("Bolt.Runtime.StandaloneStrings");
+    const auto* edit = find_method(*strings,"EditUtf8Byte");
+    call(method_symbol(*strings,*edit),Type::Void,{context,text_slot,index,value},true,false);
     for (const auto* read : forwarded) forwarded_utf8_reads.emplace(read,value);
     for (auto i=finish+1;i<statements.size();++i) statement(*statements[i]);
     for (const auto* read : forwarded) forwarded_utf8_reads.erase(read);
     return true;
 }
 
-// From a fresh local ToUtf8 snapshot to assignment back to its source, track
-// the actual checked indices. An escape, call, other writer or control-flow
-// join ends the proof. No metadata or write barrier is needed on other arrays.
+// Limit snapshot elision to a straight-line, nonescaping single-byte edit.
 std::size_t Builder::lower_utf8_edits(const Stmt& scope, std::size_t start) {
     using S = Stmt::Kind;
     const auto& statements = scope.statements;
@@ -559,31 +559,9 @@ std::size_t Builder::lower_utf8_edits(const Stmt& scope, std::size_t start) {
             !utf8_store_index(*lhs.args[1]) || !reads_integer_value(rhs)) return 0;
     }
     if (finish == statements.size()) return 0;
-    if (single_utf8_edit(scope,start,finish,source)) return statements.size()-start;
-
-    statement(snapshot);
-    Reg first = 0, last = 0;
-    for (auto i = start + 1; i < finish; ++i) {
-        const auto& st = *statements[i];
-        if (st.kind == S::Variable || st.expression->args[0]->kind != K::Index) {
-            statement(st);
-            continue;
-        }
-        utf8_write_index = {st.expression->args[0].get(), 0};
-        statement(st);
-        const Reg pos = utf8_write_index.second;
-        utf8_write_index = {};
-        if (!first) first = last = pos;
-        else {
-            first = instruction(Op::Select, Type::I64, {cmp("ult", pos, first), pos, first});
-            last = instruction(Op::Select, Type::I64, {cmp("ugt", pos, last), pos, last});
-        }
-    }
-    at = statements[finish]->expression->args[1]->token.at;
-    const auto end = last ? instruction(Op::Add, Type::I64, {last, integer(Type::I64, 1)}) : integer(Type::I64, 0);
-    call("br_replace_utf8_edits", Type::Void, {context, site(), locals.at(source.local_id),
-         locals.at(snapshot.local_id), first ? first : end, end});
-    return finish - start + 1;
+    // Other writes need the original snapshot and checked evaluation order.
+    // Ordinary assignment validates FromUtf8 before replacing the source.
+    return single_utf8_edit(scope,start,finish,source) ? statements.size()-start : 0;
 }
 
 // Reading these scalar expressions cannot mutate either memory range. In
@@ -793,9 +771,9 @@ std::vector<std::size_t> Builder::prepare_text_views(const Stmt& loop) {
     };
     inspect_statement(inspect_statement, loop);
     if (inputs.empty() || !lower.read_only.reads_only(loop)) return {};
-    const auto* strings = lower.core() ? lower.program.find_class("Bolt.Runtime.StandaloneStrings") : nullptr;
+    const auto* strings = lower.program.find_class("Bolt.Runtime.StandaloneStrings");
     const auto* prepare_view = strings && emitted_class(*strings) ? find_method(*strings,"TryScalarView") : nullptr;
-    if (lower.core() && (!prepare_view || !prepare_view->analyzed)) return {};
+    if (!prepare_view || !prepare_view->analyzed) return {};
 
     // Resolve optional dense views once before a sizeable read-only loop.
     // A small trip count, exposed bytes, an arena or invalid UTF-8 retain the
@@ -814,16 +792,9 @@ std::vector<std::size_t> Builder::prepare_text_views(const Stmt& loop) {
     current = prepare;
     for (const auto& [id, input] : inputs) {
         const auto source = reference(*input);
-        if (lower.core()) {
-            const auto storage = temp("char[]");
-            call(method_symbol(*strings,*prepare_view),Type::Void,
-                 {context,source,slots.at(id),storage},true,false);
-        } else if (lower.options.standalone_executable) {
-            call("br_string_view",Type::Void,{context,site(),source,slots.at(id)});
-        } else {
-            call("br_collection", Type::Void, {context, site(), type("string"), source,
-                string("TryScalarView"), slots.at(id), null(), null()});
-        }
+        const auto storage = temp("char[]");
+        call(method_symbol(*strings,*prepare_view),Type::Void,
+             {context,source,slots.at(id),storage},true,false);
     }
     jump(ready); current = ready;
     for (const auto& [id, slot] : slots)

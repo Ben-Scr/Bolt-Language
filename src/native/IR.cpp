@@ -4,6 +4,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <algorithm>
+#include <cstdlib>
 #include <bit>
 #include <string_view>
 #include <utility>
@@ -87,6 +88,17 @@ std::string q(std::string_view bytes) {
     }
     quoted.push_back('"');
     return quoted;
+}
+// Emscripten's source map generator consumes llvm-dwarfdump's text output.
+// Keep arbitrary UTF-8 filenames reversible while packaging browser debug maps.
+std::string web_debug_path(std::string_view path) {
+    constexpr char hex[] = "0123456789abcdef";
+    std::string alias = "/__bolt_web_dwarf__/";
+    for (unsigned char byte : path) {
+        alias += hex[byte >> 4];
+        alias += hex[byte & 15];
+    }
+    return alias + ".bolt";
 }
 std::string r(Reg v){return "%r"+std::to_string(v);}
 std::string sym(const std::string& s){return "@"+s;}
@@ -296,6 +308,10 @@ std::string llvm_text(const Module& m,const std::string& triple,bool debug,bool 
         // separately emitted objects share it without duplicate definitions.
         o<<"$_fltused = comdat any\n@_fltused = weak_odr global i32 0, comdat, align 4\n";
     }
+    if(std::any_of(m.functions.begin(),m.functions.end(),[](const auto& f){return !f.exported && f.name=="bolt_hosted_finalize";}))
+        o<<"@llvm.global_dtors = appending global [1 x { i32, ptr, ptr }] "
+           "[{ i32, ptr, ptr } { i32 65535, ptr @bolt_hosted_finalize, ptr null }]\n";
+    const auto relocation_bytes=(triple.starts_with("i686-") || triple.starts_with("armv7"))?4u:8u;
     for(const auto& g:m.globals){
         const std::string_view bytes(reinterpret_cast<const char*>(g.bytes.data()), g.bytes.size());
         if(g.relocations.empty()) {
@@ -304,10 +320,10 @@ std::string llvm_text(const Module& m,const std::string& triple,bool debug,bool 
         } else { // Pointer relocations are only used in descriptor/function tables.
             o<<sym(g.name)<<" = internal "<<(g.writable?"global":"constant")<<" <{ ";
             std::size_t pos=0;bool first=true;
-            for(const auto& rel:g.relocations){if(rel.offset<pos)throw std::runtime_error("overlapping IR relocations");if(rel.offset>pos){if(!first)o<<", ";o<<"["<<rel.offset-pos<<" x i8]";first=false;}if(!first)o<<", ";o<<"ptr";first=false;pos=rel.offset+8;}
+            for(const auto& rel:g.relocations){if(rel.offset<pos)throw std::runtime_error("overlapping IR relocations");if(rel.offset>pos){if(!first)o<<", ";o<<"["<<rel.offset-pos<<" x i8]";first=false;}if(!first)o<<", ";o<<"ptr";first=false;pos=rel.offset+relocation_bytes;}
             if(pos<g.bytes.size()){if(!first)o<<", ";o<<"["<<g.bytes.size()-pos<<" x i8]";}
             o<<" }> <{ ";pos=0;first=true;
-            for(const auto& rel:g.relocations){if(rel.offset>pos){if(!first)o<<", ";o<<"["<<rel.offset-pos<<" x i8] c"<<q(bytes.substr(pos, rel.offset - pos));first=false;}if(!first)o<<", ";o<<"ptr ";if(rel.addend)o<<"getelementptr (i8, ptr "<<sym(rel.symbol)<<", i64 "<<rel.addend<<")";else o<<sym(rel.symbol);first=false;pos=rel.offset+8;}
+            for(const auto& rel:g.relocations){if(rel.offset>pos){if(!first)o<<", ";o<<"["<<rel.offset-pos<<" x i8] c"<<q(bytes.substr(pos, rel.offset - pos));first=false;}if(!first)o<<", ";o<<"ptr ";if(rel.addend)o<<"getelementptr (i8, ptr "<<sym(rel.symbol)<<", i64 "<<rel.addend<<")";else o<<sym(rel.symbol);first=false;pos=rel.offset+relocation_bytes;}
             if(pos<g.bytes.size()){if(!first)o<<", ";o<<"["<<g.bytes.size()-pos<<" x i8] c"<<q(bytes.substr(pos));}o<<" }>, align "<<g.alignment<<"\n";
         }
     }
@@ -463,6 +479,8 @@ done:
     const bool direct_libc = triple.find("linux") != std::string::npos ||
                              triple.find("darwin") != std::string::npos ||
                              triple.find("apple") != std::string::npos;
+    const bool native_transfers = direct_libc || triple.find("freebsd") != std::string::npos ||
+        (triple.find("windows") != std::string::npos && !windows_freestanding);
     if (release && direct_libc) {
         const bool has_memcmp = std::any_of(m.externals.begin(), m.externals.end(),
             [](const External& e) { return e.name == "memcmp"; });
@@ -497,6 +515,7 @@ done:
         }
         return ", !tbaa !" + std::to_string(tag->second);
     };
+    const bool web_source_map = debug && triple.starts_with("wasm") && std::getenv("BOLT_WEB_DWARF_PATHS");
     std::size_t compile_unit=0;
     if(debug){auto file=md("!DIFile(filename: \"Bolt\", directory: \".\")");compile_unit=md("distinct !DICompileUnit(language: DW_LANG_C_plus_plus, file: !"+std::to_string(file)+", producer: \"Bolt 0.4 native\", isOptimized: false, runtimeVersion: 0, emissionKind: LineTablesOnly)");}
     std::string block_text;
@@ -505,7 +524,10 @@ done:
         o<<"\ndefine "<<(f.exported?"":"internal ")<<name(f.result)<<' '<<sym(f.name)<<'(';
         for(std::size_t j=0;j<f.parameters.size();++j){if(j)o<<", ";o<<name(f.parameters[j])<<' '<<r(static_cast<Reg>(j+1));}
         std::size_t scope=0;
-        if(debug){auto file=md("!DIFile(filename: "+q(f.at.file.empty()?"<bolt>":f.at.file)+", directory: \".\")");auto params=md("!{}");auto type=md("!DISubroutineType(types: !"+std::to_string(params)+")");scope=md("distinct !DISubprogram(name: "+q(f.display_name.empty()?f.name:f.display_name)+", linkageName: "+q(f.name)+", scope: !"+std::to_string(file)+", file: !"+std::to_string(file)+", line: "+std::to_string(std::max<std::size_t>(1,f.at.line))+", type: !"+std::to_string(type)+", scopeLine: "+std::to_string(std::max<std::size_t>(1,f.at.line))+", spFlags: DISPFlagDefinition, unit: !"+std::to_string(compile_unit)+")");}
+        if(debug){
+            std::string path = f.at.file.empty() ? "<bolt>" : f.at.file;
+            if (web_source_map && !path.starts_with("<")) path = web_debug_path(path);
+            auto file=md("!DIFile(filename: "+q(path)+", directory: \".\")");auto params=md("!{}");auto type=md("!DISubroutineType(types: !"+std::to_string(params)+")");scope=md("distinct !DISubprogram(name: "+q(f.display_name.empty()?f.name:f.display_name)+", linkageName: "+q(f.name)+", scope: !"+std::to_string(file)+", file: !"+std::to_string(file)+", line: "+std::to_string(std::max<std::size_t>(1,f.at.line))+", type: !"+std::to_string(type)+", scopeLine: "+std::to_string(std::max<std::size_t>(1,f.at.line))+", spFlags: DISPFlagDefinition, unit: !"+std::to_string(compile_unit)+")");}
         o<<")";
         if(release && f.cold) o<<" noinline cold";
         if(captures_stack) o<<" uwtable";
@@ -514,6 +536,15 @@ done:
             if(windows_x64_probe)o<<" \"probe-stack\"=\"bolt_stack_probe\"";
         }
         if(debug)o<<" !dbg !"<<scope;o<<" {\n";
+        if (f.byte_transfer != Function::ByteTransfer::None && release && !debug && !m.instrument_budget && native_transfers) {
+            const bool fill = f.byte_transfer == Function::ByteTransfer::Fill;
+            const std::string intrinsic = fill ? "@llvm.memset.p0.i64" :
+                f.byte_transfer == Function::ByteTransfer::Copy ? "@llvm.memcpy.p0.p0.i64" : "@llvm.memmove.p0.p0.i64";
+            const std::string second = fill ? "i8" : "ptr";
+            intrinsic_declarations.insert("declare void " + intrinsic + "(ptr, " + second + ", i64, i1 immarg)");
+            o << "  call void " << intrinsic << "(ptr %r2, " << second << " %r3, i64 %r4, i1 false)\n  ret void\n}\n";
+            continue;
+        }
         if (f.codec_blocks != Function::CodecBlocks::None && release && !debug && !m.instrument_budget &&
             (triple.starts_with("x86_64-") || triple.starts_with("aarch64-") || triple.starts_with("arm64-"))) {
             emit_codec_blocks(o, f.codec_blocks);

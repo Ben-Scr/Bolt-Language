@@ -54,10 +54,22 @@ void Analyzer::run(bool require_entry,bool collect_references) {
     for (std::size_t i = 0; i < program.classes.size(); ++i) prepare(program.classes[i]);
     layouts();
 
+    // Standalone lowering introduces calls to these helpers after semantic analysis.
+    // Hosted code reaches MemoryOps through ordinary calls.
+    const bool standalone = program.preprocessor.defines.contains("BoltStandaloneCore");
     for (auto& c : program.classes)
         if (c.token.at.file=="<bolt-stdlib>/System/StandaloneCore.bolt" ||
-            c.token.at.file=="<bolt-stdlib>/System/StandaloneStrings.bolt" ||
-            (!c.is_native && c.token.at.file=="<bolt-stdlib>/System/PlatformMemoryOps.bolt")) {
+            c.token.at.file=="<bolt-stdlib>/System/HostedArrayStorage.bolt" ||
+            c.token.at.file=="<bolt-stdlib>/System/HostedArena.bolt" ||
+            c.token.at.file=="<bolt-stdlib>/System/HostedTextStorage.bolt" ||
+            c.token.at.file=="<bolt-stdlib>/System/HostedObjectHeap.bolt" ||
+            c.token.at.file=="<bolt-stdlib>/System/HostedDispatch.bolt" ||
+            c.token.at.file=="<bolt-stdlib>/System/HostedRecords.bolt" ||
+            c.token.at.file=="<bolt-stdlib>/System/HostedBufferStorage.bolt" ||
+            c.token.at.file=="<bolt-stdlib>/System/SequenceSearch.bolt" ||
+            c.token.at.file=="<bolt-stdlib>/System/ScalarValueHash.bolt" ||
+            (standalone && c.token.at.file=="<bolt-stdlib>/System/StandaloneStrings.bolt") ||
+            (standalone && !c.is_native && c.token.at.file=="<bolt-stdlib>/System/PlatformMemoryOps.bolt")) {
             mark_type(c.name);
             for(auto& m:c.methods)m.referenced=true;
         }
@@ -122,7 +134,7 @@ void Analyzer::analyze_reachable_classes() {
             exception_dependencies=true;
             for(std::size_t i=0;i<program.classes.size();++i) {
                 auto& exception=program.classes[i];
-                if(exception.is_native&&exception.token.at.file.find("Exceptions.bolt")!=std::string::npos)mark_type(exception.name);
+                if(exception.token.at.file=="<bolt-stdlib>/System/Exceptions.bolt" || exception.token.at.file=="<bolt-stdlib>/System/HostedExceptions.bolt")mark_type(exception.name);
             }
         }
         for(std::size_t i=0;i<program.classes.size();++i) {
@@ -135,8 +147,16 @@ void Analyzer::analyze_reachable_classes() {
             if(!c.is_native&&(c.is_reflected||c.is_struct))program.require_cpp(c.is_reflected?"opt-in reflection":"struct value layout");
             if(c.is_native){for(auto& m:c.methods)if(m.prepared){for(auto& parameter:m.parameters)check_default(c,parameter);m.analyzed=true;}fields_done.insert(c.name);continue;}
             if(fields_done.insert(c.name).second) {
-                if(c.token.at.file=="<bolt-stdlib>/System/Ownership.bolt" && generic_base(c.name)=="System.Memory.Owner")
-                    for(auto& method:c.methods)if(method.name=="CopyValue")method.referenced=true;
+                if((c.token.at.file=="<bolt-stdlib>/System/Ownership.bolt" && generic_base(c.name)=="System.Memory.Owner") ||
+                   (c.token.at.file=="<bolt-stdlib>/System/Shared.bolt" && generic_base(c.name)=="System.Memory.Shared"))
+                    for(auto& method:c.methods)if(method.name=="CopyValue" || method.name=="CopyFrom" || method.name=="AssignFrom")method.referenced=true;
+                if(c.name=="Bolt.Runtime.IO.StreamHandle" && c.token.at.file=="<bolt-stdlib>/System/IO/StreamHandle.bolt") {
+                    if(auto* lifetime=find_class("Bolt.Runtime.IO.StreamLifetime");
+                       lifetime && lifetime->token.at.file==c.token.at.file) {
+                        mark_type(lifetime->name);
+                        for(auto& method:lifetime->methods) if(method.name=="Retain" || method.name=="Release") method.referenced=true;
+                    }
+                }
                 if(c.name=="Bolt.Runtime.ThreadHandle")mark_type("Bolt.Runtime.ThreadKernel");
                 if(c.name=="Bolt.Runtime.ThreadKernel")for(auto& method:c.methods)method.referenced=true;
                 analyze_field_initializers(c);

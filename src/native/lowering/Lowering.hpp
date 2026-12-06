@@ -40,6 +40,7 @@ struct Layout {
     // Small value classes copy scalar fields and rebuild each static class header.
     std::uint64_t class_field_bytes=0;
     std::vector<std::pair<std::size_t,std::string>> class_headers;
+    bool source_record=false;
     bool inline_optional=false;
     bool zero_default=false;
     std::vector<FieldLayout> fields;
@@ -54,6 +55,7 @@ public:
     Function fn;
     Label current=0,exit=0,error=0,failure=0;
     Reg context=1,self=0,return_slot=0,structure_return=0,entered_slot=0;
+    Reg async_result_live=0; // The caller owns a result only after its construction succeeds.
     std::string return_type="void",owner,completes_type;
     Location at;
     std::vector<Instruction> prologue;
@@ -67,7 +69,6 @@ public:
     struct ElementTag { std::string storage,type; };
     std::unordered_map<Reg,ElementTag> element_tags;
     std::pair<const Expr*, Reg> loop_edit_ranges{};
-    std::pair<const Expr*, Reg> utf8_write_index{};
     std::unordered_map<const Expr*,Reg> forwarded_utf8_reads;
     bool single_utf8_edit(const Stmt& scope,std::size_t start,std::size_t finish,const Expr& source);
     std::size_t lower_utf8_edits(const Stmt& scope, std::size_t start);
@@ -77,7 +78,7 @@ public:
     void try_statement(const Stmt&);
     struct Loop { Label done,again; std::size_t cleanup_start,action_depth; bool switch_scope=false; };
     std::vector<Loop> loops;
-    bool frames=true, kernel_body=false;
+    bool frames=true, kernel_body=false, unmetered=false;
     std::unordered_map<Reg,std::string> core_types;
     std::unordered_map<Reg,std::string> core_strings;
     Builder(Lower&,std::string,Type,std::vector<Type>,Location);
@@ -119,6 +120,7 @@ public:
     void jump(Label b, unsigned unroll_count=0){Instruction i;i.op=Op::Jump;i.yes=b;i.immediate=unroll_count;emit(i);}
     void branch(Reg value, Label yes, Label no, std::size_t reduction_element_bytes = 0);
     Reg call(const std::string&,Type,std::vector<Reg>,bool check=true,bool external=true);
+    bool hosted_buffer(const std::string& symbol,const std::vector<Reg>& args,bool inspect);
     void check();
     void guard(Reg invalid,const std::string& message);
     void tick();
@@ -133,7 +135,6 @@ public:
     Value converted(Value,const std::string&);
     Reg checked_float_to_integer(Reg value, const Layout& src, const Layout& dst);
     Reg check_finite(Reg value);
-    Reg scalar_math(const std::string& method,Reg value);
     std::unordered_set<const Expr*> joined_byte_borrows;
     void copy_frame_part(Reg to,Reg from,Reg size);
     Reg hosted_byte_join(Reg headers,std::size_t count,Reg result,Reg scratch,std::size_t capacity);
@@ -143,6 +144,7 @@ public:
     Value concat_operand(const Expr&);
     bool fresh_handle(const Expr&);
     Value new_vector(const Expr&, Reg* length = nullptr);
+    void hosted_array_transfer(const std::string& array,Reg destination,Reg source,std::string_view method);
     void initialize_array_elements(const std::string& array,Reg slot);
     Reg text_header(Reg object);
     Reg string_equal(Reg lhs,Reg rhs);
@@ -331,6 +333,12 @@ public:
     std::set<std::string> text_literals;
     const Class* source_core_class=nullptr;
     const Class* core() const {return source_core_class;}
+    bool persistent_entry() const {
+        const auto& os=program.preprocessor.platform;
+        return core() && (os=="Android" || os=="IOS" || os=="Web");
+    }
+    Reg hosted_array_call(Builder&,std::string_view,Type,std::vector<Reg>,bool);
+    Reg hosted_text_call(Builder&,std::string_view,Type,std::vector<Reg>,bool);
     Reg core_call(Builder&,const std::string&,Type,std::vector<Reg>,bool);
     std::set<std::string> thread_entries, lifetime_entries, boxed_formatters;
     // Descriptor callbacks are needed only if their typed invoker is reachable.

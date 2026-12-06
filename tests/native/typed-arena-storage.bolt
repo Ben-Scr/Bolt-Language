@@ -1,0 +1,57 @@
+import System
+struct Pair { public: long A, B; }
+class Item {
+public:
+    static int Dropped;
+    int Id;
+    Item(int id) { Id=id; }
+    ~Item() { Dropped=Dropped*10+Id; }
+}
+static class Program {
+    bool ReusesFirstFit() {
+        Arena region=Arena.Growable(24,64);
+        byte* first=new(region) byte(7);
+        long* second=new(region) long(9);
+        Pair* larger=new(region) Pair();
+        larger->A=17l;
+        long* last=new(region) long(23);
+        // The first block has an eight-byte hole left. A larger intervening
+        // allocation must not hide it from a later smaller request.
+        if(last!=&second[1] || *first!=7 || larger->A!=17l)return false;
+        ulong peak=region.PeakBytes, capacity=region.CapacityBytes;
+        region.Reset();
+        if(region.UsedBytes!=0ul || region.PeakBytes!=peak || region.CapacityBytes!=capacity)return false;
+        byte* cleared=new(region) byte();
+        return cleared==first && *cleared==0;
+    }
+    bool RejectsInvalidOperations() {
+        bool invalid=false,exhausted=false,disposed=false;
+        try { Arena bad=Arena.Growable(7,6); }
+        catch(Exception& error){invalid=true;}
+        Arena region=Arena.Fixed(8);
+        long* value=new(region) long(99);
+        try { byte* extra=new(region) byte(); }
+        catch(OutOfMemoryException& error){exhausted=true;}
+        if(!exhausted || *value!=99 || region.UsedBytes!=8ul || region.PeakBytes!=8ul)return false;
+        region.Dispose();
+        try { region.Reset(); }
+        catch(Exception& error){disposed=true;}
+        return invalid && disposed;
+    }
+public:
+    int Main() {
+        if(!ReusesFirstFit() || !RejectsInvalidOperations())return 1;
+        Arena outer=Arena.Fixed(1024);
+        Item* first=new(outer) Item(1);
+        {
+            Arena inner=Arena.Fixed(1024);
+            Item* second=new(inner) Item(2);
+            Item* third=new(outer) Item(3);
+            if(first->Id!=1 || second->Id!=2 || third->Id!=3)return 2;
+        }
+        if(Item.Dropped!=2)return 3;
+        outer.Dispose(); outer.Dispose();
+        if(Item.Dropped!=231 || outer.CapacityBytes!=0ul || outer.UsedBytes!=0ul || outer.LimitBytes!=1024ul)return 4;
+        return 0;
+    }
+}

@@ -27,10 +27,10 @@ struct Image { Machine machine=Machine::X86_64; Bytes text,data; std::vector<Def
 class DebugRecorder;
 struct DwarfSections;
 enum class X64ABI { SystemV, Windows };
-Image x64_image(const ir::Module&,X64ABI abi=X64ABI::SystemV,DebugRecorder* debug=nullptr);
+Image x64_image(const ir::Module&,X64ABI abi=X64ABI::SystemV,DebugRecorder* debug=nullptr,bool elf_exports=false);
 enum class ArmABI { AAPCS64, Apple, Windows };
 enum class ArmAddressing { PageRelative, JitLiteral };
-Image aarch64_image(const ir::Module&,ArmABI abi=ArmABI::AAPCS64,ArmAddressing addresses=ArmAddressing::PageRelative,DebugRecorder* debug=nullptr);
+Image aarch64_image(const ir::Module&,ArmABI abi=ArmABI::AAPCS64,ArmAddressing addresses=ArmAddressing::PageRelative,DebugRecorder* debug=nullptr,bool elf_exports=false);
 void apply_arm_address_fixup(std::uint8_t* at,RelocKind kind,std::uintptr_t target,std::uintptr_t location);
 std::vector<std::uint8_t> elf_object(const Image&,DwarfSections* debug=nullptr);
 std::vector<std::uint8_t> coff_object(const Image&);

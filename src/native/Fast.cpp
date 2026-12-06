@@ -1,3 +1,4 @@
+#include <unordered_set>
 #include <bolt/native/IR.hpp>
 #include "Dwarf.hpp"
 #include <algorithm>
@@ -50,6 +51,9 @@ class Encoder {
     const bool windows_abi;
     DebugRecorder* debug;
     Image image;
+    // ELF default-visibility functions can resolve in another shared image.
+    // Obtain their addresses through data relocations, including definitions.
+    std::unordered_set<std::string> exported_addresses;
     std::map<std::string,const External*> externals;
     std::map<std::string,std::string> import_slots;
     const Function* f=nullptr;
@@ -128,7 +132,11 @@ class Encoder {
     void relative(const std::string& target,bool branch=false){auto p=code().size();code().u32(0);image.fixups.push_back({1,p,RelocKind::Relative32,target,0,branch});}
     std::string imported(const std::string& target){auto i=import_slots.find(target);if(i!=import_slots.end())return i->second;
         const auto name="b_import_"+std::to_string(import_slots.size());import_slots[target]=name;image.data.align(8);auto offset=image.data.size();image.data.u64(0);image.symbols.push_back({name,2,offset,8,false,false});image.fixups.push_back({2,offset,RelocKind::Absolute64,target,0});return name;}
-    void address(int dst,const std::string& name){rex(true,dst);byte(externals.contains(name)?0x8b:0x8d);modrm(0,dst,5);relative(externals.contains(name)?imported(name):name);}
+    void address(int dst,const std::string& name){
+        const bool indirect=externals.contains(name) || exported_addresses.contains(name);
+        rex(true,dst);byte(indirect?0x8b:0x8d);modrm(0,dst,5);
+        relative(indirect?imported(name):name);
+    }
     void branch(Label label,unsigned condition=0){if(condition){byte(0x0f);byte(condition);}else byte(0xe9);jumps.emplace_back(code().size(),label);code().u32(0);}
     void compare_zero(Reg r){load(ax,r);byte(0x48);byte(0x85);byte(0xc0);}
     // The integer ALU instruction groups share the same operation numbering.
@@ -830,7 +838,9 @@ class Encoder {
         if(debug)debug->end(code().size());
     }
 public:
-    Encoder(const Module& m,X64ABI abi,DebugRecorder* positions):module(m),windows_abi(abi==X64ABI::Windows),debug(positions){}
+    Encoder(const Module& m,X64ABI abi,DebugRecorder* positions,bool elf_exports):module(m),windows_abi(abi==X64ABI::Windows),debug(positions){
+        if(elf_exports)for(const auto& fn:m.functions)if(fn.exported)exported_addresses.insert(fn.name);
+    }
     Image run(){verify(module);
         for(const auto& e:module.externals){externals.emplace(e.name,&e);image.symbols.push_back({e.name,0,0,0,true,true});}
         for(const auto& g:module.globals){image.data.align(g.alignment);auto at=image.data.size();image.symbols.push_back({g.name,2,at,g.bytes.size(),false,false});image.data.insert(image.data.end(),g.bytes.begin(),g.bytes.end());for(const auto& r:g.relocations)image.fixups.push_back({2,at+r.offset,RelocKind::Absolute64,r.symbol,r.addend});}
@@ -1003,9 +1013,9 @@ Image fast_image(const ir::Module& module,const std::string& target,[[maybe_unus
     return x64_image(module);
 #else
 #if defined(__linux__)
-    if(target.starts_with("aarch64-"))return aarch64_image(module,ArmABI::AAPCS64,ArmAddressing::PageRelative,debug);
+    if(target.starts_with("aarch64-"))return aarch64_image(module,ArmABI::AAPCS64,ArmAddressing::PageRelative,debug,!jit);
 #endif
-    return x64_image(module,X64ABI::SystemV,debug);
+    return x64_image(module,X64ABI::SystemV,debug,!jit);
 #endif
 }
 std::string checked_target(const Options& options){if(!fast_supported())throw std::runtime_error("fast backend is unavailable on this platform; use --backend llvm or cpp");if(options.release)throw std::runtime_error("fast backend is a development backend; use --backend llvm for release optimization");const auto target=aot_target(options.target);
@@ -1013,7 +1023,7 @@ std::string checked_target(const Options& options){if(!fast_supported())throw st
     return target;}
 }
 namespace detail {
-Image x64_image(const ir::Module& module,X64ABI abi,DebugRecorder* debug) { return Encoder(module,abi,debug).run(); }
+Image x64_image(const ir::Module& module,X64ABI abi,DebugRecorder* debug,bool elf_exports) { return Encoder(module,abi,debug,elf_exports).run(); }
 }
 bool fast_supported(){
 #if defined(_M_ARM64EC) || defined(__arm64ec__)

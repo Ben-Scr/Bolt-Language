@@ -30,6 +30,7 @@ struct HostConsole {
     }
 };
 
+// Compatibility for C++ translation units emitted before hosted DateTime moved to Bolt.
 struct HostDateTime : TimeZone {
     static std::int64_t UtcNowTicks() {
         using ticks = std::chrono::duration<std::int64_t, std::ratio<1, 10000000>>;

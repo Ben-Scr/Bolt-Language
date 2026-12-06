@@ -1,6 +1,16 @@
 #ifdef BoltStandaloneCore
 namespace Bolt.Runtime;
 
+// Common prefix for builtin and user-derived exception values. Each field has
+// the target pointer width. Error records can store this prefix inline.
+struct StandaloneExceptionValue {
+public:
+    byte* Descriptor;
+    byte* Message;
+    byte* Site;
+    byte* StackTrace;
+}
+
 // Private bootstrap ABI, compiled into the application. A string slot owns a
 // header [data, byte length, reference count, cached hash] followed by UTF-8.
 // Growable concatenation results have an extra capacity word before their bytes.
@@ -10,11 +20,7 @@ static class StandaloneCore
 {
 public:
     byte* Allocate(ulong bytes) {
-#ifdef Windows
-        return (byte*)Bolt.Runtime.Windows.HeapAlloc(Bolt.Runtime.Windows.GetProcessHeap(),8u,bytes);
-#else
-        return Bolt.Runtime.StandalonePosix.AllocateZeroed(1ul,bytes);
-#endif
+        return ResourceStorage.Allocate(bytes);
     }
     byte* AllocateUninitialized(ulong bytes) {
 #ifdef Windows
@@ -22,7 +28,7 @@ public:
 #elif Linux
         return (byte*)Bolt.Runtime.Linux.Allocate(bytes);
 #else
-        return (byte*)Bolt.Runtime.MacOS.Allocate(bytes);
+        return (byte*)Bolt.Runtime.StandalonePosix.Allocate(bytes);
 #endif
     }
     void Free(byte* p) {
@@ -32,66 +38,26 @@ public:
 #elif Linux
         Bolt.Runtime.Linux.Free(p);
 #else
-        Bolt.Runtime.MacOS.Free(p);
+        Bolt.Runtime.StandalonePosix.Release(p);
 #endif
     }
-    // New allocations are registered by address. Validate delete without
-    // reading freed or foreign storage. Workers share the root registry.
-    // Nodes store the bucket link, descriptor and allocation-order links.
-    // The root appends new objects so shutdown visits parents before allocations
-    // made by their constructors. Child contexts never own this table.
+    // Workers share their root's object registry and snapshot lock. The
+    // registry occupies the former fixed bucket area starting at byte 240.
     byte* HeapRoot(byte* ctx) { byte* root=Ptr(ctx,192ul);return root==null ? ctx : root; }
-    ulong HeapBucket(byte* p) { return 240ul+8ul*((Word((byte*)&p,0ul)>>4)&255ul); }
     void HeapLock(byte* root) { while(AtomicOps.Cas(*((ulong*)&root[216ul]),0ul,1ul)!=0ul){} }
     void HeapUnlock(byte* root) { AtomicOps.Cas(*((ulong*)&root[216ul]),1ul,0ul); }
     byte* br_new(byte* ctx,byte* site,byte* type) {
-        ulong size=Word(type,8ul);
-        if(size>ulong.MaxValue-32ul){OutOfMemory(ctx,site);return null;}
-        byte* node=Allocate(32ul+size);
-        if(node==null){OutOfMemory(ctx,site);return null;}
-        byte* value=&node[32ul],root=HeapRoot(ctx);ulong bucket=HeapBucket(value);
-        Put(node,8ul,type);
-        HeapLock(root);
-        Put(node,0ul,Ptr(root,bucket));Put(root,bucket,node);
-        byte* tail=Ptr(root,232ul);Put(node,16ul,tail);
-        if(tail==null)Put(root,224ul,node);else Put(tail,24ul,node);
-        Put(root,232ul,node);HeapUnlock(root);
-        return value;
+        return HostedObjectHeap.Create(site,type,Word(type,8ul));
     }
-    byte* UnlinkAllocation(byte* ctx,byte* value) {
-        byte* root=HeapRoot(ctx),link=&root[HeapBucket(value)];
-        HeapLock(root);
-        byte* node=Ptr(link,0ul);
-        while(node!=null && &node[32ul]!=value){link=node;node=Ptr(link,0ul);}
-        if(node!=null){
-            Put(link,0ul,Ptr(node,0ul));
-            byte* previous=Ptr(node,16ul),next=Ptr(node,24ul);
-            if(previous==null)Put(root,224ul,next);else Put(previous,24ul,next);
-            if(next==null)Put(root,232ul,previous);else Put(next,16ul,previous);
-        }
-        HeapUnlock(root);return node;
+    void br_allocation_owner(byte* ctx,byte* site,byte* value,int owned) {
+        HostedObjectHeap.Ownership(site,value,owned);
     }
-    void AbandonCopy(byte* ctx,byte* value) { Free(UnlinkAllocation(ctx,value)); }
-    void br_new_failed(byte* ctx,byte* type,byte* value) {
-        byte* node=UnlinkAllocation(ctx,value);
-        DropIncomplete(type,value);Free(node);
-    }
-    void br_delete(byte* ctx,byte* site,byte* value) {
-        if(value==null)return;
-        byte* node=UnlinkAllocation(ctx,value);
-        if(node==null){TypedMemory.InvalidDelete();return;}
-        br_drop(Ptr(node,8ul),value);Free(node);
-    }
-    bool ReclaimAllocation(byte* ctx) {
-        byte* first=Ptr(ctx,224ul);
-        if(first==null){ReleaseStructBorrows(ctx);return false;}
-        br_delete(ctx,null,&first[32ul]);return true;
-    }
+    void br_new_failed(byte* ctx,byte* type,byte* value) { HostedObjectHeap.Abandon(type,value); }
+    void br_delete(byte* ctx,byte* site,byte* value) { HostedObjectHeap.Delete(site,value); }
+    bool ReclaimAllocation(byte* ctx) { return HostedObjectHeap.Reclaim(); }
     void br_arena_failed(byte* ctx,byte* slot,byte* type,byte* value) {
         Region* state=(Region*)Ptr(slot,0ul);
-        RegionRoot** link=&state->Roots;
-        while(*link!=null && (*link)->Value!=value)link=&(*link)->Next;
-        if(*link!=null){RegionRoot* root=*link;*link=root->Next;Free((byte*)root);}
+        ArenaBlocks.Forget(state,value);
         DropIncomplete(type,value);
     }
     // Active arenas are local to this execution. Locate the region containing
@@ -99,11 +65,11 @@ public:
     Region* RegionOf(byte* ctx,byte* slot) {
         if(ctx==null || slot==null)return null;
         Region* region=(Region*)Ptr(ctx,176ul);
-        ulong address=Word((byte*)&slot,0ul);
+        ulong address=MemoryOps.Address(slot);
         while(region!=null){
             RegionBlock* block=region->First;
             while(block!=null){
-                ulong start=Word((byte*)&block,0ul)+(ulong)sizeof(RegionBlock);
+                ulong start=MemoryOps.Address((byte*)block)+ArenaBlocks.Prefix();
                 if(address>=start && address-start<block->Capacity)return region;
                 block=block->Next;
             }
@@ -144,7 +110,7 @@ public:
             RegionRoot* root=state->Roots;state->Roots=root->Next;
             br_drop(root->Descriptor,root->Value);Free((byte*)root);
         }
-        NativeArena.End(state,dispose);
+        ArenaBlocks.End(state,dispose);
         if(dispose!=0){
             Region** link=(Region**)&ctx[176ul];
             while(*link!=null && *link!=state)link=&(*link)->Next;
@@ -163,10 +129,38 @@ public:
         if(child!=null){
             // The reachable storage kernels use the same CPU features on every thread.
             *((uint*)&child[4ul])=*((uint*)&parent[4ul]);
+            *((uint*)&child[20ul])=*((uint*)&parent[20ul]);
             Bytes(&child[56ul],&parent[56ul],40ul);Put(child,168ul,Ptr(parent,168ul));
             byte* root=Ptr(parent,192ul);Put(child,192ul,root==null ? parent : root);
         }
         return child;
+    }
+    // All workers debit the same instruction counter. Each worker keeps its
+    // own call depth so concurrent invocations cannot exhaust each other's stack.
+    void br_tick(byte* ctx,byte* site,byte* type,byte* message) {
+        if(*((int*)ctx)!=0 || (*((uint*)&ctx[4ul]) & 1u)==0u)return;
+        byte* root=Ptr(ctx,192ul);
+        if(root==null)root=ctx;
+        ulong* steps=(ulong*)&root[8ul];
+        ulong old=AtomicOps.Load(*steps);
+        while(old!=0ul){
+            ulong actual=AtomicOps.Cas(*steps,old,old-1ul);
+            if(actual==old)return;
+            old=actual;
+        }
+        CheckedFailure(ctx,site,type,message);
+    }
+    int br_enter(byte* ctx,byte* site,byte* type,byte* message) {
+        if(*((int*)ctx)!=0)return 0;
+        uint limit=*((uint*)&ctx[20ul]);
+        uint* depth=(uint*)&ctx[16ul];
+        if(limit!=0u && *depth>=limit){CheckedFailure(ctx,site,type,message);return 0;}
+        (*depth)++;
+        return 1;
+    }
+    void br_leave(byte* ctx,int entered) {
+        uint* depth=(uint*)&ctx[16ul];
+        if(entered!=0 && *depth!=0u)(*depth)--;
     }
     byte* br_context_activate(byte* ctx){return null;}
     ulong br_type_size(byte* type){return Word(type,8ul);}
@@ -299,7 +293,7 @@ public:
 #elif Linux
         Bolt.Runtime.Linux.Write(2,data,size);
 #else
-        Bolt.Runtime.MacOS.Write(2,data,size);
+        Bolt.Runtime.StandalonePosix.WriteBytes(2,*data,size);
 #endif
     }
 
@@ -327,11 +321,15 @@ public:
         if(p!=null) { Put(p,0ul,&p[32ul]); WordSet(p,24ul,0ul); WordSet(p,8ul,size); WordSet(p,16ul,region==null ? 1ul : 9223372036854775809ul); }
         return p;
     }
+    void ReleaseExceptionText(StandaloneExceptionValue* value) {
+        ReleaseText(value->Message);
+        ReleaseText(value->StackTrace);
+    }
     void DisposeError(byte* e) {
         if(e==null)return;
         byte* payload=Ptr(e,48ul);
         if(payload!=null){br_drop(Ptr(e,8ul),payload);Free(payload);}
-        else {ReleaseText(Ptr(e,24ul));ReleaseText(Ptr(e,40ul));}
+        else ReleaseExceptionText((StandaloneExceptionValue*)&e[16ul]);
         if(Word(e,56ul)==0ul)Free(e);else Zero(e,64ul);
     }
     byte* ErrorValue(byte* e) {
@@ -341,8 +339,14 @@ public:
         if(*((int*)ctx)!=0)return;
         byte* e=Allocate(64ul);
         if(e==null && Word(ctx,152ul)==0ul) {e=&ctx[96ul];WordSet(e,56ul,1ul);}
-        if(e!=null) { Put(e,8ul,type);Put(e,16ul,type);AssignText(ctx,site,&e[24ul],message);Put(e,32ul,site);
-            if(*((int*)ctx)!=0){DisposeError(e);return;} }
+        if(e!=null) {
+            Put(e,8ul,type);
+            StandaloneExceptionValue* value=(StandaloneExceptionValue*)&e[16ul];
+            value->Descriptor=type;
+            value->Site=site;
+            AssignText(ctx,site,(byte*)&value->Message,message);
+            if(*((int*)ctx)!=0){DisposeError(e);return;}
+        }
         Put(ctx,40ul,e);*((int*)ctx)=1;
     }
     void OutOfMemory(byte* ctx,byte* site) { Error(ctx,site,Ptr(ctx,56ul),null); }
@@ -515,7 +519,7 @@ public:
         br_string(ctx,site,dest,bytes,n);
     }
     void PointerText(byte* ctx,byte* site,byte* dest,byte* value) {
-        ulong pointer=Word(value,0ul),digits=1ul;
+        ulong pointer=MemoryOps.Address(Ptr(value,0ul)),digits=1ul;
         for(ulong n=pointer;n>=16ul;n/=16ul)digits++;
         byte* h=NewText(digits+2ul,RegionOf(ctx,dest));
         if(h==null){OutOfMemory(ctx,site);return;}
@@ -561,33 +565,13 @@ public:
         return false;
     }
     void CopyException(byte* ctx,byte* site,byte* type,byte* dest,byte* source) {
-        Put(dest,0ul,type);AssignText(ctx,site,&dest[8ul],Ptr(source,8ul));
-        Put(dest,16ul,Ptr(source,16ul));AssignText(ctx,site,&dest[24ul],Ptr(source,24ul));
+        StandaloneExceptionValue* to=(StandaloneExceptionValue*)dest;
+        StandaloneExceptionValue* from=(StandaloneExceptionValue*)source;
+        to->Descriptor=type;
+        to->Site=from->Site;
+        AssignText(ctx,site,(byte*)&to->Message,from->Message);
+        AssignText(ctx,site,(byte*)&to->StackTrace,from->StackTrace);
     }
-#if Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64))
-    void CloseStream(Bolt.Runtime.IO.StreamState* state) {
-        if(state==null || state->Closed)return;
-        state->Closed=true;
-        if(state->File){
-#ifdef Windows
-            Bolt.Runtime.StandaloneWindows.Close(state->Handle);
-#else
-            Bolt.Runtime.ProcessApi.Close(state->Descriptor);
-#endif
-        }
-    }
-    void ReleaseStream(Bolt.Runtime.IO.StreamState* state) {
-        if(state==null)return;
-        if(AtomicOps.Add(state->References,ulong.MaxValue)!=1ul)return;
-        if(state->Parent!=null){
-            if(state->OwnsParent)CloseStream(state->Parent);
-            ReleaseStream(state->Parent);
-        }
-        CloseStream(state);
-        Free(state->Data);
-        Free((byte*)state);
-    }
-#endif
     // Capture cells share their mutable payload. Ordinary delegate boxes copy
     // the closure value, which in turn retains each captured cell.
     void ReleaseBox(byte* box) {
@@ -598,53 +582,19 @@ public:
     void br_box(byte* ctx,byte* site,byte* target,byte* dest,byte* source,byte* value) {
         BoxInto(ctx,site,target,dest,source,value,RegionOf(ctx,dest));
     }
-    // Headerless structs keep their native layout. An interface pointer or
-    // reference to one uses a stable [descriptor, original address] view.
-    // Intern the pair so copies and returned borrows keep the same identity.
-    byte* BorrowStruct(byte* ctx,byte* site,byte* type,byte* value) {
-        if(value==null)return null;
-        byte* root=HeapRoot(ctx);
-        HeapLock(root);
-        byte* table=Ptr(root,2288ul);
-        if(table==null){table=Allocate(2048ul);Put(root,2288ul,table);}
-        byte* view=null;
-        if(table!=null){
-            ulong bucket=HeapBucket(value)-240ul;
-            view=Ptr(table,bucket);
-            while(view!=null && (Ptr(view,0ul)!=type || Ptr(view,8ul)!=value))view=Ptr(view,16ul);
-            if(view==null){
-                view=Allocate(24ul);
-                if(view!=null){
-                    Put(view,0ul,type);Put(view,8ul,value);Put(view,16ul,Ptr(table,bucket));Put(table,bucket,view);
-                }
-            }
-        }
-        HeapUnlock(root);
-        if(view==null)OutOfMemory(ctx,site);
-        return view;
-    }
-    void ReleaseStructBorrows(byte* root) {
-        byte* table=Ptr(root,2288ul);
-        if(table==null)return;
-        for(ulong bucket=0ul;bucket<2048ul;bucket+=8ul){
-            byte* view=Ptr(table,bucket);
-            while(view!=null){byte* next=Ptr(view,16ul);Free(view);view=next;}
-        }
-        Free(table);Put(root,2288ul,null);
-    }
     void BoxInto(byte* ctx,byte* site,byte* target,byte* dest,byte* source,byte* value,Region* region) {
         byte* box=null;
         // An interface borrow can address a class directly, including a derived
         // class viewed through its base. Preserve that concrete value on a copy.
         if((Word(source,0ul)==7ul || Word(source,0ul)==13ul || Word(source,0ul)==15ul) && Ptr(value,0ul)!=null){
             source=Ptr(value,0ul);
-            if(Word(source,0ul)==19ul)value=Ptr(value,8ul);
+            if(Word(source,0ul)==19ul)value=Ptr(value,(ulong)sizeof(byte*));
         }
         if(Word(source,0ul)==13ul){
-            box=Ptr(value,8ul);
+            box=Ptr(value,(ulong)sizeof(byte*));
             if(box==null || (source==target && Word(target,40ul)!=0ul)){
                 if(box!=null)AtomicOps.Add(*(ulong*)box,1ul);
-                ReleaseBox(Ptr(dest,8ul));Put(dest,0ul,target);Put(dest,8ul,box);return;
+                ReleaseBox(Ptr(dest,(ulong)sizeof(byte*)));Put(dest,0ul,target);Put(dest,(ulong)sizeof(byte*),box);return;
             }
             source=Ptr(box,8ul);value=&box[16ul];
         }
@@ -660,14 +610,14 @@ public:
             if(kind!=7ul && kind!=19ul)br_drop(source,&box[16ul]);
             FreeStorage(box);return;
         }
-        ReleaseBox(Ptr(dest,8ul));Put(dest,0ul,target);Put(dest,8ul,box);
+        ReleaseBox(Ptr(dest,(ulong)sizeof(byte*)));Put(dest,0ul,target);Put(dest,(ulong)sizeof(byte*),box);
     }
     byte* br_unbox(byte* ctx,byte* site,byte* receiver) {
         if(receiver!=null && Ptr(receiver,0ul)!=null){
             ulong kind=Word(Ptr(receiver,0ul),0ul);
-            if(kind==19ul)return Ptr(receiver,8ul);
+            if(kind==19ul)return Ptr(receiver,(ulong)sizeof(byte*));
             if(kind!=13ul)return receiver;
-            byte* box=Ptr(receiver,8ul);
+            byte* box=Ptr(receiver,(ulong)sizeof(byte*));
             if(box!=null)return &box[16ul];
         }
         Error(ctx,site,Ptr(ctx,80ul),null);return null;
@@ -675,7 +625,7 @@ public:
     // Called on a receiver already checked by br_unbox.
     byte* ReceiverType(byte* receiver) {
         byte* type=Ptr(receiver,0ul);
-        return Word(type,0ul)==13ul ? Ptr(Ptr(receiver,8ul),8ul) : type;
+        return Word(type,0ul)==13ul ? Ptr(Ptr(receiver,(ulong)sizeof(byte*)),8ul) : type;
     }
     byte* ConcretePointer(byte* ctx,byte* site,byte* receiver) {
         return receiver==null ? null : br_unbox(ctx,site,receiver);
@@ -722,8 +672,11 @@ public:
         if(base!=null && Word(base,0ul)==7ul)DropRecord(base,slot,ready);
     }
     void ReleaseShared(byte* cell) {
-        if(cell!=null && AtomicOps.Add(*((ulong*)cell),ulong.MaxValue)==1ul)
-            br_delete(ExecutionMemory.Context(),null,cell);
+        if(cell!=null && AtomicOps.Add(*((ulong*)cell),ulong.MaxValue)==1ul) {
+            byte* ctx=ExecutionMemory.Context();
+            br_allocation_owner(ctx,null,cell,0);
+            br_delete(ctx,null,cell);
+        }
     }
     // Struct descriptors carry the compiler's proof that scalar fields cover
     // every byte and no destructor runs. Padded records require field-wise copies.
@@ -733,13 +686,13 @@ public:
     }
     void br_drop(byte* type,byte* slot) {
         ulong k=Word(type,0ul),size=Word(type,8ul);
-#if Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64))
-        if(k==20ul) ReleaseStream((Bolt.Runtime.IO.StreamState*)Ptr(slot,8ul));
+#if Windows || MacOS || FreeBSD || Android || IOS || Web || (Linux && (X64 || ARM64 || RISCV64))
+        if(k==20ul) Bolt.Runtime.IO.StreamLifetime.Release((Bolt.Runtime.IO.StreamState*)Ptr(slot,(ulong)sizeof(byte*)));
 #endif
-#if Windows || Linux || MacOS || FreeBSD
-        if(k==22ul)SystemLifetime.Release((SystemState*)Ptr(slot,8ul));
+#if Windows || Linux || MacOS || FreeBSD || Android || IOS || Web
+        if(k==22ul)SystemLifetime.Release((SystemState*)Ptr(slot,(ulong)sizeof(byte*)));
 #endif
-        if(k==24ul)ReleaseShared(Ptr(slot,8ul));
+        if(k==24ul)ReleaseShared(Ptr(slot,(ulong)sizeof(byte*)));
         if(k==14ul && Ptr(slot,0ul)!=null){
             byte* ctx=ExecutionMemory.Context(),saved=Ptr(ctx,40ul);int failed=*((int*)ctx);
             Put(ctx,40ul,null);*((int*)ctx)=0;
@@ -747,13 +700,13 @@ public:
             if(*((int*)ctx)!=0){Finish(ctx,1);ThreadKernel.Fatal();}
             Put(ctx,40ul,saved);*((int*)ctx)=failed;Free(Ptr(slot,0ul));
         }
-        if(k==13ul)ReleaseBox(Ptr(slot,8ul));
+        if(k==13ul)ReleaseBox(Ptr(slot,(ulong)sizeof(byte*)));
         if(k==23ul)ThreadKernel.Release((ThreadResource*)Ptr(slot,0ul));
         if(k==5ul)ReleaseText(Ptr(slot,0ul));
         if(k==15ul || (k==7ul && HasExceptionBase(type))){
-            ReleaseText(Ptr(slot,8ul));ReleaseText(Ptr(slot,24ul));
+            ReleaseExceptionText((StandaloneExceptionValue*)slot);
         }
-        if(k==17ul && slot[0]!=0)br_drop(Ptr(type,16ul),&slot[8ul]);
+        if(k==17ul && slot[0]!=0)br_drop(Ptr(type,16ul),&slot[Word(type,40ul)]);
         else if(k==18ul)DisposeError(Ptr(slot,0ul));
         else if(k==16ul)EndRange(Ptr(slot,0ul));
         else if(k==7ul || k==19ul) {
@@ -765,7 +718,7 @@ public:
             if(h!=null){
                 byte* element=Ptr(type,16ul),data=Ptr(h,0ul);ulong stride=Word(element,8ul);
                 if(!BitwiseElement(element))
-                    for(ulong i=0ul;i<Word(h,8ul);i++)br_drop(element,&data[i*stride]);
+                    for(ulong i=Word(h,8ul);i>0ul;i--)br_drop(element,&data[(i-1ul)*stride]);
                 if(k==8ul && Word(type,40ul)==1ul && data==&h[40ul])
                     Free(ExchangeSnapshot(ExecutionMemory.Context(),h));
                 else FreeStorage(h);
@@ -848,25 +801,25 @@ public:
     void CopyInto(byte* ctx,byte* site,byte* type,byte* dest,byte* source,Region* region,bool fresh=false) {
         if(dest==source)return;
         ulong k=Word(type,0ul);
-#if Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64))
+#if Windows || MacOS || FreeBSD || Android || IOS || Web || (Linux && (X64 || ARM64 || RISCV64))
         if(k==20ul){
-            Bolt.Runtime.IO.StreamState* state=(Bolt.Runtime.IO.StreamState*)Ptr(source,8ul);
+            Bolt.Runtime.IO.StreamState* state=(Bolt.Runtime.IO.StreamState*)Ptr(source,(ulong)sizeof(byte*));
             if(state!=null)AtomicOps.Add(state->References,1ul);
-            ReleaseStream((Bolt.Runtime.IO.StreamState*)Ptr(dest,8ul));
+            Bolt.Runtime.IO.StreamLifetime.Release((Bolt.Runtime.IO.StreamState*)Ptr(dest,(ulong)sizeof(byte*)));
             Bytes(dest,source,Word(type,8ul));return;
         }
 #endif
-#if Windows || Linux || MacOS || FreeBSD
+#if Windows || Linux || MacOS || FreeBSD || Android || IOS || Web
         if(k==22ul){
-            SystemState* state=(SystemState*)Ptr(source,8ul);
+            SystemState* state=(SystemState*)Ptr(source,(ulong)sizeof(byte*));
             if(state!=null)AtomicOps.Add(state->References,1ul);
-            SystemLifetime.Release((SystemState*)Ptr(dest,8ul));Bytes(dest,source,Word(type,8ul));return;
+            SystemLifetime.Release((SystemState*)Ptr(dest,(ulong)sizeof(byte*)));Bytes(dest,source,Word(type,8ul));return;
         }
 #endif
         if(k==24ul){
-            byte* cell=Ptr(source,8ul);
+            byte* cell=Ptr(source,(ulong)sizeof(byte*));
             if(cell!=null)AtomicOps.Add(*((ulong*)cell),1ul);
-            ReleaseShared(Ptr(dest,8ul));Bytes(dest,source,Word(type,8ul));return;
+            ReleaseShared(Ptr(dest,(ulong)sizeof(byte*)));Bytes(dest,source,Word(type,8ul));return;
         }
         if(k==13ul){BoxInto(ctx,site,type,dest,type,source,region);return;}
         if(k==23ul){
@@ -882,7 +835,7 @@ public:
         }
         if(k==17ul){
             if(source[0]==0){br_drop(type,dest);return;}
-            CopyInto(ctx,site,Ptr(type,16ul),&dest[8ul],&source[8ul],region,fresh || dest[0]==0);
+            CopyInto(ctx,site,Ptr(type,16ul),&dest[Word(type,40ul)],&source[Word(type,40ul)],region,fresh || dest[0]==0);
             if(*((int*)ctx)==0)dest[0]=1;return;
         }
         if(k==7ul || k==19ul){
@@ -898,7 +851,7 @@ public:
                 CopyInto(ctx,site,Ptr(type,field+8ul),&temporary[offset],&source[offset],region,true);
                 if(*((int*)ctx)!=0){
                     DropFields(type,temporary,i,0ul);
-                    if(k==7ul && HasExceptionBase(type)){ReleaseText(Ptr(temporary,8ul));ReleaseText(Ptr(temporary,24ul));}
+                    if(k==7ul && HasExceptionBase(type))ReleaseExceptionText((StandaloneExceptionValue*)temporary);
                     Free(temporary);return;
                 }
             }
@@ -929,43 +882,6 @@ public:
         }
         Mutated(ctx,dest);br_drop(type,dest);Put(dest,0ul,copy);
     }
-    int FindIntegerWidth<T>(byte* data, ulong count, byte* key) {
-        // A key borrowed from a packed record can be unaligned.
-        T wanted;
-        Bytes((byte*)&wanted,key,(ulong)sizeof(T));
-        T* values=(T*)data;
-        ulong i=0ul;
-        // Combine independent lane comparisons before resolving the first match.
-        while(count-i>=16ul){
-            T* group=&values[i];
-            uint hits=0u;
-            for(ulong lane=0ul;lane<4ul;lane++){
-                hits |= (group[lane]==wanted ? 1u : 0u) |
-                        (group[4ul+lane]==wanted ? 1u : 0u) |
-                        (group[8ul+lane]==wanted ? 1u : 0u) |
-                        (group[12ul+lane]==wanted ? 1u : 0u);
-            }
-            if(hits!=0u)break;
-            i+=16ul;
-        }
-        for(;i<count;i++)if(values[i]==wanted)return (int)i;
-        return -1;
-    }
-    void FindInteger(byte* type,byte* slot,byte* output,byte* key) {
-        byte* h=Ptr(slot,0ul);*((int*)output)=-1;if(h==null)return;
-        ulong count=Word(h,8ul);
-        if(count==0ul)return;
-        ulong stride=Word(Ptr(type,16ul),8ul);byte* data=Ptr(h,0ul);
-        // Standalone pointer loads are emitted with byte alignment.
-        if(stride==1ul){*((int*)output)=FindIntegerWidth<byte>(data,count,key);return;}
-        if(stride==2ul){*((int*)output)=FindIntegerWidth<ushort>(data,count,key);return;}
-        if(stride==4ul){*((int*)output)=FindIntegerWidth<uint>(data,count,key);return;}
-        if(stride==8ul){*((int*)output)=FindIntegerWidth<ulong>(data,count,key);return;}
-        for(ulong i=0ul;i<count;i++){
-            ulong n=0ul;while(n<stride && data[i*stride+n]==key[n])n++;
-            if(n==stride){*((int*)output)=(int)i;return;}
-        }
-    }
     ulong Count(byte* h) {return h==null ? 0ul : Word(h,8ul);}
     bool EqualValue(byte* type,byte* a,byte* b) {
         byte* ctx=ExecutionMemory.Context();
@@ -978,9 +894,13 @@ public:
             return actual==ReceiverType(b) && EqualValue(actual,left,right);
         }
         if(kind==5ul)return TextEqual(a,b);
-        if(kind==15ul)return Ptr(a,0ul)==Ptr(b,0ul) && TextEqual(&a[8ul],&b[8ul]);
+        if(kind==15ul){
+            StandaloneExceptionValue* left=(StandaloneExceptionValue*)a;
+            StandaloneExceptionValue* right=(StandaloneExceptionValue*)b;
+            return left->Descriptor==right->Descriptor && TextEqual((byte*)&left->Message,(byte*)&right->Message);
+        }
         if(kind==3ul)return size==4ul ? *((float*)a)==*((float*)b) : *((double*)a)==*((double*)b);
-        if(kind==17ul)return a[0]==b[0] && (a[0]==0 || EqualValue(Ptr(type,16ul),&a[8ul],&b[8ul]));
+        if(kind==17ul)return a[0]==b[0] && (a[0]==0 || EqualValue(Ptr(type,16ul),&a[Word(type,40ul)],&b[Word(type,40ul)]));
         if(kind==8ul || kind==9ul){
             byte* x=Ptr(a,0ul),y=Ptr(b,0ul),element=Ptr(type,16ul);
             if(Count(x)!=Count(y))return false;
@@ -1014,9 +934,7 @@ public:
     ulong Mix(ulong a,ulong b) {return a^(b+2654435769ul+(a<<6)+(a>>2));}
     ulong ScalarHash(byte* value,ulong size) {
         if(*(int*)ExecutionMemory.Context()!=0)return 0ul;
-        ulong hash=0ul;
-        for(ulong i=0ul;i<size;i++)hash=Mix(hash,(ulong)value[i]);
-        return hash;
+        return ScalarValueHash.Hash(value,size);
     }
     ulong ValueHash(byte* type,byte* value) {
         byte* ctx=ExecutionMemory.Context();
@@ -1036,10 +954,11 @@ public:
             ulong length=CLength(name),start=0ul;
             for(ulong i=0ul;i<length;i++)if(name[i]==46)start=i+1ul;
             ulong prefix=HashBytes(14695981039346656037ul,&name[start],length-start);
-            ulong count=0ul;byte* message=br_string_data(&value[8ul],&count);
+            StandaloneExceptionValue* error=(StandaloneExceptionValue*)value;
+            ulong count=0ul;byte* message=br_string_data((byte*)&error->Message,&count);
             return HashBytes(prefix,message,count);
         }
-        if(kind==17ul)return value[0]==0 ? 25533ul : ValueHash(Ptr(type,16ul),&value[8ul])^1831565813ul;
+        if(kind==17ul)return value[0]==0 ? 25533ul : ValueHash(Ptr(type,16ul),&value[Word(type,40ul)])^1831565813ul;
         if(kind==3ul && (size==4ul ? *((float*)value)==0.0f : *((double*)value)==0.0))return 0ul;
         if(kind==7ul || kind==19ul || kind==20ul || kind==22ul || kind==24ul){
             byte* routine=Ptr(type,80ul+16ul*Word(type,40ul));
@@ -1215,13 +1134,15 @@ public:
             br_copy(ctx,site,actual,payload,value);
             if(*((int*)ctx)!=0){br_drop(actual,payload);Free(payload);return;}
         }
-        byte* origin=Ptr(value,16ul);if(origin==null)origin=site;
-        Error(ctx,origin,actual,payload==null ? Ptr(value,8ul) : null);
+        StandaloneExceptionValue* raised=(StandaloneExceptionValue*)value;
+        byte* origin=raised->Site==null ? site : raised->Site;
+        Error(ctx,origin,actual,payload==null ? raised->Message : null);
         byte* e=Ptr(ctx,40ul);
         if(e==null){if(payload!=null){br_drop(actual,payload);Free(payload);}return;}
         Put(e,48ul,payload);
-        byte* object=ErrorValue(e);Put(object,16ul,origin);
-        if(payload==null)AssignText(ctx,site,&object[24ul],Ptr(value,24ul));
+        StandaloneExceptionValue* object=(StandaloneExceptionValue*)ErrorValue(e);
+        object->Site=origin;
+        if(payload==null)AssignText(ctx,site,(byte*)&object->StackTrace,raised->StackTrace);
     }
     int br_exception_match(byte* ctx,byte* type) {
         if(type==null)return 1;
@@ -1257,12 +1178,12 @@ public:
         return n;
     }
     int SourceNumber(byte* object,bool column) {
-        byte* site=Ptr(object,16ul);if(site==null)return 0;
+        byte* site=((StandaloneExceptionValue*)object)->Site;if(site==null)return 0;
         ulong at=0ul,line=SiteNumber(site,&at);
         return column ? (int)SiteNumber(site,&at) : (int)line;
     }
     void SourceFile(byte* ctx,byte* object,byte* dest) {
-        byte* site=Ptr(object,16ul);ulong at=0ul;
+        byte* site=((StandaloneExceptionValue*)object)->Site;ulong at=0ul;
         if(site==null){AssignText(ctx,null,dest,null);return;}
         SiteNumber(site,&at);SiteNumber(site,&at);SiteNumber(site,&at);
         ulong length=SiteNumber(site,&at);
@@ -1270,7 +1191,8 @@ public:
     }
     void br_frame(byte* ctx,byte* site,byte* method) {
         byte* e=Ptr(ctx,40ul);if(*((int*)ctx)==0 || e==null)return;
-        byte* stack=&ErrorValue(e)[24ul];
+        StandaloneExceptionValue* object=(StandaloneExceptionValue*)ErrorValue(e);
+        byte* stack=(byte*)&object->StackTrace;
         ulong previous=0ul,n=CLength(method);byte* text=br_string_data(stack,&previous);
         ulong file=0ul,length=0ul,line=0ul,extra=0ul;
         if(site!=null){
@@ -1294,7 +1216,8 @@ public:
         bool failed=*((int*)ctx)!=0;
         byte* e=failed ? Ptr(ctx,40ul) : null;
         if(e!=null) {
-            byte* object=ErrorValue(e),site=Ptr(object,16ul),source=null;byte colon=58,space=32,lf=10;
+            StandaloneExceptionValue* object=(StandaloneExceptionValue*)ErrorValue(e);
+            byte* site=object->Site,source=null;byte colon=58,space=32,lf=10;
             if(site!=null){
                 ulong at=0ul;SiteNumber(site,&at);SiteNumber(site,&at);ulong position=at;
                 SiteNumber(site,&at);ulong len=SiteNumber(site,&at);
@@ -1304,10 +1227,10 @@ public:
             byte* t=Ptr(e,8ul);
             if(t!=null){byte* name=Ptr(t,32ul);WriteError(name,CLength(name));}
             WriteError(&space,1ul);
-            ulong n=0ul;byte* p=br_string_data(&object[8ul],&n);WriteError(p,n);
+            ulong n=0ul;byte* p=br_string_data((byte*)&object->Message,&n);WriteError(p,n);
             WriteError(&lf,1ul);
             if(source!=null && source[0]!=0){WriteError(source,CLength(source));WriteError(&lf,1ul);}
-            p=br_string_data(&object[24ul],&n);WriteError(p,n);DisposeError(e);
+            p=br_string_data((byte*)&object->StackTrace,&n);WriteError(p,n);DisposeError(e);
         }
         Free(ExchangeSnapshot(ctx,null));
         return failed ? 1 : status;

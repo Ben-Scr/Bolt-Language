@@ -18,30 +18,42 @@ TARGETS = {('arm64','iphoneos'):'ios-arm64', ('arm64','iphonesimulator'):'ios-si
 
 def build_slice(a, folder, arch, sdk):
     folder.mkdir()
-    unit = folder/'Script.cpp'
     obj = folder/'Script.o'
     archive = folder/('lib'+a.module+'.a')
-    subprocess.run([a.bolt, 'emit', a.project, '--release', '--target', TARGETS[arch,sdk], '-o', unit], check=True)
-    flags = ['-std=c++20', '-O3', '-DNDEBUG', '-fPIC', '-fvisibility=hidden', '-I', ROOT/'include']
-    flags += ['-DBOLT_MOBILE_ENTRY='+a.symbol, '-Dbolt_generated=bolt_generated_'+a.symbol,
-              '-DBOLT_IOS_AOT_EXTERNAL_REGISTRY=1']
-    project_root = a.project if a.project.is_dir() else a.project.parent
-    for directory in [project_root, *a.header_dir]:
-        flags += ['-I', directory]
     simulator = sdk == 'iphonesimulator'
+    target = arch + '-apple-ios' + a.minimum + ('-simulator' if simulator else '')
+    direct = a.backend == 'llvm'
     if a.zig:
-        target = ('aarch64' if arch == 'arm64' else arch) + '-ios.' + a.minimum + ('-simulator' if simulator else '')
+        zig_target = ('aarch64' if arch == 'arm64' else arch) + '-ios.' + a.minimum + ('-simulator' if simulator else '')
         lib = Path(json.loads(subprocess.check_output([a.zig, 'env'], text=True))['lib_dir']).resolve()
-        compiler = [a.zig, 'c++', '-target', target, '-idirafter', lib/'libc/include/any-macos-any']
+        compiler = [a.zig, 'cc' if direct else 'c++', '-target', zig_target,
+                    '-idirafter', lib/'libc/include/any-macos-any']
         if arch == 'arm64' and simulator:
             compiler.append('-mcpu=apple_m1')
-        librarian = [a.zig, 'ar', 'rcs', archive, obj]
+        librarian = [a.zig, 'ar', 'rcs', archive]
     else:
-        target = arch + '-apple-ios' + a.minimum + ('-simulator' if simulator else '')
-        compiler = ['xcrun', '--sdk', sdk, 'clang++', '-target', target]
-        librarian = ['xcrun', '--sdk', sdk, 'libtool', '-static', '-o', archive, obj]
-    subprocess.run([*compiler, *flags, '-c', unit, '-o', obj], check=True)
-    subprocess.run(librarian, check=True)
+        compiler = ['xcrun', '--sdk', sdk, 'clang' if direct else 'clang++', '-target', target]
+        librarian = ['xcrun', '--sdk', sdk, 'libtool', '-static', '-o', archive]
+    members = [obj]
+    if direct:
+        subprocess.run([a.bolt, 'compile', a.project, '--release', '--target', target, '--backend', 'llvm',
+                        '--no-runtime', '--object-only', '--mobile-symbol', a.symbol, '-o', obj], check=True)
+        unit = folder/'Portable.c'
+        unit.write_text('#include <bolt/detail/PortableAot.h>\n')
+        abi = folder/'Portable.o'
+        subprocess.run([*compiler, '-std=gnu11', '-O2', '-fPIC', '-I', ROOT/'include', '-c', unit, '-o', abi], check=True)
+        members.append(abi)
+    else:
+        unit = folder/'Script.cpp'
+        subprocess.run([a.bolt, 'emit', a.project, '--release', '--target', TARGETS[arch,sdk], '-o', unit], check=True)
+        flags = ['-std=c++20', '-O3', '-DNDEBUG', '-fPIC', '-fvisibility=hidden', '-I', ROOT/'include',
+                 '-DBOLT_MOBILE_ENTRY='+a.symbol, '-Dbolt_generated=bolt_generated_'+a.symbol,
+                 '-DBOLT_IOS_AOT_EXTERNAL_REGISTRY=1']
+        project_root = a.project if a.project.is_dir() else a.project.parent
+        for directory in [project_root, *a.header_dir]:
+            flags += ['-I', directory]
+        subprocess.run([*compiler, *flags, '-c', unit, '-o', obj], check=True)
+    subprocess.run([*librarian, *members], check=True)
     return archive
 
 
@@ -50,6 +62,7 @@ def main():
     p.add_argument('project',type=Path,help='Bolt source file or executable project directory')
     p.add_argument('--bolt',default='bolt',help='Installed desktop Bolt CLI')
     p.add_argument('--header-dir',action='append',type=Path,default=[],help='Additional native header directory; repeatable')
+    p.add_argument('--backend',choices=('llvm','cpp'),default='llvm',help='Direct LLVM AOT or the compatibility emitter')
     p.add_argument('--symbol', default='bolt_mobile_run', help='C entry point, unique per script module')
     p.add_argument('--output',type=Path,default=Path('BoltScript-iOS.zip'))
     p.add_argument('--minimum',default='15.0')
@@ -85,8 +98,9 @@ def main():
                 '#pragma once\n#ifdef __cplusplus\nextern "C" {\n#endif\n'
                 f'int {a.symbol}(int argc, const char* const* argv);\n'
                 '#ifdef __cplusplus\n}\n#endif\n')
+        link = '  link "c++"\n' if a.backend=='cpp' else ''
         (headers/'module.modulemap').write_text(
-            f'module {a.module} {{\n  header "{declaration}"\n  link "c++"\n  export *\n}}\n')
+            f'module {a.module} {{\n  header "{declaration}"\n{link}  export *\n}}\n')
         libraries={}
         for arch,sdk in SLICES:
             archive=build_slice(a,work/(sdk+'-'+arch),arch,sdk)

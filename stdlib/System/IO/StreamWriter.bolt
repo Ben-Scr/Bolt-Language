@@ -18,7 +18,7 @@ public:
     void Write<T>(const T& value) : IStringable<T> { lease.WriteText((string)value); }
     void WriteLine() { lease.WriteText("\n"); }
     void WriteLine<T>(const T& value) : IStringable<T> {
-#if BoltStandaloneCore && (Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64)))
+#if (BoltStandaloneCore && (Windows || MacOS || FreeBSD)) || ((Windows || MacOS || FreeBSD || Linux) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
         lease.WriteLine((string)value);
 #else
         Write<T>(value); WriteLine();

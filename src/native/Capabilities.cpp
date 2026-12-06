@@ -18,9 +18,7 @@ bool library_type_supported(const bolt::Class& c){
     if(library_pair(c))return true;
     if(!c.is_native||!c.token.at.file.starts_with("<bolt-stdlib>"))return false;
     if(c.name=="Bolt.Runtime.ExecutionMemory" && c.native_cpp=="bolt::platform::ExecutionMemory")return true;
-    if(c.name=="Bolt.Runtime.AtomicOps" && c.native_cpp=="bolt::platform::AtomicOps")return true;
     if(c.name=="Bolt.Runtime.ThreadCallback"&&c.native_cpp=="bolt::platform::ThreadCallback")return true;
-    if(c.name=="Bolt.Runtime.NativeString"&&c.native_cpp=="bolt::platform::NativeString")return true;
     static const std::unordered_map<std::string,std::string> types = {
 #define BOLT_LIBRARY_LAYOUT(name, type) {name,#type},
 #include "LibraryTypes.inc"
@@ -31,22 +29,31 @@ bool library_type_supported(const bolt::Class& c){
 bool library_primitive_method(const bolt::Class& c,const Method& m){
     if(!c.is_native||!c.token.at.file.starts_with("<bolt-stdlib>"))return false;
     if(c.name=="Bolt.Runtime.ExecutionMemory" && c.native_cpp=="bolt::platform::ExecutionMemory")return true;
-    if(c.name=="Bolt.Runtime.AtomicOps" && c.native_cpp=="bolt::platform::AtomicOps")
-        return m.name=="Load" || m.name=="Exchange" || m.name=="Add" || m.name=="Cas";
     if(c.name=="Bolt.Runtime.ThreadCallback"&&c.native_cpp=="bolt::platform::ThreadCallback")return m.name=="Capture"||m.name=="Entry"||m.name=="Cancel";
     if(c.name=="Bolt.Runtime.MemoryOps" && c.native_cpp=="bolt::system::MemoryOps" && m.is_static &&
        m.name=="Address" && m.type=="ulong" && m.parameters.size()==1 && m.parameters[0].type=="byte*")
         return true;
-    if(c.name=="Bolt.Runtime.NativeString"&&c.native_cpp=="bolt::platform::NativeString"&&m.is_static&&m.parameters.size()==2){
-        if(m.name=="Bytes"&&m.type=="byte*")return m.parameters[0].type=="string&"&&m.parameters[1].type=="ulong&";
-        if(m.name=="FromUtf8"&&m.type=="string")return m.parameters[0].type=="byte*"&&m.parameters[1].type=="ulong";
-    }
     if(c.name=="Bolt.Runtime.Values"&&c.native_cpp=="bolt::platform::Values"&&m.specialization_types.size()==1){
         const auto& t=m.specialization_types[0];if(t=="void"||is_reference(t))return false;
         if((m.name=="Hash"||m.name=="Format")&&m.parameters.size()==1&&m.parameters[0].type==t+"&")return m.type==(m.name=="Hash"?"ulong":"string");
         if(m.name=="Equal"&&m.type=="bool"&&m.parameters.size()==2)return m.parameters[0].type==t+"&"&&m.parameters[1].type==t+"&";
     }
-    return c.name=="Bolt.Runtime.Bits"&&c.native_cpp=="bolt::platform::Bits"&&(m.name=="Add64"||m.name=="Multiply64")&&m.type=="ulong"&&m.parameters.size()==2&&m.parameters[0].type=="ulong"&&m.parameters[1].type=="ulong";
+    return false;
+}
+std::string library_method_key(const Program& program,const bolt::Class& c,const Method& m){
+    // Enum reads and writes use precisely the declared integer representation.
+    // Keep the enum descriptor at the call site so all other Bolt type checks
+    // and the size check on the existing scalar bridge remain in effect.
+    if(c.token.at.file=="<bolt-stdlib>/System/IO.bolt" && m.specialization_types.size()==1){
+        if(const auto* e=program.find_enum(m.specialization_types.front())){
+            if(c.name=="System.IO.BinaryReader" && m.name=="Read" && m.parameters.empty() && m.type==e->name)
+                return c.native_cpp+"::Read()->"+e->underlying;
+            if(c.name=="System.IO.BinaryWriter" && m.name=="Write" && m.parameters.size()==1 &&
+               m.parameters[0].type==e->name && m.type=="void")
+                return c.native_cpp+"::Write("+e->underlying+")->void";
+        }
+    }
+    return library_method_key(c,m);
 }
 std::string library_method_key(const bolt::Class& c,const Method& m){
     std::string key=c.native_cpp+"::"+(m.is_constructor?"$new":m.native_name.empty()?m.name:m.native_name)+"(";
@@ -59,8 +66,13 @@ std::uint64_t library_schema() noexcept {
     // compiler's operation names and lookup tables out of that runtime path.
     constexpr auto schema = [] {
         std::uint64_t hash = 14695981039346656037ull;
-        for (const auto op : operations) {
-            for (const unsigned char ch : op) {
+        // A new trailing operation is checked by br_library when invoked.
+        // Keep the fingerprint of the original dispatch contract so older
+        // executables can continue to run against an extended runtime.
+        constexpr std::size_t base_count=392;
+        static_assert(std::size(operations)>=base_count);
+        for (std::size_t i=0;i<base_count;++i) {
+            for (const unsigned char ch : operations[i]) {
                 hash ^= ch;
                 hash *= 1099511628211ull;
             }
@@ -89,7 +101,12 @@ std::string direct_extern_requirement(const Program&,const Method& m){
     const auto& symbol=m.native_name.empty()?m.name:m.native_name;
     auto letter=[](char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_';};
     if(symbol.empty()||!letter(symbol.front()))return label+" has an unsupported C symbol name";
-    for(char c:symbol)if(!letter(c)&&(c<'0'||c>'9'))return label+" has an unsupported C symbol name";
+    // Darwin x86-64 exposes its 64-bit inode ABI through versioned libc symbols.
+    std::string_view identifier=symbol;
+    if((m.token.at.file=="<bolt-stdlib>/System/BsdStreamApi.bolt" ||
+        m.token.at.file=="<bolt-stdlib>/System/IO/PosixDirectoryApi.bolt") && identifier.ends_with("$INODE64"))
+        identifier.remove_suffix(std::string_view("$INODE64").size());
+    for(char c:identifier)if(!letter(c)&&(c<'0'||c>'9'))return label+" has an unsupported C symbol name";
     auto scalar=[](const std::string& t){return is_numeric(t)||t=="bool"||t=="char"||is_pointer(t);};
     if(m.type!="void"&&m.type!="string"&&!scalar(m.type))return label+" returns unsupported C ABI type "+m.type;
     for(const auto& parameter:m.parameters){
@@ -133,7 +150,7 @@ std::string direct_requirement(const Program& p){
                 auto m=method_by_id(*c,e.resolved);
                 if(c->is_native){
                     if(!library_type_supported(*c))failure="native type "+c->name;
-                    else if(m&&!library_primitive_method(*c,*m)&&library_operation(library_method_key(*c,*m))<0)failure="native operation "+c->name+"."+m->name;
+                    else if(m&&!library_primitive_method(*c,*m)&&library_operation(library_method_key(p,*c,*m))<0)failure="native operation "+c->name+"."+m->name;
                 } else if(m&&m->is_extern){
                     if(auto reason=direct_extern_requirement(p,*m);!reason.empty())failure=reason;
                 }

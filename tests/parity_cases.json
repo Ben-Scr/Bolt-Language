@@ -31,6 +31,21 @@
     "stdout": ""
   },
   {
+    "name": "string-whitespace",
+    "file": "tests/native/string-whitespace.bolt",
+    "stdout": ""
+  },
+  {
+    "name": "contains-strings",
+    "file": "tests/native/contains-strings.bolt",
+    "stdout": ""
+  },
+  {
+    "name": "ordinal-strings",
+    "file": "tests/native/ordinal-strings.bolt",
+    "stdout": ""
+  },
+  {
     "name": "borrowed-string-join",
     "file": "tests/native/borrowed-string-join.bolt",
     "interpreter_unavailable": "raw pointer indexing or reinterpretation",

@@ -1,12 +1,14 @@
 #pragma once
 #include "Arena.hpp"
 #include "detail/RangeObserver.hpp"
+#include "detail/TextHash.hpp"
 #include <cstddef>
 #include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -38,6 +40,27 @@ public:
     template<class U> bool operator==(const DestinationAllocator<U>& other) const noexcept { return arena == other.arena; }
 };
 
+// Each field prepares its replacement in the destination allocator before
+// invoking the next one. Once they all succeed, unwinding commits using only
+// storage swaps and nonthrowing assignments. A failure destroys the snapshots.
+template<std::size_t I=0,class Destinations,class Sources,class Next>
+void stage_record_fields(const Destinations& destinations,const Sources& sources,Next& next) {
+    if constexpr (I==std::tuple_size_v<Destinations>) next();
+    else {
+        auto& destination=std::get<I>(destinations);
+        const auto& source=std::get<I>(sources);
+        auto rest=[&]{stage_record_fields<I+1>(destinations,sources,next);};
+        if constexpr (requires {destination.bolt_stage_copy(source,rest);})
+            destination.bolt_stage_copy(source,rest);
+        else {
+            static_assert(std::is_nothrow_copy_assignable_v<std::remove_reference_t<decltype(destination)>>);
+            auto saved=source;
+            rest();
+            destination=saved;
+        }
+    }
+}
+
 class String : public std::basic_string<char, std::char_traits<char>, DestinationAllocator<char>> {
     using Base = std::basic_string<char, std::char_traits<char>, DestinationAllocator<char>>;
     static auto allocator(const void* destination) { return DestinationAllocator<char>(memory::owner_of(destination)); }
@@ -49,12 +72,18 @@ public:
     String(std::string_view value) : Base(value.data(), value.size(), allocator(this)) {}
     String(const String& value) : Base(value.data(), value.size(), allocator(this)) {}
     String(String&& value) : String(static_cast<const String&>(value)) {}
+    template<class Next> void bolt_stage_copy(const String& source,Next& next) {
+        Base replacement(source.data(),source.size(),get_allocator());
+        next();
+        swap(replacement);
+        detail::RangeObserver::changed(this);
+    }
     String& operator=(const String& value) { Base::assign(value.data(), value.size()); detail::RangeObserver::changed(this); return *this; }
     String& operator=(String&& value) { return *this = static_cast<const String&>(value); }
     String& operator=(const std::string& value) { Base::assign(value.data(), value.size()); detail::RangeObserver::changed(this); return *this; }
     String& operator=(const char* value) { Base::assign(value); detail::RangeObserver::changed(this); return *this; }
     operator std::string() const { return std::string(data(), size()); }
-    std::size_t BoltHash() const { return std::hash<std::string_view>{}(std::string_view(data(), size())); }
+    std::uint64_t BoltHash() const noexcept { return detail::text_hash({data(), size()}); }
     friend bool operator==(const String& a, const String& b) { return a.compare(b) == 0; }
     friend auto operator<=>(const String& a, const String& b) { return a.compare(b) <=> 0; }
 };
@@ -66,7 +95,7 @@ template<class T, class... Args> T* owned_new(memory::Arena* arena, Args&&... ar
 
 template<class T, class... Args> T* arena_new(memory::Arena& arena, Args&&... args) {
     T* value = owned_new<T>(&arena, std::forward<Args>(args)...);
-    try { arena.add_root(value, [](void* p) { static_cast<T*>(p)->~T(); }); }
+    try { arena.add_typed_root(value); }
     catch (...) { value->~T(); throw; }
     return value;
 }

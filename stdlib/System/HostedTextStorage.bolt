@@ -1,0 +1,166 @@
+#if !BoltStandaloneCore && !BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)
+namespace Bolt.Runtime;
+
+// Allocate in the destination's arena and publish the replacement after copying.
+// The header holds the data pointer, byte length, capacity and flags. The flags
+// can also cache the scalar count. A trailing NUL follows the payload for C interop.
+static class HostedTextStorage
+{
+private:
+    byte* Allocate(byte* destination, ulong required, ulong& reserved, ulong& inArena) { return null; }
+    void Free(byte* allocation) {}
+    byte* ArenaOf(byte* address) { return null; }
+    void Changed(byte* slot) {}
+
+    bool HasReaders() { return false; }
+
+    byte* Header(byte* slot) { return *((byte**)slot); }
+    byte* Data(byte* h) { return *((byte**)h); }
+    ulong Size(byte* h) { return h == null ? 0ul : *((ulong*)&h[8]); }
+    ulong CombinedSize(ulong left, ulong right) {
+        if (right > ulong.MaxValue - left) throw System.OverflowException("String is too long.");
+        return left + right;
+    }
+    ulong Room(byte* h) {
+        if (h == null || (AtomicOps.Load(*((ulong*)&h[24])) & 3ul) != 0ul) return 0ul;
+        return *((ulong*)&h[16]) - Size(h);
+    }
+    byte* Create(byte* destination, ulong size, ulong capacity) {
+        if (capacity > ulong.MaxValue - 33ul) throw System.OverflowException("String is too long.");
+        ulong arena = 0ul;
+        ulong reserved = capacity + 33ul;
+        byte* h = Allocate(destination, size + 33ul, reserved, arena);
+        *((byte**)h) = &h[32];
+        *((ulong*)&h[8]) = size;
+        *((ulong*)&h[16]) = reserved - 33ul;
+        *((ulong*)&h[24]) = arena << 1;
+        h[32ul + size] = 0;
+        return h;
+    }
+    void Copy(byte* destination, byte* source, ulong count) {
+        for (ulong i = 0ul; i < count; i++) destination[i] = source[i];
+    }
+    void Commit(byte* destination, byte* replacement) {
+        byte* prior = Header(destination);
+        *((byte**)destination) = replacement;
+        if (HasReaders()) Changed(destination);
+        if (prior != null && (AtomicOps.Load(*((ulong*)&prior[24])) & 2ul) == 0ul) Free(prior);
+    }
+public:
+    void Drop(byte* slot) {
+        byte* h = Header(slot);
+        if (h != null) {
+            *((byte**)slot) = null;
+            if ((AtomicOps.Load(*((ulong*)&h[24])) & 2ul) == 0ul) Free(h);
+        }
+    }
+    // Construct in an uninitialized scratch slot with the final owner's arena.
+    void Stage(byte* destination, byte* source, byte* owner) {
+        byte* from = Header(source);
+        ulong size = Size(from);
+        byte* result = null;
+        if (size != 0ul) {
+            result = Create(owner,size,size);
+            Copy(Data(result),Data(from),size);
+        }
+        *((byte**)destination) = result;
+    }
+    void Clone(byte* destination, byte* source) {
+        if (destination == source) {
+            if (HasReaders()) Changed(destination);
+            return;
+        }
+        byte* h = Header(source);
+        if (h == null) { Commit(destination, null); return; }
+        Construct(destination, Data(h), Size(h));
+    }
+    void Take(byte* destination, byte* source) {
+        if (destination == source) return;
+        byte* h = Header(source);
+        if (h != null && ArenaOf(h) != ArenaOf(destination)) {
+            Clone(destination, source);
+            return;
+        }
+        *((byte**)source) = null;
+        Commit(destination, h);
+    }
+    void Construct(byte* destination, byte* bytes, ulong length) {
+        if (length != 0ul && bytes == null)
+            throw System.ArgumentNullException("UTF-8 bytes cannot be null when length is nonzero.");
+        byte* h = null;
+        if (length != 0ul) {
+            h = Create(destination, length, length);
+            Copy(Data(h), bytes, length);
+        }
+        Commit(destination, h);
+    }
+    byte* Expose(byte* slot, ulong& length) {
+        byte* h = Header(slot);
+        length = Size(h);
+        if (length == 0ul) return null;
+        ulong& state = *((ulong*)&h[24]);
+        ulong old = AtomicOps.Load(state);
+        while ((old & 1ul) == 0ul) {
+            ulong actual = AtomicOps.Cas(state, old, old | 1ul);
+            if (actual == old) break;
+            old = actual;
+        }
+        return Data(h);
+    }
+    // Collect widths before allocating, then publish after all aliased inputs have been read.
+    void Join(byte* destination, byte** parts, ulong count) {
+        ulong length = 0ul;
+        for (ulong i = 0ul; i < count; i++) length = CombinedSize(length, Size(parts[i]));
+        byte* h = null;
+        if (length > 0ul) {
+            h = Create(destination, length, length);
+            ulong at = 0ul;
+            for (ulong i = 0ul; i < count; i++) {
+                ulong n = Size(parts[i]);
+                if (n > 0ul) { Copy(&h[32ul + at], Data(parts[i]), n); at += n; }
+            }
+        }
+        Commit(destination, h);
+    }
+    ulong Append(byte* destination, byte* tail) {
+        byte* head = Header(destination);
+        ulong left = Size(head), right = Size(tail), length = CombinedSize(left, right);
+        ulong room = HasReaders() ? 0ul : Room(head);
+        if (head != null && right > 0ul && right <= room) {
+            // Room is only nonzero on an unexposed heap record.
+            AtomicOps.Exchange(*((ulong*)&head[24]), 0ul);
+            Copy(&head[32ul + left], Data(tail), right);
+            *((ulong*)&head[8]) = length;
+            head[32ul + length] = 0;
+            return room - right;
+        }
+        ulong capacity = length;
+        if (length > 0ul && left < (ulong.MaxValue - 33ul) / 2ul) {
+            ulong grown = left < 16ul ? 32ul : left * 2ul;
+            if (grown > capacity) capacity = grown;
+        }
+        byte* h = null;
+        if (length > 0ul) {
+            h = Create(destination, length, capacity);
+            if (left > 0ul) Copy(Data(h), Data(head), left);
+            if (right > 0ul) Copy(&h[32ul + left], Data(tail), right);
+        }
+        Commit(destination, h);
+        return HasReaders() ? 0ul : Room(Header(destination));
+    }
+    void Concat(byte* destination, byte* first, byte* second) {
+        if (destination == first) { Append(destination, Header(second)); return; }
+        ulong left = Size(Header(first)), right = Size(Header(second)), length = CombinedSize(left, right);
+        byte* h = null;
+        if (length > 0ul) {
+            h = Create(destination, length, length);
+            if (left > 0ul) Copy(Data(h), Data(Header(first)), left);
+            if (right > 0ul) Copy(&h[32ul + left], Data(Header(second)), right);
+        }
+        Commit(destination, h);
+    }
+    char NextScalar(byte* data, ulong length, ulong& at) {
+        return (char)StandaloneStrings.Decode(data, length, at);
+    }
+}
+#endif
