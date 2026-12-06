@@ -2232,9 +2232,11 @@ std::int32_t br_runtime(BrContext* c,const char* site,std::int32_t mode,const vo
     const std::string s(text(source));
     bolt::PreprocessorOptions preprocessing;
     if(mode<3){
-        if(mode==0)result=bolt::detail::execute_statements_nested(s,parent.options,preprocessing,std::cin,std::cout,parent.budget);
-        else if(mode==1)result=bolt::detail::execute_program_nested(s,parent.options,preprocessing,std::cin,std::cout,parent.budget);
-        else result=bolt::detail::execute_file_nested(bolt::path_from_utf8(s),parent.options,preprocessing,std::cin,std::cout,parent.budget);
+        auto& input=parent.input?*parent.input:std::cin;
+        auto& output=parent.output?*parent.output:std::cout;
+        if(mode==0)result=bolt::detail::execute_statements_nested(s,parent.options,preprocessing,input,output,parent.budget);
+        else if(mode==1)result=bolt::detail::execute_program_nested(s,parent.options,preprocessing,input,output,parent.budget);
+        else result=bolt::detail::execute_file_nested(bolt::path_from_utf8(s),parent.options,preprocessing,input,output,parent.budget);
     } else {
         bolt::JitOptions options;options.execution=parent.options;options.input=parent.input;options.output=parent.output;
         if(mode==3)result=bolt::detail::jit_statements_nested(s,std::move(options),parent.budget);

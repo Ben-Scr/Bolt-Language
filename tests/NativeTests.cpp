@@ -1231,6 +1231,16 @@ public:
         output("jit-statements-call","Print(Runtime.ExecuteJit(\"Print(21*2);\"));","42\n0\n");
         output("jit-full-program-call","Print(Runtime.ExecuteProgramJit(\"static class Program {public:int Main(){return 17;}}\"));","17\n");
         output("jit-file-call","Print(Runtime.ExecuteFileJit(\"tests/cases/RuntimeBudgetChild.bolt\"));","0\n");
+        test(prefix+"interpreter-children-inherit-native-streams",[&]{
+            const auto source=wrap(R"BOLT(
+                Runtime.Execute("Print(Console.ReadLine());");
+                Runtime.ExecuteProgram("static class Program {public: void Main(){Print(Console.ReadLine());}}");
+                Runtime.ExecuteFile("tests/cases/RuntimeStreamChild.bolt");
+                Print(Console.ReadLine());
+            )BOLT");
+            const std::string lines="statement\nprogram\nfile\nparent\n";
+            check(execute(source,lines)==lines,"nested interpreter did not use the parent's input and output");
+        });
         test(prefix+"runtime-children-share-step-budget",[&]{
             const std::vector<std::string> calls={
                 R"BOLT(Runtime.Execute("int n=0;for(int i=0;i<1000;i++)n+=i;" );)BOLT",
