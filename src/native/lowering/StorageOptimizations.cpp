@@ -473,6 +473,63 @@ static bool utf8_store_index(const Expr& e) {
         e.args.size() == 1 && integer_local(*e.args[0]));
 }
 
+// A slot allocated in this block cannot acquire a new observer during a loop
+// whose control and complete edit body use only ordinary scalar locals.
+void Builder::find_private_utf8_loops(const Stmt& scope) {
+    using S = Stmt::Kind;
+    if (!lower.core() || !lower.options.optimize_loops || lower.module.instrument_budget) return;
+    if (std::none_of(scope.statements.begin(),scope.statements.end(),[&](const StmtPtr& s) {
+            return s->kind == S::For && needs_utf8_edit_cache(*s);
+        })) return;
+    std::unordered_set<std::size_t> slots;
+    auto inspect = [&](auto&& self, const Expr& e) -> void {
+        if (e.kind == K::Lambda || e.lambda) slots.clear();
+        if (e.kind == K::Name && e.binding == B::Local) slots.erase(e.local_id);
+        if (e.arena) self(self,*e.arena);
+        for (const auto& a : e.args) self(self,*a);
+    };
+    auto visit = [&](auto&& self, const Stmt& st) -> void {
+        const auto* e = st.expression.get();
+        // Built-in assignment or concatenation reads the RHS by value and
+        // does not return its destination slot when its result is discarded.
+        if (st.kind == S::Expression && e && e->kind == K::Assign && e->binding == B::None &&
+            (e->text == "=" || e->text == "+=") && e->args.size() == 2 &&
+            e->args[0]->kind == K::Name && e->args[0]->binding == B::Local && e->args[0]->type == "string") {
+            if (e->arena) inspect(inspect,*e->arena);
+            const auto& rhs = *e->args[1];
+            if (rhs.kind != K::Name || rhs.binding != B::Local || rhs.type != "string") inspect(inspect,rhs);
+        } else if (e && !(st.kind == S::Variable && st.type == "string" && e->kind == K::Name &&
+                          e->binding == B::Local && e->type == "string")) {
+            inspect(inspect,*e);
+        }
+        for (const auto* part : {st.condition.get(), st.increment.get()}) if (part) inspect(inspect,*part);
+        for (const auto* sub : {st.init.get(),st.body.get(),st.alternative.get()}) if (sub) self(self,*sub);
+        for (const auto& sub : st.statements) self(self,*sub);
+    };
+    for (const auto& node : scope.statements) {
+        const auto& st = *node;
+        if (!slots.empty() && st.kind == S::For && st.init && st.init->kind == S::Variable &&
+            is_integer(st.init->type) && st.init->expression && pure_scalar_value(*st.init->expression) &&
+            st.condition && pure_scalar_value(*st.condition) && st.increment && st.increment->binding == B::None &&
+            st.increment->kind == K::Postfix && st.increment->args.size() == 1 &&
+            (st.increment->text == "++" || st.increment->text == "--") &&
+            integer_local(*st.increment->args[0]) && st.body && st.body->kind == S::Block &&
+            !st.body->statements.empty()) {
+            const auto& first = *st.body->statements.front();
+            const auto* e = first.expression.get();
+            if (first.kind == S::Variable && first.type == "byte[]" && e && e->kind == K::Call &&
+                e->binding == B::Builtin && e->owner == "String" && e->text == "ToUtf8" &&
+                e->args.size() == 1 && e->args[0]->kind == K::Member && e->args[0]->args.size() == 1) {
+                const auto& local = *e->args[0]->args[0];
+                if (local.kind == K::Name && local.binding == B::Local && slots.contains(local.local_id))
+                    private_utf8_loops.emplace(&st,local.local_id);
+            }
+        }
+        if (!slots.empty()) visit(visit,st);
+        if (st.kind == S::Variable && st.type == "string") slots.insert(st.local_id);
+    }
+}
+
 // Reserve the proof inside the loop's lifetime. The detailed use and escape
 // checks run on the actual snapshot before any rewrite is emitted.
 bool Builder::needs_utf8_edit_cache(const Stmt& loop) const {
@@ -548,13 +605,15 @@ bool Builder::single_utf8_edit(const Stmt& scope,std::size_t start,std::size_t f
     }
     const auto* strings = lower.program.find_class("Bolt.Runtime.StandaloneStrings");
     if (!strings) return false;
-    const auto arity = lower.core() ? 5u : 3u;
+    const bool isolated = lower.core() && start == 0 && utf8_edit_cache.data;
+    const auto arity = isolated ? 6u : lower.core() ? 5u : 3u;
     const auto edit = std::find_if(strings->methods.begin(),strings->methods.end(),[&](const Method& m) {
         return m.name == "EditUtf8Byte" && m.parameters.size() == arity;
     });
     if (edit == strings->methods.end()) return false;
     const auto text_slot=locals.at(source.local_id);
-    const auto length=byte_length(text_slot).value;
+    const auto length = isolated ? converted({"ulong",utf8_edit_cache.byte_count},"int").value
+                                 : byte_length(text_slot).value;
     for (auto i=start+1;i+1<finish;++i) statement(*statements[i]);
     const auto index=expression(pos).value;
     at=dest.token.at;
@@ -565,6 +624,7 @@ bool Builder::single_utf8_edit(const Stmt& scope,std::size_t start,std::size_t f
     if (lower.core()) {
         args.push_back(utf8_edit_cache.text);
         args.push_back(utf8_edit_cache.count);
+        if (isolated) args.push_back(utf8_edit_cache.data);
     }
     const auto count = call(method_symbol(*strings,*edit),lower.core()?Type::I32:Type::Void,std::move(args),true,false);
     if (lower.core()) for (const auto* read : lengths) forwarded_utf8_reads.emplace(read,count);

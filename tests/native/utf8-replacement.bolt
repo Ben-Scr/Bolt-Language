@@ -20,6 +20,49 @@ public:
                Values.Hash<string>(value) == Values.Hash<string>("aZäcd");
     }
 
+    bool PrivateLoopReentry() {
+        string[] seeds = {"0é", "éx", "0😀ÿ", "test"};
+        string completed = "";
+        int lengthSum = 0, rejected = 0;
+        for (int group = 0; group < 4; group++) {
+            try {
+                string text = seeds[group];
+                string original = text;
+                for (int round = 0; round < 4; round++) {
+                    byte[] edit = text.ToUtf8();
+                    int position = 0;
+                    edit[position] = (byte)(65 + round);
+                    text = string.FromUtf8(edit);
+                    lengthSum += text.Length;
+                }
+                if (original != seeds[group]) return false;
+                completed += text;
+            } catch (FormatException& e) {
+                if (group != 1) return false;
+                rejected++;
+            }
+        }
+        return completed == "DéD😀ÿDest" && lengthSum == 36 && rejected == 1;
+    }
+
+    int ChangeInIncrement(int round, string& current, string& held) {
+        if (round == 0) { held = current; current = "0xy"; }
+        return round + 1;
+    }
+    bool ObservableLoopControl() {
+        string text = "0é";
+        string kept = "";
+        int total = 0;
+        for (int round = 0; round < 3; round = ChangeInIncrement(round,text,kept)) {
+            byte[] edit = text.ToUtf8();
+            int position = 0;
+            edit[position] = (byte)(65 + round);
+            text = string.FromUtf8(edit);
+            total += text.Length;
+        }
+        return total == 8 && text == "Cxy" && kept == "Aé";
+    }
+
     bool OwnedEdits() {
         string text = "0é", saved = "";
         string[] expected = {"0é","Aé","Bé","Cé"};
@@ -254,7 +297,7 @@ public:
         byte[] empty = new byte[0];
         value = string.FromUtf8(empty);
         Print(ok && value.Length == 0 && value.ByteLength == 0 &&
-              LargeReplacement(4095) && LargeReplacement(4096) && LargeReplacement(4097) && TrackedEdits() && LoopEditProof() && OwnedEdits() &&
+              LargeReplacement(4095) && LargeReplacement(4096) && LargeReplacement(4097) && TrackedEdits() && LoopEditProof() && OwnedEdits() && PrivateLoopReentry() && ObservableLoopControl() &&
 #ifdef BoltStandaloneCore
               ActiveRange() &&
 #endif

@@ -677,51 +677,87 @@ public:
     }
 }
 
-public static class Base64Encoding
+static class Base64Decoder
 {
 private:
-    // Complete ASCII quartets normally need a single read of each input byte.
-    // A zero table entry requests the whitespace and diagnostic path below.
-    byte[] TryDecodeQuartets(const byte[]& input)
+    // Bits 0..5 hold a sextet. Bit 6 marks the URL-only aliases '-' and '_'.
+    // Invalid bytes have bit 7 set. URL mode also accepts the standard '+' and '/'.
+    static const byte[] Sextets = {
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 62, 255, 126, 255, 63,
+        52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 255, 255, 255, 255, 255, 255,
+        255, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+        15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 255, 255, 255, 255, 127,
+        255, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+        41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255
+    };
+public:
+    // Decode contiguous ASCII. The caller handles whitespace and reports any errors.
+    byte[] TryDecode(const string& text, bool url)
     {
-        int count = input.Length;
-        int padding = input[count - 1] == (byte)'=' ? (input[count - 2] == (byte)'=' ? 2 : 1) : 0;
-        int groups = count / 4;
-        byte[] result = new byte[groups * 3 - padding];
-        byte[] values = new byte[256];
-        for (int i = 0; i < 26; i++) {
-            values[(int)'A' + i] = (byte)(i + 1);
-            values[(int)'a' + i] = (byte)(i + 27);
+#ifdef BoltStandaloneCore
+        ulong size = 0ul;
+        byte* input = Bolt.Runtime.TypedMemory.TextData(text, size);
+        if (size == 0ul || size > (ulong)int.MaxValue) return new byte[0];
+        int count = (int)size;
+#else
+        int count = text.Length;
+        if (count == 0 || text.ByteLength != count) return new byte[0];
+        byte[] input = text.ToUtf8();
+#endif
+        int remainder = count & 3;
+        if (remainder == 1 || (!url && remainder != 0)) return new byte[0];
+        int digits = count;
+        if (input[digits - 1] == (byte)'=') digits--;
+        if (digits > 0 && input[digits - 1] == (byte)'=') digits--;
+        int missing = (4 - remainder) & 3;
+        if (count - digits + missing > 2) return new byte[0];
+
+        int groups = digits / 4;
+        int tail = digits & 3;
+        int outputSize = groups * 3 + (tail == 0 ? 0 : tail - 1);
+        byte[] result = new byte[outputSize];
+#ifdef BoltStandaloneCore
+        byte* output = &result[0];
+        byte* table = Bolt.Runtime.TypedMemory.ArrayData(Sextets, 0);
+#else
+        byte[]& output = result;
+        const byte[]& table = Sextets;
+#endif
+        int invalidMask = url ? 128 : 192;
+        for (int group = 0; group < groups; group++) {
+            int from = group * 4, to = group * 3;
+            int a = table[input[from]], b = table[input[from + 1]];
+            int c = table[input[from + 2]], d = table[input[from + 3]];
+            if (((a | b | c | d) & invalidMask) != 0) return new byte[0];
+            output[to] = (byte)(((a & 63) << 2) | ((b & 63) >> 4));
+            output[to + 1] = (byte)(((b & 15) << 4) | ((c & 63) >> 2));
+            output[to + 2] = (byte)(((c & 3) << 6) | (d & 63));
         }
-        for (int i = 0; i < 10; i++) values[(int)'0' + i] = (byte)(i + 53);
-        values[(int)'+'] = (byte)63;
-        values[(int)'/'] = (byte)64;
-        int complete = groups - (padding != 0 ? 1 : 0);
-        for (int g = 0; g < complete; g++) {
-            int from = g * 4;
-            int to = g * 3;
-            int d = (int)values[input[from + 3]] - 1;
-            int c = (int)values[input[from + 2]] - 1;
-            int b = (int)values[input[from + 1]] - 1;
-            int a = (int)values[input[from]] - 1;
-            if ((a | b | c | d) < 0) return new byte[0];
-            result[to + 2] = (byte)(((c & 3) << 6) | d);
-            result[to + 1] = (byte)(((b & 15) << 4) | (c >> 2));
-            result[to] = (byte)((a << 2) | (b >> 4));
-        }
-        if (padding != 0) {
-            int from = count - 4;
-            int to = complete * 3;
-            int a = (int)values[input[from]] - 1;
-            int b = (int)values[input[from + 1]] - 1;
-            int c = padding == 2 ? 0 : (int)values[input[from + 2]] - 1;
-            if ((a | b | c) < 0) return new byte[0];
-            result[to] = (byte)((a << 2) | (b >> 4));
-            if (padding == 1) result[to + 1] = (byte)(((b & 15) << 4) | (c >> 2));
+        if (tail != 0) {
+            int from = groups * 4, to = groups * 3;
+            int a = table[input[from]], b = table[input[from + 1]];
+            int c = tail == 3 ? table[input[from + 2]] : 0;
+            if (((a | b | c) & invalidMask) != 0) return new byte[0];
+            output[to] = (byte)(((a & 63) << 2) | ((b & 63) >> 4));
+            if (tail == 3) output[to + 1] = (byte)(((b & 15) << 4) | ((c & 63) >> 2));
         }
         return result;
     }
+}
 
+public static class Base64Encoding
+{
+private:
     int Value(char c)
     {
         if (c >= 'A' && c <= 'Z') return (int)c - (int)'A';
@@ -740,14 +776,8 @@ public:
 
     byte[] Decode(const string& text)
     {
-        int size = text.Length;
-        // Eight quartets amortize the byte lookup table. A scalar count up to
-        // this limit also guarantees ByteLength fits an int for any UTF-8 text.
-        if (size >= 32 && size <= int.MaxValue / 4 && (size & 3) == 0 && text.ByteLength == size) {
-            byte[] ascii = text.ToUtf8();
-            byte[] decoded = TryDecodeQuartets(ascii);
-            if (decoded.Length != 0) return decoded;
-        }
+        byte[] decoded = Base64Decoder.TryDecode(text, false);
+        if (decoded.Length != 0) return decoded;
         char[] compact = text.ToCharArray();
         int useful = 0;
         // Text produced by Encode has no whitespace and needs no writes.
@@ -819,6 +849,8 @@ public:
 
     byte[] Decode(const string& value)
     {
+        byte[] decoded = Base64Decoder.TryDecode(value, true);
+        if (decoded.Length != 0) return decoded;
         string text = value.Replace('-', '+').Replace('_', '/');
         int remainder = text.Length & 3;
         if (remainder == 1) throw FormatException("Invalid Base64URL length.");

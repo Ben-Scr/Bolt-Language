@@ -1,0 +1,29 @@
+import System.Text
+static class Program {
+public:
+    void Main() {
+        int[] digits = { 16, 18, 255, 254, 2048, 2047, 4094, 4096 };
+        byte[] standard = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".ToUtf8();
+        byte[] url = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".ToUtf8();
+        string[] texts = new string[digits.Length];
+        for (int slot = 0; slot < digits.Length; slot++) {
+            int count = digits[slot];
+            int padding = (slot & 1) == 0 ? ((4 - (count & 3)) & 3) : 0;
+            byte[] text = new byte[count + padding];
+            for (int i = 0; i < count; i++) {
+                int value = (i * 29 + (i >> 3) + slot * 11) & 63;
+                text[i] = (slot & 1) == 0 ? standard[value] : url[value];
+            }
+            for (int i = count; i < text.Length; i++) text[i] = (byte)'=';
+            texts[slot] = string.FromUtf8(text);
+        }
+        long total = 0l;
+        for (int round = 0; round < 4096; round++) {
+            int slot = round & 7;
+            byte[] bytes = (slot & 1) == 0 ? Base64Encoding.Decode(texts[slot]) : Base64UrlEncoding.Decode(texts[slot]);
+            int n = bytes.Length;
+            total += n + bytes[0] + bytes[(round * 17) % n] + bytes[n - 1];
+        }
+        Print(total);
+    }
+}

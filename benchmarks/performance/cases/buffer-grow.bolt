@@ -1,0 +1,29 @@
+import Bolt.Runtime
+
+static class Program {
+public:
+    void Main() {
+        ulong sum = 0ul;
+#ifndef BenchSelfAppend
+        Buffer<int> source;
+        source.Reserve(128);
+        for (int i = 0; i < 128; i++) source.Add(i * 23 + 3);
+#endif
+        for (int pass = 0; pass < 4194304; pass++) {
+            int retained = 64 + (pass & 31);
+            int copied = 32 + (pass & 15);
+            int offset = (pass * 13) & 15;
+            Buffer<int> dest;
+            dest.Reserve(retained);
+            for (int i = 0; i < retained; i++) dest.Add((pass * 7 + i * 17) & 65535);
+#ifdef BenchSelfAppend
+            dest.AppendBuffer(offset, copied, dest);
+#else
+            source[offset] = pass;
+            dest.AppendBuffer(offset, copied, source);
+#endif
+            for (int i = 0; i < dest.Length; i++) sum += (ulong)dest[i];
+        }
+        Print(sum);
+    }
+}

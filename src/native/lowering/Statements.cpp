@@ -208,6 +208,7 @@ void Builder::ordinary_for(const Stmt& s, std::int32_t proven_stride, bool keep_
     if (lower.options.optimize_loops && !lower.module.instrument_budget && !keep_rolled &&
         fn.blocks.size()-cond <= 24 && bitwise_recurrence(*s.body)) unroll = 16;
     jump(cond,keep_rolled ? 1 : unroll);
+    if (remainder_cursor) fn.blocks[current].code.back().text = "affine remainder";
     current = done; drop_since(first);
 }
 
@@ -218,7 +219,15 @@ void Builder::statement(const Stmt& s){
     const auto array_views = s.kind == S::For || s.kind == S::While ? loop_array_views(s) : std::vector<std::size_t>{};
     const auto outer_utf8_cache = utf8_edit_cache;
     const bool cache_utf8 = (s.kind == S::For || s.kind == S::While) && needs_utf8_edit_cache(s);
-    if (cache_utf8) utf8_edit_cache = {s.body.get(), temp("string"), alloc(4)};
+    if (cache_utf8) {
+        utf8_edit_cache = {s.body.get(), temp("string"), alloc(4)};
+        if (const auto it = private_utf8_loops.find(&s); it != private_utf8_loops.end()) {
+            const auto header = text_header(load(Type::Ptr,locals.at(it->second)));
+            utf8_edit_cache.byte_count = load(Type::I64,offset(header,offsetof(BrTextHeader,size)));
+            utf8_edit_cache.data = alloc(8,false);
+            store(utf8_edit_cache.data,null());
+        }
+    }
     switch(s.kind){
     case S::Declarations:for(const auto& child:s.statements)statement(*child);break;
     case S::Block: {
@@ -227,6 +236,7 @@ void Builder::statement(const Stmt& s){
         find_list_projections(s);
         find_private_record_buffers(s);
         find_private_arrays(s);
+        find_private_utf8_loops(s);
         prove_counted_additions(s);
         const auto first = cleanup.size();
         for (std::size_t i = 0; i < s.statements.size() && !ended();) {

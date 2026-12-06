@@ -362,11 +362,20 @@ public:
         ReleaseText(Ptr(dest,0ul)); Put(dest,0ul,header);
     }
     byte* NewText(ulong size,Region* region) {
-        if(size==0ul || size>ulong.MaxValue-33ul)return null;
-        byte* p=Storage(region,33ul+size);
-        if(p!=null) { Put(p,0ul,&p[32ul]); WordSet(p,24ul,0ul); WordSet(p,8ul,size); WordSet(p,16ul,region==null ? 1ul : 9223372036854775809ul); }
+        return AllocateText(size,region,false);
+    }
+private:
+    byte* AllocateText(ulong size,Region* region,bool overwritePayload) {
+        if(size==0ul || size>MemoryOps.MaximumSize()-33ul)return null;
+        byte* p=overwritePayload && region==null ? AllocateUninitialized(33ul+size) : Storage(region,33ul+size);
+        if(p!=null){
+            Put(p,0ul,&p[32ul]);WordSet(p,8ul,size);
+            WordSet(p,16ul,region==null ? 1ul : 9223372036854775809ul);WordSet(p,24ul,0ul);
+            if(overwritePayload)p[32ul+size]=0;
+        }
         return p;
     }
+public:
     void ReleaseExceptionText(StandaloneExceptionValue* value) {
         ReleaseText(value->Message);
         ReleaseText(value->StackTrace);
@@ -464,7 +473,8 @@ public:
             Put(result,0ul,&scratch[16ul]);WordSet(result,8ul,size);
             scratch[16ul+size]=0;
         }else{
-            result=NewText(size,RegionOf(ctx,dest));
+            // The copy loop fills every payload byte before this header becomes visible.
+            result=AllocateText(size,RegionOf(ctx,dest),true);
             if(result==null && size!=0ul){OutOfMemory(ctx,site);return null;}
         }
         if(result!=null){
@@ -790,7 +800,7 @@ public:
     void br_array_shape(byte* ctx,byte* site,byte* type,byte* dest,ulong* dims,ulong rank,int initialize) {
         ArrayInto(ctx,site,type,dest,dims,rank,RegionOf(ctx,dest));
     }
-    void ArrayInto(byte* ctx,byte* site,byte* type,byte* dest,ulong* dims,ulong rank,Region* region,bool snapshot=false,bool reservePlain=false) {
+    void ArrayInto(byte* ctx,byte* site,byte* type,byte* dest,ulong* dims,ulong rank,Region* region,bool snapshot=false) {
         byte* element=Ptr(type,16ul);ulong stride=Word(element,8ul),count=1ul;
         for(ulong i=0ul;i<rank;i++)if(dims[i]==0ul)count=0ul;
         if(count!=0ul)for(ulong i=0ul;i<rank;i++){
@@ -807,9 +817,8 @@ public:
             prefix+=8ul;
             if(h==null)h=AllocateUninitialized(prefix+bytes);
             if(h!=null)WordSet(h,32ul,bytes);
-        }else if(region==null && (snapshot || reservePlain)){
-            // Snapshots overwrite all elements before publication. A reservation
-            // exposes only the copied prefix until Add initializes another slot.
+        }else if(region==null && snapshot){
+            // Snapshots overwrite all elements before publication.
             h=AllocateUninitialized(prefix+bytes);
         }else h=Storage(region,prefix+bytes);
         if(h==null){OutOfMemory(ctx,site);return;}
@@ -1027,7 +1036,8 @@ public:
         }
         return ScalarHash(value,size);
     }
-    byte* ReserveBuffer(byte* ctx,byte* site,byte* type,byte* slot,ulong required,bool grow) {
+    byte* ReserveBuffer(byte* ctx,byte* site,byte* type,byte* slot,ulong required,bool grow,
+                        byte* suffix=null,ulong appended=0ul) {
         byte* h=Ptr(slot,0ul);ulong capacity=h==null ? 0ul : Word(h,16ul);
         if(required<=capacity)return h;
         if(required>2147483647ul){Error(ctx,site,Ptr(ctx,72ul),null);return null;}
@@ -1035,11 +1045,28 @@ public:
             ulong next=capacity*2ul;if(next<4ul)next=4ul;
             if(next>2147483647ul)next=2147483647ul;if(required<next)required=next;
         }
+        byte* element=Ptr(type,16ul);
+        ulong stride=Word(element,8ul),count=Count(h);
         byte* replacement=null;
-        ArrayInto(ctx,site,type,(byte*)&replacement,&required,1ul,RegionOf(ctx,slot),false,BitwiseElement(Ptr(type,16ul)));
-        if(replacement==null)return null;
-        ulong count=Count(h);WordSet(replacement,8ul,count);
-        if(count!=0ul)Bytes(Ptr(replacement,0ul),Ptr(h,0ul),count*Word(Ptr(type,16ul),8ul));
+        Region* region=RegionOf(ctx,slot);
+        if(BitwiseElement(element) && region==null){
+            // Buffer storage has the one-dimensional sequence header followed by capacity elements.
+            ulong prefix=32ul,maximum=sizeof(byte*)==4 ? 4294967295ul : 9223372036854775807ul;
+            if(stride==0ul || required>(maximum-prefix)/stride){Error(ctx,site,Ptr(ctx,72ul),null);return null;}
+            replacement=AllocateUninitialized(prefix+required*stride);
+            if(replacement==null){OutOfMemory(ctx,site);return null;}
+            Put(replacement,0ul,&replacement[prefix]);
+            WordSet(replacement,16ul,required);WordSet(replacement,24ul,required);
+        }else{
+            ArrayInto(ctx,site,type,(byte*)&replacement,&required,1ul,region);
+            if(replacement==null)return null;
+        }
+        byte* data=Ptr(replacement,0ul);
+        if(count!=0ul)Bytes(data,Ptr(h,0ul),count*stride);
+        // On a growing plain append, suffix can point into the old allocation.
+        // Copy it into its final slot while that allocation and all aliases are live.
+        if(appended!=0ul)Bytes(&data[count*stride],suffix,appended*stride);
+        WordSet(replacement,8ul,count+appended);
         Mutated(ctx,slot);Put(slot,0ul,replacement);FreeStorage(h);return replacement;
     }
     // Stage incoming values before growth: the argument may point into this buffer.
@@ -1060,6 +1087,10 @@ public:
                 }
             }
             WordSet(current,8ul,count+length);Mutated(ctx,slot);return;
+        }
+        if(at==count && BitwiseElement(element)){
+            ReserveBuffer(ctx,site,type,slot,count+length,true,input,length);
+            return;
         }
         byte* staged=null;br_array(ctx,site,type,(byte*)&staged,length,0);
         if(staged==null)return;

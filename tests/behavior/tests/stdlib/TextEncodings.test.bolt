@@ -31,6 +31,18 @@ private:
         Assert.Equal("AKv_", Base64UrlEncoding.Encode(bytes));
         Assert.Equal("Zg", Base64UrlEncoding.Encode("f".ToUtf8()));
 
+        Assert.Equal("f", string.FromUtf8(Base64UrlEncoding.Decode("Zg")));
+        Assert.Equal("f", string.FromUtf8(Base64UrlEncoding.Decode("Zg=")));
+        Assert.Equal("f", string.FromUtf8(Base64UrlEncoding.Decode("Zg==")));
+        Assert.Equal("FBFFFF", HexEncoding.Encode(Base64UrlEncoding.Decode("-_//")));
+        Assert.Equal("FFFF", HexEncoding.Encode(Base64UrlEncoding.Decode("__8")));
+        Assert.Equal("f", string.FromUtf8(Base64UrlEncoding.Decode(" Zg==   ")));
+        ExpectFormatError(() => { Base64UrlEncoding.Decode("Z g"); }, "URL padding uses the original length");
+        ExpectFormatError(() => { Base64UrlEncoding.Decode("A"); }, "Accepted a single URL digit");
+        ExpectFormatError(() => { Base64UrlEncoding.Decode("Z==="); }, "Accepted excessive padding");
+        ExpectFormatError(() => { Base64Encoding.Decode("__8="); }, "Accepted URL digits in standard Base64");
+        ExpectFormatError(() => { Base64Encoding.Decode("AA\0A"); }, "Accepted an embedded NUL");
+
         string[] invalid = ["=AAA", "AA=A", "AA==AAAA", "λAAA", "abc"];
         for (string text : invalid)
             ExpectFormatError(() => { Base64Encoding.Decode(text); }, "Accepted invalid Base64: " + text);
@@ -55,6 +67,9 @@ private:
             string url = standard[k].Replace("+", "-").Replace("/", "_");
             Assert.Equal(url, Base64UrlEncoding.Encode(bytes, true));
             Assert.Equal(url.Substring(0, (n * 4 + 2) / 3), Base64UrlEncoding.Encode(bytes));
+            Assert.Equal(standard[k], Base64Encoding.Encode(Base64Encoding.Decode(standard[k])));
+            Assert.Equal(standard[k], Base64Encoding.Encode(Base64UrlEncoding.Decode(url)));
+            Assert.Equal(standard[k], Base64Encoding.Encode(Base64UrlEncoding.Decode(Base64UrlEncoding.Encode(bytes))));
             string hex = digits.Substring(0, n * 2);
             Assert.Equal(hex, HexEncoding.Encode(bytes));
             Assert.Equal(hex.ToLower(), HexEncoding.Encode(bytes, false));

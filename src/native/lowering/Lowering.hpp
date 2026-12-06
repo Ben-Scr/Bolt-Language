@@ -69,7 +69,9 @@ public:
     struct ElementTag { std::string storage,type; };
     std::unordered_map<Reg,ElementTag> element_tags;
     std::pair<const Expr*, Reg> loop_edit_ranges{};
-    struct Utf8EditCache { const Stmt* scope=nullptr; Reg text=0,count=0; };
+    struct Utf8EditCache { const Stmt* scope=nullptr; Reg text=0,count=0,data=0,byte_count=0; };
+    std::unordered_map<const Stmt*,std::size_t> private_utf8_loops;
+    void find_private_utf8_loops(const Stmt& scope);
     Utf8EditCache utf8_edit_cache;
     bool needs_utf8_edit_cache(const Stmt& loop) const;
     std::unordered_map<const Expr*,Reg> forwarded_utf8_reads;

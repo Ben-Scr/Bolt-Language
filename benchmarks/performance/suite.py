@@ -23,6 +23,7 @@ CASES = {
     "linked-list-contains": "268296192",
     "span-copy": "1976072422110",
     "text-encoding": "1825623425",
+    "base64-decode": "6423424",
     "base64url-encode": "11421458",
     "ascii-utf8-decode": "68131134",
     "struct-copy-small": "441344",
@@ -88,10 +89,12 @@ TUNED_REFERENCES = {
     "dictionary-string-cached": "dictionary-string",
 }
 CASES.update({name: CASES[original] for name, original in TUNED_REFERENCES.items()})
-# Both controls append from Buffer<T>. One copies from a sibling, one from itself.
+# Compare sibling and self appends both with spare capacity and with forced growth.
 APPEND_BUFFER_CONTROLS = {
     "buffer-append-sibling-long": "5250829785890",
     "buffer-append-self-long": "11175423191026",
+    "buffer-grow-sibling-long": "85788045883396",
+    "buffer-grow-self-long": "16355002679296",
 }
 CASES.update(APPEND_BUFFER_CONTROLS)
 DEFAULT_CASES = ("arithmetic", "pointers", "memory", "buffer")
@@ -114,6 +117,7 @@ LONG_FIXTURES = {
 # Longer inputs for short operations and strongly optimized C references.
 # The regular --all suite uses the original bounds and fixed answers.
 SUSTAINED_BOUNDS = {
+    "base64-decode": (b"round < 4096;", b"round < 262144;"),
     "string-concat": (b"i < 500000;", b"i < 16000000;"),
     "array-equality": (b"i < 20000;", b"i < 2000000;"),
     "string-affixes": (b"i < 2000000;", b"i < 200000000;"),
@@ -128,6 +132,7 @@ SUSTAINED_BOUNDS = {
     "struct-zero": (b"frame < 256;", b"frame < 4096;"),
 }
 SUSTAINED_CASES = {
+    "base64-decode": "411122998",
     "string-concat": "3195341731",
     "array-equality": "1000000",
     "string-affixes": "300000000",
@@ -203,7 +208,7 @@ def build(case, profile, cc, bolt, directory, args, *, collect_codegen=True):
         # The same C fixture also has a portable scalar path.
         fixture = "list-search-avx2"
     if case in APPEND_BUFFER_CONTROLS:
-        fixture = "buffer-append"
+        fixture = "buffer-grow" if case.startswith("buffer-grow-") else "buffer-append"
     source = ROOT / "cases" / (fixture + extension)
     src = local / (case + extension)
     body = source.read_bytes()
@@ -213,7 +218,7 @@ def build(case, profile, cc, bolt, directory, args, *, collect_codegen=True):
         if body.count(write_value) != 1:
             raise ValueError(f"expected the UTF-8 write value in {source.name}")
         body = body.replace(write_value, b"65 + ((round + (round >> 12)) & 15)")
-    if case == "buffer-append-self-long":
+    if case in {"buffer-append-self-long", "buffer-grow-self-long"}:
         body = b"#define BenchSelfAppend\n" + body
     if avx_search and case == "list-search-u64":
         body = b"#define BENCH_WIDE_SEARCH 1\n" + body

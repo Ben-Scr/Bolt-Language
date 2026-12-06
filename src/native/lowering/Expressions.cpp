@@ -177,8 +177,6 @@ Value Builder::join_strings(const std::vector<const Expr*>& parts,const Location
     if (local_bytes) {
         // The owning result tracks only the heap fallback. A stack header
         // never enters normal string copy, assignment or destruction.
-        constexpr std::size_t capacity = 64;
-        const auto scratch = alloc(sizeof(BrTextHeader) + capacity + 1,false);
         // Inline short fragments from literals or private, read-only literal tables.
         // Keep the shared copy loop for standalone joins with unknown fragment sizes.
         const auto short_part = [&](const Expr* part) {
@@ -188,6 +186,10 @@ Value Builder::join_strings(const std::vector<const Expr*>& parts,const Location
         };
         const bool inline_join = !lower.core() ||
             (parts.size() <= 8 && std::all_of(parts.begin(),parts.end(),short_part));
+        // The inline path holds up to eight 8-byte fragments. Variable-sized
+        // standalone joins have up to 256 payload bytes in each of eight frame slots.
+        const std::size_t capacity = inline_join ? 64 : 256;
+        const auto scratch = alloc(sizeof(BrTextHeader) + capacity + 1,false);
         const auto header = !inline_join ? lower.core_call(*this,"JoinTextParts",Type::Ptr,
             {context,site(),result,headers,count,scratch,integer(Type::I64,capacity)},true) :
             frame_byte_join(headers,parts.size(),result,scratch,capacity);

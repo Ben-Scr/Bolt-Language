@@ -579,6 +579,29 @@ private:
 
         return CopyUtf8Edit(text, index, value, previous, previousCount, keepCount);
     }
+    // The full loop and its induction are scalar, and the local string slot
+    // has never escaped. The first successful edit publishes a detached
+    // snapshot and invalidates any old range. No new alias, cached hash,
+    // writable borrow or iterator can be created during the remaining edits.
+    int EditUtf8Byte(string& text, int index, byte value, string& previous, int& previousCount, byte*& payload) {
+        if (value >= 128) {
+            payload = null;
+            return EditUtf8Byte(text,index,value,previous,previousCount);
+        }
+        if (payload != null && payload[index] < 128) {
+            payload[index] = value;
+            return previousCount;
+        }
+        int count = EditUtf8Byte(text,index,value,previous,previousCount);
+        byte* header = StandaloneCore.Ptr((byte*)&text,0ul);
+        payload = null;
+        if (header == StandaloneCore.Ptr((byte*)&previous,0ul) &&
+            AtomicOps.Load(*((ulong*)&header[16ul])) == 2ul) {
+            StandaloneCore.WordSet(header,24ul,StandaloneCore.ValidUtf8Marker());
+            payload = StandaloneCore.Ptr(header,0ul);
+        }
+        return count;
+    }
     int CopyUtf8Edit(string& text, int index, byte value, string& previous, int& previousCount, bool keepCount) {
         ulong length = 0ul;
         byte* data = ReadBytes(text, length);

@@ -2,6 +2,7 @@ import Bolt.Runtime
 import System
 public class Node { public: int Tag; Buffer<Node> Children; Node(int id){Tag=id;} }
 struct Pair { public: int X; int Y; }
+class ArenaIntegers { public: Buffer<int> Values; }
 static class Program {
     bool CheckedRange() {
         Buffer<int> source, dest;
@@ -48,6 +49,48 @@ static class Program {
         return dest[0].X == 10 && dest[65].Y == 9;
     }
 
+    bool GrowPlainRecords() {
+        Buffer<Pair> source, dest;
+        if (sizeof(byte*) == 4) {
+            try { dest.Reserve(536870912); return false; } catch {}
+            if (dest.Length != 0) return false;
+        }
+        for (int i = 0; i < 5; i++) {
+            Pair item; item.X = 10 + i; item.Y = 100 + i;
+            source.Add(item);
+        }
+        dest.Reserve(3);
+        dest.AppendBuffer(1, 3, source);
+        dest.AppendBuffer(1, 2, dest);
+        if (dest.Length != 5 || dest[3].X != 12 || dest[4].Y != 103) return false;
+        dest[1].X = -1;
+        return dest[3].X == 12 && source[2].X == 12;
+    }
+
+    bool ArenaGrowth() {
+        Arena region = Arena.Fixed(8192);
+        ArenaIntegers* owner = new(region) ArenaIntegers();
+        owner->Values.Reserve(2);
+        owner->Values.Add(4); owner->Values.Add(7);
+        owner->Values.AppendBuffer(1, 1, owner->Values);
+        if (owner->Values.Length != 3 || owner->Values[2] != 7) return false;
+
+        Buffer<int> large;
+        large.Reserve(4096);
+        for (int i = 0; i < 4096; i++) large.Add(i);
+        int caught = 0, seen = 0;
+        for (int item : owner->Values) {
+            try { owner->Values.AppendBuffer(0, 4096, large); }
+            catch (OutOfMemoryException& error) { caught++; }
+            seen += item;
+        }
+        if (caught != 3 || seen != 18 || owner->Values.Length != 3) return false;
+        owner->Values.Add(11);
+        int[] snapshot = owner->Values.ToArray();
+        region.Reset();
+        return snapshot.Length == 4 && snapshot[0] == 4 && snapshot[3] == 11;
+    }
+
 public:
     int Main() {
         Buffer<int> a; a.Reserve(2); a.Add(4); a.Add(9); a.AppendBuffer(0,2,a);
@@ -63,6 +106,8 @@ public:
         copy.AppendBuffer(1,1,names); names[1]="changed"; if(copy[0]!="b")return 5;
         if (!CheckedRange()) return 6;
         if (!CopyRecords()) return 7;
+        if (!GrowPlainRecords()) return 8;
+        if (!ArenaGrowth()) return 9;
         Print("append buffer OK"); return 0;
     }
 }

@@ -750,11 +750,21 @@ done:
                     break;}
                 case Op::Jump: {
                     std::string hint;
-                    if (release && triple.starts_with("x86_64") && i.immediate) {
-                        const auto count=md(i.immediate == 1 ? "!{!\"llvm.loop.unroll.disable\"}" :
-                            "!{!\"llvm.loop.unroll.count\", i32 "+std::to_string(i.immediate)+"}");
+                    if (release && triple.starts_with("x86_64") && (i.immediate || i.text == "affine remainder")) {
+                        std::string operands;
+                        if (i.immediate) {
+                            const auto count=md(i.immediate == 1 ? "!{!\"llvm.loop.unroll.disable\"}" :
+                                "!{!\"llvm.loop.unroll.count\", i32 "+std::to_string(i.immediate)+"}");
+                            operands += ", !" + std::to_string(count);
+                        }
+                        // Keep the fast affine-remainder loop on a 32-byte boundary.
+                        // Its checked lookup and backedge are sensitive to code placement.
+                        if (i.text == "affine remainder") {
+                            const auto alignment = md("!{!\"llvm.loop.align\", i32 32}");
+                            operands += ", !" + std::to_string(alignment);
+                        }
                         const auto loop=metadata.size();
-                        md("distinct !{!"+std::to_string(loop)+", !"+std::to_string(count)+"}");
+                        md("distinct !{!"+std::to_string(loop)+operands+"}");
                         hint=", !llvm.loop !"+std::to_string(loop);
                     }
                     emit("br label %b"+std::to_string(i.yes)+hint);
