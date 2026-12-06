@@ -385,7 +385,7 @@ void Lower::methods(){
 void Lower::method(const Class& c,const Method& m) {
     if(m.is_async){async_method(c,m);return;}
     Builder b(*this,method_symbol(c,m),result_type(m),parameters(m),m.token.at);b.fn.display_name=c.name+"."+m.name;b.return_type=m.type;b.owner=c.name;if(m.is_constructor)b.completes_type=c.name;
-    if (&c == core() && m.id == "CopyJoinedPayload(byte*,byte*,ulong,)" && m.type == "void" &&
+    if (&c == core() && m.id == "CopyDisjointPayload(byte*,byte*,ulong,)" && m.type == "void" &&
         m.is_static && !m.is_public && !m.is_protected)
         b.fn.byte_transfer = Function::ByteTransfer::Copy;
     if (!module.instrument_budget && c.name == "Bolt.Runtime.MemoryOps" &&

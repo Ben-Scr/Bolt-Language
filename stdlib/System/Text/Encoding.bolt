@@ -702,32 +702,31 @@ private:
     };
     // Scalar backends handle all quartets. Native backends may consume a prefix.
     ulong DecodeBlocks(const byte& source, byte& dest, ulong blocks, bool url) { return 0ul; }
-public:
     // Decode contiguous ASCII. The caller handles whitespace and reports any errors.
-    byte[] TryDecode(const string& text, bool url)
+    bool TryDecodeInto(const string& text, bool url, byte[]& result)
     {
 #ifdef BoltStandaloneCore
         ulong size = 0ul;
         byte* input = Bolt.Runtime.TypedMemory.TextData(text, size);
-        if (size == 0ul || size > (ulong)int.MaxValue) return new byte[0];
+        if (size == 0ul || size > (ulong)int.MaxValue) return false;
         int count = (int)size;
 #else
         int count = text.Length;
-        if (count == 0 || text.ByteLength != count) return new byte[0];
+        if (count == 0 || text.ByteLength != count) return false;
         byte[] input = text.ToUtf8();
 #endif
         int remainder = count & 3;
-        if (remainder == 1 || (!url && remainder != 0)) return new byte[0];
+        if (remainder == 1 || (!url && remainder != 0)) return false;
         int digits = count;
         if (input[digits - 1] == (byte)'=') digits--;
         if (digits > 0 && input[digits - 1] == (byte)'=') digits--;
         int missing = (4 - remainder) & 3;
-        if (count - digits + missing > 2) return new byte[0];
+        if (count - digits + missing > 2) return false;
 
         int groups = digits / 4;
         int tail = digits & 3;
         int outputSize = groups * 3 + (tail == 0 ? 0 : tail - 1);
-        byte[] result = new byte[outputSize];
+        result = new byte[outputSize];
 #ifdef BoltStandaloneCore
         byte* output = &result[0];
         byte* table = Bolt.Runtime.TypedMemory.ArrayData(Sextets, 0);
@@ -741,7 +740,7 @@ public:
             int from = group * 4, to = group * 3;
             int a = table[input[from]], b = table[input[from + 1]];
             int c = table[input[from + 2]], d = table[input[from + 3]];
-            if (((a | b | c | d) & invalidMask) != 0) return new byte[0];
+            if (((a | b | c | d) & invalidMask) != 0) return false;
             output[to] = (byte)(((a & 63) << 2) | ((b & 63) >> 4));
             output[to + 1] = (byte)(((b & 15) << 4) | ((c & 63) >> 2));
             output[to + 2] = (byte)(((c & 3) << 6) | (d & 63));
@@ -750,17 +749,13 @@ public:
             int from = groups * 4, to = groups * 3;
             int a = table[input[from]], b = table[input[from + 1]];
             int c = tail == 3 ? table[input[from + 2]] : 0;
-            if (((a | b | c) & invalidMask) != 0) return new byte[0];
+            if (((a | b | c) & invalidMask) != 0) return false;
             output[to] = (byte)(((a & 63) << 2) | ((b & 63) >> 4));
             if (tail == 3) output[to + 1] = (byte)(((b & 15) << 4) | ((c & 63) >> 2));
         }
-        return result;
+        return true;
     }
-}
 
-public static class Base64Encoding
-{
-private:
     int Value(char c)
     {
         if (c >= 'A' && c <= 'Z') return (int)c - (int)'A';
@@ -771,16 +766,8 @@ private:
         return -1;
     }
 
-public:
-    string Encode(const byte[]& bytes)
+    byte[] DecodeStandardSlow(const string& text)
     {
-        return Base64Encoder.Encode(bytes, false, true);
-    }
-
-    byte[] Decode(const string& text)
-    {
-        byte[] decoded = Base64Decoder.TryDecode(text, false);
-        if (decoded.Length != 0) return decoded;
         char[] compact = text.ToCharArray();
         int useful = 0;
         // Text produced by Encode has no whitespace and needs no writes.
@@ -840,6 +827,46 @@ public:
 
         return result;
     }
+
+    byte[] DecodeUrlSlow(const string& value)
+    {
+        string text = value.Replace('-', '+').Replace('_', '/');
+        int remainder = text.Length & 3;
+        if (remainder == 1) throw FormatException("Invalid Base64URL length.");
+        if (remainder == 2) text += "==";
+        elif (remainder == 3) text += "=";
+        return Base64Encoding.Decode(text);
+    }
+
+public:
+    byte[] Decode(const string& text, bool url, bool allowFallback)
+    {
+        // Release any partially decoded output before parsing whitespace or
+        // reporting malformed input in the compatibility path.
+        {
+            byte[] result;
+            if (TryDecodeInto(text, url, result)) return result;
+        }
+        if (!allowFallback) return new byte[0];
+        if (url) return DecodeUrlSlow(text);
+        return DecodeStandardSlow(text);
+    }
+
+    byte[] TryDecode(const string& text, bool url) { return Decode(text, url, false); }
+}
+
+public static class Base64Encoding
+{
+public:
+    string Encode(const byte[]& bytes)
+    {
+        return Base64Encoder.Encode(bytes, false, true);
+    }
+
+    byte[] Decode(const string& text)
+    {
+        return Base64Decoder.Decode(text, false, true);
+    }
 }
 
 public static class Base64UrlEncoding
@@ -852,14 +879,7 @@ public:
 
     byte[] Decode(const string& value)
     {
-        byte[] decoded = Base64Decoder.TryDecode(value, true);
-        if (decoded.Length != 0) return decoded;
-        string text = value.Replace('-', '+').Replace('_', '/');
-        int remainder = text.Length & 3;
-        if (remainder == 1) throw FormatException("Invalid Base64URL length.");
-        if (remainder == 2) text += "==";
-        elif (remainder == 3) text += "=";
-        return Base64Encoding.Decode(text);
+        return Base64Decoder.Decode(value, true, true);
     }
 }
 

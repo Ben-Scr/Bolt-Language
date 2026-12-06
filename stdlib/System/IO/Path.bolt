@@ -180,6 +180,24 @@ private:
 #endif
     }
 
+#if BoltStandaloneCore && !Windows
+    bool ContainsNull(const string& path)
+    {
+        // Preserve the public scalar search's error order for malformed mutable text.
+        if (!Bolt.Runtime.TypedMemory.ValidText(path)) return path.Contains('\0');
+        ulong length = 0ul;
+        byte* bytes = Bolt.Runtime.TypedMemory.TextData(path, length);
+        const ulong lowBits = 9187201950435737471ul, highBits = 9259542123273814144ul;
+        ulong i = 0ul;
+        while (length - i >= 8ul) {
+            ulong word = Bolt.Runtime.StandaloneCore.Word(bytes, i);
+            if (((((word & lowBits) + lowBits) | word) & highBits) != highBits) return true;
+            i += 8ul;
+        }
+        while (i < length) { if (bytes[i] == 0) return true; i++; }
+        return false;
+    }
+#endif
     string NormalizeAbsolute(const string& path)
     {
         int length = Units(path);
@@ -344,7 +362,11 @@ public:
         byte[] name = Bolt.Runtime.IO.WindowsPath.Wide(path);
 #else
         if (path == "") throw ArgumentException("The path must not be empty.");
+#if BoltStandaloneCore && !Windows
+        if (ContainsNull(path)) throw ArgumentException("The path contains a NUL character.");
+#else
         if (path.Contains('\0')) throw ArgumentException("The path contains a NUL character.");
+#endif
 #ifdef Windows
         byte[] name = UTF16LEEncoding.GetBytes(path + "\0");
 #endif

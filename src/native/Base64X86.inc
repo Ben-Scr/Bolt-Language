@@ -27,18 +27,20 @@ define internal i64 @bolt.base64.portable(ptr %r2, ptr %r3, i64 %r4, i8 %r5) {
 )IR";
     emit_base64_decode_blocks(out);
 
-    // The high nibble chooses one class bit. The low nibble supplies the
-    // mask of classes that admit it. Build both masks from the alphabet.
+    // Intersect a high-nibble class with the characters allowed at this low
+    // nibble. Alphanumerics use bits 4..6. Punctuation uses low-nibble codes
+    // that also select its ASCII-to-sextet offset in the packing step.
     auto allowed_classes = [](bool url) {
         std::string mask = "<";
         for (int low = 0; low < 16; ++low) {
             int classes = 0;
-            for (int high = 2; high <= 7; ++high) {
-                const int ch = high * 16 + low;
-                if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
-                    (ch >= '0' && ch <= '9') || ch == '+' || ch == '/' ||
-                    (url && (ch == '-' || ch == '_'))) classes |= 1 << (high - 2);
-            }
+            if (low <= 9) classes |= 16;       // 0..9
+            if (low >= 1) classes |= 32;       // A..O / a..o
+            if (low <= 10) classes |= 64;      // P..Z / p..z
+            if (low == ('+' & 15)) classes |= 8;
+            if (low == ('/' & 15)) classes |= 9;
+            if (url && low == ('-' & 15)) classes |= 2;
+            if (url && low == ('_' & 15)) classes |= 4;
             if (low) mask += ", ";
             mask += "i8 " + std::to_string(classes);
         }
@@ -56,22 +58,17 @@ define internal i64 @bolt.base64.portable(ptr %r2, ptr %r3, i64 %r4, i8 %r5) {
            "  %shift = lshr <8 x i16> %wide, " << codec_splat(8,16,4) << "\n"
            "  %top = bitcast <8 x i16> %shift to <16 x i8>\n"
            "  %hi = and <16 x i8> %top, " << bytes(15) << "\n"
-           "  %lo = and <16 x i8> %raw, " << bytes(15) << "\n"
-           "  %class = call <16 x i8> @llvm.x86.ssse3.pshuf.b.128(<16 x i8> <i8 0,i8 0,i8 1,i8 2,i8 4,i8 8,i8 16,i8 32,i8 0,i8 0,i8 0,i8 0,i8 0,i8 0,i8 0,i8 0>, <16 x i8> %hi)\n"
-           "  %mask = call <16 x i8> @llvm.x86.ssse3.pshuf.b.128(<16 x i8> %allowed, <16 x i8> %lo)\n"
+           "  %class = call <16 x i8> @llvm.x86.ssse3.pshuf.b.128(<16 x i8> <i8 0,i8 0,i8 11,i8 16,i8 32,i8 68,i8 32,i8 64,i8 0,i8 0,i8 0,i8 0,i8 0,i8 0,i8 0,i8 0>, <16 x i8> %hi)\n"
+           "  %mask = call <16 x i8> @llvm.x86.ssse3.pshuf.b.128(<16 x i8> %allowed, <16 x i8> %raw)\n"
            "  %accepted = and <16 x i8> %class, %mask\n"
            "  %invalid = icmp eq <16 x i8> %accepted, zeroinitializer\n"
            "  %bits = bitcast <16 x i1> %invalid to i16\n  %valid = icmp eq i16 %bits, 0\n"
            "  br i1 %valid, label %pack, label %done\npack:\n";
-    // ASCII '/' uses offset 16, '+' uses 19. URL aliases need two more
-    // offsets. Use spare entries in the high-nibble translation table.
-    out << "  %slash = icmp eq <16 x i8> %raw, " << bytes('/') << "\n"
-           "  %dash = icmp eq <16 x i8> %raw, " << bytes('-') << "\n"
-           "  %under = icmp eq <16 x i8> %raw, " << bytes('_') << "\n"
-           "  %idx1 = select <16 x i1> %slash, <16 x i8> zeroinitializer, <16 x i8> %hi\n"
-           "  %idx2 = select <16 x i1> %dash, <16 x i8> " << bytes(1) << ", <16 x i8> %idx1\n"
-           "  %idx = select <16 x i1> %under, <16 x i8> " << bytes(8) << ", <16 x i8> %idx2\n"
-           "  %delta = call <16 x i8> @llvm.x86.ssse3.pshuf.b.128(<16 x i8> <i8 16,i8 17,i8 19,i8 4,i8 -65,i8 -65,i8 -71,i8 -71,i8 -32,i8 0,i8 0,i8 0,i8 0,i8 0,i8 0,i8 0>, <16 x i8> %idx)\n"
+    // PSHUFB ignores index bits 4..6. Alphanumerics retain their high
+    // nibble as the index. For +, -, / and _, the indices are respectively
+    // 2^8=10, 2^2=0, 2^9=11 and 5^4=1. Invalid bytes never reach this step.
+    out << "  %idx = xor <16 x i8> %hi, %accepted\n"
+           "  %delta = call <16 x i8> @llvm.x86.ssse3.pshuf.b.128(<16 x i8> <i8 17,i8 -32,i8 0,i8 4,i8 -65,i8 -65,i8 -71,i8 -71,i8 0,i8 0,i8 19,i8 16,i8 0,i8 0,i8 0,i8 0>, <16 x i8> %idx)\n"
            "  %values = add <16 x i8> %raw, %delta\n"
            "  %pairs = call <8 x i16> @llvm.x86.ssse3.pmadd.ub.sw.128(<16 x i8> %values, <16 x i8> <i8 64,i8 1,i8 64,i8 1,i8 64,i8 1,i8 64,i8 1,i8 64,i8 1,i8 64,i8 1,i8 64,i8 1,i8 64,i8 1>)\n"
            "  %words = call <4 x i32> @llvm.x86.sse2.pmadd.wd(<8 x i16> %pairs, <8 x i16> <i16 4096,i16 1,i16 4096,i16 1,i16 4096,i16 1,i16 4096,i16 1>)\n"

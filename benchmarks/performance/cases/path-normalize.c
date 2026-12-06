@@ -4,8 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Lexically normalize an absolute slash-separated path. All fixture paths
-   are ASCII. Return an owned string, as the public Bolt operation does. */
+/* Lexically normalize an absolute slash-separated path. UTF-8 component bytes
+   pass through unchanged. Return an owned string, as the public Bolt operation does. */
 static char *normalize_absolute(const char *path) {
     size_t length = strlen(path);
     char *out = malloc(length + 1);

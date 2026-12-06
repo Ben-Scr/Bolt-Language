@@ -395,6 +395,9 @@ bool Builder::fresh_handle(const Expr& e) {
         if (element != "string" && lower.layout(element).aggregate) return false;
     } else if (e.type != "string") return false;
     if (!lower.options.optimize_loops || is_reference(e.declared_type)) return false;
+    // Conditional lowering materializes the selected value in its own slot.
+    // An existing lvalue has already been copied into that slot.
+    if (e.kind == K::Conditional) return true;
     // A method returning an array/string by value writes into a caller-owned
     // result slot. Transfer that handle instead of copying the payload again.
     if (e.kind == K::Call && e.binding == B::Method && !e.lvalue) return true;

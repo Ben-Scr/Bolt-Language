@@ -7,6 +7,70 @@ public:
 
     int Shorten(int& limit) { --limit; return limit; }
 
+    bool CheckedFill(int capacity, int bias, int scale) {
+        Buffer<int> data;
+        data.Reserve(capacity);
+        data.Add(42);
+        bool failed = false;
+        try { for (int i = -2; i < 67; i++) data.Add(((i * scale + bias) & 127) ^ ((bias - i) & 63)); }
+        catch (OverflowException error) { failed = true; }
+        int written = 0;
+        for (int i = -2; i < 67; i++) {
+            long product = (long)i * (long)scale;
+            long added = product + (long)bias;
+            long difference = (long)bias - (long)i;
+            if (product < -2147483648l || product > 2147483647l ||
+                added < -2147483648l || added > 2147483647l ||
+                difference < -2147483648l || difference > 2147483647l) break;
+            if (written + 1 >= data.Length || data[written + 1] != ((int)(added & 127l) ^ (int)(difference & 63l))) return false;
+            written++;
+        }
+        return data[0] == 42 && data.Length == written + 1 && failed == (written < 69);
+    }
+
+    bool NonlinearFill() {
+        Buffer<int> data;
+        data.Reserve(100001);
+        bool failed = false;
+        try { for (int i = 0; i < 100001; i++) data.Add(i * (100000 - i)); }
+        catch (OverflowException error) { failed = true; }
+        int prefix = 0;
+        while ((long)prefix * (100000l - (long)prefix) <= 2147483647l) prefix++;
+        if (!failed || data.Length != prefix || data[prefix - 1] != (prefix - 1) * (100001 - prefix)) return false;
+        data.Clear();
+        try { for (int i = 0; i < 5; i++) data.Add((i & 3) * 1000000000); }
+        catch (OverflowException error) { return data.Length == 3 && data[2] == 2000000000; }
+        return false;
+    }
+
+    bool CheckedRead(int start, int middle, ulong seed, ulong expected, bool empty, bool errorExpected) {
+        Buffer<int> data;
+        if (!empty) {
+            data.Add(3); data.Add(0); data.Add(7);
+            int& alias = data[1];
+            alias = middle;
+        }
+        bool failed = false;
+        try { for (int i = start; i < data.Length; i++) seed += (ulong)data[i]; }
+        catch (Exception error) { failed = true; }
+        return seed == expected && failed == errorExpected;
+    }
+
+    bool ObservedFill() {
+        Buffer<int> data;
+        data.Reserve(16); data.Add(9);
+        int visited = 0;
+        try {
+            for (int item : data) {
+                visited++;
+                for (int i = 0; i < 5; i++) data.Add((item * 2 - i * 3) & 31);
+            }
+        } catch (InvalidOperationException error) {
+            return visited == 1 && data.Length == 6 && data[1] == 18 && data[5] == 6;
+        }
+        return false;
+    }
+
     int Main() {
         Buffer<int> values;
         int end = 21;
@@ -54,6 +118,13 @@ public:
         int& boundRef = bound;
         for (int i = 0; i < boundRef; i++) low.Add(Shorten(bound));
         if (bound != 2 || low.Count != 6) return 11;
+        if (!CheckedFill(1, 57, -3) || !CheckedFill(8, 2147483637, 5)) return 12;
+        if (!CheckedFill(128, 0, 1073741824) || !CheckedFill(16, int.MaxValue, 1)) return 13;
+        if (!NonlinearFill() || !ObservedFill()) return 14;
+        if (!CheckedRead(0, 5, 11ul, 26ul, false, false) || !CheckedRead(1, 5, 0ul, 12ul, false, false)) return 15;
+        if (!CheckedRead(-1, 5, 7ul, 7ul, false, true) || !CheckedRead(3, -2, 7ul, 7ul, false, false)) return 16;
+        if (!CheckedRead(0, -5, 3ul, 6ul, false, true) || !CheckedRead(0, 5, ulong.MaxValue - 4ul, ulong.MaxValue - 1ul, false, true)) return 17;
+        if (!CheckedRead(0, -1, 71ul, 71ul, true, false)) return 18;
         return 0;
     }
 }

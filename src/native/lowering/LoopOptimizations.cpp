@@ -1019,6 +1019,30 @@ bool Builder::optimize_counted_loop(const Stmt& s) {
            scalar_append_loop(s, limit, *body->expression) || checked_array_sum(s, limit, *body->expression);
 }
 
+// A chunk can check the endpoints of an affine expression once. Its operands
+// must also be affine so that checked intermediate values are covered. Bitwise
+// operations may combine completed terms, but cannot be inputs to a checked one.
+static bool append_integer_terms(const Expr& e, std::size_t induction, bool inside_term,
+                                 std::vector<const Expr*>& roots, std::vector<const Expr*>& operations) {
+    if (e.type != "int") return false;
+    if (e.kind == K::Literal ||
+        (e.kind == K::Name && e.binding == B::Local && !is_reference(e.declared_type))) return true;
+    if (e.kind != K::Binary || e.binding != B::None || e.args.size() != 2) return false;
+    const auto& left = *e.args[0];
+    const auto& right = *e.args[1];
+    if (!inside_term && (e.text == "&" || e.text == "|" || e.text == "^"))
+        return append_integer_terms(left,induction,false,roots,operations) &&
+               append_integer_terms(right,induction,false,roots,operations);
+    if (e.text == "*") {
+        if (!independent_of(left,induction) && !independent_of(right,induction)) return false;
+    } else if (e.text != "+" && e.text != "-") return false;
+    if (!append_integer_terms(left,induction,true,roots,operations) ||
+        !append_integer_terms(right,induction,true,roots,operations)) return false;
+    operations.push_back(&e);
+    if (!inside_term) roots.push_back(&e);
+    return true;
+}
+
 // Chunk a counted append loop at its actual capacity boundaries. The inner loop
 // owns only the currently free slots. Growth, allocation failure and iterator
 // invalidation occur at the same Add calls as in ordinary scalar lowering.
@@ -1093,6 +1117,11 @@ bool Builder::scalar_append_loop(const Stmt& s, const Expr& limit, const Expr& a
         }
     } else if (!pure_scalar_value(argument) || !native_abi::scalar_storage_kind(layout.kind)) return false;
 
+    std::vector<const Expr*> scalar_roots, scalar_ops;
+    if (!record_body && !append_integer_terms(argument,induction,false,scalar_roots,scalar_ops)) {
+        scalar_roots.clear();
+        scalar_ops.clear();
+    }
     const auto first = cleanup.size();
     statement(*s.init);
     const auto index_slot = locals.at(induction);
@@ -1141,7 +1170,21 @@ bool Builder::scalar_append_loop(const Stmt& s, const Expr& limit, const Expr& a
     const auto initial_revision = revision ? load(Type::I64,revision) : Reg{};
     const auto data = load_sequence_data(header);
     const auto stop = cast(instruction(Op::Add, Type::I64, {start, length}), Type::I32, "trunc");
-    if (affine_adds.empty()) jump(inner);
+    if (!scalar_ops.empty()) {
+        // Probe with a separate counter slot so a failed endpoint check can
+        // replay from the original index and commit the exact successful prefix.
+        const auto tested = alloc(4);
+        locals[induction] = tested;
+        const auto saved = guard_fallback;
+        guard_fallback = scalar;
+        for (const auto endpoint : {index,instruction(Op::Sub,Type::I32,{stop,integer(Type::I32,1)})}) {
+            store(tested,endpoint);
+            for (const auto* root : scalar_roots) (void)expression(*root);
+        }
+        guard_fallback = saved;
+        locals[induction] = index_slot;
+        jump(inner);
+    } else if (affine_adds.empty()) jump(inner);
     else {
         // A single wide check covers each i + invariant throughout the chunk.
         // If an endpoint is unsafe, run one ordinary checked Add and retry.
@@ -1175,7 +1218,13 @@ bool Builder::scalar_append_loop(const Stmt& s, const Expr& limit, const Expr& a
         for (const auto* operation : enabled) affine_ops.erase(operation);
         copy_value(item_type,destination,locals.at(argument.local_id));
         drop_since(scope);
-    } else store(destination,expression(argument).value);
+    } else {
+        std::vector<const Expr*> enabled;
+        for (const auto* operation : scalar_ops)
+            if (affine_ops.insert(operation).second) enabled.push_back(operation);
+        store(destination,expression(argument).value);
+        for (const auto* operation : enabled) affine_ops.erase(operation);
+    }
     // i < stop <= limit <= INT_MAX proves this increment is representable.
     const auto next = instruction(Op::Add, Type::I32, {i, integer(Type::I32, 1)});
     store(index_slot, next);
@@ -1201,9 +1250,10 @@ bool Builder::scalar_append_loop(const Stmt& s, const Expr& limit, const Expr& a
 // the complete fast result before publishing it. If any check may fail, replay
 // the ordinary scalar loop so handlers see the exact source location and prefix.
 bool Builder::checked_array_sum(const Stmt& s, const Expr& limit, const Expr& body) {
+    const bool buffer = generic_base(limit.owner) == "Bolt.Runtime.Buffer";
     if (limit.kind != K::Member || limit.binding != B::Property || limit.arrow ||
         (limit.text != "Length" && limit.text != "Count") ||
-        !is_array(limit.owner) || array_rank(limit.owner) != 1 || limit.args.size() != 1)
+        (!buffer && (!is_array(limit.owner) || array_rank(limit.owner) != 1)) || limit.args.size() != 1)
         return false;
     const auto& array = *limit.args[0];
     if (array.kind != K::Name || array.binding != B::Local || is_reference(array.declared_type) ||
@@ -1223,7 +1273,7 @@ bool Builder::checked_array_sum(const Stmt& s, const Expr& limit, const Expr& bo
     if (!is_integer(access->type)) return false;
     const auto& element = lower.layout(access->type);
     if ((element.kind != native_abi::Signed && element.kind != native_abi::Unsigned) ||
-        element.size > 4 || element_type(array.type) != access->type) return false;
+        element.size > 4 || (buffer ? generic_args(array.type).at(0) : element_type(array.type)) != access->type) return false;
 
     const auto first = cleanup.size();
     statement(*s.init);

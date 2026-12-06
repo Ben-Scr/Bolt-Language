@@ -461,8 +461,8 @@ public:
         WordSet(h,16ul,9223372036854775809ul);*length=Word(h,8ul);return Ptr(h,0ul);
     }
 private:
-    // The freshly allocated or privately borrowed destination cannot alias its string inputs.
-    void CopyJoinedPayload(byte* destination, byte* source, ulong length) {
+    // The caller has established that the source and destination ranges are disjoint.
+    void CopyDisjointPayload(byte* destination, byte* source, ulong length) {
         Bytes(destination,source,length);
     }
 public:
@@ -517,7 +517,7 @@ private:
                 // A direct caller can supply overlapping scratch. Its original
                 // forward-copy semantics apply unless the compiler owns the scratch.
                 if(result==scratch && cache==null)Bytes(&output[at],Ptr(part,0ul),length);
-                else CopyJoinedPayload(&output[at],Ptr(part,0ul),length);
+                else CopyDisjointPayload(&output[at],Ptr(part,0ul),length);
                 at+=length;
             }
         }
@@ -963,7 +963,7 @@ public:
             if(*((int*)ctx)!=0)return;
             WordSet(copy,8ul,Word(h,8ul));
             byte* to=Ptr(copy,0ul),from=Ptr(h,0ul);
-            if(BitwiseElement(element))Bytes(to,from,stride*Word(h,8ul));
+            if(BitwiseElement(element))CopyDisjointPayload(to,from,stride*Word(h,8ul));
             else for(ulong i=0ul;i<Word(h,8ul);i++){
                 CopyInto(ctx,site,element,&to[i*stride],&from[i*stride],region,true);
                 if(*((int*)ctx)!=0){WordSet(copy,8ul,i);br_drop(type,(byte*)&copy);return;}

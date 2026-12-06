@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 
+from path_workloads import path_workload
 from compare import describe, executable_path, measure, sha256_file, windows_affinity
 
 CASES = {
@@ -91,15 +92,22 @@ TUNED_REFERENCES = {
     "dictionary-string-cached": "dictionary-string",
 }
 CASES.update({name: CASES[original] for name, original in TUNED_REFERENCES.items()})
-# Compare sibling and self appends both with spare capacity and with forced growth.
+# Additional controls for buffer appends, capacity growth and counted fills.
 APPEND_BUFFER_CONTROLS = {
     "buffer-append-sibling-long": "5250829785890",
     "buffer-append-self-long": "11175423191026",
     "buffer-grow-sibling-long": "85788045883396",
     "buffer-grow-self-long": "16355002679296",
     "buffer-grow-self-large": "736581280840",
+    "buffer-counted-fill-long": "20888686723072",
 }
 CASES.update(APPEND_BUFFER_CONTROLS)
+PATH_CONTROLS = {
+    "path-normalize-varied": "31424512",
+    "path-normalize-canonical": "35672064",
+    "path-normalize-collapse": "2043904",
+}
+CASES.update(PATH_CONTROLS)
 # Full records of changing strings, including UTF-8 NULs and overlapping input selections.
 CASES["string-join-record"] = "3094497263"
 DEFAULT_CASES = ("arithmetic", "pointers", "memory", "buffer")
@@ -218,9 +226,11 @@ def build(case, profile, cc, bolt, directory, args, *, collect_codegen=True):
         fixture = "buffer-append"
     if case in {"buffer-grow-sibling-long", "buffer-grow-self-long"}:
         fixture = "buffer-grow"
+    if case in PATH_CONTROLS:
+        fixture = "path-normalize"
     source = ROOT / "cases" / (fixture + extension)
     src = local / (case + extension)
-    body = source.read_bytes()
+    body = path_workload(case, source) if case in PATH_CONTROLS else source.read_bytes()
     if case == "utf8-roundtrip-long-inplace-changing":
         # Change each position again on every complete pass through the 4096 offsets.
         write_value = b"65 + (round & 15)"
@@ -477,7 +487,7 @@ def main():
     args = p.parse_args()
     selection = SUSTAINED_CASES if args.sustained else CASES
     if args.regular:
-        args.cases = [case for case in selection if case not in TUNED_REFERENCES and case not in APPEND_BUFFER_CONTROLS]
+        args.cases = [case for case in selection if case not in TUNED_REFERENCES and case not in APPEND_BUFFER_CONTROLS and case not in PATH_CONTROLS]
     elif args.all or (args.sustained and args.cases is None):
         args.cases = list(selection)
     elif args.cases is None:

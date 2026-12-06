@@ -1,0 +1,21 @@
+import Bolt.Runtime
+
+static class Program {
+public:
+    void Main() {
+        ulong sum = 0ul;
+        for (int pass = 0; pass < 4194304; pass++) {
+            int limit = 131 + (pass & 31);
+            int bias = ((pass * 73) & 65535) - 32768;
+            int scale = (pass & 7) - 3;
+            Buffer<int> values;
+            values.Reserve(limit + 7);
+            for (int i = -7; i < limit; i++)
+                values.Add(((bias + i * scale) & 65535) ^ ((bias - i) & 31));
+            int changed = (pass * 43) & 127;
+            values[changed] ^= pass & 255;
+            for (int i = pass & 3; i < values.Length; i++) sum += (ulong)values[i];
+        }
+        Print(sum);
+    }
+}

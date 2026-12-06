@@ -4,6 +4,24 @@ import System.IO
 static class Program
 {
 public:
+#if BoltStandaloneCore && !Windows
+    bool RejectsInvalidPath(int zero, int malformed)
+    {
+        string path = "/abcdefghijklmnop/.é";
+        ulong length = 0ul;
+        byte* bytes = Bolt.Runtime.NativeString.Bytes(path, length);
+        if (malformed >= 0) bytes[malformed] = (byte)255;
+        bytes[zero] = 0;
+        try { Path.GetFullPath(path); }
+        catch (ArgumentException& e) {
+            return (malformed < 0 || zero <= malformed) && e.Message == "The path contains a NUL character.";
+        }
+        catch (FormatException& e) {
+            return malformed >= 0 && malformed < zero && e.Message == "Invalid UTF-8 sequence.";
+        }
+        return false;
+    }
+#endif
     int Main()
     {
         if (Path.GetFileName("") != "" || Path.GetFileName("dir/") != "") return 1;
@@ -25,6 +43,12 @@ public:
         try { Path.GetExtension(borrowed); return 19; } catch (FormatException& error) {}
         data[byteLength - 1ul] = (byte)169;
         if (Path.GetExtension(borrowed) != ".é" || Bolt.Runtime.Values.Hash<string>(borrowed) != expectedHash) return 20;
+#endif
+#if BoltStandaloneCore && !Windows
+        for (int zero = 0; zero < 18; zero++) {
+            if (!RejectsInvalidPath(zero, -1) || !RejectsInvalidPath(zero, 0) ||
+                !RejectsInvalidPath(zero, 16)) return 23;
+        }
 #endif
 #ifdef Windows
         byte[] invalid = [(byte)65, (byte)255, (byte)66];

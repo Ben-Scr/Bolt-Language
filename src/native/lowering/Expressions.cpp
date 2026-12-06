@@ -405,10 +405,24 @@ Value Builder::expression(const Expr& e){
         else {auto slot=temp(e.declared_type);assign(e.declared_type,slot,expression(*e.args[0]));locals[e.local_id]=slot;}
         auto result=expression(*e.args[1]);locals.erase(e.local_id);return result;
     }
-    if(e.kind==K::Conditional){
-        auto condition=expression(*e.args[0]);auto result=temp(e.type);auto yes=block(),no=block(),done=block();branch(condition.value,yes,no);
-        current=yes;assign(e.type,result,expression(*e.args[1]));jump(done);
-        current=no;assign(e.type,result,expression(*e.args[2]));jump(done);current=done;return from_memory(e.type,result);
+    if (e.kind == K::Conditional) {
+        auto condition = expression(*e.args[0]);
+        const auto result = temp(e.type);
+        const auto yes = block(), no = block(), done = block();
+        branch(condition.value,yes,no);
+        auto lower_arm = [&](Label label, const Expr& arm) {
+            current = label;
+            auto value = expression(arm);
+            if (lower.options.optimize_loops && value.type == e.type && fresh_handle(arm))
+                take_handle(result,value);
+            else
+                assign(e.type,result,value);
+            jump(done);
+        };
+        lower_arm(yes,*e.args[1]);
+        lower_arm(no,*e.args[2]);
+        current = done;
+        return from_memory(e.type,result);
     }
     if(e.kind==K::Default){auto p=temp(e.type);initialize(e.type,p);return from_memory(e.type,p);}
     if(e.kind==K::Literal){if(e.type=="null")return {"null",null()};auto v=literal_value(e);if(e.type=="string"){auto s=v.as_string();auto p=temp("string");call("br_string",Type::Void,{context,site(),p,string(s),integer(Type::I64,s.size())});return {e.type,p};}const auto& l=lower.layout(e.type);std::uint64_t bits=0;if(e.type=="bool")bits=v.as_bool()?1:0;else if(e.type=="float")bits=std::bit_cast<std::uint32_t>(std::get<float>(v.data));else if(e.type=="double")bits=std::bit_cast<std::uint64_t>(std::get<double>(v.data));else bits=is_unsigned(e.type)?std::stoull(v.to_string()):static_cast<std::uint64_t>(v.as_int());return {e.type,integer(l.ir,bits)};}
@@ -580,7 +594,12 @@ Value Builder::expression(const Expr& e){
             rhs = {e.type, instruction(Op::Add, lower.layout(e.type).ir, {old.value, gain.value}, 0,
                                        e.type == "int" ? "nsw" : "")};
         } else if(e.text!="="){const auto op=e.text.substr(0,e.text.size()-1);rhs=(op=="&"||op=="|"||op=="^"||op=="<<"||op==">>")?bitwise(op,old,rhs,e.type):arithmetic(op,old,rhs,finite_operations.contains(&e));}
-        if (append_string && a.binding == B::Local && !is_reference(a.declared_type))
+        // A newly allocated array is independent of the referenced destination.
+        // Take checks the destination's arena and copies across regions.
+        const bool fresh_array_for_ref = lower.options.optimize_loops && lower.core() &&
+            e.text == "=" && a.binding == B::Local && is_reference(a.declared_type) &&
+            b.kind == K::New && b.arrow && is_array(b.type) && a.type == b.type && fresh_handle(b);
+        if ((append_string && a.binding == B::Local && !is_reference(a.declared_type)) || fresh_array_for_ref)
             take_handle(ptr,rhs);
         else assign(e.type,ptr,rhs);
         auto result=from_memory(e.type,ptr);
