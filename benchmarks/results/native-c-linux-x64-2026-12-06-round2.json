@@ -1,0 +1,5694 @@
+{
+ "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+ "cpu": "AMD EPYC 9V74 80-Core Processor",
+ "previous_commit": "befde2ba6cda905656ceaad3018026094985d325",
+ "source_commit": "5f4929e17ad1f4a82dae19a32fc08855f5f08756",
+ "measurement": "Complete process wall time including startup and output, in milliseconds. Within each case, one execution of each profile in seeded shuffled order per round, same logical CPU. Output checked on every invocation. Shared host.",
+ "bolt": "LLVM 19.1.7 native release",
+ "c": "Clang 19.1.7 -std=c11 -O3 -DNDEBUG -ffp-contract=off",
+ "runs": {
+  "regular": {
+   "cpu": [
+    4
+   ],
+   "seed": 442109,
+   "warmups": 2,
+   "runs": 11,
+   "compilers": {
+    "bolt_sha256": "d39abc8c5295b3c838bc27e0bdc93e8ff847dd39cf35aa0afce1cd1c41cec76d",
+    "c_sha256": "0a3c55936ac43954fbe4914e6e73b577ca9e35e75d89ef13d3e28c187f41ca1a"
+   },
+   "cases": {
+    "path-normalize": {
+     "expected_stdout": "4857856",
+     "profiles": {
+      "c": {
+       "fixture": "path-normalize.c",
+       "source_sha256": "38fb79b4c79c514a26bd3c25482a645ae908dd06e6603bbe19cd47149404553b",
+       "executable_sha256": "a21c3a3d5e1b74dbc07dc188faeb54af1ac3e4208ec8cd610a1462e4cb458c10",
+       "raw_ms": [
+        32.2511,
+        25.6626,
+        19.444,
+        17.6871,
+        16.5174,
+        17.4511,
+        19.1591,
+        17.3788,
+        17.1766,
+        19.0777,
+        30.2205
+       ],
+       "median_ms": 19.0777,
+       "p95_ms": 32.2511
+      },
+      "release": {
+       "fixture": "path-normalize.bolt",
+       "source_sha256": "98ef5b45d83f8e6f5ba5b549d8e27e63741ff1726c7f40175d6473fbe6e76a4b",
+       "executable_sha256": "2da4d247263565a713ad6cdbf7436d701d0d896f8aacd52413494eac9d16754e",
+       "raw_ms": [
+        39.3532,
+        39.6181,
+        21.1923,
+        22.1243,
+        21.0793,
+        20.654,
+        29.0811,
+        22.3363,
+        24.7277,
+        23.7346,
+        38.1821
+       ],
+       "median_ms": 23.7346,
+       "p95_ms": 39.6181
+      }
+     },
+     "order": [
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 0.8037910231489425,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 0.8140496389276619
+     }
+    },
+    "scientific-double-parse": {
+     "expected_stdout": "3396899734153415013",
+     "profiles": {
+      "c": {
+       "fixture": "scientific-double-parse.c",
+       "source_sha256": "66c1bd30c1216c959484d54345a67072de8271548d8d6c79b48dd59ddc3dfcd3",
+       "executable_sha256": "e077c5d2936f4f9f17756694276965f4279d3082503ea282726f25d3b6a577ae",
+       "raw_ms": [
+        420.562,
+        426.0131,
+        383.5351,
+        384.6885,
+        375.0173,
+        453.7001,
+        395.0636,
+        455.0836,
+        515.53,
+        404.0233,
+        447.9631
+       ],
+       "median_ms": 420.562,
+       "p95_ms": 515.53
+      },
+      "release": {
+       "fixture": "scientific-double-parse.bolt",
+       "source_sha256": "e083afa3b6b05aac49bc65e948ba284589a191c5e63610843f85e95deca50b70",
+       "executable_sha256": "ccd0eb5349f1766be507d3a65151bf8ed645c2129c29e4fd804b2c8aad80e8e5",
+       "raw_ms": [
+        242.9838,
+        215.8027,
+        207.3528,
+        214.6944,
+        193.2934,
+        198.0554,
+        294.8787,
+        248.4206,
+        202.6426,
+        202.2914,
+        232.3167
+       ],
+       "median_ms": 214.6944,
+       "p95_ms": 294.8787
+      }
+     },
+     "order": [
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 1.9588866558544613,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 1.748278190320291
+     }
+    },
+    "linked-list-contains": {
+     "expected_stdout": "268296192",
+     "profiles": {
+      "c": {
+       "fixture": "linked-list-contains.c",
+       "source_sha256": "6c3fc479a089e21febd8a022bcb3b32908dcba04b9157c3840b43ddeccaf1c68",
+       "executable_sha256": "5ffc8b5a61d5b8cf06535017d1b7047b9817073a32d8636af82f530d73835bf9",
+       "raw_ms": [
+        36.347,
+        37.4204,
+        52.0551,
+        38.4873,
+        76.7106,
+        36.8891,
+        67.4057,
+        63.1773,
+        42.3174,
+        38.3197,
+        40.7489
+       ],
+       "median_ms": 40.7489,
+       "p95_ms": 76.7106
+      },
+      "release": {
+       "fixture": "linked-list-contains.bolt",
+       "source_sha256": "6002c9a03519f64dc39d4ab78f99e62903f8e677d0f32e88522022b7799c9705",
+       "executable_sha256": "2cd9ffb1507dd583bee9174c749ea9d4d86b3bef5715f781465dcd022e24306a",
+       "raw_ms": [
+        61.9689,
+        43.1127,
+        52.2983,
+        58.1695,
+        42.0776,
+        40.7154,
+        78.421,
+        64.2497,
+        45.4843,
+        41.4412,
+        38.7343
+       ],
+       "median_ms": 45.4843,
+       "p95_ms": 78.421
+      }
+     },
+     "order": [
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 0.8958898437296633,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 0.9781895155634331
+     }
+    },
+    "span-copy": {
+     "expected_stdout": "1976072422110",
+     "profiles": {
+      "c": {
+       "fixture": "span-copy.c",
+       "source_sha256": "a901ae925de3628177c51955f89d41b27e982a63f78b64488b98438028036783",
+       "executable_sha256": "f26d2bb70134ae23bd6082e54e74eec1c172247092b7d3a0a9868d5658e7939d",
+       "raw_ms": [
+        13.8414,
+        22.3703,
+        12.7578,
+        13.5699,
+        12.117,
+        12.4538,
+        11.807,
+        13.442,
+        15.1125,
+        13.4287,
+        12.1212
+       ],
+       "median_ms": 13.4287,
+       "p95_ms": 22.3703
+      },
+      "release": {
+       "fixture": "span-copy.bolt",
+       "source_sha256": "68015dae533772c290f5235818ab52822e7efcc2bc2fafdbd15bfe14c11b77cd",
+       "executable_sha256": "f87cef88b3cb90e495cb77cede53d407e641d51b094db12191bb7cfda8d1d300",
+       "raw_ms": [
+        12.894,
+        15.8025,
+        16.64,
+        14.0472,
+        11.6733,
+        14.3924,
+        12.107,
+        11.7289,
+        13.7612,
+        14.729,
+        12.5464
+       ],
+       "median_ms": 13.7612,
+       "p95_ms": 16.64
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 0.9758347364935279,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 1.3443689903846154
+     }
+    },
+    "text-encoding": {
+     "expected_stdout": "1825623425",
+     "profiles": {
+      "c": {
+       "fixture": "text-encoding.c",
+       "source_sha256": "78b839caec07b47b235d12e2bbc59b9ddb5271fe74f2f45ab59673ec38dba13c",
+       "executable_sha256": "e05908f0a1918669702984f98869ec8687a47d59481e1e892a1ade3638cc8046",
+       "raw_ms": [
+        1.3497,
+        2.8785,
+        9.4148,
+        2.1497,
+        1.2681,
+        1.0869,
+        1.3049,
+        2.3185,
+        1.2926,
+        2.2751,
+        1.7499
+       ],
+       "median_ms": 1.7499,
+       "p95_ms": 9.4148
+      },
+      "release": {
+       "fixture": "text-encoding.bolt",
+       "source_sha256": "1cf99e2e5cc31ae4d453e1d643541caa68c9ea88aa97fa5ba2af894a96436b4e",
+       "executable_sha256": "0fe7a12ba4db7e3d5d80edc0ebe19292d6b90c37f51cf5d6b90134d266c4e848",
+       "raw_ms": [
+        1.3252,
+        1.0452,
+        2.9994,
+        2.2896,
+        2.2509,
+        2.1141,
+        1.3204,
+        2.5785,
+        1.0379,
+        2.064,
+        2.2721
+       ],
+       "median_ms": 2.1141,
+       "p95_ms": 2.9994
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 0.8277050293831617,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 3.1388944455557777
+     }
+    },
+    "base64url-encode": {
+     "expected_stdout": "11421458",
+     "profiles": {
+      "c": {
+       "fixture": "base64url-encode.c",
+       "source_sha256": "f99326fd88d95809ee11fb1a3ae751e30918d17ca95ea6189a00327633f2a8f8",
+       "executable_sha256": "a2b0fae1dd88d3c6f8229f305b0e2dee8d83d0937c8d243fc1f05d1af349176b",
+       "raw_ms": [
+        4.3926,
+        4.3677,
+        4.7053,
+        4.6906,
+        4.9844,
+        4.7066,
+        4.6866,
+        4.8055,
+        4.7928,
+        5.015,
+        5.7756
+       ],
+       "median_ms": 4.7066,
+       "p95_ms": 5.7756
+      },
+      "release": {
+       "fixture": "base64url-encode.bolt",
+       "source_sha256": "1db8ed0013e6e1f3a27001876e8f68f9b9b004e49755c441b36d3d2af6ff0cb6",
+       "executable_sha256": "96b3f2cfb9dd2e55ff50d4400dbd10e989facb08a9569a873b440b3a91c3998a",
+       "raw_ms": [
+        4.5422,
+        5.0792,
+        4.4801,
+        4.5923,
+        5.6423,
+        5.7047,
+        5.0055,
+        4.7964,
+        4.5411,
+        5.1048,
+        4.6218
+       ],
+       "median_ms": 4.7964,
+       "p95_ms": 5.7047
+      }
+     },
+     "order": [
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 0.9812793006090815,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 1.0124283485547005
+     }
+    },
+    "ascii-utf8-decode": {
+     "expected_stdout": "68131134",
+     "profiles": {
+      "c": {
+       "fixture": "ascii-utf8-decode.c",
+       "source_sha256": "dfdcc66bdef86fb4a7945971468ab333b7e36f41ba5690905cda441a7bda35c4",
+       "executable_sha256": "d95dc3d0aee91e70a70a03898c7aabcdfb81068a37862e74e05b5ac06ea7756c",
+       "raw_ms": [
+        22.1587,
+        21.559,
+        19.7132,
+        30.69,
+        30.9076,
+        31.3119,
+        30.8692,
+        30.5675,
+        31.7549,
+        19.8742,
+        18.1905
+       ],
+       "median_ms": 30.5675,
+       "p95_ms": 31.7549
+      },
+      "release": {
+       "fixture": "ascii-utf8-decode.bolt",
+       "source_sha256": "17358836d3fe1f4fa904ec4049f5068b7537131764275d3c4ddb30b6880a4d44",
+       "executable_sha256": "d96407c84d6f1d09e2842e23c6a9f33ee5b632c439f4685c59d21bfd9f99dd47",
+       "raw_ms": [
+        8.0934,
+        7.2434,
+        9.8731,
+        9.8187,
+        9.7682,
+        10.1365,
+        11.0573,
+        9.5141,
+        10.9529,
+        9.8891,
+        8.689
+       ],
+       "median_ms": 9.8187,
+       "p95_ms": 11.0573
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 3.1131930004168575,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 2.8718493664818716
+     }
+    },
+    "struct-copy-small": {
+     "expected_stdout": "441344",
+     "profiles": {
+      "c": {
+       "fixture": "struct-copy-small.c",
+       "source_sha256": "766a019a4460e3d6c13970518d328bc271615b45b6df4684c3a2d63571c645b7",
+       "executable_sha256": "98789cb8ed96dbc3b3a8941ef322f66d1638adfb25fa7d4f48b4f89baa52f7bc",
+       "raw_ms": [
+        3.2238,
+        2.9978,
+        2.7876,
+        1.9953,
+        3.9911,
+        2.914,
+        2.499,
+        3.7533,
+        3.4894,
+        2.8806,
+        2.7963
+       ],
+       "median_ms": 2.914,
+       "p95_ms": 3.9911
+      },
+      "release": {
+       "fixture": "struct-copy-small.bolt",
+       "source_sha256": "cb32c567fb2a05ec09781a1b82cb65e03bfafcc6c761770901e8da0695cf3bac",
+       "executable_sha256": "3c574d6506e2d2032e184399f09aaa21865d72c392b377462200f262186d23fc",
+       "raw_ms": [
+        2.5815,
+        1.3736,
+        2.6017,
+        1.0925,
+        2.4571,
+        2.2819,
+        2.3199,
+        2.9779,
+        3.068,
+        1.8088,
+        2.2846
+       ],
+       "median_ms": 2.3199,
+       "p95_ms": 3.068
+      }
+     },
+     "order": [
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 1.2561091890652305,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 1.3008800521512385
+     }
+    },
+    "struct-copy-wide": {
+     "expected_stdout": "1695744",
+     "profiles": {
+      "c": {
+       "fixture": "struct-copy-wide.c",
+       "source_sha256": "ae962c1eae8f2d80cb06883685ef1470a2c4008d3dcd0dda1b56a5e920b727e6",
+       "executable_sha256": "30836987f7eb61537e72317dfaefd79f646cf958e484264dbe254ebe73597dbc",
+       "raw_ms": [
+        7.4936,
+        7.3409,
+        5.7021,
+        4.6484,
+        4.2854,
+        4.7064,
+        5.532,
+        4.3847,
+        4.608,
+        4.9632,
+        5.5827
+       ],
+       "median_ms": 4.9632,
+       "p95_ms": 7.4936
+      },
+      "release": {
+       "fixture": "struct-copy-wide.bolt",
+       "source_sha256": "0a6bc9d04f73ec0998ca021d4bcb35390d80309ea6e3e8c7a2382fef41969024",
+       "executable_sha256": "0fa614d4f3bf786a6a7872dd6bfd86b65b15be256b59c9ff9b18884b97f7f49f",
+       "raw_ms": [
+        7.2349,
+        7.3273,
+        8.434,
+        5.7816,
+        5.4737,
+        5.8701,
+        5.5693,
+        4.6556,
+        5.6141,
+        5.6524,
+        5.6406
+       ],
+       "median_ms": 5.6524,
+       "p95_ms": 8.434
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 0.8780677234449084,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 0.8884989328906806
+     }
+    },
+    "string-affixes": {
+     "expected_stdout": "3000000",
+     "profiles": {
+      "c": {
+       "fixture": "string-affixes.c",
+       "source_sha256": "a5c5047b96dabc8633ae73ff0b645a5b839326c0aaf2b98ffc17d182c816ec64",
+       "executable_sha256": "a25e92e2b8f1cd68423465db51ff00c48170e93e8d4ce03abb1511a4826fdd1b",
+       "raw_ms": [
+        3.5716,
+        3.4167,
+        4.4101,
+        3.2264,
+        4.2816,
+        3.1501,
+        3.1064,
+        3.5956,
+        3.1708,
+        4.6751,
+        3.5421
+       ],
+       "median_ms": 3.5421,
+       "p95_ms": 4.6751
+      },
+      "release": {
+       "fixture": "string-affixes.bolt",
+       "source_sha256": "f655ee073e32edf5c654d847d4667bd14df80d8a33ec8a73c5f64d5a74c288f0",
+       "executable_sha256": "e4e8882d6f199bc061ce08d306706bc5270604ef9f7e09e597ab3f795c5f668e",
+       "raw_ms": [
+        3.8114,
+        3.158,
+        3.1596,
+        3.1429,
+        4.2678,
+        3.5316,
+        3.1724,
+        3.1863,
+        4.558,
+        4.6242,
+        4.4986
+       ],
+       "median_ms": 3.5316,
+       "p95_ms": 4.6242
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 1.0029858987427795,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 1.0110073093724319
+     }
+    },
+    "string-concat": {
+     "expected_stdout": "4264897521",
+     "profiles": {
+      "c": {
+       "fixture": "string-concat.c",
+       "source_sha256": "fc74927b7d9cb97ca4d1549d211ba2be5b40bcae968dbf28f87f4ac5b1a2ae5c",
+       "executable_sha256": "d170327bc06b70cee139efc8c85f8596d327d36940167df29fd1cc00b7ec1cbd",
+       "raw_ms": [
+        8.1968,
+        9.0189,
+        8.572,
+        9.283,
+        8.5661,
+        8.1103,
+        8.8481,
+        8.1557,
+        10.588,
+        8.3237,
+        8.0714
+       ],
+       "median_ms": 8.5661,
+       "p95_ms": 10.588
+      },
+      "release": {
+       "fixture": "string-concat.bolt",
+       "source_sha256": "2962ac20c8218d29edd4f429d8f2a816e2cdf9fb9ad5e25dd3a5e4926f0b76a4",
+       "executable_sha256": "6415b5fa94d8ebbb94467223487da77e760f91e56e0102d4caca438bd0472a45",
+       "raw_ms": [
+        12.0723,
+        13.1617,
+        13.0522,
+        12.2811,
+        12.6645,
+        11.7704,
+        12.1499,
+        11.4583,
+        12.3929,
+        20.1335,
+        12.1771
+       ],
+       "median_ms": 12.2811,
+       "p95_ms": 20.1335
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 0.6975010292207496,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 0.5258896863436561
+     }
+    },
+    "string-append": {
+     "expected_stdout": "1534327024",
+     "profiles": {
+      "c": {
+       "fixture": "string-append.c",
+       "source_sha256": "2b81ca98cc5bc87369796cd334c1a7ec246dd857b80226cd80d086c403dd15ac",
+       "executable_sha256": "97867f07dee2675cf49ebc8ad4139ce85f847fdf4f864f0f4b1a4abe3f97c47f",
+       "raw_ms": [
+        2.277,
+        1.178,
+        1.1829,
+        2.1819,
+        1.3302,
+        2.3833,
+        1.1245,
+        2.2317,
+        2.3139,
+        1.1371,
+        2.2302
+       ],
+       "median_ms": 2.1819,
+       "p95_ms": 2.3833
+      },
+      "release": {
+       "fixture": "string-append.bolt",
+       "source_sha256": "411eee4b01faf88ff1c5dd6e692405c1104a3e4eb37ba32ca802cc43355a96c8",
+       "executable_sha256": "40e88d840f02ab0a1ecc2fafaec8dd5dd7e81cb9808a041b8a30e7b299a648a2",
+       "raw_ms": [
+        2.375,
+        1.1721,
+        1.1501,
+        1.1828,
+        2.3249,
+        1.1762,
+        1.3373,
+        1.1665,
+        1.1457,
+        2.2252,
+        2.2831
+       ],
+       "median_ms": 1.1828,
+       "p95_ms": 2.375
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 1.8447136545254403,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 1.0034947368421054
+     }
+    },
+    "list-fill-clear": {
+     "expected_stdout": "267386880",
+     "profiles": {
+      "c": {
+       "fixture": "list-fill-clear.c",
+       "source_sha256": "a41eb0e0881c43092351dc3d60d3f807771039de04a4214e1e8d478bbee95615",
+       "executable_sha256": "5f46bbd47ea6934cc3b4d8687947e969717d7dd1786814ac1e59208a63773520",
+       "raw_ms": [
+        1.9836,
+        1.9148,
+        1.8503,
+        1.0718,
+        2.0399,
+        2.0013,
+        1.3325,
+        1.8781,
+        1.7779,
+        1.8167,
+        1.8307
+       ],
+       "median_ms": 1.8503,
+       "p95_ms": 2.0399
+      },
+      "release": {
+       "fixture": "list-fill-clear.bolt",
+       "source_sha256": "3629443134530d521b378b0f21be545409a330f42a6308385dba0447e3b45d79",
+       "executable_sha256": "a40b48900d201e6158e54172d66aada580b3967156bbb040176eca1722023e67",
+       "raw_ms": [
+        1.8224,
+        1.777,
+        1.9522,
+        0.6918,
+        2.1499,
+        0.7716,
+        2.2807,
+        0.678,
+        0.7507,
+        0.7556,
+        0.6568
+       ],
+       "median_ms": 0.7716,
+       "p95_ms": 2.2807
+      }
+     },
+     "order": [
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 2.3978995440890984,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 0.894418380321831
+     }
+    },
+    "list-materialized": {
+     "expected_stdout": "1072692801\n1072693400",
+     "profiles": {
+      "c": {
+       "fixture": "list-materialized.c",
+       "source_sha256": "600a7a9ec379e5053318e080b45def4045d152377202379ed0a5dcad82d5e39b",
+       "executable_sha256": "603f8feb3787c9dc3dbe383ef6fc581325f7096d56aad6c2fe1396ed1397113a",
+       "raw_ms": [
+        7.7538,
+        9.04,
+        7.8079,
+        7.7143,
+        8.6689,
+        5.8598,
+        6.1999,
+        5.5768,
+        7.9522,
+        12.0951,
+        11.1631
+       ],
+       "median_ms": 7.8079,
+       "p95_ms": 12.0951
+      },
+      "release": {
+       "fixture": "list-materialized.bolt",
+       "source_sha256": "ed2427767f0bf710e1f859a2a163c591152f1a522be38303bdbf52caa4395b99",
+       "executable_sha256": "2db8455429814d8fc24b1fbac35d6273a5e524dd585f3bc6a62ac90bd941b4e3",
+       "raw_ms": [
+        7.8222,
+        9.0134,
+        8.0621,
+        7.7571,
+        6.034,
+        7.155,
+        6.2937,
+        7.2072,
+        6.7458,
+        8.8304,
+        13.1627
+       ],
+       "median_ms": 7.7571,
+       "p95_ms": 13.1627
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 1.0065546428000063,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 0.9188920206340645
+     }
+    },
+    "buffer-record-add": {
+     "expected_stdout": "534773760",
+     "profiles": {
+      "c": {
+       "fixture": "buffer-record-add.c",
+       "source_sha256": "aed93dbf23b83a1dfbe14140b043e273cc8f24ecfe83124c21572dfd0a6b4ff2",
+       "executable_sha256": "f8e8ff752b5273f28ab22211b01ef71d28c5ee51a6e1ea4e0b98332359b9f600",
+       "raw_ms": [
+        2.2213,
+        3.3587,
+        2.3062,
+        3.5697,
+        3.5534,
+        3.4152,
+        3.2757,
+        2.1844,
+        2.1643,
+        2.1827,
+        2.0989
+       ],
+       "median_ms": 2.3062,
+       "p95_ms": 3.5697
+      },
+      "release": {
+       "fixture": "buffer-record-add.bolt",
+       "source_sha256": "2b9c49ce237795e0507ea63f20081c20aff8c3fdd4218263d5c7d48049978a8d",
+       "executable_sha256": "7102ae1d5487f1dd486ff14e6d5c7d08f27531515b703f40a3a71b10f8e1b1f8",
+       "raw_ms": [
+        2.0114,
+        0.8729,
+        0.9443,
+        2.2645,
+        2.3525,
+        2.2458,
+        0.9519,
+        1.0181,
+        1.1162,
+        2.2623,
+        1.9293
+       ],
+       "median_ms": 1.9293,
+       "p95_ms": 2.3525
+      }
+     },
+     "order": [
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 1.195332337816958,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 1.5174070138150904
+     }
+    },
+    "buffer-record-add-long": {
+     "expected_stdout": "2139095040",
+     "profiles": {
+      "c": {
+       "fixture": "buffer-record-add.c",
+       "source_sha256": "11b2044465b357dbef8741dd64c45bd11277d31395e3ca2f0ffb6a138276dc77",
+       "executable_sha256": "39634737f87c27719362cc3889cfecf2f577c9c5159e635d685805f6b7b696de",
+       "raw_ms": [
+        3.3267,
+        3.3557,
+        3.4114,
+        4.7078,
+        4.7492,
+        4.8938,
+        4.025,
+        3.9985,
+        4.5573,
+        4.1387,
+        5.4373
+       ],
+       "median_ms": 4.1387,
+       "p95_ms": 5.4373
+      },
+      "release": {
+       "fixture": "buffer-record-add.bolt",
+       "source_sha256": "a7293f85992cf3315baf81e9f0888108d4df7dcd24da8a9a28b87f3f99cb93a2",
+       "executable_sha256": "d1023f73903c582f504b14474577e00ca06f4b4b6b5893bd2f4e0121d1f437c8",
+       "raw_ms": [
+        1.8438,
+        2.0,
+        1.7561,
+        0.8633,
+        0.7874,
+        1.7674,
+        1.8042,
+        1.9965,
+        0.6558,
+        2.465,
+        1.9225
+       ],
+       "median_ms": 1.8042,
+       "p95_ms": 2.465
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 2.293961049146672,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 2.2058012170385397
+     }
+    },
+    "arithmetic": {
+     "expected_stdout": "17925543158443646234",
+     "profiles": {
+      "c": {
+       "fixture": "arithmetic.c",
+       "source_sha256": "8f8d09af5d61b196a81e30b231fef34b3acbf5eee5207d346e1f17cdadc1c699",
+       "executable_sha256": "c340ed81fa737add91b8c51694fe3aefe55426135e743de90e05cb60fabb9dd5",
+       "raw_ms": [
+        606.8887,
+        620.4471,
+        620.7898,
+        617.3626,
+        619.358,
+        643.289,
+        620.4808,
+        607.0844,
+        646.826,
+        648.908,
+        685.0486
+       ],
+       "median_ms": 620.4808,
+       "p95_ms": 685.0486
+      },
+      "release": {
+       "fixture": "arithmetic.bolt",
+       "source_sha256": "4fad334107d7aa0a9925d333365d6436e505cbea4ebf3ff7910a66923a0852be",
+       "executable_sha256": "6f056b39a640077c0221812924fa006cf597781a51432f62ecfa5a8d82296828",
+       "raw_ms": [
+        573.6652,
+        589.7628,
+        590.4168,
+        607.4659,
+        621.5041,
+        635.2102,
+        571.9201,
+        591.3005,
+        628.8823,
+        594.2492,
+        596.3394
+       ],
+       "median_ms": 594.2492,
+       "p95_ms": 635.2102
+      }
+     },
+     "order": [
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 1.0441424412959215,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 1.0784596972781608
+     }
+    },
+    "constant-divisor": {
+     "expected_stdout": "2546802992",
+     "profiles": {
+      "c": {
+       "fixture": "constant-divisor.c",
+       "source_sha256": "23753bbc947e44241b6eb061b7068683fb10e7a89e0a4e8b9d0f33d9c41a9498",
+       "executable_sha256": "9d66c4111707de3df264db63be00653f80547ce1804920db7f8a7a0364209c58",
+       "raw_ms": [
+        55.8878,
+        55.7935,
+        56.0909,
+        56.1545,
+        56.0189,
+        57.5874,
+        55.1099,
+        56.7291,
+        81.266,
+        76.3422,
+        58.5226
+       ],
+       "median_ms": 56.1545,
+       "p95_ms": 81.266
+      },
+      "release": {
+       "fixture": "constant-divisor.bolt",
+       "source_sha256": "1352af4228a6639c28a91a474106758f6744892b0191f54f7aff92ac790859c0",
+       "executable_sha256": "a189abff71855815aa97138680a65d58feb020e7446c24cfb1b13804cb9f6a48",
+       "raw_ms": [
+        56.9498,
+        59.7898,
+        55.5324,
+        56.6147,
+        56.6203,
+        57.349,
+        57.2897,
+        55.6617,
+        56.3627,
+        60.7099,
+        71.1289
+       ],
+       "median_ms": 56.9498,
+       "p95_ms": 71.1289
+      }
+     },
+     "order": [
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 0.9860351302522695,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 1.1425173171523813
+     }
+    },
+    "array-equality": {
+     "expected_stdout": "10000",
+     "profiles": {
+      "c": {
+       "fixture": "array-equality.c",
+       "source_sha256": "c8b801f81c4174589aab75e94ac922941b2b4156d286506ba355ed8067cdbaa4",
+       "executable_sha256": "965295bb3001156dd246372a70e7d783a29be0cb39546093742811e765fe08b4",
+       "raw_ms": [
+        3.2548,
+        3.1922,
+        3.2347,
+        3.276,
+        3.1953,
+        4.5515,
+        7.0665,
+        3.5855,
+        3.2941,
+        3.3752,
+        5.8412
+       ],
+       "median_ms": 3.2941,
+       "p95_ms": 7.0665
+      },
+      "release": {
+       "fixture": "array-equality.bolt",
+       "source_sha256": "c9806808d34f779f8da055e14f96435c890419a4c71cfbd43227cb09d464a842",
+       "executable_sha256": "d7468242e4c3d3b378ac4f24981e64e23220bb8c7ceb14dabd3d6bd0f623f40a",
+       "raw_ms": [
+        4.4036,
+        3.2113,
+        3.1585,
+        3.077,
+        4.2274,
+        3.2834,
+        3.1809,
+        4.399,
+        3.3277,
+        3.3869,
+        3.9589
+       ],
+       "median_ms": 3.3277,
+       "p95_ms": 4.4036
+      }
+     },
+     "order": [
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 0.9898850513921126,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 1.604709782904896
+     }
+    },
+    "pointers": {
+     "expected_stdout": "3495758670\n313794096",
+     "profiles": {
+      "c": {
+       "fixture": "pointers.c",
+       "source_sha256": "5b793a8383e7a7dc489a41afcaad9a0272b5c0571b91cfcf33fdbe613969b87f",
+       "executable_sha256": "bb89208f37ed9aefb594a8e6086be38bef507c5c431616b31bb6c5ea8fa0d38d",
+       "raw_ms": [
+        339.5948,
+        307.788,
+        324.8196,
+        340.9762,
+        340.0094,
+        330.1102,
+        344.7831,
+        329.3208,
+        314.9349,
+        347.2387,
+        306.415
+       ],
+       "median_ms": 330.1102,
+       "p95_ms": 347.2387
+      },
+      "release": {
+       "fixture": "pointers.bolt",
+       "source_sha256": "13657a7a059c3c5f766b19c65bfea35b47bd790b1009fb94965d65213fb90b4f",
+       "executable_sha256": "0bd1643000e7246eb7e20a05074c51b94f22b50cf429056d2018e0fa5fe97581",
+       "raw_ms": [
+        113.4031,
+        109.5603,
+        116.6891,
+        113.3018,
+        114.2772,
+        110.991,
+        111.0334,
+        111.4661,
+        113.639,
+        116.3384,
+        111.6544
+       ],
+       "median_ms": 113.3018,
+       "p95_ms": 116.6891
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 2.9135468513528453,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 2.975759518241207
+     }
+    },
+    "memory": {
+     "expected_stdout": "63747311",
+     "profiles": {
+      "c": {
+       "fixture": "memory.c",
+       "source_sha256": "699c1751f7b81b5f1118d14b947762892a86634f368efb4ad89f1577b0806e01",
+       "executable_sha256": "1798072203d9c07f6442cc3d86a9f6b9f314d9206f722578f4bc7d7eea78cddf",
+       "raw_ms": [
+        104.8009,
+        82.0242,
+        84.4271,
+        108.7987,
+        98.899,
+        110.4278,
+        100.9163,
+        81.4395,
+        101.3266,
+        99.4593,
+        113.5171
+       ],
+       "median_ms": 100.9163,
+       "p95_ms": 113.5171
+      },
+      "release": {
+       "fixture": "memory.bolt",
+       "source_sha256": "2ca256e2114ab152f6b9ab5040c5031c4f12b8dcc29ff01308ed29b70d6fa2f8",
+       "executable_sha256": "67bf06f7a3bd11a6bd4ba54f8922ae39bb25802273faab999c83f65dbf54d8f1",
+       "raw_ms": [
+        66.9074,
+        62.8449,
+        78.533,
+        88.9205,
+        77.6589,
+        86.7437,
+        63.1575,
+        61.6974,
+        82.1059,
+        70.1414,
+        85.9444
+       ],
+       "median_ms": 77.6589,
+       "p95_ms": 88.9205
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 1.299481184001239,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 1.2766133793669625
+     }
+    },
+    "memory-long": {
+     "expected_stdout": "509997311",
+     "profiles": {
+      "c": {
+       "fixture": "memory.c",
+       "source_sha256": "adb1bf35332adf6bcb74a0dbf8175a190b4196ebb45c3147d92ea2efe3913728",
+       "executable_sha256": "e3cc2e51e88f1cfcca6e74c858ca5f89453f492e6bbceecbc8e35708da602cd5",
+       "raw_ms": [
+        725.3776,
+        674.5366,
+        834.0764,
+        847.112,
+        814.4953,
+        812.9696,
+        675.4219,
+        730.4824,
+        706.087,
+        671.0395,
+        676.5318
+       ],
+       "median_ms": 725.3776,
+       "p95_ms": 847.112
+      },
+      "release": {
+       "fixture": "memory.bolt",
+       "source_sha256": "c1ec12456e44adb6b45721217244889da692e6bee1ecd085b1a10cb477767bc7",
+       "executable_sha256": "37f4813ca09a8045dbcf2d9668733c1d1490d8497ac4f00bb7ac9ca35ed8ba66",
+       "raw_ms": [
+        638.1911,
+        642.5202,
+        680.8861,
+        670.6464,
+        591.848,
+        616.2237,
+        519.1318,
+        506.0465,
+        566.143,
+        520.6697,
+        587.6166
+       ],
+       "median_ms": 591.848,
+       "p95_ms": 680.8861
+      }
+     },
+     "order": [
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 1.2256147808719629,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 1.2441317277588717
+     }
+    },
+    "buffer": {
+     "expected_stdout": "17179607040",
+     "profiles": {
+      "c": {
+       "fixture": "buffer.c",
+       "source_sha256": "9b0de434c4a3174204eebacdd56a63f46abd1925bee15b2f3fbc83e116867812",
+       "executable_sha256": "cae76a315ece0218edab21b39485156a146d8c6ee9c91a569093583a33080f55",
+       "raw_ms": [
+        2.6578,
+        3.6213,
+        3.2772,
+        3.74,
+        3.0531,
+        3.5396,
+        2.8272,
+        4.2981,
+        3.7831,
+        2.8548,
+        4.4531
+       ],
+       "median_ms": 3.5396,
+       "p95_ms": 4.4531
+      },
+      "release": {
+       "fixture": "buffer.bolt",
+       "source_sha256": "20b2307100520e6943353483cb72c2b08443dcf6db1b2e58f7305b1c9127ac41",
+       "executable_sha256": "72e1cfd1cc1c6bd16d03b700f9aa8ea24b7e2e5141756159e691ae8cfe6e4315",
+       "raw_ms": [
+        2.0619,
+        2.3007,
+        1.9525,
+        0.7736,
+        3.6648,
+        0.7236,
+        1.5343,
+        1.9458,
+        1.0231,
+        2.0532,
+        0.9255
+       ],
+       "median_ms": 1.9458,
+       "p95_ms": 3.6648
+      }
+     },
+     "order": [
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 1.8191083306652085,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 1.2151004147566034
+     }
+    },
+    "buffer-long": {
+     "expected_stdout": "4400059777024",
+     "profiles": {
+      "c": {
+       "fixture": "buffer-long.c",
+       "source_sha256": "2be81cf35a5a95805a797b627a7d60ee5d1b6f70a646cc6790d560ac2fd0d664",
+       "executable_sha256": "5c9be399a52862aa6e5ae607023cc0518a89924ec5dd26d9f9d8b4c2ccae148e",
+       "raw_ms": [
+        359.686,
+        539.349,
+        383.8977,
+        417.4388,
+        419.2733,
+        424.9892,
+        461.7954,
+        284.7558,
+        282.7865,
+        280.3659,
+        294.6548
+       ],
+       "median_ms": 383.8977,
+       "p95_ms": 539.349
+      },
+      "release": {
+       "fixture": "buffer-long.bolt",
+       "source_sha256": "b123d5547d317faed85cc6692d517505740386cbfc4a431fc631fce116992356",
+       "executable_sha256": "600a6fb06cbc1064609a20dfd1052822c0080301cce0f6816a4b4308e49bab92",
+       "raw_ms": [
+        2.5529,
+        2.9054,
+        4.117,
+        1.2825,
+        2.5645,
+        2.5804,
+        2.4292,
+        2.0918,
+        2.2916,
+        2.0782,
+        1.7562
+       ],
+       "median_ms": 2.4292,
+       "p95_ms": 4.117
+      }
+     },
+     "order": [
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 158.03677145293017,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 131.00534369686667
+     }
+    },
+    "buffer-truncate": {
+     "expected_stdout": "2854466355082",
+     "profiles": {
+      "c": {
+       "fixture": "buffer-truncate.c",
+       "source_sha256": "efb52b3366de52e3ffc3bb5b90fab88755e9d1dfaef421c7eb86cb050b88cc53",
+       "executable_sha256": "a0081621b13c4de5ce29d5b1f73a99f66baa7ac83a10d69c57b2fe26e41e8a03",
+       "raw_ms": [
+        3.5325,
+        3.8965,
+        3.8498,
+        4.0684,
+        3.8718,
+        3.802,
+        5.0485,
+        3.9069,
+        3.8707,
+        4.7631,
+        36.0972
+       ],
+       "median_ms": 3.8965,
+       "p95_ms": 36.0972
+      },
+      "release": {
+       "fixture": "buffer-truncate.bolt",
+       "source_sha256": "54ec3336dbc7c3e1d3750da92e5f7078033a529ce5b6da1deb8e359da24381d5",
+       "executable_sha256": "1c103ca170dfda0204d1a69b808cac84d25541203048534c10e86cdd024bc07c",
+       "raw_ms": [
+        5.2489,
+        5.1902,
+        4.4096,
+        4.4309,
+        5.4851,
+        5.5995,
+        5.4901,
+        4.3492,
+        4.4688,
+        5.5247,
+        15.4846
+       ],
+       "median_ms": 5.2489,
+       "p95_ms": 15.4846
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 0.7423517974102447,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 2.3311677408522016
+     }
+    },
+    "buffer-truncate-long": {
+     "expected_stdout": "3902022818554",
+     "profiles": {
+      "c": {
+       "fixture": "buffer-truncate.c",
+       "source_sha256": "601e129f9faadcdc0f39fa5ea6c13418214733547d2914664934c43e7fa279ce",
+       "executable_sha256": "e9cca4598bfb01541e1f29d6629ad607a3b24d534ba1bb2a66ab14c4b023b5b1",
+       "raw_ms": [
+        196.1266,
+        214.1583,
+        190.2515,
+        204.4932,
+        191.5848,
+        205.8259,
+        195.71,
+        189.6224,
+        191.0216,
+        188.8041,
+        218.5299
+       ],
+       "median_ms": 195.71,
+       "p95_ms": 218.5299
+      },
+      "release": {
+       "fixture": "buffer-truncate.bolt",
+       "source_sha256": "ce6ac06bde50c14cfb824cde2aac5754282533652085982acd157f5504e6a0df",
+       "executable_sha256": "7bf2c363b4ddce122facd1d5dda48042a570b4012bdea198313f2c263bce6e5e",
+       "raw_ms": [
+        257.6915,
+        221.9054,
+        230.0065,
+        282.8825,
+        239.6061,
+        278.0841,
+        259.6372,
+        241.4293,
+        228.5684,
+        308.2812,
+        240.5545
+       ],
+       "median_ms": 241.4293,
+       "p95_ms": 308.2812
+      }
+     },
+     "order": [
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 0.8106306214077784,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 0.7088654773628752
+     }
+    },
+    "struct-buffer": {
+     "expected_stdout": "1376475264",
+     "profiles": {
+      "c": {
+       "fixture": "struct-buffer.c",
+       "source_sha256": "64d87138d47659b6b32002e68755fc493acf296a9c5bdd8c708eddadc1379697",
+       "executable_sha256": "d1e5fa3f65358fec46251861b90ff3df54b7a5e7879c8359ce891faf222938ab",
+       "raw_ms": [
+        44.0114,
+        29.8927,
+        11.6324,
+        7.9679,
+        6.5925,
+        6.2626,
+        6.3521,
+        7.0641,
+        5.7276,
+        6.1506,
+        7.3041
+       ],
+       "median_ms": 7.0641,
+       "p95_ms": 44.0114
+      },
+      "release": {
+       "fixture": "struct-buffer.bolt",
+       "source_sha256": "05f8305de52f85f1737a41a8371cfaa335576c05fcb48d4dde367f090c7dc754",
+       "executable_sha256": "ff68c1efda48a6bde32d18e2206d1f26aebe236d2d6b65e8b7c6a74019e5ba0c",
+       "raw_ms": [
+        19.5049,
+        12.6922,
+        9.9297,
+        10.8292,
+        6.886,
+        7.4228,
+        7.6824,
+        6.4502,
+        6.3275,
+        6.7659,
+        7.9849
+       ],
+       "median_ms": 7.6824,
+       "p95_ms": 19.5049
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 0.9195115436492162,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 2.256427871970633
+     }
+    },
+    "struct-zero": {
+     "expected_stdout": "1774290578",
+     "profiles": {
+      "c": {
+       "fixture": "struct-zero.c",
+       "source_sha256": "16ec72a49ac991a412d5b54d79c9176f74edcc5a07065a52777f1784d154b469",
+       "executable_sha256": "bbb0bc3ad1c0b72aad247ecc60d6efe182bdba6adf9a58f3f683a38559c96ac8",
+       "raw_ms": [
+        14.757,
+        15.6522,
+        14.594,
+        15.7894,
+        15.9883,
+        16.1913,
+        16.7482,
+        16.1455,
+        16.2249,
+        18.4906,
+        15.1531
+       ],
+       "median_ms": 15.9883,
+       "p95_ms": 18.4906
+      },
+      "release": {
+       "fixture": "struct-zero.bolt",
+       "source_sha256": "ce29bdfd692e891fee79d14a1390661044b29afeeb6c8a3dca2ee1d68713d624",
+       "executable_sha256": "820d4115b2f6357067e30f0b4de07a37ea1ef0396e6ea08f999cf6f85d5c5a99",
+       "raw_ms": [
+        16.3944,
+        14.8374,
+        14.8533,
+        16.0752,
+        16.4217,
+        16.4301,
+        15.1793,
+        17.8011,
+        15.8105,
+        18.6268,
+        18.1467
+       ],
+       "median_ms": 16.3944,
+       "p95_ms": 18.6268
+      }
+     },
+     "order": [
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 0.9752322714136865,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 0.992687954989585
+     }
+    },
+    "queue-worklist": {
+     "expected_stdout": "262063072224",
+     "profiles": {
+      "c": {
+       "fixture": "queue-worklist.c",
+       "source_sha256": "5c5bccb89bdad600a88ce8ee89b6e6d05da5c6095ca1e5968fd1191a7954c768",
+       "executable_sha256": "ea6eabea2e6c7c741ff254024e8789806649b69a4a0a0e173015e1c890323f62",
+       "raw_ms": [
+        21.0475,
+        22.1527,
+        18.8145,
+        17.6308,
+        13.1026,
+        13.1212,
+        14.3965,
+        13.8041,
+        14.5294,
+        14.4052,
+        23.3492
+       ],
+       "median_ms": 14.5294,
+       "p95_ms": 23.3492
+      },
+      "release": {
+       "fixture": "queue-worklist.bolt",
+       "source_sha256": "57625251820fbd86e05f067177285862f5f832b1a0d010b3056573dc398b6292",
+       "executable_sha256": "21fd6ae61b7d55884699db028b5e5b01add6a9b5f88ace42657b628d33d46a5a",
+       "raw_ms": [
+        9.6864,
+        10.6356,
+        7.8995,
+        9.2408,
+        6.5641,
+        5.7667,
+        5.9212,
+        6.5989,
+        7.5806,
+        9.8551,
+        10.9115
+       ],
+       "median_ms": 7.8995,
+       "p95_ms": 10.9115
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 1.8392825224051927,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 2.1398707785364066
+     }
+    },
+    "utf8-index-long": {
+     "expected_stdout": "1632783826944",
+     "profiles": {
+      "c": {
+       "fixture": "utf8-index.c",
+       "source_sha256": "3e4c0e84b7139255b335531d71178d3e38259e2fa3d84b3663f67c10160d6689",
+       "executable_sha256": "4881a924fbcb53f660e1b51bbfc85944dcba86f125966a74e4d6836dba7cc40a",
+       "raw_ms": [
+        283.8172,
+        289.388,
+        293.7061,
+        336.8527,
+        281.44,
+        276.707,
+        279.8544,
+        281.3225,
+        404.363,
+        280.5755,
+        294.7224
+       ],
+       "median_ms": 283.8172,
+       "p95_ms": 404.363
+      },
+      "release": {
+       "fixture": "utf8-index.bolt",
+       "source_sha256": "6d50fee40771e0e96cc3b32f27148065b40a43cb66e8dd318c5aed941f85311a",
+       "executable_sha256": "579aee47b5219ac2c862033ec39237206a942abe5d90279238c40e6e8ed264db",
+       "raw_ms": [
+        142.9838,
+        95.4361,
+        165.8788,
+        180.7514,
+        180.1705,
+        177.2349,
+        166.9107,
+        140.9733,
+        159.8957,
+        177.3095,
+        110.1151
+       ],
+       "median_ms": 165.8788,
+       "p95_ms": 180.7514
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 1.710991506528528,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 2.237122368070178
+     }
+    },
+    "list-edit-long": {
+     "expected_stdout": "7249103406\n59953795191145",
+     "profiles": {
+      "c": {
+       "fixture": "list-edit.c",
+       "source_sha256": "fcbda35eb1e9017cdb49cbe7db580d0fa69f96a87ae202abd85c2504ff2831fb",
+       "executable_sha256": "06e8965e4a2bef5fadba3cd92b289dda0ba1c62e632f857d462b639aa6727ede",
+       "raw_ms": [
+        229.9969,
+        231.9829,
+        241.1472,
+        271.5539,
+        229.4349,
+        215.922,
+        228.7221,
+        244.7267,
+        222.5991,
+        247.3856,
+        231.7345
+       ],
+       "median_ms": 231.7345,
+       "p95_ms": 271.5539
+      },
+      "release": {
+       "fixture": "list-edit.bolt",
+       "source_sha256": "697f92229cc4f00936e5c20b231af2947e7ed010c0603dbcc090d15dfdefe218",
+       "executable_sha256": "dfe5bd42975eee09a3aae0aec89166ae43d21d926fe1fc78879f6ea98e12596c",
+       "raw_ms": [
+        79.7248,
+        81.1324,
+        117.5696,
+        93.9917,
+        78.8433,
+        76.9886,
+        79.3584,
+        77.6143,
+        78.1598,
+        77.9083,
+        78.3887
+       ],
+       "median_ms": 78.8433,
+       "p95_ms": 117.5696
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 2.9391796323386377,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 2.309728875491624
+     }
+    },
+    "dictionary-string-long": {
+     "expected_stdout": "120242307072",
+     "profiles": {
+      "c": {
+       "fixture": "dictionary-string.c",
+       "source_sha256": "3a0d8fd7fa5607fcd6b912a3eb7b979ed0e1ffe485a3b4c21ad37b3a98199464",
+       "executable_sha256": "3eca1cd2233efeef52f8307edba4e085d39a8afeffefdfb4e83209bdbb03722e",
+       "raw_ms": [
+        1014.6742,
+        1027.6202,
+        855.4844,
+        1079.8844,
+        1015.7086,
+        908.301,
+        929.2156,
+        922.3865,
+        963.753,
+        1115.0294,
+        1027.7964
+       ],
+       "median_ms": 1014.6742,
+       "p95_ms": 1115.0294
+      },
+      "release": {
+       "fixture": "dictionary-string.bolt",
+       "source_sha256": "6c2b2e3e2034deea68521c3dada668e6e5bf3ea902da9332ec4aa0f0b75d7fc6",
+       "executable_sha256": "67b7a4e982af1ca41be93156aefd9715f3f977e38ec1aedc3cfdb012143f2225",
+       "raw_ms": [
+        206.8538,
+        202.4127,
+        239.0555,
+        222.5325,
+        192.0604,
+        221.3299,
+        201.7982,
+        208.4584,
+        231.242,
+        248.5667,
+        244.9299
+       ],
+       "median_ms": 221.3299,
+       "p95_ms": 248.5667
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 4.5844427538257815,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 4.485835793772858
+     }
+    },
+    "queue-worklist-long": {
+     "expected_stdout": "3932022988769",
+     "profiles": {
+      "c": {
+       "fixture": "queue-worklist.c",
+       "source_sha256": "aa7175d0b01c5de1768a79d48acc0e154b5a0edfb5b29fbb2fb8381de7b6f754",
+       "executable_sha256": "9333405c3c9d3a942a58166ed00e9841ad752d58badd567db11b3b2eae793364",
+       "raw_ms": [
+        250.5649,
+        198.3405,
+        200.3645,
+        258.1667,
+        244.5623,
+        243.9669,
+        190.6445,
+        202.8675,
+        244.2925,
+        304.9246,
+        268.0237
+       ],
+       "median_ms": 244.2925,
+       "p95_ms": 304.9246
+      },
+      "release": {
+       "fixture": "queue-worklist.bolt",
+       "source_sha256": "89a9ea20a1bd844fb949e3f3fc87a10706b767112bbfebff5e9afcf5934220a6",
+       "executable_sha256": "de909e95943c44f9dc223f7a3e4c65c408f1a6dcedf07e226708d908daf393ca",
+       "raw_ms": [
+        107.545,
+        114.8741,
+        137.2723,
+        122.9143,
+        104.3535,
+        108.0913,
+        99.3379,
+        100.2312,
+        127.1276,
+        138.9281,
+        143.1549
+       ],
+       "median_ms": 114.8741,
+       "p95_ms": 143.1549
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 2.126611088124587,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 2.1300325731078713
+     }
+    },
+    "list-search-long": {
+     "expected_stdout": "1073348608",
+     "profiles": {
+      "c": {
+       "fixture": "list-search.c",
+       "source_sha256": "970f544ffc7bb21a219bfa2e9ac9741f2bfd1933fe00ac004a98d34938270a97",
+       "executable_sha256": "8a8f85a6ba3b8543d829fe1d8229c56dce5e245ad3571c90b5621913c08bce82",
+       "raw_ms": [
+        966.2744,
+        966.9076,
+        825.2259,
+        733.0624,
+        701.5621,
+        705.9088,
+        895.7986,
+        1000.1322,
+        882.412,
+        695.221,
+        905.9259
+       ],
+       "median_ms": 882.412,
+       "p95_ms": 1000.1322
+      },
+      "release": {
+       "fixture": "list-search.bolt",
+       "source_sha256": "44571220d7a66ff970d586615e4abf0f14161f7efb05fbab2a6285cefda0b464",
+       "executable_sha256": "eea65891552f6aba93e58723e8a63a552582925df5306cbcc19fe19670c66308",
+       "raw_ms": [
+        339.9035,
+        334.7585,
+        238.8288,
+        239.0322,
+        237.8768,
+        235.2655,
+        291.5654,
+        321.3578,
+        247.0718,
+        358.7778,
+        326.8556
+       ],
+       "median_ms": 291.5654,
+       "p95_ms": 358.7778
+      }
+     },
+     "order": [
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 3.0264629864605794,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 2.787608932325244
+     }
+    },
+    "list-search-u64": {
+     "expected_stdout": "1073348608",
+     "profiles": {
+      "c": {
+       "fixture": "list-search-avx2.c",
+       "source_sha256": "cdffd7ce39bfdfd02595e6b35b8208b88c49b06e68854f4bba6e31486307d37f",
+       "executable_sha256": "d3e0e6252b16aee85cded826665f0ff39707efe20a3ddcb99f993a4c7eccda39",
+       "raw_ms": [
+        784.2036,
+        789.5338,
+        1113.4335,
+        1026.7461,
+        972.4498,
+        810.5362,
+        984.9455,
+        882.9965,
+        743.2085,
+        1075.8998,
+        871.7329
+       ],
+       "median_ms": 882.9965,
+       "p95_ms": 1113.4335
+      },
+      "release": {
+       "fixture": "list-search-u64.bolt",
+       "source_sha256": "a0ce11bbf1e4a47f02ec23702ccec520fc391fae4e9dfff45c3ddf5a3b8f2a4b",
+       "executable_sha256": "5ebd19db3f2390b7df2c812491a60c754596ed767723b07394f4d3fb9809978a",
+       "raw_ms": [
+        662.0699,
+        786.3225,
+        790.4031,
+        932.5025,
+        610.3989,
+        616.1865,
+        679.491,
+        634.075,
+        630.8826,
+        714.8401,
+        739.5808
+       ],
+       "median_ms": 679.491,
+       "p95_ms": 932.5025
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 1.2994970599859652,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 1.1940273618569388
+     }
+    },
+    "utf8-roundtrip-long": {
+     "expected_stdout": "409522176",
+     "profiles": {
+      "c": {
+       "fixture": "utf8-roundtrip.c",
+       "source_sha256": "2e739934cbdce99f00b06d6f930ffcfcd1fe1e2d9253cf05b19a53f0178cff86",
+       "executable_sha256": "c2bfb06850cd08f1f1d5904e713cd80ba9107e20aff3c42d70fc79f955960847",
+       "raw_ms": [
+        465.3752,
+        494.2664,
+        454.8344,
+        452.6044,
+        477.819,
+        524.0231,
+        522.4723,
+        505.4591,
+        455.4393,
+        450.6026,
+        435.365
+       ],
+       "median_ms": 465.3752,
+       "p95_ms": 524.0231
+      },
+      "release": {
+       "fixture": "utf8-roundtrip.bolt",
+       "source_sha256": "49a06e12ce68a487e3e9c2ec57016698c1b5e278b1979777aaba5fc62b73d5e0",
+       "executable_sha256": "bf84d0c10936fa52624060ce60a370dd1cb8be23cc45a0e47adc7b9369585ac2",
+       "raw_ms": [
+        26.638,
+        23.9621,
+        24.0106,
+        20.9129,
+        18.6391,
+        20.5624,
+        19.969,
+        24.1231,
+        18.0677,
+        20.2076,
+        17.9633
+       ],
+       "median_ms": 20.5624,
+       "p95_ms": 26.638
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 22.632353127839377,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 19.67201366468954
+     }
+    },
+    "struct-values": {
+     "expected_stdout": "3957781007\n3107464877",
+     "profiles": {
+      "c": {
+       "fixture": "struct-values.c",
+       "source_sha256": "e8360145cdd4b54b5c54dd9a799e55e193b894c88731aed8a27b7cca0a51b3ed",
+       "executable_sha256": "60a25a70961e71c6e65f5d90fa87ed7b3f53da2ca9fc8b9054cc13571be2003c",
+       "raw_ms": [
+        114.3771,
+        111.2431,
+        115.6414,
+        118.3322,
+        111.5537,
+        128.9958,
+        113.3709,
+        112.5084,
+        126.8115,
+        123.0682,
+        117.1129
+       ],
+       "median_ms": 115.6414,
+       "p95_ms": 128.9958
+      },
+      "release": {
+       "fixture": "struct-values.bolt",
+       "source_sha256": "af5ecbb564c089f5cc754e73330fa03e8d908e2975b8f9379dca5882ba43ada7",
+       "executable_sha256": "8aed0c50d9b09f9b0e5bc9503719952632b05c2cff2681857205c8863c9b6f05",
+       "raw_ms": [
+        109.6779,
+        109.9182,
+        122.4199,
+        110.5828,
+        110.1707,
+        117.1306,
+        113.6514,
+        109.374,
+        108.511,
+        118.4235,
+        115.4451
+       ],
+       "median_ms": 110.5828,
+       "p95_ms": 122.4199
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 1.045744843644194,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 1.0537159399738114
+     }
+    },
+    "float-parse": {
+     "expected_stdout": "14337334190765761419",
+     "profiles": {
+      "c": {
+       "fixture": "float-parse.c",
+       "source_sha256": "51dbeec4678d808ab6a251a44b462c68f0c40641faa2b16733c248f3f4532ac5",
+       "executable_sha256": "8160d9e0bee5584c180a5c7b5587c448cfb757245bc06ea2685eb2cf2e24aba1",
+       "raw_ms": [
+        164.7498,
+        223.2627,
+        157.2332,
+        148.7174,
+        166.9793,
+        204.43,
+        175.8981,
+        131.4682,
+        130.7817,
+        135.533,
+        161.9396
+       ],
+       "median_ms": 161.9396,
+       "p95_ms": 223.2627
+      },
+      "release": {
+       "fixture": "float-parse.bolt",
+       "source_sha256": "9d5b629b2d54aa82402e7a089e2207d96c5e7216111576bd6cd26ba84b4719ae",
+       "executable_sha256": "208dfc75dc311bac79350024016789ca30f9c69fbb7370633bed717599c4b116",
+       "raw_ms": [
+        362.3503,
+        234.8141,
+        168.2567,
+        186.7856,
+        173.5998,
+        168.3371,
+        215.7278,
+        168.4629,
+        156.3008,
+        155.1518,
+        160.9171
+       ],
+       "median_ms": 168.4629,
+       "p95_ms": 362.3503
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 0.9612775369984785,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 0.6161515527929741
+     }
+    },
+    "fp-integrate": {
+     "expected_stdout": "4628760643300657334",
+     "profiles": {
+      "c": {
+       "fixture": "fp-integrate.c",
+       "source_sha256": "38e93344c9f112367462b24eb11c3baf94fa2269ef3374f0bba3da70349c7ec4",
+       "executable_sha256": "c7e95d16aefcd5ba36175cc22d59ec769ee89d4c8fde85110260a4c13dab1919",
+       "raw_ms": [
+        220.8155,
+        218.9906,
+        227.2353,
+        226.8087,
+        226.3937,
+        234.1405,
+        220.0195,
+        225.5689,
+        219.385,
+        226.0267,
+        225.3254
+       ],
+       "median_ms": 225.5689,
+       "p95_ms": 234.1405
+      },
+      "release": {
+       "fixture": "fp-integrate.bolt",
+       "source_sha256": "d1334a3f76a004da2149ea7c72971e72b279006820d82f0e43d716035056dd7e",
+       "executable_sha256": "75415324d99dd025d6d7b39729d45518cf80c5defae8fd8ba6cf565c143e9f7b",
+       "raw_ms": [
+        234.3644,
+        220.3542,
+        218.8957,
+        223.2064,
+        305.1772,
+        235.0973,
+        221.9377,
+        226.3564,
+        229.958,
+        220.3751,
+        217.0827
+       ],
+       "median_ms": 223.2064,
+       "p95_ms": 305.1772
+      }
+     },
+     "order": [
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 1.0105845011237427,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 0.7672280235876074
+     }
+    },
+    "indirect-array": {
+     "expected_stdout": "1572842680832",
+     "profiles": {
+      "c": {
+       "fixture": "indirect-array.c",
+       "source_sha256": "695851ce7ae6faf6d9d5bc4598147b953c299541f3b227288f82c79937adec18",
+       "executable_sha256": "a878e4d0f942123189184f872c05e3b9292f28c3a16984ffae3a5f4893d916b6",
+       "raw_ms": [
+        206.4169,
+        209.7132,
+        207.1473,
+        219.5542,
+        207.8588,
+        210.6454,
+        218.1501,
+        270.6771,
+        210.3528,
+        223.8229,
+        260.1306
+       ],
+       "median_ms": 210.6454,
+       "p95_ms": 270.6771
+      },
+      "release": {
+       "fixture": "indirect-array.bolt",
+       "source_sha256": "4d96059eb7953de0a8bb412819bd4f7148bb23cee8edd9136b55ec17bf9af54c",
+       "executable_sha256": "85db812f8c58144c2fcaece2516d409713bb38cb9168132453934df0768d02be",
+       "raw_ms": [
+        203.5934,
+        192.0597,
+        212.962,
+        227.0426,
+        192.9548,
+        245.6407,
+        195.0658,
+        243.1291,
+        230.801,
+        203.9049,
+        236.1735
+       ],
+       "median_ms": 212.962,
+       "p95_ms": 245.6407
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 0.9891221910687777,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 1.1019228491044033
+     }
+    },
+    "string-equality": {
+     "expected_stdout": "10862172",
+     "profiles": {
+      "c": {
+       "fixture": "string-equality.c",
+       "source_sha256": "a9dbf53e560179aeac5646aec6ee2de2d38c851a8aa3175f533aa29fa643b3d8",
+       "executable_sha256": "2edf60882f712456954a8862e5fdad4cfc07f2d5b720a9a8ace9a223958a7fda",
+       "raw_ms": [
+        19.7488,
+        19.9078,
+        25.0503,
+        20.3073,
+        22.8388,
+        20.4619,
+        19.5201,
+        21.1451,
+        20.2295,
+        21.3229,
+        21.014
+       ],
+       "median_ms": 20.4619,
+       "p95_ms": 25.0503
+      },
+      "release": {
+       "fixture": "string-equality.bolt",
+       "source_sha256": "034e429ff01b0d302b7c95e4474be650aa8f6c945077ab932bf6dd4d25bc467d",
+       "executable_sha256": "b5f6e19e3f12d91f3742b304d9e703f36c48808bc0ef34b44fb54bbc04cba9a2",
+       "raw_ms": [
+        14.7194,
+        44.0082,
+        20.7683,
+        13.3253,
+        15.6927,
+        21.463,
+        13.2801,
+        14.369,
+        14.2093,
+        14.2375,
+        14.7289
+       ],
+       "median_ms": 14.7194,
+       "p95_ms": 44.0082
+      }
+     },
+     "order": [
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 1.3901315816291175,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 0.5692189182925
+     }
+    },
+    "utf8-roundtrip": {
+     "expected_stdout": "31294464",
+     "profiles": {
+      "c": {
+       "fixture": "utf8-roundtrip.c",
+       "source_sha256": "ecdd26506afc326106665dcaf8e4e92756864d990082dd827e5a0b14317994b3",
+       "executable_sha256": "9aabdbc270687753c943ca0cc700f1ca899fbfa5bfe73b43a495ce30feeff50e",
+       "raw_ms": [
+        28.0425,
+        27.4088,
+        27.7671,
+        27.5515,
+        27.0907,
+        27.2686,
+        27.2171,
+        26.1023,
+        26.4585,
+        27.5769,
+        27.0246
+       ],
+       "median_ms": 27.2686,
+       "p95_ms": 28.0425
+      },
+      "release": {
+       "fixture": "utf8-roundtrip.bolt",
+       "source_sha256": "5718d019430825dae289f8be1ba6aaddd67093654c33f101f03a160e4576a50c",
+       "executable_sha256": "0805188d625ddd6e614aa991b84e76492d60a03d11852eb74cc02418b71e384b",
+       "raw_ms": [
+        1.9157,
+        3.261,
+        3.0275,
+        3.0348,
+        1.8154,
+        3.1061,
+        1.8251,
+        3.0101,
+        2.9818,
+        1.8795,
+        3.0757
+       ],
+       "median_ms": 3.0101,
+       "p95_ms": 3.261
+      }
+     },
+     "order": [
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 9.059142517710564,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 8.59935602575897
+     }
+    },
+    "utf8-index": {
+     "expected_stdout": "6378061824",
+     "profiles": {
+      "c": {
+       "fixture": "utf8-index.c",
+       "source_sha256": "7846d47d5e72015ce33910c2c227f97e0552e4093a1a89285c4b08c6aef00d56",
+       "executable_sha256": "cf0e66f13cfaf12cb5676524147cf8b3ceb3820b92465038a512685f72db5160",
+       "raw_ms": [
+        2.8543,
+        3.1095,
+        2.1,
+        2.0601,
+        2.0173,
+        3.1421,
+        3.1441,
+        2.0898,
+        3.1311,
+        2.0289,
+        3.3391
+       ],
+       "median_ms": 2.8543,
+       "p95_ms": 3.3391
+      },
+      "release": {
+       "fixture": "utf8-index.bolt",
+       "source_sha256": "dd114f153b67abf7379e7bf7b09a230ad75572f0840ea5ff76e813fd6ca3dcec",
+       "executable_sha256": "e8ad15357e4b7f32b56b8f4c146add63e42a83b669ee9885433d5b4366f49ff8",
+       "raw_ms": [
+        1.6858,
+        1.6167,
+        1.6284,
+        1.6075,
+        1.7299,
+        1.6061,
+        2.756,
+        2.7217,
+        1.6868,
+        1.6666,
+        1.5873
+       ],
+       "median_ms": 1.6666,
+       "p95_ms": 2.756
+      }
+     },
+     "order": [
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 1.7126650377897836,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 1.2115747460087085
+     }
+    },
+    "list-search": {
+     "expected_stdout": "8395412",
+     "profiles": {
+      "c": {
+       "fixture": "list-search.c",
+       "source_sha256": "1e05adccd47e1a8e3dd8399b4a312f42c608d936d5cfdd1393bda49555a07334",
+       "executable_sha256": "c1ba33ba2a897a223ec34bb23669d79622e75fb7a2686c19e2a232b3610dbb7f",
+       "raw_ms": [
+        8.3639,
+        8.3903,
+        7.5569,
+        9.4571,
+        8.2141,
+        8.2133,
+        9.6314,
+        9.2598,
+        12.3784,
+        8.0356,
+        6.6346
+       ],
+       "median_ms": 8.3639,
+       "p95_ms": 12.3784
+      },
+      "release": {
+       "fixture": "list-search.bolt",
+       "source_sha256": "1b97c10820624ab1b4f3b4e39afbecd14117b66c98092433aa12f8148facf8ba",
+       "executable_sha256": "d059cd58ca30896d02a442ed245699acfdaa0d469c7cc106bde894aac54b52b6",
+       "raw_ms": [
+        2.5282,
+        2.8167,
+        3.6605,
+        2.7211,
+        3.8038,
+        5.2523,
+        2.8842,
+        2.5562,
+        2.7984,
+        2.8431,
+        2.791
+       ],
+       "median_ms": 2.8167,
+       "p95_ms": 5.2523
+      }
+     },
+     "order": [
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 2.9693899794510723,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 2.356757991736953
+     }
+    },
+    "list-edit": {
+     "expected_stdout": "173240731\n9176763356425",
+     "profiles": {
+      "c": {
+       "fixture": "list-edit.c",
+       "source_sha256": "c21eef7455fd2c4d169d7d3774c61dc1993bae2584a96bf73aed7a5447fadc80",
+       "executable_sha256": "399ee5280ae01d4bcd6ed17e6902fa44bd75479befbb84f6ce620d42a0d83fca",
+       "raw_ms": [
+        18.8464,
+        18.4769,
+        19.2103,
+        20.7456,
+        20.0669,
+        18.6529,
+        18.8708,
+        19.8336,
+        20.1888,
+        18.6853,
+        18.5392
+       ],
+       "median_ms": 18.8708,
+       "p95_ms": 20.7456
+      },
+      "release": {
+       "fixture": "list-edit.bolt",
+       "source_sha256": "7c0fff639cf84f573105cfd807c5b03bc5068eef838efb03f412532405364630",
+       "executable_sha256": "58eeb99da05d4a013d44c9da04afed3633da397f9ede86c3df0e158af03f48e9",
+       "raw_ms": [
+        6.6616,
+        6.7974,
+        6.713,
+        6.8414,
+        7.0765,
+        7.0264,
+        6.9084,
+        8.1443,
+        7.384,
+        7.0495,
+        6.9705
+       ],
+       "median_ms": 6.9705,
+       "p95_ms": 8.1443
+      }
+     },
+     "order": [
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 2.707237476357493,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 2.547253907640927
+     }
+    },
+    "dictionary-string": {
+     "expected_stdout": "3757572096",
+     "profiles": {
+      "c": {
+       "fixture": "dictionary-string.c",
+       "source_sha256": "c1e85aacb79931dee5fb4208ce9f70c75be5f0df2c9dd5a4f47fe408c93a327e",
+       "executable_sha256": "7456701a10db58dfcc89d1bfc4e069c05e54c9ef848ebc200086e154cb13ca6a",
+       "raw_ms": [
+        34.0016,
+        33.0471,
+        33.1669,
+        33.9715,
+        32.6122,
+        34.3652,
+        34.4222,
+        29.1208,
+        28.7934,
+        28.5054,
+        26.9231
+       ],
+       "median_ms": 33.0471,
+       "p95_ms": 34.4222
+      },
+      "release": {
+       "fixture": "dictionary-string.bolt",
+       "source_sha256": "2be50af70359f59134bb199f511f60924dd1d422be3938679dab8916a2627c32",
+       "executable_sha256": "a4f768c31d6ce399d619ff79b8b73f010282aa71be553ebf46dfe5e3f5bd24ec",
+       "raw_ms": [
+        8.8463,
+        8.7292,
+        7.9661,
+        7.7932,
+        8.9384,
+        7.8342,
+        7.4279,
+        8.3778,
+        8.7016,
+        7.3407,
+        8.4324
+       ],
+       "median_ms": 8.3778,
+       "p95_ms": 8.9384
+      }
+     },
+     "order": [
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 3.9445933825792037,
+      "valid_duration_and_sample_count": false,
+      "p95_speedup": 3.85104716727826
+     }
+    }
+   }
+  },
+  "array": {
+   "cpu": [
+    6
+   ],
+   "seed": 442109,
+   "warmups": 2,
+   "runs": 15,
+   "compilers": {
+    "bolt_sha256": "d39abc8c5295b3c838bc27e0bdc93e8ff847dd39cf35aa0afce1cd1c41cec76d",
+    "c_sha256": "0a3c55936ac43954fbe4914e6e73b577ca9e35e75d89ef13d3e28c187f41ca1a",
+    "before_sha256": "5f79fc5a471dc7f8f9dfacb62db46baf24a139f2181cb1b0697f25c3296a51ae"
+   },
+   "cases": {
+    "array-equality": {
+     "expected_stdout": "1000000",
+     "profiles": {
+      "c": {
+       "fixture": "array-equality.c",
+       "source_sha256": "36f6b8dd73c6ed591c33211e5c147cd5357dd6d18cd178d686ca12782f2694d7",
+       "executable_sha256": "0b6b4aaa6c4abb002324dc2a30ccc7b0656a6ceac3633c98b5fc90dd781ed27b",
+       "raw_ms": [
+        353.9779,
+        376.6614,
+        300.7014,
+        306.5099,
+        299.9672,
+        258.5432,
+        280.5315,
+        301.8486,
+        442.5947,
+        303.6459,
+        257.7645,
+        292.1694,
+        275.5565,
+        359.9177,
+        278.9762
+       ],
+       "median_ms": 300.7014,
+       "p95_ms": 442.5947
+      },
+      "release": {
+       "fixture": "array-equality.bolt",
+       "source_sha256": "b708ee5b783c8887a5d201f33c9370c9cc7203378071eefc76dc5fd8542bdf24",
+       "executable_sha256": "6f6405c76774cd7c08e050bbafbb70c530c36bea4e69861988e1966fb07da5aa",
+       "raw_ms": [
+        322.2018,
+        315.5746,
+        278.0324,
+        316.455,
+        267.0169,
+        249.9814,
+        250.3173,
+        341.9804,
+        344.8832,
+        249.4765,
+        257.4889,
+        287.1224,
+        294.662,
+        320.9359,
+        253.9662
+       ],
+       "median_ms": 287.1224,
+       "p95_ms": 344.8832
+      },
+      "before-release": {
+       "fixture": "array-equality.bolt",
+       "source_sha256": "b708ee5b783c8887a5d201f33c9370c9cc7203378071eefc76dc5fd8542bdf24",
+       "executable_sha256": "1e5d4df7a7eabdffb1529fe5cce49bf77e864a18984f2aa6910b7047d6dfd77b",
+       "raw_ms": [
+        607.1794,
+        602.5307,
+        483.1998,
+        515.7651,
+        524.4812,
+        618.1536,
+        459.8759,
+        510.3633,
+        540.799,
+        477.9407,
+        473.728,
+        481.5909,
+        491.5803,
+        564.1309,
+        549.4568
+       ],
+       "median_ms": 515.7651,
+       "p95_ms": 618.1536
+      }
+     },
+     "order": [
+      [
+       "c",
+       "before-release",
+       "release"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "before-release",
+       "c"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c",
+       "before-release"
+      ],
+      [
+       "c",
+       "before-release",
+       "release"
+      ],
+      [
+       "before-release",
+       "release",
+       "c"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c",
+       "before-release"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release",
+       "before-release"
+      ],
+      [
+       "c",
+       "release",
+       "before-release"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "before-release",
+       "release"
+      ],
+      [
+       "release",
+       "c",
+       "before-release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 1.047293266245578,
+      "valid_duration_and_sample_count": true,
+      "bolt_over_c_median_ci95_paired_bootstrap": [
+       0.8583900595860429,
+       1.0503705065668836
+      ],
+      "p95_speedup": 1.283317656528355
+     }
+    }
+   }
+  },
+  "spanfocus": {
+   "cpu": [
+    4
+   ],
+   "seed": 442109,
+   "warmups": 2,
+   "runs": 15,
+   "compilers": {
+    "bolt_sha256": "d39abc8c5295b3c838bc27e0bdc93e8ff847dd39cf35aa0afce1cd1c41cec76d",
+    "c_sha256": "0a3c55936ac43954fbe4914e6e73b577ca9e35e75d89ef13d3e28c187f41ca1a",
+    "before_sha256": "5f79fc5a471dc7f8f9dfacb62db46baf24a139f2181cb1b0697f25c3296a51ae"
+   },
+   "cases": {
+    "span-copy": {
+     "expected_stdout": "1976072422110",
+     "profiles": {
+      "c": {
+       "fixture": "span-copy.c",
+       "source_sha256": "a901ae925de3628177c51955f89d41b27e982a63f78b64488b98438028036783",
+       "executable_sha256": "f26d2bb70134ae23bd6082e54e74eec1c172247092b7d3a0a9868d5658e7939d",
+       "raw_ms": [
+        20.1681,
+        19.6003,
+        12.1787,
+        12.6847,
+        13.2693,
+        27.5258,
+        11.603,
+        13.0616,
+        12.3088,
+        22.2904,
+        25.005,
+        11.8237,
+        13.0267,
+        11.712,
+        16.5269
+       ],
+       "median_ms": 13.0616,
+       "p95_ms": 27.5258
+      },
+      "release": {
+       "fixture": "span-copy.bolt",
+       "source_sha256": "68015dae533772c290f5235818ab52822e7efcc2bc2fafdbd15bfe14c11b77cd",
+       "executable_sha256": "b2c610f86ca41100ed396bea64ee947ecb5184767030fbb4dbae5bd818afd0d4",
+       "raw_ms": [
+        16.1437,
+        19.3269,
+        18.0808,
+        11.5204,
+        12.7106,
+        16.1955,
+        11.5901,
+        12.2962,
+        12.9626,
+        44.9614,
+        17.8055,
+        13.3037,
+        11.91,
+        13.108,
+        16.4224
+       ],
+       "median_ms": 13.3037,
+       "p95_ms": 44.9614
+      },
+      "before-release": {
+       "fixture": "span-copy.bolt",
+       "source_sha256": "68015dae533772c290f5235818ab52822e7efcc2bc2fafdbd15bfe14c11b77cd",
+       "executable_sha256": "2e2b5899a3442ea3543984a50a9cbc0708bed901a7ee6da9f8d0d9e6f0ca2ec8",
+       "raw_ms": [
+        38.986,
+        37.5049,
+        31.4906,
+        22.4168,
+        32.5208,
+        45.1448,
+        21.3512,
+        22.6605,
+        34.1389,
+        57.7653,
+        29.2053,
+        22.2523,
+        22.8751,
+        22.1447,
+        37.691
+       ],
+       "median_ms": 31.4906,
+       "p95_ms": 57.7653
+      }
+     },
+     "order": [
+      [
+       "c",
+       "before-release",
+       "release"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "before-release",
+       "c"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c",
+       "before-release"
+      ],
+      [
+       "c",
+       "before-release",
+       "release"
+      ],
+      [
+       "before-release",
+       "release",
+       "c"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c",
+       "before-release"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release",
+       "before-release"
+      ],
+      [
+       "c",
+       "release",
+       "before-release"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "before-release",
+       "release"
+      ],
+      [
+       "release",
+       "c",
+       "before-release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 0.9818022231838586,
+      "valid_duration_and_sample_count": false,
+      "bolt_over_c_median_ci95_paired_bootstrap": [
+       0.8236452682224202,
+       1.2767765039309245
+      ],
+      "p95_speedup": 0.6122095842211319
+     }
+    }
+   }
+  },
+  "dictfocus": {
+   "cpu": [
+    0
+   ],
+   "seed": 442109,
+   "warmups": 2,
+   "runs": 15,
+   "compilers": {
+    "bolt_sha256": "d39abc8c5295b3c838bc27e0bdc93e8ff847dd39cf35aa0afce1cd1c41cec76d",
+    "c_sha256": "0a3c55936ac43954fbe4914e6e73b577ca9e35e75d89ef13d3e28c187f41ca1a",
+    "before_sha256": "5f79fc5a471dc7f8f9dfacb62db46baf24a139f2181cb1b0697f25c3296a51ae"
+   },
+   "cases": {
+    "dictionary-string-long": {
+     "expected_stdout": "120242307072",
+     "profiles": {
+      "c": {
+       "fixture": "dictionary-string.c",
+       "source_sha256": "3a0d8fd7fa5607fcd6b912a3eb7b979ed0e1ffe485a3b4c21ad37b3a98199464",
+       "executable_sha256": "3eca1cd2233efeef52f8307edba4e085d39a8afeffefdfb4e83209bdbb03722e",
+       "raw_ms": [
+        1015.021,
+        1045.3996,
+        912.7618,
+        930.224,
+        839.9143,
+        1113.1172,
+        1064.2985,
+        973.1965,
+        1006.4747,
+        910.9969,
+        907.214,
+        868.6631,
+        1093.2347,
+        1016.7061,
+        907.6307
+       ],
+       "median_ms": 973.1965,
+       "p95_ms": 1113.1172
+      },
+      "release": {
+       "fixture": "dictionary-string.bolt",
+       "source_sha256": "6c2b2e3e2034deea68521c3dada668e6e5bf3ea902da9332ec4aa0f0b75d7fc6",
+       "executable_sha256": "982f7c03731d0cabeda020b8fa2ce17067d6f7dcb64377b96f60d9e4e1a73420",
+       "raw_ms": [
+        263.5048,
+        271.9499,
+        205.1945,
+        208.8179,
+        260.0539,
+        314.7977,
+        317.65,
+        214.2503,
+        190.2687,
+        252.1456,
+        207.6002,
+        262.3028,
+        241.7119,
+        246.8956,
+        208.1935
+       ],
+       "median_ms": 246.8956,
+       "p95_ms": 317.65
+      },
+      "before-release": {
+       "fixture": "dictionary-string.bolt",
+       "source_sha256": "6c2b2e3e2034deea68521c3dada668e6e5bf3ea902da9332ec4aa0f0b75d7fc6",
+       "executable_sha256": "1a10f1035efe9e0401d5e507d77f845a401e6704909edcfa6bc5cd0b5f6acd4b",
+       "raw_ms": [
+        1097.5934,
+        1542.8545,
+        1082.4289,
+        1052.3076,
+        1082.4127,
+        1188.8409,
+        1255.8908,
+        998.0292,
+        1070.5984,
+        1079.9432,
+        1043.537,
+        995.4855,
+        1104.1989,
+        1088.553,
+        1165.4479
+       ],
+       "median_ms": 1082.4289,
+       "p95_ms": 1542.8545
+      }
+     },
+     "order": [
+      [
+       "c",
+       "before-release",
+       "release"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "before-release",
+       "c"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c",
+       "before-release"
+      ],
+      [
+       "c",
+       "before-release",
+       "release"
+      ],
+      [
+       "before-release",
+       "release",
+       "c"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c",
+       "before-release"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release",
+       "before-release"
+      ],
+      [
+       "c",
+       "release",
+       "before-release"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "before-release",
+       "release"
+      ],
+      [
+       "release",
+       "c",
+       "before-release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 3.941732955615791,
+      "valid_duration_and_sample_count": true,
+      "bolt_over_c_median_ci95_paired_bootstrap": [
+       0.2128720390867242,
+       0.2849088538226301
+      ],
+      "p95_speedup": 3.5042254053203212
+     }
+    },
+    "dictionary-string-long-cached": {
+     "expected_stdout": "120242307072",
+     "profiles": {
+      "c": {
+       "fixture": "dictionary-string.c",
+       "source_sha256": "eed3ef889f7fef5d2082f848433ea721294867ae6b0f0a21514ece6aa3117171",
+       "executable_sha256": "ac618534578217ca310b090836306997b1a78d174467ebef70d115a0c0ae1f84",
+       "raw_ms": [
+        223.7266,
+        247.5993,
+        298.4021,
+        245.2829,
+        216.5007,
+        252.1017,
+        222.0272,
+        243.9814,
+        217.2829,
+        240.8094,
+        244.3245,
+        231.4325,
+        261.0168,
+        237.0463,
+        235.4022
+       ],
+       "median_ms": 240.8094,
+       "p95_ms": 298.4021
+      },
+      "release": {
+       "fixture": "dictionary-string.bolt",
+       "source_sha256": "6c2b2e3e2034deea68521c3dada668e6e5bf3ea902da9332ec4aa0f0b75d7fc6",
+       "executable_sha256": "a6065f81aba350b1a41b72ce0b411c295f1d312cb27d94b223cc02a33a57727c",
+       "raw_ms": [
+        206.1045,
+        246.5248,
+        224.7988,
+        204.3415,
+        300.6859,
+        205.7323,
+        202.5524,
+        192.9808,
+        202.3714,
+        203.0451,
+        227.075,
+        213.3822,
+        236.201,
+        227.5081,
+        209.6623
+       ],
+       "median_ms": 209.6623,
+       "p95_ms": 300.6859
+      },
+      "before-release": {
+       "fixture": "dictionary-string.bolt",
+       "source_sha256": "6c2b2e3e2034deea68521c3dada668e6e5bf3ea902da9332ec4aa0f0b75d7fc6",
+       "executable_sha256": "a3dd96b90409a4233aae33860a0484e3bfce0000b3e2a56bd77a33a710896933",
+       "raw_ms": [
+        1118.02,
+        1247.721,
+        1123.5509,
+        1223.7319,
+        1066.3462,
+        1089.6609,
+        1057.2054,
+        1069.1463,
+        1039.5867,
+        1090.1489,
+        1079.8527,
+        1073.9005,
+        1056.8005,
+        1059.605,
+        1066.4611
+       ],
+       "median_ms": 1073.9005,
+       "p95_ms": 1247.721
+      }
+     },
+     "order": [
+      [
+       "release",
+       "c",
+       "before-release"
+      ],
+      [
+       "before-release",
+       "release",
+       "c"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "before-release",
+       "c"
+      ],
+      [
+       "c",
+       "before-release",
+       "release"
+      ],
+      [
+       "c",
+       "before-release",
+       "release"
+      ],
+      [
+       "before-release",
+       "release",
+       "c"
+      ],
+      [
+       "release",
+       "c",
+       "before-release"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c",
+       "before-release"
+      ],
+      [
+       "before-release",
+       "release",
+       "c"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "before-release",
+       "release",
+       "c"
+      ],
+      [
+       "c",
+       "release",
+       "before-release"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 1.1485580650980325,
+      "valid_duration_and_sample_count": true,
+      "bolt_over_c_median_ci95_paired_bootstrap": [
+       0.8375290911577538,
+       0.9579350606473396
+      ],
+      "p95_speedup": 0.9924046987238179
+     }
+    }
+   }
+  },
+  "utf8focus": {
+   "cpu": [
+    8
+   ],
+   "seed": 442109,
+   "warmups": 2,
+   "runs": 15,
+   "compilers": {
+    "bolt_sha256": "d39abc8c5295b3c838bc27e0bdc93e8ff847dd39cf35aa0afce1cd1c41cec76d",
+    "c_sha256": "0a3c55936ac43954fbe4914e6e73b577ca9e35e75d89ef13d3e28c187f41ca1a",
+    "before_sha256": "5f79fc5a471dc7f8f9dfacb62db46baf24a139f2181cb1b0697f25c3296a51ae"
+   },
+   "cases": {
+    "utf8-roundtrip-long": {
+     "expected_stdout": "409522176",
+     "profiles": {
+      "c": {
+       "fixture": "utf8-roundtrip.c",
+       "source_sha256": "2e739934cbdce99f00b06d6f930ffcfcd1fe1e2d9253cf05b19a53f0178cff86",
+       "executable_sha256": "c2bfb06850cd08f1f1d5904e713cd80ba9107e20aff3c42d70fc79f955960847",
+       "raw_ms": [
+        456.3027,
+        426.1855,
+        431.088,
+        514.7571,
+        559.9968,
+        595.6456,
+        569.4208,
+        434.1195,
+        466.8589,
+        425.2741,
+        442.6139,
+        432.4208,
+        486.0599,
+        534.8237,
+        452.3513
+       ],
+       "median_ms": 456.3027,
+       "p95_ms": 595.6456
+      },
+      "release": {
+       "fixture": "utf8-roundtrip.bolt",
+       "source_sha256": "49a06e12ce68a487e3e9c2ec57016698c1b5e278b1979777aaba5fc62b73d5e0",
+       "executable_sha256": "37e7def7a760f113e518907c7a5ce7461ed95cea34d3840922e46defde1ded07",
+       "raw_ms": [
+        20.1251,
+        18.7037,
+        24.2531,
+        28.113,
+        29.1258,
+        25.6532,
+        25.9676,
+        19.3329,
+        20.2889,
+        18.2385,
+        26.0418,
+        21.7203,
+        20.5106,
+        25.0564,
+        26.1084
+       ],
+       "median_ms": 24.2531,
+       "p95_ms": 29.1258
+      },
+      "before-release": {
+       "fixture": "utf8-roundtrip.bolt",
+       "source_sha256": "49a06e12ce68a487e3e9c2ec57016698c1b5e278b1979777aaba5fc62b73d5e0",
+       "executable_sha256": "43fdd944a836c6a02ded681df09a265c754edef4fe0d2a10f715be70a2d7c939",
+       "raw_ms": [
+        531.0686,
+        491.5811,
+        547.6534,
+        632.5151,
+        736.4835,
+        685.9508,
+        660.0112,
+        541.5983,
+        514.838,
+        550.9275,
+        464.5033,
+        465.5679,
+        577.4584,
+        547.7201,
+        473.9303
+       ],
+       "median_ms": 547.6534,
+       "p95_ms": 736.4835
+      }
+     },
+     "order": [
+      [
+       "c",
+       "before-release",
+       "release"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "before-release",
+       "c"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c",
+       "before-release"
+      ],
+      [
+       "c",
+       "before-release",
+       "release"
+      ],
+      [
+       "before-release",
+       "release",
+       "c"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c",
+       "before-release"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release",
+       "before-release"
+      ],
+      [
+       "c",
+       "release",
+       "before-release"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "before-release",
+       "release"
+      ],
+      [
+       "release",
+       "c",
+       "before-release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 18.81423876054857,
+      "valid_duration_and_sample_count": false,
+      "bolt_over_c_median_ci95_paired_bootstrap": [
+       0.043458378780148015,
+       0.05756990843426013
+      ],
+      "p95_speedup": 20.45078933454188
+     }
+    },
+    "utf8-roundtrip-long-simd": {
+     "expected_stdout": "409522176",
+     "profiles": {
+      "c": {
+       "fixture": "utf8-roundtrip.c",
+       "source_sha256": "3f00732e9bb3ce83e3f035ee8d52ee2a4b8e9d11ed2b4cfe664eca91c07c92f3",
+       "executable_sha256": "a5c98e4ece1646d687006ff98bd4cf9f19233f386b174f8f036ac96e431d7550",
+       "raw_ms": [
+        87.3864,
+        64.9191,
+        85.3198,
+        87.1878,
+        69.214,
+        73.6476,
+        144.3625,
+        90.4948,
+        86.8599,
+        72.0175,
+        69.8492,
+        68.3492,
+        66.0822,
+        88.212,
+        66.0076
+       ],
+       "median_ms": 73.6476,
+       "p95_ms": 144.3625
+      },
+      "release": {
+       "fixture": "utf8-roundtrip.bolt",
+       "source_sha256": "49a06e12ce68a487e3e9c2ec57016698c1b5e278b1979777aaba5fc62b73d5e0",
+       "executable_sha256": "7f9cfd984e75b2f32385bda2fdd93ee0c958ec328502bdd8029ff6511258ef8c",
+       "raw_ms": [
+        22.2483,
+        18.9197,
+        20.416,
+        29.0306,
+        28.6391,
+        27.2771,
+        24.8299,
+        27.9732,
+        28.6552,
+        21.3821,
+        22.2209,
+        19.9934,
+        19.2244,
+        19.9794,
+        20.9981
+       ],
+       "median_ms": 22.2209,
+       "p95_ms": 29.0306
+      },
+      "before-release": {
+       "fixture": "utf8-roundtrip.bolt",
+       "source_sha256": "49a06e12ce68a487e3e9c2ec57016698c1b5e278b1979777aaba5fc62b73d5e0",
+       "executable_sha256": "a3a48108bfdd6eaab9a130b647ef2e107f455ae30409ca4b194966b6c9c854f8",
+       "raw_ms": [
+        648.2829,
+        638.6721,
+        715.3452,
+        647.3731,
+        609.3472,
+        671.9908,
+        662.4235,
+        705.2083,
+        690.8147,
+        596.5356,
+        544.6498,
+        513.5587,
+        510.5293,
+        587.3892,
+        707.1704
+       ],
+       "median_ms": 647.3731,
+       "p95_ms": 715.3452
+      }
+     },
+     "order": [
+      [
+       "c",
+       "before-release",
+       "release"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "before-release",
+       "c"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c",
+       "before-release"
+      ],
+      [
+       "c",
+       "before-release",
+       "release"
+      ],
+      [
+       "before-release",
+       "release",
+       "c"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c",
+       "before-release"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release",
+       "before-release"
+      ],
+      [
+       "c",
+       "release",
+       "before-release"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "before-release",
+       "release"
+      ],
+      [
+       "release",
+       "c",
+       "before-release"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 3.314336256088686,
+      "valid_duration_and_sample_count": false,
+      "bolt_over_c_median_ci95_paired_bootstrap": [
+       0.2392885190697562,
+       0.3703726273640545
+      ],
+      "p95_speedup": 4.972770111537481
+     }
+    },
+    "utf8-roundtrip-long-known-edit": {
+     "expected_stdout": "409522176",
+     "profiles": {
+      "c": {
+       "fixture": "utf8-roundtrip.c",
+       "source_sha256": "d231618e8c64cd8943a982ca312ff8e501e659389181a6fcb83847f701144441",
+       "executable_sha256": "34e9722c5c1aa9d3b1542a652a636339a269555d220fbb0be808b894f2a0ee32",
+       "raw_ms": [
+        13.2363,
+        14.7146,
+        19.9785,
+        45.3429,
+        102.8375,
+        12.5662,
+        12.4944,
+        13.4536,
+        13.5666,
+        14.2697,
+        19.5893,
+        14.4652,
+        13.9792,
+        12.5987,
+        13.1713
+       ],
+       "median_ms": 13.9792,
+       "p95_ms": 102.8375
+      },
+      "release": {
+       "fixture": "utf8-roundtrip.bolt",
+       "source_sha256": "49a06e12ce68a487e3e9c2ec57016698c1b5e278b1979777aaba5fc62b73d5e0",
+       "executable_sha256": "6ef72b30c409d525da1cfb45badbc66719d0f0c3e1e905d528f3f7bfd1288e6a",
+       "raw_ms": [
+        20.3895,
+        21.1839,
+        21.2347,
+        87.5476,
+        20.3002,
+        19.2763,
+        19.9193,
+        24.067,
+        20.0694,
+        20.1827,
+        26.0075,
+        33.2112,
+        19.402,
+        19.0488,
+        18.2022
+       ],
+       "median_ms": 20.3002,
+       "p95_ms": 87.5476
+      },
+      "before-release": {
+       "fixture": "utf8-roundtrip.bolt",
+       "source_sha256": "49a06e12ce68a487e3e9c2ec57016698c1b5e278b1979777aaba5fc62b73d5e0",
+       "executable_sha256": "f287d060240195de5f34221682c615288284df922d0def1c909ab50b2f136881",
+       "raw_ms": [
+        569.7628,
+        599.2497,
+        488.6536,
+        620.6841,
+        1475.069,
+        593.8987,
+        469.5196,
+        502.3099,
+        682.4343,
+        562.5316,
+        487.6974,
+        494.6689,
+        506.8633,
+        487.1912,
+        488.8942
+       ],
+       "median_ms": 506.8633,
+       "p95_ms": 1475.069
+      }
+     },
+     "order": [
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "release",
+       "before-release"
+      ],
+      [
+       "c",
+       "release",
+       "before-release"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "c",
+       "before-release",
+       "release"
+      ],
+      [
+       "release",
+       "c",
+       "before-release"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "c",
+       "before-release"
+      ],
+      [
+       "release",
+       "c",
+       "before-release"
+      ],
+      [
+       "before-release",
+       "release",
+       "c"
+      ],
+      [
+       "before-release",
+       "c",
+       "release"
+      ],
+      [
+       "release",
+       "before-release",
+       "c"
+      ],
+      [
+       "c",
+       "before-release",
+       "release"
+      ],
+      [
+       "c",
+       "before-release",
+       "release"
+      ],
+      [
+       "before-release",
+       "release",
+       "c"
+      ]
+     ],
+     "c_over_release": {
+      "speedup": 0.6886222748632598,
+      "valid_duration_and_sample_count": false,
+      "bolt_over_c_median_ci95_paired_bootstrap": [
+       1.3276379425881213,
+       1.635580575835999
+      ],
+      "p95_speedup": 1.1746467064773907
+     }
+    }
+   }
+  }
+ },
+ "known_edit_sustained": {
+  "iterations": 393216,
+  "seed": 98247,
+  "checksum": "12919388160",
+  "cpu": 8,
+  "samples_ms": {
+   "c-known": [
+    379.654,
+    354.084,
+    392.282,
+    357.673,
+    422.973,
+    382.439,
+    368.262,
+    373.001,
+    434.487,
+    378.174,
+    389.761,
+    387.823,
+    386.942,
+    364.115,
+    403.267
+   ],
+   "bolt": [
+    538.295,
+    537.623,
+    622.256,
+    586.784,
+    595.773,
+    744.185,
+    831.046,
+    563.489,
+    637.286,
+    551.064,
+    587.789,
+    615.3,
+    741.242,
+    572.354,
+    694.076
+   ]
+  },
+  "warmups": 2,
+  "build": "Clang 19 -O3, BENCH_UTF8_KNOWN_EDIT enabled. Bolt native Release. The utf8-roundtrip fixture in both languages uses a loop bound of 393216."
+ },
+ "verification": {
+  "front_end_checks": 475,
+  "native_checks": 1024,
+  "behavior_files": 11,
+  "strict_utf8_byte_sequences": 84153,
+  "multi_edit_sequences": 7000,
+  "portable_aot_workflow": "https://github.com/Ben-Scr/Bolt-Language/actions/runs/47674443902"
+ }
+}
