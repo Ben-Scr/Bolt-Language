@@ -141,6 +141,8 @@ def main():
         source.write_text(SOURCE, encoding="utf-8")
         subprocess.run(release, check=True)
         assert not source_map.exists()
+        if args.browser:
+            run_browser(args.browser, output)
         foreign = b'{"version":3,"sources":["other.bolt"],"mappings":""}'
         source_map.write_bytes(foreign)
         subprocess.run(release, check=True)
@@ -162,6 +164,16 @@ def main():
                                      input=(long_line + "\n\nfinal").encode(), capture_output=True,
                                      check=True, timeout=45)
         assert console_run.stdout == (">" + long_line + "\n\nfinal\n").encode(), console_run.stdout
+        filesystem = output.parent / "filesystem.mjs"
+        filesystem_source = Path(__file__).resolve().parent / "native/runtime-free-filesystem.bolt"
+        subprocess.run([sys.executable, str(sdk / "bolt-web-build.py"), str(filesystem_source),
+                        "--sdk", str(sdk), "--backend", args.backend, "--bolt", args.bolt,
+                        "--emxx", args.emxx, "-o", str(filesystem)], check=True)
+        filesystem_runner = filesystem.with_name("run-filesystem.mjs")
+        filesystem_runner.write_text("import make from './filesystem.mjs';\n"
+                                     "import assert from 'node:assert/strict';\n"
+                                     "assert.equal((await make()).callMain([]), 0);\n", encoding="utf-8")
+        subprocess.run([args.node, str(filesystem_runner)], check=True, timeout=45)
         threaded = output.parent / "threaded.mjs"
         threading_source = Path(__file__).resolve().parent / "native/runtime-free-threading.bolt"
         subprocess.run([sys.executable, str(sdk / "bolt-web-build.py"), str(threading_source),

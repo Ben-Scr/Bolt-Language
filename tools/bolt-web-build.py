@@ -235,6 +235,9 @@ def link_module(args, backend, entry, sdk, stage, output, wasm, encoded):
                "-sENVIRONMENT=web,worker,node", "-sALLOW_MEMORY_GROWTH=1", "-sSTACK_SIZE=4194304",
                "-sINVOKE_RUN=0", "-sEXPORTED_RUNTIME_METHODS=callMain",
                "-o", str(stage / output.name)]
+    memfs = sdk / "include/bolt/detail/WebMemFS.js"
+    if memfs.is_file():
+        command.extend(["--post-js", str(memfs)])
     if encoded != wasm.name:
         # Emscripten's default loader passes an unescaped filename to URL.
         # Retain the original filename for applications with a locateFile hook.

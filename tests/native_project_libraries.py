@@ -149,6 +149,25 @@ public:
     print(f"PASS {backend} static and shared artifacts, transitive dispatch, shared state, generics and replacement")
 
 
+def exercise_fast_runtime_free(bolt, root):
+    library = project(root, "Counter", "shared-library", """
+public static class Counter {
+public:
+    int Value = 40;
+    int Read() { return ++Value; }
+}
+""")
+    app = project(root, "UseCounter", "executable", """
+static class Program { public: void Main() { Counter.Read(); Print(Counter.Read()); } }
+""", ["Counter"])
+    flags = ["--no-runtime", "--backend", "fast", "--no-debug-info", "--debug"]
+    assert run(bolt, "run", app, *flags).endswith("42\n")
+    exe = project_artifact(bolt, app, "Debug")
+    deployed = exe.parent / project_artifact(bolt, library, "Debug").name
+    assert_runtime_free(exe, deployed)
+    print("PASS Fast calls exported functions and preserves static state across a runtime-free shared library")
+
+
 def exercise_runtime_free(bolt, root):
     source = """
 public abstract class Step { public: abstract int Amount(); }
@@ -295,5 +314,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Bolt native libraries ") as directory:
         for backend in backends:
             exercise(bolt, backend, Path(directory) / backend)
+        if "fast" in backends:
+            exercise_fast_runtime_free(bolt, Path(directory) / "fast-runtime-free")
         if "llvm" in backends:
             exercise_runtime_free(bolt, Path(directory) / "runtime-free")
