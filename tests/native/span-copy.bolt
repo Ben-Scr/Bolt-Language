@@ -29,6 +29,15 @@ public:
         if (!overflow || numbers[2] != 0) return 6;
         int[] empty = new int[0];
         if (Span<int>(empty).Data != null || !ReadOnlySpan<int>(empty).IsEmpty) return 7;
+        double[] samples = [1.0, 2.0, 3.0, 4.0];
+        Span<double> span = Span<double>(samples);
+        ReadOnlySpan<double> source = span.AsReadOnly();
+        if (source.TryCopyTo(span.Slice(1)) || samples[1] != 2.0) return 8;
+        source.Slice(0, 3).CopyTo(span.Slice(1));
+        source.Slice(1, 3).CopyTo(span.Slice(0, 3));
+        span.CopyTo(span);
+        if (samples[0] != 1.0 || samples[1] != 2.0 || samples[2] != 3.0 || samples[3] != 3.0) return 9;
+        if (!source.Slice(4).TryCopyTo(Span<double>.Empty)) return 10;
         return 0;
     }
 }

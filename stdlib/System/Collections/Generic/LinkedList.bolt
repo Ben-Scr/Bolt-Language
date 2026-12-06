@@ -1,4 +1,5 @@
 import Bolt.Runtime
+import Type
 namespace System.Collections.Generic;
 
 private struct LinkedListEntry<T>
@@ -84,7 +85,34 @@ public:
         InsertBetween(node, nodes[node].Next, value);
         return true;
     }
-    bool Contains(const T& value) { return Find(value) >= 0; }
+    bool Contains(const T& value)
+    {
+        // Built-in numeric equality has no callbacks. Membership can scan the
+        // compact node storage directly, without following dependent links.
+        if (Type.IsInteger<T>() || Type.IsFloatingPoint<T>())
+        {
+            if (first < 0) return false;
+            if (Bolt.Runtime.Values.Equal<T>(nodes[first].Value, value)) return true;
+            int count = nodes.Length;
+            int i = 0;
+#ifdef BoltStandaloneCore
+            // A nonempty Buffer owns contiguous nodes. Numeric equality cannot
+            // resize the buffer, so this borrow is valid for the entire scan.
+            LinkedListEntry<T>* data = &nodes[0];
+            for (; i <= count - 16; i += 16)
+            {
+                uint matches = 0u;
+                for (int lane = 0; lane < 16; lane++)
+                    matches |= Bolt.Runtime.Values.Equal<T>(data[i + lane].Value, value) ? 1u : 0u;
+                if (matches != 0u) return true;
+            }
+#endif
+            for (; i < count; i++)
+                if (Bolt.Runtime.Values.Equal<T>(nodes[i].Value, value)) return true;
+            return false;
+        }
+        return Find(value) >= 0;
+    }
     bool Remove(const T& value)
     {
         int node = Find(value);

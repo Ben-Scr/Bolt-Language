@@ -854,6 +854,7 @@ R"BOLT_LIB(
 }
 )BOLT_LIB"},
 {"<bolt-stdlib>/System/Collections/Generic/LinkedList.bolt", R"BOLT_LIB(import Bolt.Runtime
+import Type
 namespace System.Collections.Generic;
 
 private struct LinkedListEntry<T>
@@ -939,7 +940,34 @@ public:
         InsertBetween(node, nodes[node].Next, value);
         return true;
     }
-    bool Contains(const T& value) { return Find(value) >= 0; }
+    bool Contains(const T& value)
+    {
+        // Built-in numeric equality has no callbacks. Membership can scan the
+        // compact node storage directly, without following dependent links.
+        if (Type.IsInteger<T>() || Type.IsFloatingPoint<T>())
+        {
+            if (first < 0) return false;
+            if (Bolt.Runtime.Values.Equal<T>(nodes[first].Value, value)) return true;
+            int count = nodes.Length;
+            int i = 0;
+#ifdef BoltStandaloneCore
+            // A nonempty Buffer owns contiguous nodes. Numeric equality cannot
+            // resize the buffer, so this borrow is valid for the entire scan.
+            LinkedListEntry<T>* data = &nodes[0];
+            for (; i <= count - 16; i += 16)
+            {
+                uint matches = 0u;
+                for (int lane = 0; lane < 16; lane++)
+                    matches |= Bolt.Runtime.Values.Equal<T>(data[i + lane].Value, value) ? 1u : 0u;
+                if (matches != 0u) return true;
+            }
+#endif
+            for (; i < count; i++)
+                if (Bolt.Runtime.Values.Equal<T>(nodes[i].Value, value)) return true;
+            return false;
+        }
+        return Find(value) >= 0;
+    }
     bool Remove(const T& value)
     {
         int node = Find(value);
@@ -953,7 +981,8 @@ public:
     T[] ToArray()
     {
         T[] result = new T[Count];
-        int i = 0;
+   )BOLT_LIB"
+R"BOLT_LIB(     int i = 0;
         for (int node = first; node >= 0; node = nodes[node].Next) result[i++] = nodes[node].Value;
         return result;
     }
@@ -1733,18 +1762,51 @@ R"BOLT_LIB(0000000ul, 12207031250000000000ul,
         13877787807814456755ul, 17347234759768070944ul, 10842021724855044340ul, 13552527156068805425ul,
         16940658945086006781ul
     };
+    // floor(10^q * 2^(63 - floor(log2(10^q)))) for q = -336, -320, ..., 304.
+    // Between anchors, the normalized power for 10^(q mod 16) is exact.
+    static const ulong[] WideDecimalPowers = {
+        16420821625123739831ul, 18230774251475056848ul, 10120112665365530917ul, 11235582092889474423ul,
+        12474001934591998822ul, 13848924157002783033ul, 15375394465392026070ul, 17070116948172426941ul,
+        9475818434452569184ul, 10520271803096747014ul, 11679847981112819759ul, 12967236152753102995ul,
+        14396524142538228424ul, 15983352577617880224ul, 17745086042373215101ul, 9850501549098619803ul,
+        10936253623915059621ul, 12141680576410806693ul, 13479973333575319897ul, 14965776766268445882ul,
+        16615349947311448411ul, 9223372036854775808ul, 10240000000000000000ul, 11368683772161602973ul,
+        12621774483536188886ul, 14012984643248170709ul, 15557538194652854267ul, 17272337110188889250ul,
+        9588073174409622174ul, 10644899600020376799ul, 11818212630765741799ul, 13120851772591970218ul,
+        14567071740625403795ul, 16172698447808779626ul, 17955302187076837701ul, 9967194951097567535ul,
+        11065809325636130661ul, 12285516299433008781ul, 13639663065038175362ul, 15143067982934716300ul,
+        16812182738118149117ul
+    };
     bool RoundedPrefix(ulong prefix, long scale, bool truncated, bool single, ulong& bits) {
-        if (scale < -40l || scale > 40l) return false;
+        ulong power;
+        ulong error;
+        if (scale >= -40l && scale <= 40l) {
+            power = DecimalPowers[(int)scale + 40];
+            error = 2ul;
+        } else {
+            if (single || scale < -336l || scale > 308l) return false;
+            int index = (int)scale + 336;
+            ulong anchor = WideDecimalPowers[index >> 4];
+            ulong factor = DecimalPowers[(index & 15) + 40];
+            power = WordMath.HighProduct(anchor, factor);
+            // The unnormalized high word is less than two units low. At
+            // 2^63-1 its interval could cross the normalization threshold.
+            if (power == 9223372036854775807ul) return false;
+            if ((power >> 63) == 0ul) power <<= 1;
+            // The anchor is less than one unit low and the exact factor is
+            // below 2^64. Truncating their high product loses less than one
+            // more unit, or four units in total after normalization.
+            error = 5ul;
+        }
         int e = WordExponent(prefix);
         int shift = 63 - e;
-        ulong power = DecimalPowers[(int)scale + 40];
         ulong high = WordMath.HighProduct(prefix << shift, power);
-        // floor(e*log2(10)) equals (e*217706)>>16 for every table index.
+        // floor(scale*log2(10)) equals (scale*217706)>>16 throughout the table.
         int exponent = e + (((int)scale * 217706) >> 16) + 1;
-        // The power is less than one unit low, and taking the high product
-        // drops less than one more unit. Discarded digits add less than
-        // one prefix unit, shifted by at most four for a 19-digit prefix.
-        ulong error = truncated ? 18ul : 2ul;
+        // Each error bound includes truncation of the coefficient product.
+        // A discarded decimal suffix adds less than one 19-digit prefix
+        // unit, shifted by at most four bits.
+        if (truncated) error += 16ul;
         if ((high >> 63) == 0ul) { high <<= 1; error <<= 1; exponent--; }
         int drop = single ? 40 : 11;
         ulong half = 1ul << (drop - 1);
@@ -1761,7 +1823,8 @@ R"BOLT_LIB(0000000ul, 12207031250000000000ul,
         while (exponent != 0) {
             if ((exponent & 1) != 0) factor *= power;
             exponent >>= 1;
-            if (exponent != 0) power *= power;
+           )BOLT_LIB"
+R"BOLT_LIB( if (exponent != 0) power *= power;
         }
         return factor;
     }
@@ -1801,8 +1864,7 @@ R"BOLT_LIB(0000000ul, 12207031250000000000ul,
         }
         int denominatorExponent = WordExponent(denominator);
         int e = WordExponent(numerator) - denominatorExponent;
-        if (e >= 0 ? numerator < (denominator << e) : (numerator << -e) < )BOLT_LIB"
-R"BOLT_LIB(denominator) e--;
+        if (e >= 0 ? numerator < (denominator << e) : (numerator << -e) < denominator) e--;
         int fractionBits = single ? 23 : 52;
         int shift = fractionBits - e;
         if (shift < 0) { denominator <<= -shift; shift = 0; }
@@ -1846,7 +1908,8 @@ private:
             int c = data[p];
             if (c == 101 || c == 69) break;
             p++;
-            if (c == 46 && !fraction) { fraction = true; continue; }
+            if (c == 46 && !fraction) { fra)BOLT_LIB"
+R"BOLT_LIB(ction = true; continue; }
             if (c < 48 || c > 57) return 1;
             seenDigit = true;
             if (fraction) scale--;
@@ -1887,8 +1950,7 @@ private:
         // When both the coefficient and the power of ten are exactly representable,
         // one operation in the target precision gives the correctly rounded result.
         int exactDigits = single ? 7 : 15;
-        int exactPower = )BOLT_LIB"
-R"BOLT_LIB(single ? 10 : 22;
+        int exactPower = single ? 10 : 22;
         if (!sticky && significant <= 19 && scale >= -27l && scale <= 27l) {
             if (significant > exactDigits || scale < -exactPower || scale > exactPower) {
                 if (WordMagnitude(coefficient, (int)scale, single, bits)) return 0;
@@ -1928,7 +1990,8 @@ R"BOLT_LIB(single ? 10 : 22;
         }
         uint[] a = new uint[120], b = new uint[120];
         int n = 0, m = 1;
-        uint group = 0u, factor = 1u;
+        uint group = 0u, fac)BOLT_LIB"
+R"BOLT_LIB(tor = 1u;
         for (int i = first; i < last; i++) {
             if (data[i] == 46) continue;
             group = group * 10u + (uint)(data[i] - 48);
@@ -1977,8 +2040,7 @@ R"BOLT_LIB(single ? 10 : 22;
                 Scale(a,n,1u << step,0u);
                 uint digit = 0u;
                 if (n >= m) {
-    )BOLT_LIB"
-R"BOLT_LIB(                ulong top = a[m-1];
+                    ulong top = a[m-1];
                     if (n > m) top |= (ulong)a[m] << 32;
                     // Dividing by high(b)+1 gives a lower bound. Since
                     // digit < 2^16 and high(b) >= 2^31 it misses by at most one.
@@ -5595,6 +5657,39 @@ R"BOLT_LIB(slices end at validated UTF-8 boundaries. Windows path separators
             if (at < length) at++;
         }
         if (at == length) return path;
+#ifndef Windows
+        // The prefix preceding the first non-canonical component is already
+        // normalized. Use the output as a stack for the remaining components.
+        byte[] scratch = new byte[length];
+        byte* output = &scratch[0];
+        int usedBytes = at;
+        if (usedBytes > 1 && data[usedBytes - 1] == 47) usedBytes--;
+        for (int i = 0; i < usedBytes; i++) output[i] = data[i];
+        bool trailingSlash = data[length - 1] == 47;
+        while (at < length) {
+            if (data[at] == 47) { at++; continue; }
+            int dots = 0;
+            if (data[at] == 46) {
+                if (at + 1 == length || data[at + 1] == 47) dots = 1;
+                elif (data[at + 1] == 46 && (at + 2 == length || data[at + 2] == 47)) dots = 2;
+            }
+            if (dots != 0) {
+                at += dots;
+                if (dots == 2 && usedBytes > 1) {
+                    while (usedBytes > 1 && output[usedBytes - 1] != 47) usedBytes--;
+                    if (usedBytes > 1) usedBytes--;
+                }
+                if (at == length) trailingSlash = true;
+            } else {
+                if (usedBytes > 1) output[usedBytes++] = 47;
+                while (at < length && data[at] != 47) output[usedBytes++] = dat)BOLT_LIB"
+R"BOLT_LIB(a[at++];
+            }
+        }
+        if (usedBytes == 1) return "/";
+        if (trailingSlash) output[usedBytes++] = 47;
+        return Bolt.Runtime.NativeString.FromUtf8(output, (ulong)usedBytes);
+#endif
 #endif
         string prefix = Slice(path, length, 0, root);
         if (root < length && At(path, root) == (int)'/') prefix += "/";
@@ -5629,8 +5724,7 @@ public:
     {
         int leftSize = Units(left), rightSize = Units(right);
         int leftRoot = RootNameEnd(left, leftSize), rightRoot = RootNameEnd(right, rightSize);
-        if (Absolute(right, rightSize, rightRoot) )BOLT_LIB"
-R"BOLT_LIB(|| (rightRoot != 0 &&
+        if (Absolute(right, rightSize, rightRoot) || (rightRoot != 0 &&
             Slice(left, leftSize, 0, leftRoot) != Slice(right, rightSize, 0, rightRoot))) return Generic(Separators(right));
 #if Windows && BoltStandaloneCore
         int prefix = leftSize;
@@ -5688,7 +5782,8 @@ R"BOLT_LIB(|| (rightRoot != 0 &&
         if (end == 0) return "";
         int root = RootNameEnd(path, length);
         while (root < end && Slash(path, root)) root++;
-        while (end > root && Slash(path, end - 1)) end--;
+        while (end > root && Slash(path, en)BOLT_LIB"
+R"BOLT_LIB(d - 1)) end--;
 #if Windows && BoltStandaloneCore
         ulong bytes = 0ul;
         const byte* data = Bolt.Runtime.TypedMemory.TextData(path, bytes);
@@ -5724,8 +5819,7 @@ R"BOLT_LIB(|| (rightRoot != 0 &&
             if (count == 0u) throw IOException("Cannot resolve absolute path.");
         }
         for (uint i = 0u; i < count; i++) if (wide[i] == 92) wide[i] = 47;
-        int bytes = B)BOLT_LIB"
-R"BOLT_LIB(olt.Runtime.Windows.WideCharToMultiByte(65001u, 0u, &wide[0], (int)count, null, 0, null, null);
+        int bytes = Bolt.Runtime.Windows.WideCharToMultiByte(65001u, 0u, &wide[0], (int)count, null, 0, null, null);
         if (bytes <= 0) throw IOException("Cannot convert absolute path to UTF-8.");
         byte[] utf8 = new byte[bytes];
         if (Bolt.Runtime.Windows.WideCharToMultiByte(65001u, 0u, &wide[0], (int)count, &utf8[0], bytes, null, null) != bytes)
@@ -17108,6 +17202,7 @@ public:
 }
 )BOLT_LIB"},
 {"<bolt-stdlib>/System/Span.bolt", R"BOLT_LIB(import Bolt.Runtime
+import Type
 namespace System;
 
 // Borrowed contiguous storage. Copying a view copies its pointer and length.
@@ -17211,8 +17306,8 @@ public:
     ReadOnlySpan(T[]& values, int start, int count)
     {
         if (start < 0 || count < 0 || start > values.Length || count > values.Length - start)
-            Failure.Range("Span ra)BOLT_LIB"
-R"BOLT_LIB(nge is outside the array.");
+            Failure.Ra)BOLT_LIB"
+R"BOLT_LIB(nge("Span range is outside the array.");
         length = count;
         if (count != 0) data = &values[start];
     }
@@ -17244,6 +17339,10 @@ R"BOLT_LIB(nge is outside the array.");
         if (length > destination.Length) return false;
         if (length == 0) return true;
         T* target = destination.Data;
+        if (Type.IsInteger<T>() || Type.IsFloatingPoint<T>()) {
+            MemoryOps.Move((byte*)target, (byte*)data, (ulong)length * (ulong)sizeof(T));
+            return true;
+        }
         ulong sourceAddress = MemoryOps.Address((byte*)data);
         ulong targetAddress = MemoryOps.Address((byte*)target);
         if (targetAddress > sourceAddress && targetAddress <= MemoryOps.Address((byte*)&data[length - 1])) {
@@ -17318,10 +17417,10 @@ public static class SpanExtensions
 public:
     Span<T> AsSpan<T>(this T[]& values) { return Span<T>(values); }
     Span<T> AsSpan<T>(this T[]& values, int start) { return Span<T>(values).Slice(start); }
-    Span<T> AsSpan<T>(this T[]& values, int start, int count) { return Span<T>(values, start, count); }
+    Span<T> AsSpan<T>(this T[]& values, int start, int count) { return Span<T>(values, start)BOLT_LIB"
+R"BOLT_LIB(, count); }
     ReadOnlySpan<T> AsReadOnlySpan<T>(this T[]& values) { return ReadOnlySpan<T>(values); }
-    ReadOnlySpan<T> AsReadOnlySpan<T>(this T[]& values, int start) { return ReadOnlySpan<T>(value)BOLT_LIB"
-R"BOLT_LIB(s).Slice(start); }
+    ReadOnlySpan<T> AsReadOnlySpan<T>(this T[]& values, int start) { return ReadOnlySpan<T>(values).Slice(start); }
     ReadOnlySpan<T> AsReadOnlySpan<T>(this T[]& values, int start, int count) { return ReadOnlySpan<T>(values, start, count); }
 }
 )BOLT_LIB"},
@@ -17676,8 +17775,55 @@ R"BOLT_LIB(123273814144ul) != 0ul) break;
             (first == 244u && second >= 144u)) return 0ul;
         return 4ul;
     }
+    // For each byte, the three preceding bytes determine whether a continuation
+    // is required. Independent lanes let release backends vectorize mixed text.
+    // The caller starts at a scalar boundary with three readable bytes behind it.
+    ulong CountMixedUtf8(byte* data, ulong at, ulong length) {
+        ulong count = length - at;
+        while (at < length) {
+            // Three ASCII bytes behind this position rule out a pending continuation.
+            // The same word checks the next five bytes before skipping a longer run.
+            if (length - at >= 5ul && (Word(data, at - 3ul) & 9259542123273814144ul) == 0ul) {
+                at = AsciiEnd(data, at + 5ul, length);
+                if (at == length) return count;
+            }
+            ulong end = length - at > 128ul ? at + 128ul : length;
+            byte errors = 0, tails = 0;
+            for (; at < end; at++) {
+                byte value = data[at], one = data[at - 1ul];
+                byte continuation = (value & 192) == 128 ? (byte)1 : (byte)0;
+                byte expected = (one >= 192 ? (byte)1 : (byte)0) |
+                    (data[at - 2ul] >= 224 ? (byte)1 : (byte)0) | (data[at - 3ul] >= 240 ? (byte)1 : (byte)0);
+                errors |= continuation ^ expected;
+                errors |= ((value & 254) == 192 || value > 244) ? (byte)1 : (byte)0;
+                errors |= (one == 224 && value < 160) || (one == 237 && value >= 160) ||
+                          (one == 240 && value < 144) || (one == 244 && value >= 144) ? (byte)1 : (byte)0;
+                tails += continuation;
+            }
+            if (errors != 0u) return ulong.MaxValue;
+            count -= (ulong)tails;
+        }
+        // A leader in the last three positions may still need a byte past the end.
+        if (data[length - 1ul] >= 192 || data[length - 2ul] >= 224 ||
+            data[length - 3ul] >= 240) return ulong.MaxValue;
+        return count;
+    }
     ulong ScalarCount(byte* data, ulong length) {
         ulong at = 0ul, count = 0ul;
+        if (length >= 64ul) {
+            at = AsciiEnd(data, 0ul, length);
+            count = at;
+            if (at == length) return count;
+            while (at < 3ul) {
+                if (ReadScalar(data, length, at) == uint.MaxValue) return ulong.MaxValue;
+                count++;
+            }
+            if)BOLT_LIB"
+R"BOLT_LIB( (length - at >= 64ul) {
+                ulong rest = CountMixedUtf8(data, at, length);
+                return rest == ulong.MaxValue ? rest : count + rest;
+            }
+        }
         while (at < length) {
             if (data[at] < 128) {
                 ulong next = AsciiEnd(data, at, length);
@@ -17727,8 +17873,7 @@ R"BOLT_LIB(123273814144ul) != 0ul) break;
         if(state==ValidUtf8Marker())return true;
         if(ScalarCount(Ptr(header,0ul),Word(header,8ul))==ulong.MaxValue)return false;
         if(state==0ul)AtomicOps.Cas(cache,0ul,ValidUtf8Marker());
-        return true;)BOLT_LIB"
-R"BOLT_LIB(
+        return true;
     }
     ulong HashText(byte* slot) {
         byte* header=Ptr(slot,0ul);
@@ -17765,7 +17910,8 @@ R"BOLT_LIB(
         if((refs&9223372036854775807ul)==1ul)FreeStorage(p);
     }
     void AssignText(byte* ctx,byte* site,byte* dest,byte* header) {
-        AssignRegionText(ctx,site,dest,header,RegionOf(ctx,dest));
+        AssignRegionText(ctx,site,dest,header,RegionOf)BOLT_LIB"
+R"BOLT_LIB((ctx,dest));
     }
     void AssignRegionText(byte* ctx,byte* site,byte* dest,byte* header,Region* region) {
         if(header!=null && (region!=null || (AtomicOps.Load(*((ulong*)&header[16ul]))>>63)!=0ul)){
@@ -17817,8 +17963,7 @@ R"BOLT_LIB(
     }
     void MakeString(byte* ctx,byte* site,byte* dest,byte* data,ulong size,Region* region) {
         if(size!=0ul && data==null){
-            byte* type=Ptr(ctx,88ul);CheckedFailure(ct)BOLT_LIB"
-R"BOLT_LIB(x,site,type,Ptr(type,48ul));return;
+            byte* type=Ptr(ctx,88ul);CheckedFailure(ctx,site,type,Ptr(type,48ul));return;
         }
         byte* h=NewText(size,region);
         if(size!=0ul && h==null) { OutOfMemory(ctx,site);return; }
@@ -17854,7 +17999,8 @@ R"BOLT_LIB(x,site,type,Ptr(type,48ul));return;
             if(actual==previous)break;
             previous=actual;
         }
-        WordSet(h,16ul,9223372036854775809ul);*length=Word(h,8ul);return Ptr(h,0ul);
+        Wo)BOLT_LIB"
+R"BOLT_LIB(rdSet(h,16ul,9223372036854775809ul);*length=Word(h,8ul);return Ptr(h,0ul);
     }
     // Concatenate borrowed UTF-8 ranges in one allocation. Literal headers
     // carry only the data and size, so never retain or mutate a source header.
@@ -17905,8 +18051,7 @@ R"BOLT_LIB(x,site,type,Ptr(type,48ul));return;
         byte* h=null;
         // Keep short concatenations exact-sized. Reserve only as a long prefix grows.
         if(dest==a && n>=128ul && region==null){
-            byte* previo)BOLT_LIB"
-R"BOLT_LIB(us=Ptr(a,0ul);
+            byte* previous=Ptr(a,0ul);
             // An owning destination has a full runtime header. A count of one
             // excludes shared snapshots, arena strings and writable borrows.
             if(AtomicOps.Load(*((ulong*)&previous[16ul]))==1ul){
@@ -17939,7 +18084,8 @@ R"BOLT_LIB(us=Ptr(a,0ul);
         if(x!=y){
             ulong i=0ul;
             while(common-i>=8ul && Word(x,i)==Word(y,i))i+=8ul;
-            for(;i<common;i++){if(x[i]!=y[i])return x[i]<y[i] ? -1 : 1;}
+            for(;i<common;i++){if(x[i]!=y[i])return x[i]<y[i] ? -)BOLT_LIB"
+R"BOLT_LIB(1 : 1;}
         }
         return n<m ? -1 : (n>m ? 1 : 0);
     }
@@ -17993,8 +18139,7 @@ R"BOLT_LIB(us=Ptr(a,0ul);
     }
     void IntegerText(byte* ctx,byte* site,byte* dest,byte* type,byte* value) {
         ulong width=Word(type,8ul);
-        ulong magnitu)BOLT_LIB"
-R"BOLT_LIB(de=width==8ul ? Word(value,0ul) : (width==4ul ? (ulong)*((uint*)value) :
+        ulong magnitude=width==8ul ? Word(value,0ul) : (width==4ul ? (ulong)*((uint*)value) :
                         (width==2ul ? (ulong)*((ushort*)value) : (ulong)*value));
         bool negative=Word(type,0ul)==1ul && (value[width-1ul]&128)!=0;
         if(negative) {
@@ -18030,7 +18175,8 @@ R"BOLT_LIB(de=width==8ul ? Word(value,0ul) : (width==4ul ? (ulong)*((uint*)value
         StandaloneExceptionValue* to=(StandaloneExceptionValue*)dest;
         StandaloneExceptionValue* from=(StandaloneExceptionValue*)source;
         to->Descriptor=type;
-        to->Site=from->Site;
+        to->Site=from->Si)BOLT_LIB"
+R"BOLT_LIB(te;
         AssignText(ctx,site,(byte*)&to->Message,from->Message);
         AssignText(ctx,site,(byte*)&to->StackTrace,from->StackTrace);
     }
@@ -18076,8 +18222,7 @@ R"BOLT_LIB(de=width==8ul ? Word(value,0ul) : (width==4ul ? (ulong)*((uint*)value
     }
     byte* br_unbox(byte* ctx,byte* site,byte* receiver) {
         if(receiver!=null && Ptr(receiver,0ul)!=null){
-            ulong k)BOLT_LIB"
-R"BOLT_LIB(ind=Word(Ptr(receiver,0ul),0ul);
+            ulong kind=Word(Ptr(receiver,0ul),0ul);
             if(kind==19ul)return Ptr(receiver,(ulong)sizeof(byte*));
             if(kind!=13ul)return receiver;
             byte* box=Ptr(receiver,(ulong)sizeof(byte*));
@@ -18113,7 +18258,8 @@ public:
     void DropFields(byte* type,byte* slot,ulong fields,ulong inherited) {
         for(ulong i=fields;i>inherited;i--){
             ulong field=48ul+(i-1ul)*16ul;
-            br_drop(Ptr(type,field+8ul),&slot[Word(type,field)]);
+            br_drop(Ptr(type,field+8)BOLT_LIB"
+R"BOLT_LIB(ul),&slot[Word(type,field)]);
         }
     }
     void DropIncomplete(byte* type,byte* slot) {
@@ -18164,8 +18310,7 @@ public:
             Put(ctx,40ul,saved);*((int*)ctx)=failed;Free(Ptr(slot,0ul));
         }
         if(k==13ul)ReleaseBox(Ptr(slot,(ulong)sizeof(byte*)));
-        if(k==23ul)BOLT_LIB"
-R"BOLT_LIB()ThreadKernel.Release((ThreadResource*)Ptr(slot,0ul));
+        if(k==23ul)ThreadKernel.Release((ThreadResource*)Ptr(slot,0ul));
         if(k==5ul)ReleaseText(Ptr(slot,0ul));
         if(k==15ul || (k==7ul && HasExceptionBase(type))){
             ReleaseExceptionText((StandaloneExceptionValue*)slot);
@@ -18201,7 +18346,8 @@ R"BOLT_LIB()ThreadKernel.Release((ThreadResource*)Ptr(slot,0ul));
         MovePrepared(ctx,type,dest,source);
     }
     void MovePrepared(byte* ctx,byte* type,byte* dest,byte* source) {
-        if(dest==source)return;
+        if(de)BOLT_LIB"
+R"BOLT_LIB(st==source)return;
         Mutated(ctx,dest);
         br_drop(type,dest);ulong size=Word(type,8ul);Bytes(dest,source,size);Zero(source,size);
     }
@@ -18244,8 +18390,7 @@ R"BOLT_LIB()ThreadKernel.Release((ThreadResource*)Ptr(slot,0ul));
         if(size>2147483647ul){Error(ctx,site,Ptr(ctx,72ul),null);return 0;}
         return (int)size;
     }
-    byt)BOLT_LIB"
-R"BOLT_LIB(e* br_index(byte* ctx,byte* site,byte* type,byte* slot,long index) {
+    byte* br_index(byte* ctx,byte* site,byte* type,byte* slot,long index) {
         byte* h=Ptr(slot,0ul);
         if(h==null || (ulong)index>=Word(h,8ul)){Bounds(ctx,site);return null;}
         byte* data=Ptr(h,0ul);return &data[(ulong)index*Word(Ptr(type,16ul),8ul)];
@@ -18276,7 +18421,8 @@ R"BOLT_LIB(e* br_index(byte* ctx,byte* site,byte* type,byte* slot,long index) {
 #endif
 #if Windows || Linux || MacOS || FreeBSD || Android || IOS || Web
         if(k==22ul){
-            SystemState* state=(SystemState*)Ptr(source,(ulong)sizeof(byte*));
+      )BOLT_LIB"
+R"BOLT_LIB(      SystemState* state=(SystemState*)Ptr(source,(ulong)sizeof(byte*));
             if(state!=null)AtomicOps.Add(state->References,1ul);
             SystemLifetime.Release((SystemState*)Ptr(dest,(ulong)sizeof(byte*)));Bytes(dest,source,Word(type,8ul));return;
         }
@@ -18325,8 +18471,7 @@ R"BOLT_LIB(e* br_index(byte* ctx,byte* site,byte* type,byte* slot,long index) {
             byte* copy=Ptr(type,tail+16ul);
             if(copy!=null){
                 InvokeLifetime(copy,temporary);
-               )BOLT_LIB"
-R"BOLT_LIB( if(*((int*)ctx)!=0){br_drop(type,temporary);Free(temporary);return;}
+                if(*((int*)ctx)!=0){br_drop(type,temporary);Free(temporary);return;}
             }
             if(fresh)Bytes(dest,temporary,size);else MovePrepared(ctx,type,dest,temporary);
             Free(temporary);return;
@@ -18357,7 +18502,8 @@ R"BOLT_LIB( if(*((int*)ctx)!=0){br_drop(type,temporary);Free(temporary);return;}
             byte* left=br_unbox(ctx,null,a),right=br_unbox(ctx,null,b);
             if(left==null || right==null)return false;
             byte* actual=ReceiverType(a);
-            return actual==ReceiverType(b) && EqualValue(actual,left,right);
+            return actual==ReceiverType(b) && EqualVal)BOLT_LIB"
+R"BOLT_LIB(ue(actual,left,right);
         }
         if(kind==5ul)return TextEqual(a,b);
         if(kind==15ul){
@@ -18404,8 +18550,7 @@ R"BOLT_LIB( if(*((int*)ctx)!=0){br_drop(type,temporary);Free(temporary);return;}
     }
     ulong ValueHash(byte* type,byte* value) {
         byte* ctx=ExecutionMemory.Context();
-        if(*)BOLT_LIB"
-R"BOLT_LIB((int*)ctx!=0)return 0ul;
+        if(*(int*)ctx!=0)return 0ul;
         ulong kind=Word(type,0ul),size=Word(type,8ul),hash=0ul;
         if(kind==13ul){
             byte* data=br_unbox(ctx,null,value);
@@ -18433,7 +18578,8 @@ R"BOLT_LIB((int*)ctx!=0)return 0ul;
             for(ulong i=0ul;i<Word(type,40ul);i++){
                 ulong field=48ul+i*16ul;
                 hash=Mix(hash,ValueHash(Ptr(type,field+8ul),&value[Word(type,field)]));
-            }
+          )BOLT_LIB"
+R"BOLT_LIB(  }
             return hash;
         }
         if(kind==8ul || kind==9ul){
@@ -18478,8 +18624,7 @@ R"BOLT_LIB((int*)ctx!=0)return 0ul;
                 if(*((int*)ctx)!=0){
                     for(ulong j=i;j>0ul;j--)br_drop(element,&tail[(j-1ul)*stride]);
                     return;
-                })BOLT_LIB"
-R"BOLT_LIB(
+                }
             }
             WordSet(current,8ul,count+length);Mutated(ctx,slot);return;
         }
@@ -18507,7 +18652,8 @@ R"BOLT_LIB(
     }
     // Opcodes follow the table in Builder::call. ToArray has the same element
     // descriptor and one-dimensional header as a buffer, with an exact capacity.
-    void BufferAction(byte* ctx,byte* site,byte* type,byte* slot,int operation,byte* output,byte* a,byte* b) {
+    void BufferAction(byte* ctx,byte* site,byte* type,byte* sl)BOLT_LIB"
+R"BOLT_LIB(ot,int operation,byte* output,byte* a,byte* b) {
         byte* h=Ptr(slot,0ul),element=Ptr(type,16ul);
         ulong count=Count(h),stride=Word(element,8ul);
         if(operation==6){
@@ -18552,8 +18698,7 @@ R"BOLT_LIB(
         } else if(!BitwiseElement(element))for(ulong i=count;i>at;i--)br_drop(element,&data[(i-1ul)*stride]);
         WordSet(h,8ul,at);Mutated(ctx,slot);
     }
-    // Iterators borrow their s)BOLT_LIB"
-R"BOLT_LIB(ource slot. A committed replacement invalidates all
+    // Iterators borrow their source slot. A committed replacement invalidates all
     // readers of that slot even if the original string is assigned back to it.
     void Mutated(byte* ctx,byte* slot) {
         if(ctx==null || Word(ctx,32ul)==0ul)return;
@@ -18587,7 +18732,8 @@ R"BOLT_LIB(ource slot. A committed replacement invalidates all
         if(Word(type,0ul)!=5ul){
             WordSet(r,48ul,i+1ul);return &data[i*Word(Ptr(type,16ul),8ul)];
         }
-        uint scalar=ReadScalar(data,Word(h,8ul),i);
+        uint scalar=)BOLT_LIB"
+R"BOLT_LIB(ReadScalar(data,Word(h,8ul),i);
         if(scalar==uint.MaxValue){
             byte* ex=Ptr(ctx,168ul);CheckedFailure(ctx,site,ex,Ptr(ex,48ul));return null;
         }
@@ -18637,8 +18783,7 @@ R"BOLT_LIB(ource slot. A committed replacement invalidates all
         Put(dest,0ul,null);
     }
     void CheckedFailure(byte* ctx,byte* site,byte* type,byte* message) {
-        byte* h=null;br_string(ctx,site,(by)BOLT_LIB"
-R"BOLT_LIB(te*)&h,message,CLength(message));
+        byte* h=null;br_string(ctx,site,(byte*)&h,message,CLength(message));
         Error(ctx,site,type,h);ReleaseText(h);
     }
     ulong SiteNumber(byte* site,ulong* offset) {
@@ -18671,7 +18816,8 @@ R"BOLT_LIB(te*)&h,message,CLength(message));
             extra=5ul+length+line;
         }
         byte* h=NewText(previous+n+6ul+extra,RegionOf(ctx,stack));if(h==null)return;
-        byte* data=Ptr(h,0ul);Bytes(data,text,previous);
+        byte* d)BOLT_LIB"
+R"BOLT_LIB(ata=Ptr(h,0ul);Bytes(data,text,previous);
         data[previous]=32;data[previous+1ul]=32;data[previous+2ul]=97;data[previous+3ul]=116;data[previous+4ul]=32;
         Bytes(&data[previous+5ul],method,n);ulong at=previous+5ul+n;
         if(site!=null){

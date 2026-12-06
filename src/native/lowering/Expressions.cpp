@@ -521,8 +521,9 @@ Value Builder::expression(const Expr& e){
         }
         auto rhs=append_string && b.type=="string" ? concat_operand(b) : expression(b);at=e.token.at;
         if (bounded_additions.contains(&e)) {
-            const auto gain = converted(std::move(rhs), "ulong");
-            rhs = {"ulong", instruction(Op::Add, Type::I64, {old.value, gain.value})};
+            const auto gain = converted(std::move(rhs), e.type);
+            rhs = {e.type, instruction(Op::Add, lower.layout(e.type).ir, {old.value, gain.value}, 0,
+                                       e.type == "int" ? "nsw" : "")};
         } else if(e.text!="="){const auto op=e.text.substr(0,e.text.size()-1);rhs=(op=="&"||op=="|"||op=="^"||op=="<<"||op==">>")?bitwise(op,old,rhs,e.type):arithmetic(op,old,rhs,finite_operations.contains(&e));}
         if (append_string && a.binding == B::Local && !is_reference(a.declared_type))
             take_handle(ptr,rhs);

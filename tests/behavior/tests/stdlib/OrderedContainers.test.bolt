@@ -3,6 +3,21 @@ import System.Collections.Generic
 import System.Diagnostics
 namespace BoltTests;
 
+struct MembershipProbe : IStringable
+{
+public:
+    static int Trace;
+    int Key;
+    MembershipProbe() {}
+    MembershipProbe(int key) { Key = key; }
+    string ToString() { return (string)Key; }
+    static bool operator ==(MembershipProbe left, MembershipProbe right)
+    {
+        Trace = Trace * 10 + left.Key;
+        return left.Key == right.Key;
+    }
+}
+
 public static class OrderedContainers
 {
 public:
@@ -46,6 +61,31 @@ public:
         list.Clear();
         list.AddLast(7);
         return copy.Count == 4 && list.RemoveLast() == 7 && list.Count == 0;
+    }
+    static bool Membership()
+    {
+        LinkedList<int> items;
+        if (items.Contains(0)) return false;
+        for (int i = 0; i < 35; i++) items.AddFirst(i);
+        if (!items.Remove(8) || items.Contains(8) || items.Contains(-1)) return false;
+        for (int i = 0; i < 35; i++)
+            if (i != 8 && !items.Contains(i)) return false;
+        LinkedList<int> copy = items;
+        items.Clear();
+        if (items.Contains(34) || !copy.Contains(34)) return false;
+
+        LinkedList<double> decimals;
+        decimals.AddLast(1.25);
+        decimals.AddLast(-0.0);
+        if (!decimals.Contains(0.0) || decimals.Contains(1.5)) return false;
+
+        // Logical order is 3, 1, 2. Physical order is 1, 2, 3.
+        LinkedList<MembershipProbe> probes;
+        probes.AddLast(MembershipProbe(1));
+        probes.AddLast(MembershipProbe(2));
+        probes.AddFirst(MembershipProbe(3));
+        MembershipProbe.Trace = 0;
+        return probes.Contains(MembershipProbe(1)) && MembershipProbe.Trace == 31;
     }
     static bool Ends()
     {
@@ -131,6 +171,7 @@ public:
     {
         Assert.That(Tree(), "Binary tree traversal, subtree removal and copy independence");
         Assert.That(Linked(), "Linked list insertion, removal and copy independence");
+        Assert.That(Membership(), "Linked membership after compaction and user comparison order");
         Assert.That(Ends(), "Deque and stack ordering across growth");
         Assert.That(Heap(), "Priority queue ordering, empty reads and reuse");
         Assert.That(Ordered(), "Sorted dictionary and set ordering");

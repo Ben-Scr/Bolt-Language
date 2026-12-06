@@ -1,0 +1,24 @@
+import System.IO
+
+static class Program {
+public:
+    int Main() {
+        string root = Path.GetFullPath("/");
+        string prefix = root, expected = root;
+        for (int i = 0; i < 48; i++) {
+            prefix += "level/scratch/../";
+            expected += "level/";
+        }
+        string[] inputs = [prefix + "./scene.bin", prefix + "data/../mesh.obj"];
+        string[] outputs = [expected + "scene.bin", expected + "mesh.obj"];
+        ulong sum = 0ul;
+        for (int i = 0; i < 16384; i++) {
+            int k = (i ^ (i >> 3)) & 1;
+            string path = Path.GetFullPath(inputs[k]);
+            if (path != outputs[k]) return 1;
+            sum += (ulong)(path.ByteLength - root.ByteLength);
+        }
+        Print(sum);
+        return 0;
+    }
+}

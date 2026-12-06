@@ -75,18 +75,51 @@ private:
         13877787807814456755ul, 17347234759768070944ul, 10842021724855044340ul, 13552527156068805425ul,
         16940658945086006781ul
     };
+    // floor(10^q * 2^(63 - floor(log2(10^q)))) for q = -336, -320, ..., 304.
+    // Between anchors, the normalized power for 10^(q mod 16) is exact.
+    static const ulong[] WideDecimalPowers = {
+        16420821625123739831ul, 18230774251475056848ul, 10120112665365530917ul, 11235582092889474423ul,
+        12474001934591998822ul, 13848924157002783033ul, 15375394465392026070ul, 17070116948172426941ul,
+        9475818434452569184ul, 10520271803096747014ul, 11679847981112819759ul, 12967236152753102995ul,
+        14396524142538228424ul, 15983352577617880224ul, 17745086042373215101ul, 9850501549098619803ul,
+        10936253623915059621ul, 12141680576410806693ul, 13479973333575319897ul, 14965776766268445882ul,
+        16615349947311448411ul, 9223372036854775808ul, 10240000000000000000ul, 11368683772161602973ul,
+        12621774483536188886ul, 14012984643248170709ul, 15557538194652854267ul, 17272337110188889250ul,
+        9588073174409622174ul, 10644899600020376799ul, 11818212630765741799ul, 13120851772591970218ul,
+        14567071740625403795ul, 16172698447808779626ul, 17955302187076837701ul, 9967194951097567535ul,
+        11065809325636130661ul, 12285516299433008781ul, 13639663065038175362ul, 15143067982934716300ul,
+        16812182738118149117ul
+    };
     bool RoundedPrefix(ulong prefix, long scale, bool truncated, bool single, ulong& bits) {
-        if (scale < -40l || scale > 40l) return false;
+        ulong power;
+        ulong error;
+        if (scale >= -40l && scale <= 40l) {
+            power = DecimalPowers[(int)scale + 40];
+            error = 2ul;
+        } else {
+            if (single || scale < -336l || scale > 308l) return false;
+            int index = (int)scale + 336;
+            ulong anchor = WideDecimalPowers[index >> 4];
+            ulong factor = DecimalPowers[(index & 15) + 40];
+            power = WordMath.HighProduct(anchor, factor);
+            // The unnormalized high word is less than two units low. At
+            // 2^63-1 its interval could cross the normalization threshold.
+            if (power == 9223372036854775807ul) return false;
+            if ((power >> 63) == 0ul) power <<= 1;
+            // The anchor is less than one unit low and the exact factor is
+            // below 2^64. Truncating their high product loses less than one
+            // more unit, or four units in total after normalization.
+            error = 5ul;
+        }
         int e = WordExponent(prefix);
         int shift = 63 - e;
-        ulong power = DecimalPowers[(int)scale + 40];
         ulong high = WordMath.HighProduct(prefix << shift, power);
-        // floor(e*log2(10)) equals (e*217706)>>16 for every table index.
+        // floor(scale*log2(10)) equals (scale*217706)>>16 throughout the table.
         int exponent = e + (((int)scale * 217706) >> 16) + 1;
-        // The power is less than one unit low, and taking the high product
-        // drops less than one more unit. Discarded digits add less than
-        // one prefix unit, shifted by at most four for a 19-digit prefix.
-        ulong error = truncated ? 18ul : 2ul;
+        // Each error bound includes truncation of the coefficient product.
+        // A discarded decimal suffix adds less than one 19-digit prefix
+        // unit, shifted by at most four bits.
+        if (truncated) error += 16ul;
         if ((high >> 63) == 0ul) { high <<= 1; error <<= 1; exponent--; }
         int drop = single ? 40 : 11;
         ulong half = 1ul << (drop - 1);

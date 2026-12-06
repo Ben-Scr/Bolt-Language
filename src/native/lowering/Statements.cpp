@@ -184,14 +184,27 @@ void Builder::ordinary_for(const Stmt& s, std::int32_t proven_stride, bool keep_
         store(slot,next);
     } else if (s.increment) (void)expression(*s.increment);
     drop_since(body_first);
-    bool unroll_body = unroll_tallies.contains(&s);
+    // Independent observations can overlap in a small unrolled tally loop.
+    // Ignore checked failure exits when deciding whether the hot body is a leaf.
+    const bool tally = unroll_tallies.contains(&s);
+    bool unroll_body = tally && fn.blocks.size()-cond <= 16;
+    if (tally && s.body->kind == Stmt::Kind::Block && s.body->statements.size() > 1) {
+        unroll_body = fn.blocks.size()-cond <= 24 && std::none_of(fn.blocks.begin()+body,fn.blocks.end(),[&](const Block& block) {
+            if (block.code.empty()) return false;
+            const auto& last = block.code.back();
+            if (last.op == Op::Jump && last.yes == failure) return false;
+            return std::any_of(block.code.begin(),block.code.end(),[](const Instruction& i) {
+                return i.op == Op::Call || i.op == Op::CallIndirect;
+            });
+        });
+    }
     // Successive array elements have separate list headers. Unrolling a short
     // edit loop lets the processor overlap their loads and bounds checks.
     if (indexed && !unroll_body && fn.blocks.size()-cond<=16)
         unroll_body=std::any_of(fn.blocks.begin()+body,fn.blocks.end(),[](const Block& block) {
             return std::any_of(block.code.begin(),block.code.end(),[](const Instruction& i){return i.storage_move_stride!=0;});
         });
-    unsigned unroll = unroll_body && fn.blocks.size()-cond<=16 ? 8 : 0;
+    unsigned unroll = unroll_body ? 8 : 0;
     if (lower.options.optimize_loops && !lower.module.instrument_budget && !keep_rolled &&
         fn.blocks.size()-cond <= 24 && bitwise_recurrence(*s.body)) unroll = 16;
     jump(cond,keep_rolled ? 1 : unroll);

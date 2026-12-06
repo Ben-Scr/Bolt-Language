@@ -93,6 +93,16 @@ public:
         if (Reinterpret<uint>(float.Parse("17.00000095367431640624")) != 1099431936u) return 55;
         if (Reinterpret<uint>(float.Parse("17.00000095367431640625")) != 1099431936u) return 56;
         if (Reinterpret<uint>(float.Parse("17.00000095367431640626")) != 1099431937u) return 57;
+        // Sparse power anchors, a truncated prefix and the normal/subnormal boundary.
+        if (Reinterpret<ulong>(double.Parse("1.23456789012345678e-275")) != 494088760880906149ul) return 58;
+        if (Reinterpret<ulong>(double.Parse("9.87543210000000000000000003e287")) != 8915422032648370177ul) return 59;
+        if (Reinterpret<ulong>(double.Parse("2.2250738585072014e-308")) != 4503599627370496ul) return 60;
+        if (Reinterpret<ulong>(double.Parse("2.2250738585072009e-308")) != 4503599627370495ul) return 61;
+        // Neighbors and ties at the binary64 midpoint above 2^200.
+        if (Reinterpret<ulong>(double.Parse("1606938044258990453947923680586147734807949174969684883144703")) != 5507902344274116608ul) return 62;
+        if (Reinterpret<ulong>(double.Parse("1606938044258990453947923680586147734807949174969684883144704")) != 5507902344274116608ul) return 63;
+        if (Reinterpret<ulong>(double.Parse("1606938044258990453947923680586147734807949174969684883144705")) != 5507902344274116609ul) return 64;
+        if (Reinterpret<ulong>(double.Parse("1606938044258990810759846857076117999379441537343468978831360")) != 5507902344274116610ul) return 65;
         return 0;
     }
 }
