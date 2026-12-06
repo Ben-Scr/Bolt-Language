@@ -44,7 +44,7 @@ Bolt streams and file operations use Emscripten's virtual filesystem inside each
 
 Deploy `hello.mjs` and `hello.wasm` together. Serve them over HTTP from the same directory. The ES module exports an initializer. After initialization, `callMain` accepts an array of script arguments. With `--debug` the exporter also produces a source map. [Web build tool](../tools/bolt-web-build.py)
 
-A C++ compatibility module keeps its statics across repeated calls to `callMain`. Call `app.shutdown()` when the embedding application has finished using the module. It runs the C++ finalizers, reclaims shared ownership cycles and terminates the module’s worker pool. Repeated shutdown calls are safe. Under Node the same cleanup also runs at process exit.
+Each initialized module keeps its own statics across repeated calls to `callMain`. Call `app.shutdown()` when the embedding application has finished using the module. It runs Bolt destructors, reclaims owned allocations and terminates the module’s worker pool. Repeated shutdown calls are safe. Under Node the same cleanup also runs at process exit.
 
 Threaded exports create their worker pool during module initialization. Serve them with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` so the browser enables shared memory. The exporter preloads eight workers by default. Set `--workers N` for workloads that need more simultaneous blocking threads. A full pool reports a thread-start failure. For responsive UI during blocking Bolt calls, invoke `callMain` from an application Web Worker. SDKs that expose the interpreter to threaded Web programs can provide a `lib/libBoltInterpreter-mt.a` built with `-pthread`.
 

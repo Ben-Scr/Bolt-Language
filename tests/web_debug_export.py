@@ -7,6 +7,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -45,14 +46,22 @@ public:
 """
 
 
-def run_browser(browser, output):
+def run_browser(browser, output, scenario=None):
+    if scenario is None:
+        scenario = """
+            const lines = [];
+            const app = await initialize({print: line => lines.push(line)});
+            const result = [app.callMain(["Funke 🌍"]), lines];
+            app.shutdown();
+            if (JSON.stringify(result) !== '[0,["42"]]') throw new Error(JSON.stringify(result));
+        """
     page = output.with_name("run-browser.html")
     page.write_text("""<!doctype html><meta charset="utf-8"><body><script type="module">
         import initialize from %s;
-        const lines = [];
-        const app = await initialize({print: line => lines.push(line)});
-        document.body.textContent = JSON.stringify([app.callMain(["Funke 🌍"]), lines]);
-        </script></body>""" % json.dumps("./" + quote(output.name)), encoding="utf-8")
+        try { %s
+          document.body.textContent = "passed";
+        } catch (error) { document.body.textContent = String(error); }
+        </script></body>""" % (json.dumps("./" + quote(output.name)), scenario), encoding="utf-8")
     handler = partial(SimpleHTTPRequestHandler, directory=str(page.parent))
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         thread = threading.Thread(target=server.serve_forever)
@@ -62,7 +71,7 @@ def run_browser(browser, output):
             result = subprocess.run([browser, "--headless", "--no-sandbox", "--disable-gpu",
                                      "--disable-dev-shm-usage", "--dump-dom", "--virtual-time-budget=30000",
                                      url], check=True, capture_output=True, text=True, timeout=45)
-            assert '<body>[0,["42"]]</body>' in result.stdout, result.stdout
+            assert "<body>passed</body>" in result.stdout, result.stdout
         finally:
             server.shutdown()
             thread.join()
@@ -174,15 +183,49 @@ def main():
                                      "import assert from 'node:assert/strict';\n"
                                      "assert.equal((await make()).callMain([]), 0);\n", encoding="utf-8")
         subprocess.run([args.node, str(filesystem_runner)], check=True, timeout=45)
+        lifetime = output.parent / "lifetime.mjs"
+        fixtures = Path(__file__).resolve().parent / "portable"
+        subprocess.run([sys.executable, str(sdk / "bolt-web-build.py"), str(fixtures / "web_lifetime.bolt"),
+                        "--sdk", str(sdk), "--backend", args.backend, "--bolt", args.bolt, "--emxx", args.emxx,
+                        "-o", str(lifetime)], check=True)
+        shutil.copy2(fixtures / "web_lifetime.mjs", output.parent)
+        lifecycle = "const {verify} = await import('./web_lifetime.mjs'); await verify(initialize);"
+        runner = lifetime.with_name("run-lifetime.mjs")
+        runner.write_text("import initialize from './lifetime.mjs';\n" + lifecycle + "\nprocess.exitCode = 0;\n",
+                          encoding="utf-8")
+        subprocess.run([args.node, str(runner)], check=True, timeout=45)
+        runner.write_text("import initialize from './lifetime.mjs';\n"
+                          "const app = await initialize({printErr: () => {}});\n"
+                          "if (app.callMain(['exit']) !== 1 || app.callMain(['exit']) !== 41) throw Error('entry');\n"
+                          "process.exitCode = 0;\n", encoding="utf-8")
+        implicit = subprocess.run([args.node, str(runner)], check=True, capture_output=True,
+                                  text=True, timeout=45)
+        assert sorted(implicit.stdout.splitlines()) == ["drop exit/direct", "drop exit/owner", "drop exit/shared"]
+        if args.browser:
+            run_browser(args.browser, lifetime, lifecycle)
         threaded = output.parent / "threaded.mjs"
         threading_source = Path(__file__).resolve().parent / "native/runtime-free-threading.bolt"
         subprocess.run([sys.executable, str(sdk / "bolt-web-build.py"), str(threading_source),
                         "--sdk", str(sdk), "--backend", args.backend, "--bolt", args.bolt, "--emxx", args.emxx,
                         "--workers", "8", "-o", str(threaded)], check=True)
         runner = threaded.with_name("run-threaded.mjs")
-        runner.write_text("import make from './threaded.mjs';\n"
-                          "const app = await make();\nconst status = app.callMain([]); process.exit(Number.isInteger(status) ? status : 1);\n",
-                          encoding="utf-8")
+        runner.write_text("""
+            import assert from 'node:assert/strict';
+            import {createRequire, syncBuiltinESMExports} from 'node:module';
+            const threads = createRequire(import.meta.url)('node:worker_threads');
+            let created = 0, terminated = 0;
+            threads.Worker = class extends threads.Worker {
+                constructor(...args) { super(...args); ++created; }
+                terminate() { ++terminated; return super.terminate(); }
+            };
+            syncBuiltinESMExports();
+            const {default: initialize} = await import('./threaded.mjs');
+            const app = await initialize();
+            assert.equal(app.callMain([]), 0);
+            app.shutdown();
+            app.shutdown();
+            assert.deepEqual([created, terminated], [8, 8]);
+        """, encoding="utf-8")
         subprocess.run([args.node, str(runner)], check=True, timeout=45)
     print("PASS Web debug export, source paths, execution, rollback and owned map cleanup")
 

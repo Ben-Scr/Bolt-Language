@@ -19,6 +19,16 @@ def run(*args, **kwargs):
     return subprocess.run(list(map(str, args)), check=True, **kwargs)
 
 
+def verify_dependencies(command, abi):
+    listing = subprocess.check_output(command, text=True)
+    dependencies = [line.strip() for line in listing.splitlines()
+                    if "NEEDED" in line or ".dylib " in line]
+    print(f"{abi} dependencies: {', '.join(dependencies)}", flush=True)
+    if not dependencies or any(name in dep.lower() for dep in dependencies
+                               for name in ("boltruntime", "libc++", "libstdc++", "libcxx")):
+        raise RuntimeError(f"Unexpected dependencies for {abi}: {listing}")
+
+
 def android(bolt, work):
     ndk = Path(os.environ["ANDROID_NDK_HOME"])
     run("adb", "wait-for-device", timeout=120)
@@ -27,14 +37,21 @@ def android(bolt, work):
                "armeabi-v7a": "armv7a-linux-androideabi", "x86": "i686-linux-android"}
     if abi not in targets:
         raise ValueError(f"Unrecognized Android device ABI {abi}")
-    archive = work / "libScript.a"
-    run(sys.executable, ROOT / "tools/bolt-android-aot.py", SOURCE, "--bolt", bolt,
-        "--abi", abi, "--sdk", ROOT, "--ndk", ndk, "-o", archive)
     family = {"Linux": "linux", "Darwin": "darwin"}[platform.system()]
     clang, = (ndk / "toolchains/llvm/prebuilt").glob(f"{family}-*/bin/clang")
-    exe = work / "check"
-    run(clang, "--target=" + targets[abi] + "29", "-I", ROOT / "include",
-        HOST, archive, "-o", exe)
+    # Each emulator also links the equivalent ARM or Intel target at its word
+    # size, so the two device jobs exercise all four production NDK link paths.
+    peer = {"x86": "armeabi-v7a", "x86_64": "arm64-v8a",
+            "armeabi-v7a": "x86", "arm64-v8a": "x86_64"}[abi]
+    for target in (peer, abi):
+        archive = work / (target + ".a")
+        run(sys.executable, ROOT / "tools/bolt-android-aot.py", SOURCE, "--bolt", bolt,
+            "--abi", target, "--sdk", ROOT, "--ndk", ndk, "-o", archive)
+        exe = work / ("check-" + target)
+        run(clang, "--target=" + targets[target] + "29", "-I", ROOT / "include",
+            HOST, archive, "-o", exe)
+        verify_dependencies([clang.with_name("llvm-readelf"), "-d", exe], target)
+    exe = work / ("check-" + abi)
     remote = "/data/local/tmp/bolt-aot-" + uuid.uuid4().hex
     try:
         run("adb", "push", exe, remote)
@@ -49,11 +66,16 @@ def ios(bolt, work):
     run(sys.executable, ROOT / "tools/build-ios-aot.py", SOURCE, "--bolt", bolt, "--output", package)
     with zipfile.ZipFile(package) as zipped:
         zipped.extractall(work)
-    archive, = work.glob("*.xcframework/*-simulator/*.a")
-    arch = platform.machine()
-    exe = work / "check"
-    run("xcrun", "--sdk", "iphonesimulator", "clang", "-target", arch + "-apple-ios15.0-simulator",
-        "-I", ROOT / "include", HOST, archive, "-o", exe)
+    device_archive, = work.glob("*.xcframework/ios-arm64/*.a")
+    sim_archive, = work.glob("*.xcframework/*-simulator/*.a")
+    for sdk, target, archive in (("iphoneos", "arm64-apple-ios15.0", device_archive),
+                                 ("iphonesimulator", "x86_64-apple-ios15.0-simulator", sim_archive),
+                                 ("iphonesimulator", "arm64-apple-ios15.0-simulator", sim_archive)):
+        exe = work / ("check-" + target)
+        run("xcrun", "--sdk", sdk, "clang", "-target", target, "-I", ROOT / "include",
+            HOST, archive, "-o", exe)
+        verify_dependencies(["xcrun", "otool", "-L", exe], target)
+    exe = work / ("check-" + platform.machine() + "-apple-ios15.0-simulator")
     run("codesign", "--force", "--sign", "-", exe)
     devices = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
     phones = [d for name, group in devices["devices"].items() if ".iOS-" in name

@@ -69,9 +69,11 @@ void* host_symbol(const std::string& name) {
 
 using native_backend::detail::call_generated;
 }
-int run_standalone_jit(const ir::Module& module,const JitOptions& options,const std::function<void()>& before_run) {
-    if(!module.runtime_free_entry || !module.instrument_budget)
-        throw std::runtime_error("JIT requires a verified, instrumented entry point");
+int run_standalone_jit(const Program& program,const JitOptions& options,const std::function<void()>& before_run) {
+    const auto module=ir::lower(program,{.instrument_budget=true,.try_runtime_free_entry=true,.source_core=true,
+        .standalone_steps=options.execution.max_steps,.standalone_call_depth=static_cast<std::uint32_t>(options.execution.max_call_depth)});
+    if(!module.runtime_free_entry)
+        throw std::runtime_error("--no-runtime: Bolt runtime required ("+module.runtime_requirement+").");
     native_backend::Options settings;
     settings.release=options.release;
     settings.debug_symbols=!options.release;
@@ -220,9 +222,16 @@ NativeProgram& NativeProgram::operator=(NativeProgram&&)noexcept=default;
 int NativeProgram::run(){return impl_->run(false);}
 int NativeProgram::run_persistent(){return impl_->run(true);}
 int jit_program(std::string_view text,JitOptions o){auto pp=o.preprocessing;if(pp.configuration.empty())pp.configuration=o.release?"Release":"Debug";auto p=compile_source(text,"<runtime>",true,pp);NativeProgram executable(p,std::move(o));return executable.run();}
-int jit_statements(std::string_view code,JitOptions o){
+Program compile_jit_statements(std::string_view code,const JitOptions& options){
     const std::string source="import Math\nimport Random\nimport Type\nimport System.Collections.Generic\nstatic class Program { public: void Main() {\n"+std::string(code)+"\n} }\n";
-    return jit_program(source,std::move(o));
+    auto preprocessing=options.preprocessing;
+    if(preprocessing.configuration.empty())preprocessing.configuration=options.release?"Release":"Debug";
+    return compile_source(source,"<runtime>",true,preprocessing);
+}
+int jit_statements(std::string_view code,JitOptions options){
+    auto program=compile_jit_statements(code,options);
+    NativeProgram executable(program,std::move(options));
+    return executable.run();
 }
 int jit_file(const std::filesystem::path& path,JitOptions o){auto pp=o.preprocessing;if(pp.configuration.empty())pp.configuration=o.release?"Release":"Debug";auto p=load(path,true,pp);NativeProgram executable(p,std::move(o));return executable.run();}
 namespace detail {

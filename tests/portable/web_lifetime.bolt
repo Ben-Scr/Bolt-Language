@@ -1,0 +1,47 @@
+import System
+import System.Memory
+
+class Retained {
+public:
+    string Name;
+    ~Retained() { if (Name.ByteLength != 0) Print("drop " + Name); }
+}
+class RetryInitialization {
+public:
+    static int Attempts;
+    int Ready;
+    RetryInitialization() {
+        Attempts++;
+        if (Attempts == 1) throw InvalidOperationException("retry static initialization");
+        Ready = Attempts;
+    }
+}
+static class Program {
+public:
+    static RetryInitialization Initialized;
+    static int Calls;
+    static Owner<Retained> Owned;
+    static Shared<Retained> SharedValue;
+    static Retained Direct;
+    static string Label;
+    int Main(string[] args) {
+        if (Initialized.Ready != 2 || RetryInitialization.Attempts != 2 || args.Length != 1) return 8;
+        if (args[0] == "close") {
+            Print("closing");
+            return Owned.Get().Name == Label + "/owner" ? 0 : 7;
+        }
+        if (args[0] == "throw") throw InvalidOperationException("entry failure");
+        if (Calls == 0) {
+            Label = args[0];
+            Owned.Reset(Retained());
+            SharedValue = Shared<Retained>(Retained());
+            Owned.Get().Name = Label + "/owner";
+            SharedValue.Get().Name = Label + "/shared";
+            Direct.Name = Label + "/direct";
+        }
+        if (Label != args[0] || Owned.Get().Name != Label + "/owner" ||
+            SharedValue.Get().Name != Label + "/shared" || Direct.Name != Label + "/direct") return 9;
+        Calls++;
+        return 40 + Calls;
+    }
+}

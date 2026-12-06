@@ -764,7 +764,7 @@ void Lower::static_initializers(){
         auto storage=static_name(c->name,f->name);
         auto address=[&](const std::string& key){return program.library_mode&&!options.source_core?b.project_symbol(key):b.address(key);};
         auto data=address(storage);b.store(b.return_slot,data);auto state=address(storage+"_state");auto loaded=b.load(Type::I32,state);auto init=b.block();b.branch(b.cmp("eq",loaded,b.integer(Type::I32,2)),b.exit,init);b.current=init;b.guard(b.cmp("eq",loaded,b.integer(Type::I32,1)),"recursive static initialization");b.store(state,b.integer(Type::I32,1));
-        const bool retry=core() && (program.preprocessor.platform=="Android" || program.preprocessor.platform=="IOS");
+        const bool retry=persistent_entry();
         const auto failed=retry?b.block():b.error;
         b.failure=failed;
         if(f->initializer)b.assign(f->type,data,b.expression(*f->initializer));else b.initialize(f->type,data);
@@ -951,7 +951,10 @@ bool Lower::prove_runtime_free(const Class* owner, const Method* main) {
                 live_data.insert(slot->second);
             else if (foreign.contains(op.text)) imports.insert(op.text);
             else if (definitions.contains(op.text)) pending.push_back(op.text);
-            else return requires_runtime(label + " calls " + op.text);
+            else if(op.text=="br_runtime"){
+                return requires_runtime(label+" calls br_runtime for nested source execution at "+
+                    op.at.file+":"+std::to_string(op.at.line)+"; this operation needs the Bolt compiler and execution engine");
+            } else return requires_runtime(label + " calls " + op.text);
         }
     }
     // With no operation that can set the error flag, frame capture is dead.
@@ -981,8 +984,8 @@ bool Lower::prove_runtime_free(const Class* owner, const Method* main) {
     start.return_slot = start.alloc(4);
     // Standalone workers share the root registry beginning at byte 240.
     const auto context_size=core()?240+layout("Bolt.Runtime.ObjectHeap").size:sizeof(BrContext);
-    const bool module_context=mobile && core();
-    const std::string registry="bolt_mobile_registry";
+    const bool module_context=persistent_entry();
+    const std::string registry="bolt_hosted_registry";
     if(module_context)module.globals.push_back({registry,std::vector<std::uint8_t>(context_size),true});
     const auto ctx=module_context?start.address(registry):start.alloc(context_size);
     start.context=ctx;
@@ -1079,7 +1082,7 @@ bool Lower::prove_runtime_free(const Class* owner, const Method* main) {
         };
         sweep(start);
         if(module_context){
-            Builder end(*this,"bolt_mobile_finalize",Type::Void,{},main->token.at);
+            Builder end(*this,"bolt_hosted_finalize",Type::Void,{},main->token.at);
             end.frames=false;end.context=end.address(registry);
             const auto release=end.block();
             end.branch(end.cmp("eq",end.load(Type::Ptr,end.offset(end.context,core_errors[0].first)),end.null()),end.exit,release);

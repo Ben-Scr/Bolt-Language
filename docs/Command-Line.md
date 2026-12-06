@@ -14,7 +14,7 @@ Run `bolt help` to list commands and `bolt help run` or `bolt help compile` for 
 | `bolt check . --mode interpreter` | Check whether the interpreter supports the program, without executing it. Use `--mode portable` for ordinary source analysis. Either option overrides the project’s `check.mode` setting for this invocation. |
 | `bolt compile .` or `bolt build .` | Build the selected executable or library artifact. |
 | `bolt run .` | Build and launch an executable. Arguments following `--` go to the program. |
-| `bolt exec 'Print(2 + 3);'` | Execute statements in the interpreter. `--jit` selects native in-memory compilation. |
+| `bolt exec 'Print(2 + 3);'` | Execute statements in the interpreter. `--jit` selects native in-memory compilation. Add `--no-runtime` to require the Bolt source runtime for these statements. |
 | `bolt emit . -o Program.cpp` | Write the generated C++ source. A separate C++ toolchain can compile it against the Bolt headers and runtime. |
 | `bolt emit-ir . -o Program.ll` | Lower a supported program to a textual LLVM representation for inspection. |
 | `bolt backends` | Report the host, Fast and LLVM availability and the runtime surface. |
@@ -50,7 +50,7 @@ Standalone builds on Windows, macOS, FreeBSD and supported 64-bit Linux targets 
 | `--debug`, `--release`, `--profile Debug` or `--profile Release` | Select the profile. For manifest projects the configured default is used if omitted. |
 | `--backend auto\|fast\|llvm\|cpp` | Select the code generator. Fast emphasizes build latency. LLVM supplies optimization and target support. C++ emits C++20 and invokes an external compiler. |
 | `--require-native` | Require a direct native backend. Useful for pinning the build path and discovering an unsupported construct. |
-| `--no-runtime` | Build a native executable or shared Bolt library without BoltRuntime. LLVM is the default for this flag. Use `--backend fast` to select the Fast code generator on a supported desktop target. The compiler checks reachable calls and static initializers across local static and shared project dependencies. Direct operating-system imports are allowed. For an executable, Bolt deploys the required shared libraries beside it. With `run --no-compile`, Bolt verifies the saved executable and its deployed libraries. With `run --jit --no-runtime`, the in-memory program uses the same source runtime and enforces the JIT instruction and call-depth limits. |
+| `--no-runtime` | Build a native executable or shared Bolt library without BoltRuntime. LLVM is the default for this flag. Use `--backend fast` to select the Fast code generator on a supported desktop target. The compiler checks reachable calls and static initializers across local static and shared project dependencies. Direct operating-system imports are allowed. For an executable, Bolt deploys the required shared libraries beside it. Use `bolt emit-ir Program.bolt --no-runtime -o Program.ll` to inspect the verified module or add `--object-only` to a native compile to retain its object file. With `run --no-compile`, Bolt verifies the saved executable and its deployed libraries. With `run --jit --no-runtime`, the in-memory program uses the same source runtime and enforces the JIT instruction and call-depth limits. |
 | `-o PATH` | Select the output. Required by `emit` and `emit-ir`. |
 | `--define NAME` | Add a boolean source conditional. Repeat for additional symbols. |
 | `--debug-info`, `--no-debug-info` | Override profile debug information. The requested information can affect which backend is eligible. |

@@ -235,6 +235,34 @@ def link_module(args, backend, entry, sdk, stage, output, wasm, encoded):
                "-sENVIRONMENT=web,worker,node", "-sALLOW_MEMORY_GROWTH=1", "-sSTACK_SIZE=4194304",
                "-sINVOKE_RUN=0", "-sEXPORTED_RUNTIME_METHODS=callMain",
                "-o", str(stage / output.name)]
+    # An initialized module keeps its statics until its host requests shutdown.
+    startup = stage / "keep-runtime.js"
+    startup.write_text("Module['noExitRuntime'] ??= true;\n", encoding="utf-8")
+    shutdown = stage / "shutdown.js"
+    shutdown.write_text("""
+let boltCallDepth = 0;
+let boltClosing = false;
+const boltCallMain = Module['callMain'];
+Module['callMain'] = (...args) => {
+  if (boltClosing || runtimeExited) throw new Error("Bolt module has shut down");
+  ++boltCallDepth;
+  try {
+    return boltCallMain(...args);
+  } finally {
+    if (--boltCallDepth === 0 && boltClosing && !runtimeExited) exitRuntime();
+  }
+};
+const boltNode = typeof process === 'object' && process.versions?.node
+  && (typeof ENVIRONMENT_IS_PTHREAD === 'undefined' || !ENVIRONMENT_IS_PTHREAD);
+Module['shutdown'] = () => {
+  if (boltClosing) return;
+  boltClosing = true;
+  if (boltNode) process.removeListener('exit', Module['shutdown']);
+  if (!runtimeExited && boltCallDepth === 0) exitRuntime();
+};
+if (boltNode) process.once('exit', Module['shutdown']);
+""", encoding="utf-8")
+    command.extend(["-sEXIT_RUNTIME=1", "--pre-js", str(startup), "--post-js", str(shutdown)])
     memfs = sdk / "include/bolt/detail/WebMemFS.js"
     if memfs.is_file():
         command.extend(["--post-js", str(memfs)])

@@ -1530,8 +1530,8 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
         if((native_set&&jit_run)||(runtime_run&&(native_set||jit_run)))
             throw std::runtime_error("choose one execution mode: native AOT (default), --jit, or --runtime");
         if(no_compile&&command!="run")throw std::runtime_error("--no-compile only applies to run");
-        if(require_runtime_free&&!portable_object&&(runtime_run||object_only||(command!="compile"&&command!="build"&&command!="run")))
-            throw std::runtime_error("--no-runtime applies to native executable and shared-library builds and to native runs.");
+        if(require_runtime_free&&!portable_object&&(runtime_run||(command!="compile"&&command!="build"&&command!="run"&&command!="emit-ir"&&!(command=="exec"&&jit_run))))
+            throw std::runtime_error("--no-runtime applies to native builds, native runs and emit-ir.");
         if(object_only&&command!="compile"&&command!="build")throw std::runtime_error("--object-only only applies to compile");
         if(command=="exec"&&!jit_run&&(debug_set||release_set))
             throw std::runtime_error("interpreted exec has no Debug/Release configuration; use --jit for native code generation");
@@ -1564,7 +1564,7 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
         }
         if(require_runtime_free && project_model && project_model->main.kind=="static-library")
             throw std::runtime_error("Build the consuming executable or shared library with --no-runtime to verify this static library");
-        const bool runtime_free_shared=require_runtime_free && !portable_object && project_model &&
+        const bool runtime_free_shared=require_runtime_free && !object_only && command!="emit-ir" && !portable_object && project_model &&
             (project_model->main.kind=="shared-library" || std::any_of(project_model->dependencies.begin(),project_model->dependencies.end(),
                 [](const auto& dep){return dep.kind=="shared-library";}));
         const bool project_link=project_model && !require_runtime_free &&
@@ -1612,6 +1612,8 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
         if(backend=="cpp" || command=="emit")
             preprocessing.defines["BoltCppCompatibility"]=true;
         bolt::JitOptions jit;jit.backend=backend;jit.release=optimize;jit.llvm_library=llvm;jit.execution=options;jit.preprocessing=preprocessing;jit.arguments=application_arguments;
+        if(command=="exec" && require_runtime_free)
+            return bolt::run_standalone_jit(bolt::compile_jit_statements(args[2],jit),jit,[]{});
         if(command=="exec")return jit_run?bolt::jit_statements(args[2],jit):bolt::execute_statements(args[2],options,preprocessing);
         const auto input_path=fs::absolute(bolt::path_from_utf8(args[2]));
         const auto root=project_model?project_model->main.root:fs::is_directory(input_path)?fs::weakly_canonical(input_path):input_path.parent_path();
@@ -1701,13 +1703,14 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
             for(const auto& external:standalone->externals)
                 if(external.name==symbol)throw std::runtime_error("entry collides with a native import: "+symbol);
         }
+        if(require_runtime_free && !portable_object && (object_only || command=="emit-ir")) {
+            standalone=bolt::ir::lower_direct_program(program,{.optimize_loops=optimize,.try_runtime_free_entry=true,.source_core=true});
+            if(!standalone->runtime_free())throw std::runtime_error("--no-runtime: Bolt runtime required ("+standalone->runtime_requirement+").");
+        }
         if(require_runtime_free && jit_run) {
-            standalone=bolt::ir::lower(program,{.instrument_budget=true,.try_runtime_free_entry=true,.source_core=true,
-                .standalone_steps=options.max_steps,.standalone_call_depth=static_cast<std::uint32_t>(options.max_call_depth)});
-            if(!standalone->runtime_free_entry)throw std::runtime_error("--no-runtime: Bolt runtime required ("+standalone->runtime_requirement+").");
             print_warnings();
             bolt::project::WorkingDirectory cwd(work_dir);
-            return bolt::run_standalone_jit(*standalone,jit,[&]{
+            return bolt::run_standalone_jit(program,jit,[&]{
                 timing.finish("JIT compilation");
                 application_phase();
             });

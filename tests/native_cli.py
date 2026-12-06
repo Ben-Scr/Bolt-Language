@@ -105,9 +105,20 @@ def main():
         passed('native LLVM-readable IR can be inspected')
         obj=project/'bin/Debug/object-only.o';r=run('compile',project,'--backend',backend,'--object-only','--runtime-dir',tmp/'absent','-o',obj)
         assert r.returncode==0 and obj.stat().st_size>64,r.stdout+r.stderr
+        closed=ROOT/'tests/native/shared-ownership.bolt'
+        r=run('emit-ir',closed,'--no-runtime','-o',ir)
+        assert r.returncode==0,r.stderr
+        declarations=[line for line in ir.read_text().splitlines() if line.startswith('declare ')]
+        assert 'bolt_program_entry' in ir.read_text() and not any('@br_' in line.replace('"', '') for line in declarations),declarations
+        r=run('compile',closed,'--backend',backend,'--no-runtime','--object-only','--runtime-dir',tmp/'absent','-o',obj)
+        assert r.returncode==0 and obj.stat().st_size>64,r.stdout+r.stderr
         passed('object-only code generation does not require the runtime shared library or linker')
         for engine,available in [('fast',fast), ('llvm',llvm)]:
             if available:
+                r=run('exec','Print("Grüße 😀");','--no-runtime','--jit','--backend',engine)
+                assert r.returncode==0 and r.stdout=='Grüße 😀\n',(engine,r.stdout,r.stderr)
+                r=run('exec','for(;;){}','--no-runtime','--jit','--backend',engine,'--steps','40')
+                assert r.returncode==1 and 'runtime instruction budget exceeded' in r.stderr,(engine,r.stderr)
                 jit_source=tmp/'ClosedJit.bolt'
                 jit_source.write_text('static class Program{public:int Main(string[] args){Print(args[0]);return 17;}}')
                 r=run('run',jit_source,'--no-runtime','--jit','--backend',engine,'--','Grüße 😀')

@@ -308,9 +308,9 @@ std::string llvm_text(const Module& m,const std::string& triple,bool debug,bool 
         // separately emitted objects share it without duplicate definitions.
         o<<"$_fltused = comdat any\n@_fltused = weak_odr global i32 0, comdat, align 4\n";
     }
-    if(std::any_of(m.functions.begin(),m.functions.end(),[](const auto& f){return !f.exported && f.name=="bolt_mobile_finalize";}))
+    if(std::any_of(m.functions.begin(),m.functions.end(),[](const auto& f){return !f.exported && f.name=="bolt_hosted_finalize";}))
         o<<"@llvm.global_dtors = appending global [1 x { i32, ptr, ptr }] "
-           "[{ i32, ptr, ptr } { i32 65535, ptr @bolt_mobile_finalize, ptr null }]\n";
+           "[{ i32, ptr, ptr } { i32 65535, ptr @bolt_hosted_finalize, ptr null }]\n";
     const auto relocation_bytes=(triple.starts_with("i686-") || triple.starts_with("armv7"))?4u:8u;
     for(const auto& g:m.globals){
         const std::string_view bytes(reinterpret_cast<const char*>(g.bytes.data()), g.bytes.size());

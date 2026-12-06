@@ -6,7 +6,8 @@
 namespace bolt {
 // One closed CLI execution. The image owns both its statics and its source
 // runtime. Embedding sessions continue to use their configured streams/hooks.
-int run_standalone_jit(const ir::Module&,const JitOptions&,const std::function<void()>& before_run);
+Program compile_jit_statements(std::string_view,const JitOptions&);
+int run_standalone_jit(const Program&,const JitOptions&,const std::function<void()>& before_run);
 }
 namespace bolt::ir {
 // The CLI checks direct_requirement when it selects a backend. Reuse that

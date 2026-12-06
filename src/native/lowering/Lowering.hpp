@@ -333,6 +333,10 @@ public:
     std::set<std::string> text_literals;
     const Class* source_core_class=nullptr;
     const Class* core() const {return source_core_class;}
+    bool persistent_entry() const {
+        const auto& os=program.preprocessor.platform;
+        return core() && (os=="Android" || os=="IOS" || os=="Web");
+    }
     Reg hosted_array_call(Builder&,std::string_view,Type,std::vector<Reg>,bool);
     Reg hosted_text_call(Builder&,std::string_view,Type,std::vector<Reg>,bool);
     Reg core_call(Builder&,const std::string&,Type,std::vector<Reg>,bool);
