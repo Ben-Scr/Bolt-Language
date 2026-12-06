@@ -18,6 +18,9 @@ import time
 from compare import describe, executable_path, measure, sha256_file, windows_affinity
 
 CASES = {
+    "path-normalize": "4857856",
+    "scientific-double-parse": "3396899734153415013",
+    "linked-list-contains": "268296192",
     "span-copy": "1976072422110",
     "text-encoding": "1825623425",
     "base64url-encode": "11421458",
@@ -102,6 +105,7 @@ LONG_FIXTURES = {
 # Longer inputs for short operations and strongly optimized C references.
 # The regular --all suite uses the original bounds and fixed answers.
 SUSTAINED_BOUNDS = {
+    "string-affixes": (b"i < 2000000;", b"i < 200000000;"),
     "struct-copy-wide": (b"pass < 2048;", b"pass < 262147;"),
     "queue-worklist": (b"turn < 8000000;", b"turn < 240000000;"),
     "list-search": (b"i < 4096;", b"i < 1048576;"),
@@ -112,6 +116,7 @@ SUSTAINED_BOUNDS = {
     "struct-zero": (b"frame < 256;", b"frame < 4096;"),
 }
 SUSTAINED_CASES = {
+    "string-affixes": "300000000",
     "struct-copy-wide": "1696767",
     "queue-worklist": "7864123242860",
     "queue-worklist-ring": "7864123242860",
@@ -395,7 +400,7 @@ def main():
     selected.add_argument("--cases", nargs="+", choices=CASES)
     selected.add_argument("--all", action="store_true", help="Run all regular workloads and tuned C controls")
     selected.add_argument("--regular", action="store_true", help="Run each regular workload with its regular C implementation")
-    p.add_argument("--sustained", action="store_true", help="Use longer inputs for eight operation and C-control comparisons")
+    p.add_argument("--sustained", action="store_true", help="Use longer inputs for selected operation and C-control comparisons")
     p.add_argument("--profiles", nargs="+", choices=PROFILES, default=["c", "release"])
     p.add_argument("--bolt", default="bolt")
     p.add_argument("--before", help="Also measure an earlier Bolt Release SDK in the same rounds")

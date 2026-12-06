@@ -1,0 +1,20 @@
+static class Program {
+public:
+    void Main() {
+        string[] text = new string[8];
+        text[0] = "-1.2345678901234567e222";
+        text[1] = "9.876543210987654e-173";
+        text[2] = "4.2500001e115";
+        text[3] = "-7.000000000001e-259";
+        text[4] = "2.5e208";
+        text[5] = "-3.14159265358979323846e-81";
+        text[6] = "6.02214076e253";
+        text[7] = "1.0000000000000002e-303";
+        ulong sum = 17ul;
+        for (int i = 0; i < 3000011; i++) {
+            ulong bits = Reinterpret<ulong>(double.Parse(text[(i ^ (i >> 3)) & 7]));
+            sum = ((sum << 7) | (sum >> 57)) ^ bits ^ (ulong)i;
+        }
+        Print(sum);
+    }
+}

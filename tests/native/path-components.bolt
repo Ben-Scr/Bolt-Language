@@ -45,6 +45,11 @@ public:
             Path.ChangeExtension(longName + ".old:stream", "ü\\x") != longName + ".ü/x") return 17;
 #else
         if (!Path.IsPathRooted("/a") || Path.IsPathRooted("C:/foo") || Path.GetFileName("a\\b") != "a\\b") return 8;
+        if (Path.GetFullPath("/a///./b/../../../../") != "/" ||
+            Path.GetFullPath("//...//.env/../😀/./ü/.") != "/.../😀/ü/" ||
+            Path.GetFullPath("/a/./..hidden/../../x") != "/x" ||
+            Path.GetFullPath("/a/b/c/../../d/.//e") != "/a/d/e" ||
+            Path.GetFullPath("/ü/../😀/") != "/😀/") return 22;
         if (Path.Combine("dir", "/bar") != "/bar" || Path.GetFullPath("/a/b/..") != "/a/") return 9;
 #endif
         return 0;

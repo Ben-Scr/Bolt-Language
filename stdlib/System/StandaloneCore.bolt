@@ -218,8 +218,54 @@ public:
             (first == 244u && second >= 144u)) return 0ul;
         return 4ul;
     }
+    // For each byte, the three preceding bytes determine whether a continuation
+    // is required. Independent lanes let release backends vectorize mixed text.
+    // The caller starts at a scalar boundary with three readable bytes behind it.
+    ulong CountMixedUtf8(byte* data, ulong at, ulong length) {
+        ulong count = length - at;
+        while (at < length) {
+            // Three ASCII bytes behind this position rule out a pending continuation.
+            // The same word checks the next five bytes before skipping a longer run.
+            if (length - at >= 5ul && (Word(data, at - 3ul) & 9259542123273814144ul) == 0ul) {
+                at = AsciiEnd(data, at + 5ul, length);
+                if (at == length) return count;
+            }
+            ulong end = length - at > 128ul ? at + 128ul : length;
+            byte errors = 0, tails = 0;
+            for (; at < end; at++) {
+                byte value = data[at], one = data[at - 1ul];
+                byte continuation = (value & 192) == 128 ? (byte)1 : (byte)0;
+                byte expected = (one >= 192 ? (byte)1 : (byte)0) |
+                    (data[at - 2ul] >= 224 ? (byte)1 : (byte)0) | (data[at - 3ul] >= 240 ? (byte)1 : (byte)0);
+                errors |= continuation ^ expected;
+                errors |= ((value & 254) == 192 || value > 244) ? (byte)1 : (byte)0;
+                errors |= (one == 224 && value < 160) || (one == 237 && value >= 160) ||
+                          (one == 240 && value < 144) || (one == 244 && value >= 144) ? (byte)1 : (byte)0;
+                tails += continuation;
+            }
+            if (errors != 0u) return ulong.MaxValue;
+            count -= (ulong)tails;
+        }
+        // A leader in the last three positions may still need a byte past the end.
+        if (data[length - 1ul] >= 192 || data[length - 2ul] >= 224 ||
+            data[length - 3ul] >= 240) return ulong.MaxValue;
+        return count;
+    }
     ulong ScalarCount(byte* data, ulong length) {
         ulong at = 0ul, count = 0ul;
+        if (length >= 64ul) {
+            at = AsciiEnd(data, 0ul, length);
+            count = at;
+            if (at == length) return count;
+            while (at < 3ul) {
+                if (ReadScalar(data, length, at) == uint.MaxValue) return ulong.MaxValue;
+                count++;
+            }
+            if (length - at >= 64ul) {
+                ulong rest = CountMixedUtf8(data, at, length);
+                return rest == ulong.MaxValue ? rest : count + rest;
+            }
+        }
         while (at < length) {
             if (data[at] < 128) {
                 ulong next = AsciiEnd(data, at, length);

@@ -1,6 +1,38 @@
 import System
 
 static class Program {
+    static int ScalarLength(byte* data, int bytes) {
+        string text = Bolt.Runtime.NativeString.FromUtf8(data, (ulong)bytes);
+        try { return text.Length; }
+#ifdef BoltStandaloneCore
+        catch (FormatException& e) { return -1; }
+#else
+        catch (Exception& e) { return -1; }
+#endif
+    }
+
+    static bool ScalarCountBoundaries() {
+        byte[] data = new byte[272];
+        for (int i = 0; i < data.Length; i++) data[i] = 97;
+        data[0] = 226; data[1] = 130; data[2] = 172; // U+20AC starts the mixed scan.
+        for (int group = 0; group < 3; group++) {
+            int boundary = group == 0 ? 16 : group * 128;
+            for (int at = boundary - 3; at <= boundary + 3; at++) {
+                // U+10FFFF can cross both a vector boundary and the next block.
+                data[at] = 244; data[at + 1] = 143; data[at + 2] = 191; data[at + 3] = 191;
+                if (ScalarLength(&data[0], data.Length) != data.Length - 5) return false;
+                for (int width = 1; width <= 3; width++)
+                    if (ScalarLength(&data[0], at + width) != -1) return false;
+                data[at + 1] = 144; // Beyond U+10FFFF.
+                if (ScalarLength(&data[0], data.Length) != -1) return false;
+                data[at + 1] = 143; data[at + 2] = 97; // Missing continuation in the middle.
+                if (ScalarLength(&data[0], data.Length) != -1) return false;
+                for (int i = 0; i < 4; i++) data[at + i] = 97;
+            }
+        }
+        return true;
+    }
+
     static bool BadText(const string& value, int op, const string& diagnostic) {
         try {
             if (op == 0) string.IsNullOrWhiteSpace(value);
@@ -22,6 +54,7 @@ static class Program {
     }
 public:
     int Main() {
+        if (!ScalarCountBoundaries()) return 31;
         byte[] raw = new byte[128];
         for (int i = 0; i < raw.Length; i++) raw[i] = 97;
         raw[110] = 255;

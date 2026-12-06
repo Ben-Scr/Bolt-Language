@@ -5,6 +5,11 @@ public:
     bool Next(int& calls) { calls++; return calls == 3; }
     bool Reset(int& value) { value = 17; return false; }
 
+    bool RepeatOnce(int& index, int& calls) {
+        if (calls++ == 0) index = -1;
+        return true;
+    }
+
     int Main() {
         int counter = int.MaxValue;
         int calls = 0, finished = 0;
@@ -31,6 +36,45 @@ public:
             if (*alias != 17) return 4;
             *alias = i;
         }
-        return shared == 2 ? 0 : 5;
+        if (shared != 2) return 5;
+
+        int total = 10;
+        for (int i = 0; i < 8; i++) {
+            int bits = i & 3;
+            if ((bits & 1) != 0) total++;
+            if ((bits & 2) != 0) total += 3;
+        }
+        if (total != 26) return 6;
+
+        // Each update fits on its own. Together they overflow on the second iteration.
+        bool overflowed = false;
+        try {
+            int nearLimit = 2147483644;
+            for (int i = 0; i < 2; i++) {
+                if (i >= 0) nearLimit++;
+                if (i >= 0) nearLimit += 2;
+            }
+            return 7;
+        } catch (OverflowException e) { overflowed = true; }
+        if (!overflowed) return 8;
+
+        int reset = 0;
+        for (int i = 0; i < 2; i++) {
+            if (Reset(reset)) reset++;
+            if (i >= 0) reset += 2;
+        }
+        if (reset != 19) return 9;
+
+        // A callback can extend a loop beyond its apparent constant trip count.
+        calls = 0;
+        overflowed = false;
+        try {
+            int nearLimit = 2147483646;
+            for (int i = 0; i < 1; i++) {
+                if (RepeatOnce(i, calls)) ++nearLimit;
+            }
+            return 10;
+        } catch (OverflowException e) { overflowed = true; }
+        return overflowed && calls == 2 ? 0 : 11;
     }
 }

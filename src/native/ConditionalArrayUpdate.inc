@@ -59,7 +59,7 @@ bool Builder::conditional_increment(const Stmt& s) {
         // later decides whether a false-case write is unobservable.
         const auto& code = fn.blocks[increment].code;
         for (std::size_t i = 0; i < code.size(); ++i) {
-            if (code[i].op == Op::CheckedAdd) {
+            if (code[i].op == Op::CheckedAdd || (bounded_additions.contains(e) && code[i].op == Op::Add)) {
                 conditional_increments.push_back({header,increment,i,locals.at(item.local_id),delta});
                 break;
             }

@@ -202,6 +202,38 @@ private:
             if (at < length) at++;
         }
         if (at == length) return path;
+#ifndef Windows
+        // The prefix preceding the first non-canonical component is already
+        // normalized. Use the output as a stack for the remaining components.
+        byte[] scratch = new byte[length];
+        byte* output = &scratch[0];
+        int usedBytes = at;
+        if (usedBytes > 1 && data[usedBytes - 1] == 47) usedBytes--;
+        for (int i = 0; i < usedBytes; i++) output[i] = data[i];
+        bool trailingSlash = data[length - 1] == 47;
+        while (at < length) {
+            if (data[at] == 47) { at++; continue; }
+            int dots = 0;
+            if (data[at] == 46) {
+                if (at + 1 == length || data[at + 1] == 47) dots = 1;
+                elif (data[at + 1] == 46 && (at + 2 == length || data[at + 2] == 47)) dots = 2;
+            }
+            if (dots != 0) {
+                at += dots;
+                if (dots == 2 && usedBytes > 1) {
+                    while (usedBytes > 1 && output[usedBytes - 1] != 47) usedBytes--;
+                    if (usedBytes > 1) usedBytes--;
+                }
+                if (at == length) trailingSlash = true;
+            } else {
+                if (usedBytes > 1) output[usedBytes++] = 47;
+                while (at < length && data[at] != 47) output[usedBytes++] = data[at++];
+            }
+        }
+        if (usedBytes == 1) return "/";
+        if (trailingSlash) output[usedBytes++] = 47;
+        return Bolt.Runtime.NativeString.FromUtf8(output, (ulong)usedBytes);
+#endif
 #endif
         string prefix = Slice(path, length, 0, root);
         if (root < length && At(path, root) == (int)'/') prefix += "/";

@@ -234,6 +234,43 @@ static bool independent_prefix(const Stmt& s,std::size_t tally,std::size_t induc
     }
 }
 
+// Bound a tally with several conditional updates per iteration. Both the tally
+// and induction variable are fresh locals. Other statements may only read them
+// by value, so no alias or callback can change their values behind this proof.
+static bool conditional_tallies(const Stmt& s, std::size_t tally, std::size_t counter,
+                                std::int64_t& budget, std::vector<const Expr*>& updates) {
+    using S = Stmt::Kind;
+    auto safe_read = [&](const Expr& e) {
+        return pure_scalar_value(e) || reads_integer_value(e) ||
+               (independent_of(e,tally) && independent_of(e,counter));
+    };
+    if (s.kind == S::Block)
+        return std::all_of(s.statements.begin(), s.statements.end(), [&](const auto& child) {
+            return conditional_tallies(*child,tally,counter,budget,updates);
+        });
+    if (s.kind == S::Variable)
+        return is_numeric(s.type) && !is_reference(s.type) && (!s.expression || safe_read(*s.expression));
+    if (s.kind == S::If && s.condition && s.body)
+        return safe_read(*s.condition) && conditional_tallies(*s.body,tally,counter,budget,updates) &&
+               (!s.alternative || conditional_tallies(*s.alternative,tally,counter,budget,updates));
+    if (s.kind != S::Expression || !s.expression) return false;
+    const auto& e = *s.expression;
+    if (e.binding != B::None || e.type != "int" || e.args.empty()) return false;
+    const auto& dst = *e.args[0];
+    if (dst.kind != K::Name || dst.binding != B::Local || dst.local_id != tally ||
+        is_reference(dst.declared_type)) return false;
+    std::int64_t delta;
+    if ((e.kind == K::Postfix || e.kind == K::Unary) && e.args.size() == 1 && e.text == "++") delta = 1;
+    else if (e.kind == K::Assign && e.text == "+=" && e.args.size() == 2 &&
+             e.args[1]->kind == K::Literal && e.args[1]->type == "int")
+        delta = std::abs(std::int64_t(literal_value(*e.args[1]).as_int()));
+    else return false;
+    if (delta > budget) return false;
+    budget -= delta;
+    updates.push_back(&e);
+    return true;
+}
+
 void Builder::prove_counted_additions(const Stmt& block) {
     using S = Stmt::Kind;
     if (!lower.options.optimize_loops || lower.module.instrument_budget) return;
@@ -257,6 +294,17 @@ void Builder::prove_counted_additions(const Stmt& block) {
         const auto start = literal_value(*loop.init->expression).as_int();
         const auto stop = literal_value(*cond.args[1]).as_int();
         const auto trips = std::max<std::int64_t>(0,stop-start);
+        if (accumulator.kind == S::Variable && accumulator.type == "int" && trips > 0 &&
+            (!accumulator.expression || (accumulator.expression->kind == K::Literal && accumulator.expression->type == "int"))) {
+            const std::int64_t initial = accumulator.expression ? literal_value(*accumulator.expression).as_int() : 0;
+            auto budget = std::min(INT32_MAX - initial,initial - INT32_MIN) / trips;
+            std::vector<const Expr*> updates;
+            if (conditional_tallies(*loop.body,accumulator.local_id,loop.init->local_id,budget,updates)) {
+                bounded_additions.insert(updates.begin(),updates.end());
+                if (trips >= 64 && updates.size() >= 2 && updates.size() <= 4 &&
+                    loop.body->kind == S::Block && loop.body->statements.size() > 1) unroll_tallies.insert(&loop);
+            }
+        }
         std::vector<const Expr*> steps;
         const auto& statements=loop.body->statements;
         const bool prefix=loop.body->kind==S::Block && statements.size()>1;
