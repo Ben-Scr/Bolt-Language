@@ -194,6 +194,14 @@ int main() {
         else if(!feature.interpret)test(feature.name,[&]{(void)bolt::compile_source(feature.source,"iteration.bolt");});
         else test(feature.name,[&]{const auto actual=run(feature.source);check(actual==feature.expected,"expected ["+std::string(feature.expected)+"], got ["+actual+"]");});
     }
+    test("interpreter-explicit-byte-comparison-needs-native-code", [] {
+        for(const char* owner : {"Bolt.Runtime.ByteComparison", "Bolt.Runtime.MemoryOps"}) {
+            auto source = wrap("byte a=1,b=2; Print(" + std::string(owner) + ".Compare(&a,&b,1ul));");
+            auto program = bolt::compile_source(source, "bytes.bolt", true, {"Linux","X64","Debug",{}});
+            check(bolt::interpreter_requirement(program) == "raw pointer indexing or reinterpretation",
+                  "explicit byte comparison bypassed the interpreter capability check");
+        }
+    });
     for(const auto& feature:extension_method_cases) {
         if(*feature.error)rejects(feature.name,feature.source,feature.error);
         else test(feature.name,[&]{const auto actual=run(feature.source);check(actual==feature.expected,"expected ["+std::string(feature.expected)+"], got ["+actual+"]");});

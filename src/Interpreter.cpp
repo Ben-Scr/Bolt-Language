@@ -1382,21 +1382,26 @@ namespace bolt {
                 for(const auto& child:s->statements)visit(visit,child.get());
             };
             auto headers=[&](const auto& attributes){for(const auto& attribute:attributes)if(attribute.name=="Header"&&!platform_api_source(attribute.token.at.file))needs_interop=true;};
-            for(const auto& c:program.classes) {
+            // The native string built-ins use the same raw byte comparator as
+            // explicit MemoryOps calls. Check its body only if a dependency
+            // outside the interpreter-provided built-ins actually uses it.
+            const auto* comparison=program.find_class("Bolt.Runtime.ByteComparison");
+            if(comparison && comparison->token.at.file!="<bolt-stdlib>/System/PlatformMemoryOps.bolt")comparison=nullptr;
+            auto inspect_class=[&](const Class& c) {
                 // The interpreter executes the string built-ins directly.
-                if(c.name=="Bolt.Runtime.NativeStringMethods" && c.token.at.file=="<bolt-stdlib>/System/NativeString.bolt")continue;
-                if(c.name=="Bolt.Runtime.IO.HostedBinaryReader" && c.token.at.file=="<bolt-stdlib>/System/IO/HostedBinaryReader.bolt")continue;
-                if(platform_console(c)||platform_datetime(c)||desktop_clock_or_thread_ops(c)||windows_counter_frequency(c)||random_word(c))continue;
+                if(c.name=="Bolt.Runtime.NativeStringMethods" && c.token.at.file=="<bolt-stdlib>/System/NativeString.bolt")return;
+                if(c.name=="Bolt.Runtime.IO.HostedBinaryReader" && c.token.at.file=="<bolt-stdlib>/System/IO/HostedBinaryReader.bolt")return;
+                if(platform_console(c)||platform_datetime(c)||desktop_clock_or_thread_ops(c)||windows_counter_frequency(c)||random_word(c))return;
                 // The standard library is embedded as one program. Imports on
                 // unused platform types do not belong to the interpreted code.
-                if(c.token.at.file.starts_with("<bolt-stdlib>") && !emitted_class(c))continue;
+                if(c.token.at.file.starts_with("<bolt-stdlib>") && !emitted_class(c))return;
                 headers(c.attributes);
                 // Headers and extern signatures are prepared even on types
                 // whose method bodies are not reachable.
                 for(const auto& method:c.methods)if(!platform_api_source(method.token.at.file)) {
                     headers(method.attributes);needs_interop|=!method.native_abi.empty();
                 }
-                if(!emitted_class(c)||c.is_native)continue;
+                if(!emitted_class(c)||c.is_native)return;
                 type(type,c.base);for(const auto& base:c.interfaces)type(type,base);
                 for(const auto& field:c.fields){type(type,field.type);expression(expression,field.initializer.get());}
                 for(const auto& method:c.methods) {
@@ -1409,7 +1414,9 @@ namespace bolt {
                     for(const auto& initializer:method.field_initializers)expression(expression,initializer.second.get());
                     statement(statement,method.body.get());
                 }
-            }
+            };
+            for(const auto& c:program.classes)if(&c!=comparison)inspect_class(c);
+            if(comparison && used_types.contains(comparison->name))inspect_class(*comparison);
         }
         if(needs_raw_pointer)return "raw pointer indexing or reinterpretation";
         for(const auto& feature:program.cpp_features)if(!supported.contains(feature)) {
