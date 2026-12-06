@@ -1,4 +1,5 @@
 #pragma once
+#include <stddef.h>
 
 // Bind separately loaded C++ project libraries before calling their Bolt code.
 // Pass NULL to obtain a library's domain, then pass that pointer to all other
