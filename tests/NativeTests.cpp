@@ -39,6 +39,9 @@ int main(){
     std::cout.setf(std::ios::unitbuf);
     using namespace bolt;
     test("binary-writer-extension-preserves-library-schema",[]{
+        check(br_abi_version()==native_abi::LegacyVersion && br_supports_abi(native_abi::Version) &&
+              br_supports_abi(native_abi::LegacyVersion) && !br_supports_abi(native_abi::Version+1),
+              "native runtime layout version negotiation");
         check(native_abi::library_schema()==0xdfea8f549e9aa4fcull,"old hosted executables would reject the extended runtime");
         check(native_abi::library_operation("bolt::platform::WriterLease::WriteRaw(System.IO.Stream,string)->void")==391 &&
               native_abi::library_operation("bolt::library::BinaryWriter::Write(byte[])->void")==392,
@@ -81,6 +84,40 @@ int main(){
                 return fn.display_name == name && calls.contains(fn.name);
             });
             check(called, "expected a direct call to " + name);
+        }
+    });
+    test("hosted-string-methods-use-bolt-overloads",[]{
+        const auto program = compile_source(R"(
+            static class Program {
+            public:
+                int Main(string[] args) {
+                    string a=args[0], b=args[1];
+                    int n=a.IndexOf(b)+a.IndexOf('x',1)+a.LastIndexOf(b)+a.LastIndexOf('x');
+                    string s=a.Substring(0,2).Remove(1).Insert(0,b).Replace('x','y').Replace(b,a);
+                    string[] pieces=s.PadLeft(8,' ').PadRight(10).Split(',',true);
+                    string joined=a+string.Join(b,pieces);
+                    joined+=b;
+                    for (char scalar:joined) n+=(int)scalar;
+                    if (joined<b || joined>=a || joined==a) return 7;
+                    return n+joined.Length+joined.Count+joined.ByteLength+(int)joined[0]+
+                        string.FromUtf8(a.ToUtf8()).ToCharArray().Length;
+                }
+            })", "string-overloads.bolt", true, {"Linux","X64","Debug",{}});
+        for (const bool optimize : {false,true}) {
+            const auto module = ir::lower(program,{.optimize_loops=optimize});
+            for (const auto& external : module.externals) {
+                const auto& name=external.name;
+                check(!name.starts_with("br_string") && !name.starts_with("br_concat") &&
+                      name!="br_static_concat3" && name!="br_append_room" &&
+                      name!="br_edit_utf8_byte" && name!="br_replace_utf8_edits",
+                      "new string code imported a legacy string ABI operation: "+name);
+            }
+            for (const auto& fn : module.functions) if (fn.display_name=="Program.Main") {
+                for (const auto& block : fn.blocks) for (const auto& op : block.code) if (op.op==ir::Op::Call) {
+                    check(op.text!="br_library" && op.text!="br_collection" && op.text!="br_count" && op.text!="br_string_at" && op.text!="br_compare",
+                          "string operation escaped to the hosted runtime: "+op.text);
+                }
+            }
         }
     });
     test("hosted-scalar-math-without-runtime-imports",[]{

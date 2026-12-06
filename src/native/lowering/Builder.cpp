@@ -71,7 +71,7 @@ Reg Builder::dispatch_slot(const std::string& id){
 Reg Builder::type(const std::string& t){
     const auto& layout=lower.layout(t);
     auto r=lower.program.library_mode&&!lower.options.source_core?project_symbol("type:"+layout.name):load(Type::Ptr,address(layout.symbol));
-    if(lower.core() || primitive_formatter(t).owner)core_types.emplace(r,t);
+    if(lower.core() || t=="string" || primitive_formatter(t).owner)core_types.emplace(r,t);
     return r;
 }
 Reg Builder::string(const std::string& s){
@@ -94,17 +94,21 @@ Reg Builder::site(){
     return address(symbol);
 }
 Reg Builder::call(const std::string& name,Type result,std::vector<Reg> args,bool inspect,bool ext){
+    if (ext && !lower.core()) {
+        if (name=="br_string") return lower.hosted_text_call(*this,"Construct",result,{args[2],args[3],args[4]},inspect);
+        if (name=="br_concat") return lower.hosted_text_call(*this,"Concat",result,{args[2],args[3],args[4]},inspect);
+        if (name=="br_concat_parts") return lower.hosted_text_call(*this,"Join",result,{args[2],args[3],args[4]},inspect);
+        if (name=="br_append_room") return lower.hosted_text_call(*this,"Append",result,{args[2],args[3]},inspect);
+    }
     if(ext && !kernel_body && name=="br_text") {
         auto t=core_types.find(args[3]);
         if(t!=core_types.end()){
+            if (t->second=="string" && !lower.core())
+                return lower.hosted_text_call(*this,"Clone",Type::Void,{args[2],args[4]},inspect);
             const auto formatter=primitive_formatter(t->second);
             const auto* cls=formatter.owner?lower.program.find_class(formatter.owner):nullptr;
             const auto* method=cls?find_method(*cls,formatter.method):nullptr;
-            // The hosted ABI formats primitive integers directly into the
-            // destination string, without building and revalidating a byte array.
-            const bool native_integer = !lower.core() && lower.options.optimize_loops &&
-                is_integer(t->second) && t->second != "char";
-            if(method && method->analyzed && !native_integer) {
+            if(method && method->analyzed) {
                 auto value=converted(from_memory(t->second,args[4]),method->parameters.front().type);
                 return call(method_symbol(*cls,*method),Type::Void,{args[0],args[2],value.value},inspect,false);
             }

@@ -48,6 +48,16 @@ public:
         raw[45] = (byte)89;
         ok = ok && text[36] == 'Y' && text.Length == 192;
 
+        string reencoded = "é";
+        ok = ok && reencoded.Length == 1;
+        ulong exposedSize = 0ul;
+        byte* writable = NativeString.Bytes(reencoded, exposedSize);
+        ok = ok && exposedSize == 2ul;
+        writable[0] = 97; writable[1] = 98;
+        ok = ok && reencoded.Count == 2;
+        writable[0] = 195; writable[1] = 169;
+        ok = ok && reencoded.Length == 1;
+
         string alias = "begin here";
         ok = ok && alias[Replace(alias)] == 'g' && alias == "different";
         alias = "begin here";

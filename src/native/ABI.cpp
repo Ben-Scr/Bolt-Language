@@ -626,6 +626,7 @@ struct RangeState {
         if(i != epochs.end() && !--i->second.readers) epochs.erase(i);
         --context->active_ranges;
     }
+    void check() const;
     void* next();
 };
 void mutated(Context& state, const void* slot) {
@@ -868,7 +869,7 @@ std::size_t hash(BrType* t,const void* p){
     // Opaque value equality is exact; a conservative constant hash is valid
     // even when C++ object padding differs. Future adapters may add semantic hashes.
     if(t->kind==LibraryValue){auto* ops=slot_ops(p);return ops?ops->hash_value(library_data(p)):0;}
-    if(t->kind==String){const auto* value=read<Text*>(p);return value?value->hash():std::hash<std::string_view>{}({});}
+    if(t->kind==String){const auto* value=read<Text*>(p);return value?value->hash():Text::empty_hash;}
     if(t->kind==Float)return t->size==4?std::hash<float>{}(read<float>(p)):std::hash<double>{}(read<double>(p));
     std::size_t h=0;auto mix=[&](std::size_t x){h=bolt::native::hash_combine(h,x);};
     if(t->kind==Class||t->kind==Struct){for(auto [off,f]:t->fields)mix(hash(f,static_cast<const std::byte*>(p)+off));return h;}
@@ -1063,11 +1064,14 @@ void stream_read_all_bytes(BridgeCall& call) {
 #include "LibraryDispatch.inc"
 
 
-void* RangeState::next(){
+void RangeState::check() const {
     auto& epochs=impl(context).range_epochs;
     auto current=epochs.find(slot);
     if(read<void*>(slot)!=identity||current==epochs.end()||current->second.value!=epoch)
         throw bolt::library::InvalidOperationException("collection was structurally modified during iteration");
+}
+void* RangeState::next(){
+    check();
     if(!identity)return nullptr;
     if(type->kind==Array||type->kind==List){auto* value=read_sequence(slot);return index<value->count?value->at(index++):nullptr;}
     if(type->kind==HashSet){auto* value=static_cast<Set*>(identity);if(*set_iterator==value->end())return nullptr;auto* item=const_cast<void*>((*set_iterator)->data());++*set_iterator;return item;}
@@ -1249,7 +1253,10 @@ std::int32_t br_memory_compare(BrContext* c, const char* site, const std::uint8_
     checked(c, site, [&] { result = bolt::system::MemoryOps::Compare(a, b, count); });
     return result;
 }
-std::uint32_t br_abi_version() noexcept {return bolt::native_abi::Version;}
+std::uint32_t br_abi_version() noexcept {return bolt::native_abi::LegacyVersion;}
+std::int32_t br_supports_abi(std::uint32_t required) noexcept {
+    return required==bolt::native_abi::LegacyVersion || required==bolt::native_abi::Version;
+}
 #if defined(BOLT_WINDOWS_AOT_RUNTIME)
 // Individual entries let the COFF linker discard unused adapters and their dependencies.
 #define BOLT_LIBRARY_ENTRY(id, signature) \
@@ -1487,6 +1494,28 @@ void* br_new(BrContext* c,const char* site,BrType* t)noexcept{
     });
     return result;
 }
+void* br_allocate_owned(BrContext* c,const char* site,const void* dest,std::uint64_t minimum,std::uint64_t* reserved,std::uint64_t* in_arena) noexcept {
+    void* result=nullptr;
+    checked(c,site,[&]{
+        auto* arena=bolt::memory::owner_of(dest);
+        if (!arena && *reserved>minimum) {
+            try { result=bolt::memory::allocate_bytes(nullptr,*reserved,alignof(std::uint64_t)); }
+            catch (const std::bad_alloc&) { /* Retry at the required capacity. */ }
+        }
+        if (!result) {
+            result=bolt::memory::allocate_bytes(arena,minimum,alignof(std::uint64_t));
+            *reserved=minimum;
+        }
+        *in_arena=arena!=nullptr;
+    });
+    return result;
+}
+void br_free_owned(void* allocation) noexcept {bolt::memory::deallocate_bytes(allocation,alignof(std::uint64_t));}
+void* br_storage_owner(const void* address) noexcept {return bolt::memory::owner_of(address);}
+void br_storage_changed(BrContext* c,const void* slot) noexcept {mutated(c,slot);}
+void br_range_check(BrContext* c,const char* site,void* range) noexcept {
+    checked(c,site,[&]{read<RangeState*>(range)->check();});
+}
 void br_allocation_owner(BrContext* c,const char* site,void* pointer,std::int32_t owned)noexcept{
     checked(c,site,[&]{
         auto& owner=allocation_owner(impl(c));
@@ -1681,7 +1710,7 @@ std::uint64_t br_value_hash(BrContext* c,const char* site,BrType* t,const void* 
     if (c && !c->failed && !t->hash_value && !t->equal_value) {
         if (t->kind == String) {
             const auto* text = read<Text*>(value);
-            return text ? text->hash() : std::hash<std::string_view>{}({});
+            return text ? text->hash() : Text::empty_hash;
         }
         // Fixed widths let the compiler unroll the same byte-wise hash used by hash().
         if (t->kind == Signed || t->kind == Unsigned) {
@@ -1888,8 +1917,8 @@ void streams(BrContext* c,std::istream* in,std::ostream* out){if(in)impl(c).inpu
 std::vector<native_backend::Symbol> symbols(){std::vector<native_backend::Symbol> s;
 #define S(n) s.push_back({#n,reinterpret_cast<void*>(&n)})
 S(br_math_atan);S(br_math_exp);S(br_math_log);S(br_math_log2);S(br_math_log10);S(br_math_sin);S(br_math_cos);
-S(br_string_data);S(br_string_at);S(br_replace_utf8_edits);S(br_edit_utf8_byte);S(br_concat_parts);S(br_append_room);S(br_string_view);
-S(br_context_child);S(br_context_activate);S(br_context_registry);S(br_type_size);S(br_context_cleanup);S(br_shared_hooks);S(br_destructor);S(br_copy_constructor);S(br_allocation_owner);S(br_new_failed);S(br_base);S(br_raise);S(br_exception_match);S(br_catch_begin);S(br_catch_end);S(br_rethrow);S(br_error_suspend);S(br_error_restore);S(br_reflected_type);S(br_reflected_field);S(br_reflected_method);S(br_serialization_method);S(br_reflection);S(br_tree_object);S(br_library_schema);S(br_process_arguments);S(br_arguments);S(br_range);S(br_range_next);S(br_abi_version);S(br_library);S(br_create);S(br_destroy);S(br_finish);S(br_process_exit);S(br_fail);S(br_frame);S(br_tick);S(br_enter);S(br_leave);S(br_project_bind);S(br_project_lookup);S(br_type);S(br_field);S(br_elements);S(br_initializer);S(br_virtual);S(br_dispatch);S(br_box);S(br_unbox);S(br_formatter);S(br_value_contract);S(br_memory_copy);S(br_memory_move);S(br_memory_set);S(br_memory_compare);S(br_zero);S(br_drop);S(br_reset);S(br_copy);S(br_new);S(br_arena_create);S(br_arena_action);S(br_arena_stat);S(br_arena_new);S(br_delete);S(br_string);S(br_text);S(br_concat);S(br_compare);S(br_write);S(br_read);S(br_count);S(br_capacity);S(br_value_hash);S(br_cast);S(br_parse);S(br_try_parse);S(br_array);S(br_array_shape);S(br_array_length);S(br_array_index);S(br_index);S(br_key);S(br_buffer_append);S(br_collection);S(br_runtime);
+S(br_allocate_owned);S(br_free_owned);S(br_storage_owner);S(br_storage_changed);S(br_range_check);S(br_string_data);S(br_string_at);S(br_replace_utf8_edits);S(br_edit_utf8_byte);S(br_concat_parts);S(br_append_room);S(br_string_view);
+S(br_context_child);S(br_context_activate);S(br_context_registry);S(br_type_size);S(br_context_cleanup);S(br_shared_hooks);S(br_destructor);S(br_copy_constructor);S(br_allocation_owner);S(br_new_failed);S(br_base);S(br_raise);S(br_exception_match);S(br_catch_begin);S(br_catch_end);S(br_rethrow);S(br_error_suspend);S(br_error_restore);S(br_reflected_type);S(br_reflected_field);S(br_reflected_method);S(br_serialization_method);S(br_reflection);S(br_tree_object);S(br_library_schema);S(br_process_arguments);S(br_arguments);S(br_range);S(br_range_next);S(br_abi_version);S(br_supports_abi);S(br_library);S(br_create);S(br_destroy);S(br_finish);S(br_process_exit);S(br_fail);S(br_frame);S(br_tick);S(br_enter);S(br_leave);S(br_project_bind);S(br_project_lookup);S(br_type);S(br_field);S(br_elements);S(br_initializer);S(br_virtual);S(br_dispatch);S(br_box);S(br_unbox);S(br_formatter);S(br_value_contract);S(br_memory_copy);S(br_memory_move);S(br_memory_set);S(br_memory_compare);S(br_zero);S(br_drop);S(br_reset);S(br_copy);S(br_new);S(br_arena_create);S(br_arena_action);S(br_arena_stat);S(br_arena_new);S(br_delete);S(br_string);S(br_text);S(br_concat);S(br_compare);S(br_write);S(br_read);S(br_count);S(br_capacity);S(br_value_hash);S(br_cast);S(br_parse);S(br_try_parse);S(br_array);S(br_array_shape);S(br_array_length);S(br_array_index);S(br_index);S(br_key);S(br_buffer_append);S(br_collection);S(br_runtime);
 #undef S
 return s;}
 } // namespace bolt::native_abi

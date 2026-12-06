@@ -25,6 +25,15 @@ std::string mangle(const std::string& text){static constexpr char hex[]="0123456
 std::string method_symbol(const Class& c,const Method& m){return mangle(c.name+"::"+m.id);}
 bool concrete(const Method& m){return m.generic_parameters.empty()&&m.pack_parameter.empty()&&(m.analyzed||m.is_abstract||m.is_extern);}
 
+Reg Lower::hosted_text_call(Builder& b,std::string_view name,Type result,std::vector<Reg> args,bool inspect) {
+    const auto* storage=program.find_class("Bolt.Runtime.HostedTextStorage");
+    const auto* method=storage ? find_method(*storage,std::string(name)) : nullptr;
+    if (!method || !method->analyzed || storage->token.at.file!="<bolt-stdlib>/System/HostedTextStorage.bolt")
+        throw Error(b.at,"missing hosted Bolt text operation '"+std::string(name)+"'","BLT4001");
+    args.insert(args.begin(),b.context);
+    return b.call(method_symbol(*storage,*method),result,std::move(args),inspect,false);
+}
+
 Reg Lower::core_call(Builder& b,const std::string& name,Type result,std::vector<Reg> args,bool inspect) {
     const auto* c=core();
     const auto* m=c?find_method(*c,name):nullptr;
@@ -140,7 +149,8 @@ std::string Lower::text_literal(const std::string& value) {
     const auto bytes = literal(value);
     const auto name = bytes + "_text";
     if (text_literals.insert(name).second) {
-        std::vector<std::uint8_t> header(sizeof(BrTextHeader));
+        std::vector<std::uint8_t> header(32);
+        header[24]=1; // Borrowed literal. It has no writable spare capacity.
         const auto length = static_cast<std::uint64_t>(value.size());
         // Supported native ABIs use little-endian 64-bit descriptors.
         for (std::size_t i = 0; i < sizeof(length); ++i)
@@ -399,31 +409,72 @@ void Lower::method(const Class& c,const Method& m) {
     if(!m.is_static)b.self=next++;
     if(b.fn.result!=Type::Void)b.return_slot=b.alloc(width(b.fn.result));
     for(const auto& p:m.parameters){auto reg=next++;if(is_reference(p.type))b.locals[p.local_id]=reg;else if(layout(p.type).aggregate)b.locals[p.local_id]=reg;else{auto slot=b.temp(p.type,false);b.store(slot,reg);b.locals[p.local_id]=slot;}}
+    if (c.name=="Bolt.Runtime.HostedTextStorage" && c.token.at.file=="<bolt-stdlib>/System/HostedTextStorage.bolt") {
+        b.frames=false;
+        b.unmetered=true;
+        if (m.name=="Allocate") {
+            b.store(b.return_slot,b.call("br_allocate_owned",Type::Ptr,{b.context,b.site(),2,3,4,5}));
+            b.finish();return;
+        }
+        if (m.name=="HasReaders") {
+            b.store(b.return_slot,b.boolean(b.cmp("ne",b.load(Type::I64,b.offset(b.context,offsetof(BrContext,active_ranges))),b.integer(Type::I64,0))));
+            b.finish();return;
+        }
+        if (m.name=="Free") {
+            b.call("br_free_owned",Type::Void,{2},false);b.finish();return;
+        }
+        if (m.name=="ArenaOf") {
+            b.store(b.return_slot,b.call("br_storage_owner",Type::Ptr,{2},false));b.finish();return;
+        }
+        if (m.name=="Changed") {
+            b.call("br_storage_changed",Type::Void,{b.context,2},false);b.finish();return;
+        }
+        // Cleanup also runs with a pending exception. These functions only touch
+        // initialized record fields and the allocator and cannot raise a new error.
+        if (m.name=="Drop" || m.name=="Commit" || m.name=="Header") b.kernel_body=true;
+        if (m.name=="Copy") b.fn.byte_transfer=Function::ByteTransfer::Copy;
+    }
+    if (c.name=="Bolt.Runtime.NativeString" && c.token.at.file=="<bolt-stdlib>/System/NativeString.bolt") {
+        if (m.name=="Bytes") {
+            const auto data=core() ? core_call(b,"ExposeText",Type::Ptr,{b.context,b.site(),2,3},true)
+                                   : hosted_text_call(b,"Expose",Type::Ptr,{2,3},false);
+            b.store(b.return_slot,b.instruction(Op::Select,Type::Ptr,{b.cmp("ne",data,b.null()),data,b.string("")}));
+        } else {
+            b.call("br_string",Type::Void,{b.context,b.site(),b.structure_return,3,4});
+        }
+        b.finish();return;
+    }
     // These private adapters borrow storage, allocate the return array or
     // perform one bulk transfer. They have the same call-depth and step cost
     // as the native operations they lower to.
     const bool string_methods=c.name=="Bolt.Runtime.NativeStringMethods" && c.token.at.file=="<bolt-stdlib>/System/NativeString.bolt";
     const bool binary_reader=c.name=="Bolt.Runtime.IO.HostedBinaryReader" && c.token.at.file=="<bolt-stdlib>/System/IO/HostedBinaryReader.bolt";
-    // The checked reads replace a single previously unmetered binary I/O call.
-    // Byte count controls I/O work but must not spend the caller's step or call budget.
-    // Hosted case conversion used to be one native operation. The number
-    // of input bytes and Unicode table comparisons does not spend user steps.
-    if (string_methods && !core() && (m.name=="MapCase" || m.name=="FindCaseMapping" ||
-                                      m.name=="ReadScalar" || m.name=="InvalidUtf8"))
+    // These methods replace atomic hosted library calls. UTF-8 input length
+    // and the number of matches must not consume the application's JIT budget.
+    const bool shared_strings = c.name=="Bolt.Runtime.StandaloneStrings" &&
+                                c.token.at.file=="<bolt-stdlib>/System/StandaloneStrings.bolt";
+    if (!core() && (shared_strings || (string_methods && (m.name=="MapCase" || m.name=="FindCaseMapping"))))
         b.unmetered=true;
+    // A hosted binary block read is also a single budgeted operation.
     if(binary_reader)b.unmetered=true;
     if((string_methods || binary_reader) && m.name=="AllocateBytes"){
         b.call("br_array",Type::Void,{b.context,b.site(),b.type("byte[]"),2,
             b.cast(3,Type::I64,"zext"),b.integer(Type::I32,core()?0:BR_ARRAY_OVERWRITE_BYTES)});
         b.finish();return;
     }
+    if (shared_strings && m.name=="LengthState" && !core()) {
+        const auto header=b.load(Type::Ptr,2);
+        b.store(b.return_slot,b.instruction(Op::Select,Type::Ptr,
+                {b.cmp("ne",header,b.null()),b.offset(header,24),b.null()}));
+        b.finish();return;
+    }
+    if ((string_methods || shared_strings) && m.name=="ReadBytes") {
+        const auto header=b.text_header(b.load(Type::Ptr,2));
+        b.store(3,b.load(Type::I64,b.offset(header,offsetof(BrTextHeader,size))));
+        b.store(b.return_slot,b.load(Type::Ptr,b.offset(header,offsetof(BrTextHeader,data))));
+        b.finish();return;
+    }
     if(string_methods){
-        if(m.name=="ReadBytes"){
-            const auto header=b.text_header(b.load(Type::Ptr,2));
-            b.store(3,b.load(Type::I64,b.offset(header,offsetof(BrTextHeader,size))));
-            b.store(b.return_slot,b.load(Type::Ptr,b.offset(header,offsetof(BrTextHeader,data))));
-            b.finish();return;
-        }
         if(m.name=="CopyBytes" && !core()){
             b.call("br_memory_move",Type::Void,{b.context,b.site(),2,3,b.cast(4,Type::I64,"zext")},false);
             b.fn.blocks[b.current].code.back().disjoint_copy=true;
@@ -814,8 +865,8 @@ void Lower::entry(){
     if(program.entry_accepts_arguments)(void)layout("string[]");
     // Register all native layouts before executing any user initializers.
     Builder init(*this,"bolt_module_initialize",Type::Void,{Type::Ptr},entry->token.at);init.fn.exported=true;init.frames=false;
-    auto abi=init.call("br_abi_version",Type::I32,{},false);
-    init.guard(init.cmp("ne",abi,init.integer(Type::I32,native_abi::Version)),"Bolt runtime ABI version mismatch; rebuild compiler and runtime together");
+    auto compatible=init.call("br_supports_abi",Type::I32,{init.integer(Type::I32,native_abi::Version)},false);
+    init.guard(init.cmp("eq",compatible,init.integer(Type::I32,0)),"Bolt runtime ABI version mismatch; rebuild compiler and runtime together");
     auto schema=init.call("br_library_schema",Type::I64,{},false);
     init.guard(init.cmp("ne",schema,init.integer(Type::I64,native_abi::library_schema())),"Bolt native library schema mismatch; install the matching runtime");
     for(const auto& [name,l]:layouts){(void)name;init.store(init.address(l.symbol),init.null());}

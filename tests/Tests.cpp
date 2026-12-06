@@ -308,6 +308,51 @@ int main() {
         check(runtime.run()==0&&out.str()=="7,8,9\n","var re-resolved a canonical initializer type in the caller's namespace");
     });
     output("utf8-and-escape", "Console.WriteLine(\"Bolt: \\t\\\"hi\\\"\\n\");", "Bolt: \t\"hi\"\n\n");
+    test("cpp-export-uses-bolt-string-methods", [] {
+        const auto program = bolt::compile_source(wrap(R"(
+            string value = "a\0ß";
+            value += 'é';
+            for (char scalar : value) if (scalar == 'ß') break;
+            Print(value.Substring(1).ToUpper().Replace('S', 's').Length);
+            Print(value[0] == 'a' && value != "");
+            Print(value.ByteLength + string.Empty.Length);
+        )"));
+        check(std::none_of(program.cpp_features.begin(), program.cpp_features.end(),
+                           [](const auto& feature) { return feature.starts_with("Unicode string"); }),
+              "ordinary string operations still request C++");
+        const auto code = bolt::emit_cpp(program);
+        check(code.find("<bolt-stdlib>/System/PortableStrings.bolt") != code.npos, "missing Bolt string implementation");
+        for (const auto* helper : {"bolt::library::Strings::", "bolt::platform::NativeString::", "bolt::unicode::at(", "bolt::unicode::length("})
+            check(code.find(helper) == code.npos, std::string("export still calls ") + helper);
+    });
+    test("interpreted-source-strings", [] {
+        const auto source = wrap(R"(
+            string text = "ß💡İ";
+            string* receiver = &text;
+            Print(receiver->ToUpper().Replace("SS","é").Substring(0,2));
+            Print(text.ToLower().ToCharArray().Length);
+            string[] words = "é\0//ß".Split('/');
+            Print(string.Join("|",words).IndexOf('ß'));
+            string[] nested = {"a"};
+            Print(Bolt.Runtime.Values.Hash<string[]>(nested)==7402174389321949285ul);
+            byte[] truncated = {226,130};
+            try { string.FromUtf8(truncated); }
+            catch (ArgumentException& e) { Print(e.Message); Print(e.SourceFile); }
+        )");
+        check(run(source) == "é💡\n4\n4\ntrue\ninvalid UTF-8 text\ntest.bolt\n",
+              "interpreted overloads, nested string hashing or UTF-8 diagnostics changed");
+        auto budgeted=bolt::compile_source("static class Program { public: int Main(){ return \"ßKStraße\".ToUpper().Length; } }");
+        bolt::Runtime runtime(std::move(budgeted), {32,1,16});
+        check(runtime.run()==10,"source string helpers spent caller instructions or recursion depth");
+    });
+    test("interpreter-raw-string-storage-needs-native-code", [] {
+        auto source=wrap("string text=\"x\"; ulong size=0ul; Bolt.Runtime.NativeString.Bytes(text,size);");
+        check(bolt::interpreter_requirement(bolt::compile_source(source))=="raw string storage",
+              "an unsupported raw UTF-8 storage pointer escaped into the interpreter");
+        auto atomic=wrap("ulong word=0ul; Print(Bolt.Runtime.AtomicOps.Load(word));");
+        check(bolt::interpreter_requirement(bolt::compile_source(atomic))=="native type Bolt.Runtime.AtomicOps",
+              "a direct atomic operation was mistaken for compiled string storage");
+    });
     test("embedded-null", [] { check(run(wrap("Console.Write(\"a\\0b\");")) == std::string("a\0b",3), "NUL was lost"); });
     output("runtime-statements", "Runtime.Execute(\"int n=3; Console.WriteLine(n*7);\");", "21\n");
     output("runtime-program", "Console.WriteLine(Runtime.ExecuteProgram(\"static class Program {public: int Main(){return 42;}}\"));", "42\n");

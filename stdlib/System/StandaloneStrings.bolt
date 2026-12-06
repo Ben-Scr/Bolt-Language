@@ -1,4 +1,4 @@
-#ifdef BoltStandaloneCore
+#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 import System
 namespace Bolt.Runtime;
 
@@ -7,6 +7,7 @@ namespace Bolt.Runtime;
 public static class StandaloneStrings
 {
 public:
+#ifdef BoltStandaloneCore
     void MissingFormatter(byte* type) {
         byte* name=StandaloneCore.Ptr(type,32ul);
         string fullName=NativeString.FromUtf8(name,StandaloneCore.CLength(name));
@@ -49,39 +50,115 @@ public:
         if(n>0ul)result+="\n"+NativeString.FromUtf8(data,n);
         return result;
     }
-    // Prepare a dense scalar view for a read-only indexing loop. Unavailable
-    // storage and malformed UTF-8 both leave ordinary checked indexing active.
+#endif
+    // An optional loop-local index may only borrow immutable text. Building
+    // the index must not report an error before normal indexing reaches it.
     void TryScalarView(byte* slot, byte* view, char[]& storage) {
-        byte* header = StandaloneCore.Ptr(slot,0ul);
-        if (header == null || (AtomicOps.Load(*((ulong*)&header[16ul])) >> 63) != 0ul) return;
-        ulong bytes = StandaloneCore.Word(header,8ul);
+        byte* header = *((byte**)slot);
+        if (header == null) return;
+        ulong bytes = Word(header,8ul);
         if (bytes < 96ul || bytes > 65536ul) return;
+#ifdef BoltStandaloneCore
+        if ((AtomicOps.Load(*((ulong*)&header[16ul])) >> 63) != 0ul) return;
+#else
+        // The hosted representation marks exposed bytes and arena ownership.
+        if ((AtomicOps.Load(*((ulong*)&header[24ul])) & 3ul) != 0ul) return;
+#endif
         try { storage = new char[(int)bytes]; }
         catch (System.OutOfMemoryException& error) { return; }
         uint* scalars = (uint*)&storage[0];
-        byte* data = StandaloneCore.Ptr(header,0ul);
+        byte* data = *((byte**)header);
         ulong at = 0ul, count = 0ul;
         while (at < bytes) {
-            uint value = StandaloneCore.ReadScalar(data,bytes,at);
-            if (value == uint.MaxValue) return;
-            scalars[count++] = value;
+            uint scalar = TryDecode(data,bytes,at);
+            if (scalar > 1114111u) return;
+            scalars[count++] = scalar;
         }
-        StandaloneCore.Put(view,0ul,(byte*)scalars);
-        StandaloneCore.WordSet(view,8ul,count);
+        *((uint**)view) = scalars;
+        *((ulong*)&view[8ul]) = count;
     }
-    uint Decode(byte* data, ulong length, ulong& at) {
-        if (at >= length) throw IndexOutOfRangeException("String index out of range.");
-        uint value = StandaloneCore.ReadScalar(data,length,at);
-        if (value == uint.MaxValue) throw FormatException("Invalid UTF-8 sequence.");
-        return value;
+
+private:
+    // The compiler borrows the immutable payload for the duration of these calls.
+    byte* ReadBytes(const string& value, ulong& length) { return null; }
+#ifndef BoltStandaloneCore
+    // Null for the default empty value. Bits 0/1 indicate exposure and arena
+    // ownership. A nonzero upper field stores a validated scalar count plus one.
+    ulong* LengthState(const string& text) { return null; }
+#endif
+
+    void InvalidUtf8(int reason, bool formatError)
+    {
+#ifdef BoltStandaloneCore
+        throw System.FormatException("Invalid UTF-8 sequence.");
+#else
+        string message = reason == 1 ? "invalid UTF-8 continuation" :
+                         reason == 2 ? "invalid UTF-8 scalar" : "invalid UTF-8 text";
+        if (formatError) throw System.FormatException(message);
+        throw System.Exception(message);
+#endif
     }
+
+    ulong Word(byte* data, ulong at) { return *((ulong*)&data[at]); }
+
+    void CopyBytes(byte* destination, byte* source, ulong count) {
+        for (ulong i = 0ul; i < count; i++) destination[i] = source[i];
+    }
+
+    ulong AsciiPrefix(byte* data, ulong at, ulong limit) {
+#ifdef BoltStandaloneCore
+        return StandaloneCore.AsciiEnd(data, at, limit);
+#else
+        while (limit - at >= 8ul && (Word(data, at) & 9259542123273814144ul) == 0ul) at += 8ul;
+        while (at < limit && data[at] < 128) at++;
+        return at;
+#endif
+    }
+public:
+    uint Decode(byte* data, ulong length, ulong& at) { return Decode(data,length,at,false); }
+private:
+    uint Decode(byte* data, ulong length, ulong& at, bool formatError)
+    {
+        if (at >= length) throw IndexOutOfRangeException("character index out of range");
+        uint scalar = TryDecode(data,length,at);
+        if (scalar > 1114111u) InvalidUtf8((int)(scalar - 1114112u),formatError);
+        return scalar;
+    }
+    // The caller has at least one byte. Values above the Unicode maximum
+    // distinguish malformed leaders, continuations and decoded scalars.
+    uint TryDecode(byte* data, ulong length, ulong& at)
+    {
+        uint first = (uint)data[at++];
+        if (first < 128u) return first;
+        uint tails = first >= 194u && first <= 223u ? 1u :
+                     first >= 224u && first <= 239u ? 2u :
+                     first >= 240u && first <= 244u ? 3u : 0u;
+        if (tails == 0u || length - at < (ulong)tails) return 1114112u;
+        uint b1 = (uint)data[at++];
+        if ((b1 & 192u) != 128u) return 1114113u;
+        if (tails == 1u)
+            return ((first & 31u) << 6) | (b1 & 63u);
+        uint b2 = (uint)data[at++];
+        if ((b2 & 192u) != 128u) return 1114113u;
+        if (tails == 2u) {
+            uint scalar = ((first & 15u) << 12) | ((b1 & 63u) << 6) | (b2 & 63u);
+            if (scalar < 2048u || (scalar >= 55296u && scalar <= 57343u)) return 1114114u;
+            return scalar;
+        }
+        uint b3 = (uint)data[at++];
+        if ((b3 & 192u) != 128u) return 1114113u;
+        if ((first == 240u && b1 < 144u) || (first == 244u && b1 > 143u)) return 1114114u;
+        return ((first & 7u) << 18) | ((b1 & 63u) << 12) | ((b2 & 63u) << 6) | (b3 & 63u);
+    }
+
+public:
     ulong AdvanceScalars(byte* data, ulong length, int index) {
         ulong at = 0ul, left = (ulong)index;
         while (left != 0ul) {
             if (at == length) return ulong.MaxValue;
             if (data[at] < 128) {
                 ulong limit = length - at < left ? length : at + left;
-                ulong next = StandaloneCore.AsciiEnd(data, at, limit);
+                ulong next = AsciiPrefix(data, at, limit);
                 left -= next - at;
                 at = next;
             } else {
@@ -92,21 +169,75 @@ public:
         return at;
     }
     ulong Offset(byte* data, ulong length, int index) {
-        if (index < 0) throw ArgumentOutOfRangeException("String index must be nonnegative.");
+        if (index < 0) {
+#ifdef BoltStandaloneCore
+            throw ArgumentOutOfRangeException("String index must be nonnegative.");
+#else
+            throw ArgumentOutOfRangeException("String indices must be non-negative.");
+#endif
+        }
         ulong at = AdvanceScalars(data, length, index);
-        if (at == ulong.MaxValue) throw ArgumentOutOfRangeException("String index out of range.");
+        if (at == ulong.MaxValue) {
+#ifdef BoltStandaloneCore
+            throw ArgumentOutOfRangeException("String index out of range.");
+#else
+            throw IndexOutOfRangeException("string index out of range");
+#endif
+        }
         return at;
     }
-    int ByteLength(const string& text) { ulong length = 0ul; NativeString.Bytes(text, length); return (int)length; }
+    int ByteLength(const string& text) { ulong length = 0ul; ReadBytes(text, length); return (int)length; }
     int Length(const string& text) {
+#ifndef BoltStandaloneCore
+        ulong* state = LengthState(text);
+        if (state == null) return 0;
+        ulong prior = AtomicOps.Load(*state);
+        ulong cached = prior >> 2;
+        if ((prior & 1ul) == 0ul && cached != 0ul) return (int)(cached - 1ul);
+#endif
         ulong length = 0ul;
-        byte* data = NativeString.Bytes(text, length);
+        byte* data = ReadBytes(text,length);
+        int count = (int)ScalarCount(data,length);
+#ifndef BoltStandaloneCore
+        if ((prior & 1ul) == 0ul) AtomicOps.Cas(*state, prior, prior | (((ulong)count + 1ul) << 2));
+#endif
+        return count;
+    }
+    ulong ScalarCount(byte* data, ulong length) { return ScalarCount(data,length,false); }
+private:
+    ulong ScalarCount(byte* data, ulong length, bool formatError) {
+#ifdef BoltStandaloneCore
         ulong count = StandaloneCore.ScalarCount(data, length);
         if (count == ulong.MaxValue) throw FormatException("Invalid UTF-8 sequence.");
-        return (int)count;
+        return count;
+#else
+        ulong at = 0ul, count = 0ul;
+        while (at < length) {
+            if (data[at] < 128) {
+                ulong next = AsciiPrefix(data, at, length);
+                count += next - at;
+                at = next;
+            } else {
+                Decode(data, length, at,formatError);
+                count++;
+            }
+        }
+        return count;
+#endif
     }
+public:
+#ifndef BoltStandaloneCore
+    ulong Hash(const string& text) {
+        ulong length = 0ul;
+        byte* data = ReadBytes(text,length);
+        ulong hash = 14695981039346656037ul;
+        for (ulong i = 0ul; i < length; i++)
+            hash = Bits.Multiply64(hash ^ (ulong)data[i],1099511628211ul);
+        return hash;
+    }
+#endif
     char At(const string& text, int index) {
-        ulong length=0ul,at=0ul;byte* data=NativeString.Bytes(text,length);
+        ulong length=0ul,at=0ul;byte* data=ReadBytes(text,length);
         if(index<0)throw IndexOutOfRangeException("string index out of range");
         at = AdvanceScalars(data, length, index);
         if(at==ulong.MaxValue)throw IndexOutOfRangeException("string index out of range");
@@ -124,16 +255,39 @@ private:
     // A match must end with the last pattern byte. Check 32 candidate starts
     // at once and only skip them when they are also all ASCII.
     bool SkipSearchBlock(byte* data, ulong start, ulong tail, ulong repeatedTail) {
-        ulong ascii = StandaloneCore.Word(data, start) | StandaloneCore.Word(data, start + 8ul) |
-                     StandaloneCore.Word(data, start + 16ul) | StandaloneCore.Word(data, start + 24ul);
+        ulong ascii = Word(data, start) | Word(data, start + 8ul) |
+                     Word(data, start + 16ul) | Word(data, start + 24ul);
         ulong end = start + tail;
-        ulong possible = ZeroByteCandidates(StandaloneCore.Word(data, end) ^ repeatedTail) |
-                         ZeroByteCandidates(StandaloneCore.Word(data, end + 8ul) ^ repeatedTail) |
-                         ZeroByteCandidates(StandaloneCore.Word(data, end + 16ul) ^ repeatedTail) |
-                         ZeroByteCandidates(StandaloneCore.Word(data, end + 24ul) ^ repeatedTail);
+        ulong possible = ZeroByteCandidates(Word(data, end) ^ repeatedTail) |
+                         ZeroByteCandidates(Word(data, end + 8ul) ^ repeatedTail) |
+                         ZeroByteCandidates(Word(data, end + 16ul) ^ repeatedTail) |
+                         ZeroByteCandidates(Word(data, end + 24ul) ^ repeatedTail);
         return ((ascii | possible) & 9259542123273814144ul) == 0ul;
     }
 public:
+    // Native callers may supply arbitrary bytes. Search for the byte pattern
+    // before validating the prefix needed to report a Unicode scalar index.
+#ifndef BoltStandaloneCore
+    ulong FindRaw(byte* data, ulong length, byte* token, ulong size, ulong at) {
+        if (size == 0ul) return at;
+        if (size > length - at) return ulong.MaxValue;
+        ulong end = length - size + 1ul;
+        ulong pattern = (ulong)token[0] * 72340172838076673ul;
+        ulong low = 9187201950435737471ul, high = ~low;
+        while (at < end) {
+            if (end - at >= 8ul) {
+                ulong difference = Word(data,at) ^ pattern;
+                if (((((difference & low) + low) | difference) & high) == high) {
+                    at += 8ul;
+                    continue;
+                }
+            }
+            if (data[at] == token[0] && Match(data,length,at,token,size)) return at;
+            at++;
+        }
+        return ulong.MaxValue;
+    }
+#endif
     // Public search indices are checked int values. Byte-only consumers can
     // scan the full string without narrowing their position to that API type.
     bool FindNext<T>(byte* data, ulong length, byte* token, ulong size, ulong& at, T& index) : Integer<T> {
@@ -152,7 +306,7 @@ public:
                 if (cursor == length) break;
             }
             if (length - cursor >= 8ul) {
-                ulong word = StandaloneCore.Word(data, cursor), diff = word ^ repeated;
+                ulong word = Word(data, cursor), diff = word ^ repeated;
                 if (((word | ZeroByteCandidates(diff)) & highBits) == 0ul) {
                     cursor += 8ul;
                     continue;
@@ -172,20 +326,36 @@ public:
         return cursor < length;
     }
     int IndexOf(const string& text, const string& pattern, int start) {
-        ulong length = 0ul, size = 0ul; byte* data = NativeString.Bytes(text, length), token = NativeString.Bytes(pattern, size); ulong at = Offset(data, length, start); int index = start;
+        ulong length = 0ul, size = 0ul; byte* data = ReadBytes(text, length), token = ReadBytes(pattern, size); ulong at = Offset(data, length, start); int index = start;
+#ifdef BoltStandaloneCore
         return FindNext<int>(data, length, token, size, at, index) ? index : -1;
+#else
+        ulong match = FindRaw(data, length, token, size, at);
+        return match == ulong.MaxValue ? -1 : start + (match == at ? 0 : (int)ScalarCount(&data[at], match - at));
+#endif
     }
     int IndexOf(const string& text, const string& pattern) { return IndexOf(text, pattern, 0); }
     int IndexOf(const string& text, char pattern, int start) { return IndexOf(text, (string)pattern, start); }
     int IndexOf(const string& text, char pattern) { return IndexOf(text, (string)pattern, 0); }
     int LastIndexOf(const string& text, const string& pattern) {
-        ulong length = 0ul, size = 0ul, at = 0ul; byte* data = NativeString.Bytes(text, length), token = NativeString.Bytes(pattern, size); int index = 0, result = -1;
+        ulong length = 0ul, size = 0ul, at = 0ul; byte* data = ReadBytes(text, length), token = ReadBytes(pattern, size); int index = 0, result = -1;
         if (size == 0ul) return Length(text);
+#ifdef BoltStandaloneCore
         while (FindNext<int>(data, length, token, size, at, index)) {
             result = index;
             Decode(data, length, at);
             index++;
         }
+#else
+        if (size <= length) {
+            at = length - size;
+            while (true) {
+                if (Match(data,length,at,token,size)) return (int)ScalarCount(data,at);
+                if (at == 0ul) break;
+                at--;
+            }
+        }
+#endif
         return result;
     }
     int LastIndexOf(const string& text, char pattern) { return LastIndexOf(text, (string)pattern); }
@@ -198,59 +368,116 @@ public:
     bool IsNullOrEmpty(const string& text) { return string.IsNullOrEmpty(text); }
     bool White(uint c) { return System.Text.EncodingPrimitives.IsUnicodeWhitespace(c); }
     bool IsNullOrWhiteSpace(const string& text) { return string.IsNullOrWhiteSpace(text); }
+private:
+    void CheckCount(int count) {
+        if (count >= -1) return;
+#ifdef BoltStandaloneCore
+        throw ArgumentOutOfRangeException("Count must be -1 or nonnegative.");
+#else
+        throw ArgumentOutOfRangeException("Count must be -1 or non-negative.");
+#endif
+    }
+public:
     string Substring(const string& text, int start, int count) {
-        if (count < -1) throw ArgumentOutOfRangeException("Count must be -1 or nonnegative.");
-        ulong length = 0ul; byte* data = NativeString.Bytes(text, length); ulong from = Offset(data, length, start); byte* begin = from == length ? null : &data[from];
+        ulong length = 0ul; byte* data = ReadBytes(text, length); ulong from = Offset(data, length, start); byte* begin = from == length ? null : &data[from];
+        CheckCount(count);
         ulong size = count == -1 ? length - from : Offset(begin, length - from, count);
         return NativeString.FromUtf8(begin, size);
     }
     string Substring(const string& text, int start) { return Substring(text, start, -1); }
-    string Remove(const string& text, int start, int count) { if (count < -1) throw ArgumentOutOfRangeException("Count must be -1 or nonnegative."); string left = Substring(text, 0, start); string right = count == -1 ? "" : Substring(text, start + count); return left + right; }
+    string Remove(const string& text, int start, int count) {
+        ulong length = 0ul;
+        byte* data = ReadBytes(text,length);
+        ulong first = Offset(data,length,start);
+        CheckCount(count);
+        string left = NativeString.FromUtf8(data,first);
+        if (count == -1) return left;
+        byte* rest = first == length ? null : &data[first];
+        ulong end = first + Offset(rest,length-first,count);
+        if (end == length) return left;
+        return left + NativeString.FromUtf8(&data[end],length-end);
+    }
     string Remove(const string& text, int start) { return Remove(text, start, -1); }
-    string Insert(const string& text, int start, const string& value) { return Substring(text, 0, start) + value + Substring(text, start); }
+    string Insert(const string& text, int start, const string& value) {
+        ulong length = 0ul;
+        byte* data = ReadBytes(text,length);
+        ulong offset = Offset(data,length,start);
+        string prefix = NativeString.FromUtf8(data,offset);
+        string suffix = NativeString.FromUtf8(offset == length ? null : &data[offset],length-offset);
+        return prefix + value + suffix;
+    }
+private:
+    bool NextReplacement(byte* data, ulong length, byte* token, ulong size, ulong& at, ulong& index) {
+#ifdef BoltStandaloneCore
+        return FindNext<ulong>(data, length, token, size, at, index);
+#else
+        at = FindRaw(data, length, token, size, at);
+        return at != ulong.MaxValue;
+#endif
+    }
+public:
     string Replace(const string& text, const string& oldValue, const string& newValue) {
         ulong length = 0ul, size = 0ul;
-        byte* data = NativeString.Bytes(text, length), token = NativeString.Bytes(oldValue, size);
-        if (size == 0ul) throw ArgumentException("Replace needs a nonempty old value.");
+        byte* data = ReadBytes(text, length), token = ReadBytes(oldValue, size);
+        if (size == 0ul) {
+#ifdef BoltStandaloneCore
+            throw ArgumentException("Replace needs a nonempty old value.");
+#else
+            throw ArgumentException("Replace needs a non-empty old value.");
+#endif
+        }
         ulong at = 0ul, matches = 0ul, index = 0ul;
-        while (FindNext<ulong>(data, length, token, size, at, index)) {
+        while (NextReplacement(data, length, token, size, at, index)) {
             matches++;
             at += size;
         }
-        if (matches == 0ul) return text;
+        if (matches == 0ul) {
+#ifdef BoltStandaloneCore
+            return text;
+#else
+            return NativeString.FromUtf8(data, length);
+#endif
+        }
         ulong replacementSize = 0ul;
-        byte* replacement = NativeString.Bytes(newValue, replacementSize);
+        byte* replacement = ReadBytes(newValue, replacementSize);
         ulong kept = length - matches * size;
         if (replacementSize > (ulong.MaxValue - kept) / matches)
             throw OutOfMemoryException("Replacement text exceeds the maximum string size.");
         ulong needed = kept + matches * replacementSize;
         if (needed == 0ul) return "";
+#ifdef BoltStandaloneCore
         byte* output = StandaloneCore.Allocate(needed);
         if (output == null) throw OutOfMemoryException("Cannot allocate replacement text.");
         try {
+#else
+        byte[] buffer = new byte[needed];
+        byte* output = &buffer[0];
+#endif
             ulong start = 0ul, written = 0ul;
             at = 0ul;
             index = 0ul;
-            while (FindNext<ulong>(data, length, token, size, at, index)) {
-                StandaloneCore.Bytes(&output[written], &data[start], at - start);
+            while (NextReplacement(data, length, token, size, at, index)) {
+                CopyBytes(&output[written], &data[start], at - start);
                 written += at - start;
-                StandaloneCore.Bytes(&output[written], replacement, replacementSize);
+                CopyBytes(&output[written], replacement, replacementSize);
                 written += replacementSize;
                 at += size;
                 start = at;
             }
-            StandaloneCore.Bytes(&output[written], &data[start], length - start);
+            CopyBytes(&output[written], &data[start], length - start);
             return NativeString.FromUtf8(output, needed);
+#ifdef BoltStandaloneCore
         } finally {
             StandaloneCore.Free(output);
         }
+#endif
     }
     string Replace(const string& text, char oldValue, char newValue) { return Replace(text, (string)oldValue, (string)newValue); }
     string TrimSides(const string& text, bool left, bool right) {
         if (left) return right ? text.Trim() : text.TrimStart();
         if (right) return text.TrimEnd();
         ulong length = 0ul, at = 0ul;
-        byte* data = NativeString.Bytes(text, length);
+        byte* data = ReadBytes(text, length);
         while (at < length) Decode(data, length, at);
         return NativeString.FromUtf8(data, length);
     }
@@ -261,7 +488,7 @@ public:
     string[] Split(const string& text, const string& separator, bool removeEmpty)
     {
         ulong size=0ul, length=0ul;
-        byte* data=NativeString.Bytes(text,length), token=NativeString.Bytes(separator,size);
+        byte* data=ReadBytes(text,length), token=ReadBytes(separator,size);
         if(size==0ul) throw ArgumentException("Split needs a non-empty separator.");
         int count=0;
         string[] result;
@@ -278,7 +505,13 @@ public:
                     if(at==length) break;
                     at+=size;
                     begin=at;
-                } else Decode(data,length,at);
+                } else {
+#ifdef BoltStandaloneCore
+                    Decode(data,length,at);
+#else
+                    at++;
+#endif
+                }
             }
         }
         return result;
@@ -288,18 +521,18 @@ public:
     string[] Split(const string& text, char separator) { return Split(text,(string)separator,false); }
     string Join(const string& separator, const string[]& values) {
         if(values.Length==0)return "";
-        ulong sep=0ul;byte* token=NativeString.Bytes(separator,sep);
+        ulong sep=0ul;byte* token=ReadBytes(separator,sep);
         ulong size=(ulong)(values.Length-1)*sep;
         for(int i=0;i<values.Length;i++){
-            ulong n=0ul;NativeString.Bytes(values[i],n);size+=n;
+            ulong n=0ul;ReadBytes(values[i],n);size+=n;
         }
         if(size==0ul)return "";
         byte[] result=new byte[(int)size];
         byte* output=&result[0];ulong at=0ul;
         for(int i=0;i<values.Length;i++){
-            if(i>0 && sep>0ul){StandaloneCore.Bytes(&output[at],token,sep);at+=sep;}
-            ulong n=0ul;byte* data=NativeString.Bytes(values[i],n);
-            if(n>0ul){StandaloneCore.Bytes(&output[at],data,n);at+=n;}
+            if(i>0 && sep>0ul){CopyBytes(&output[at],token,sep);at+=sep;}
+            ulong n=0ul;byte* data=ReadBytes(values[i],n);
+            if(n>0ul){CopyBytes(&output[at],data,n);at+=n;}
         }
         return NativeString.FromUtf8(output,size);
     }
@@ -307,19 +540,38 @@ public:
         if(bytes.Length==0)return "";
         byte* data=(byte*)TypedMemory.ArrayData(bytes, 0);
         ulong length=(ulong)bytes.Length;
-        if(StandaloneCore.ScalarCount(data,length)==ulong.MaxValue)
-            throw FormatException("Invalid UTF-8 sequence.");
+        ScalarCount(data,length,true);
         return NativeString.FromUtf8(data,length);
+    }
+    // Construct the replacement before publishing it so a malformed edit
+    // leaves the source value and any active enumeration unchanged.
+    void EditUtf8Byte(string& text, int index, byte value) {
+        byte[] bytes = text.ToUtf8();
+        bytes[index] = value;
+        text = FromUtf8(bytes);
     }
     byte[] ToUtf8(const string& value) { return value.ToUtf8(); }
 
     string Pad(const string& text,int width,char padding,bool left) {
+#ifdef BoltStandaloneCore
         if(width<0)throw ArgumentOutOfRangeException("Width must be nonnegative.");
-        int count=Length(text);
-        if(width<=count)return text;
+#endif
+        int count = Length(text);
+#ifndef BoltStandaloneCore
+        if(width<0)throw ArgumentOutOfRangeException("Width must be non-negative.");
+#endif
+        if (width <= count) {
+#ifdef BoltStandaloneCore
+            return text;
+#else
+            ulong bytes = 0ul;
+            byte* data = ReadBytes(text,bytes);
+            return NativeString.FromUtf8(data,bytes);
+#endif
+        }
         string unit=(string)padding;
         ulong n=0ul,m=0ul;
-        byte* data=NativeString.Bytes(text,n),token=NativeString.Bytes(unit,m);
+        byte* data=ReadBytes(text,n),token=ReadBytes(unit,m);
         ulong extra=(ulong)(width-count)*m;
         byte[] result=new byte[(int)(extra+n)];
         ulong first=left ? extra : 0ul, pad=left ? 0ul : n;
@@ -332,7 +584,8 @@ public:
     string PadLeft(const string& text,int width){return Pad(text,width,' ',true);}
     string PadRight(const string& text,int width,char padding){return Pad(text,width,padding,false);}
     string PadRight(const string& text,int width){return Pad(text,width,' ',false);}
-    char[] ToCharArray(const string& text) { char[] result = new char[Length(text)]; ulong length = 0ul, at = 0ul; byte* data = NativeString.Bytes(text, length); for (int i = 0; i < result.Length; i++) result[i] = (char)Decode(data, length, at); return result; }
+    char[] ToCharArray(const string& text) { char[] result = new char[Length(text)]; ulong length = 0ul, at = 0ul; byte* data = ReadBytes(text, length); for (int i = 0; i < result.Length; i++) result[i] = (char)Decode(data, length, at); return result; }
+#ifdef BoltStandaloneCore
     // Table records are immutable compiler data: scalar, count, three outputs.
     byte* CaseRecord(uint scalar,byte* table,int count) {
         int low=0,high=count;
@@ -345,7 +598,7 @@ public:
         return null;
     }
     string Case(const string& text,byte* table,int count) {
-        ulong length=0ul,n=0ul;byte* data=NativeString.Bytes(text,length);
+        ulong length=0ul,n=0ul;byte* data=ReadBytes(text,length);
         byte[] bytes;
         for(int pass=0;pass<2;pass++){
             byte* output=null;
@@ -364,5 +617,6 @@ public:
         }
         return NativeString.FromUtf8(&bytes[0],n);
     }
+#endif
 }
 #endif

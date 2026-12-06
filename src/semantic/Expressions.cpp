@@ -52,7 +52,11 @@ std::string Analyzer::binary_type(const std::string& op,const Expr& a,const Expr
         return "bool";
     }
     if(op=="+"&&(a.type=="string"||b.type=="string")) {
+        mark_portable_string_helper("Concat");
+        if(a.type=="char"||b.type=="char")mark_portable_string_helper("ScalarText");
         if(!stringable(a.type)||!stringable(b.type))throw Error(at.at,"string concatenation requires primitive, enum, or IStringable values", "BLT2204");
+        require_primitive_formatter(a);
+        require_primitive_formatter(b);
         return "string";
     }
     if(op=="??") {
@@ -76,6 +80,10 @@ std::string Analyzer::binary_type(const std::string& op,const Expr& a,const Expr
     }
     bool equality=op=="=="||op=="!=";
     bool comparison=equality||op=="<"||op==">"||op=="<="||op==">=";
+    if (comparison && a.type=="string" && b.type=="string") {
+        mark_portable_string_helper("Compare");
+        if (!equality) mark_native_string_method("Compare");
+    }
     if(equality&&(is_optional(a.type)||is_optional(b.type))) {
         if((is_optional(a.type)&&(b.type=="null"||b.type==a.type))||(is_optional(b.type)&&a.type=="null"))return "bool";
         throw Error(at.at,"compare compatible optionals, or compare an optional with null; use .Value for its payload", "BLT2401");
@@ -337,8 +345,11 @@ void Analyzer::expression(Expr& e,bool callee,const std::string& expected,bool a
                 e.type=a[1];
             }else throw Error(e.token.at,"this collection has no indexer", "BLT2000");
         } else if(base.type=="string") {
+            mark_portable_string_helper("CharAt");
             if(e.args.size()!=2||!is_integer(index.type))throw Error(e.token.at,"string indexing expects one integer index","BLT2020");
-            e.type="char";e.constant=true;e.lvalue=false;program.require_cpp("Unicode string indexing");return;
+            mark_native_string_method("At");
+            mark_native_string_method("TryScalarView");
+            e.type="char";e.constant=true;e.lvalue=false;return;
         } else throw Error(e.token.at,"indexing requires an array, string, List, or Dictionary", "BLT2000");
         e.lvalue=base.lvalue;
         e.constant=base.constant;

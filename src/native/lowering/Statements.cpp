@@ -280,8 +280,8 @@ void Builder::statement(const Stmt& s){
                 const auto& value = *e.args[1];
                 if (value.kind == K::Call && value.binding == B::Builtin && value.owner == "String" &&
                     value.text == "FromUtf8" && value.args.size() == 2) {
-                    // This bridge commits only after validating its complete byte
-                    // input. The owning local can receive the result directly.
+                    // FromUtf8 validates the complete input before returning.
+                    // An owning local can receive the validated result directly.
                     auto bytes = expression(*value.args[1]);
                     at = value.token.at;
                     string_call(value.text,value.type,{bytes},dest);
@@ -365,6 +365,19 @@ void Builder::statement(const Stmt& s){
             const auto bytes = instruction(Op::Mul,Type::I64,{index,stride});
             element = instruction(Op::Offset,Type::Ptr,{data,bytes});
             store(cursor,instruction(Op::Add,Type::I64,{index,integer(Type::I64,1)}));
+        } else if (container=="string" && !lower.core()) {
+            const auto range=temp("#native-range"), cursor=alloc(sizeof(std::uint64_t));
+            call("br_range",Type::Void,{context,site(),type(container),source.value,type(element_type),range});
+            const auto header=text_header(load(Type::Ptr,source.value));
+            const auto data=load(Type::Ptr,offset(header,offsetof(BrTextHeader,data)));
+            const auto length=load(Type::I64,offset(header,offsetof(BrTextHeader,size)));
+            jump(cond);current=cond;tick();
+            // Validate the registered range before reading the borrowed bytes, even
+            // after the final iteration. The body may have replaced the source.
+            call("br_range_check",Type::Void,{context,site(),range});
+            branch(cmp("ult",load(Type::I64,cursor),length),body,done);
+            current=body;
+            element=memory({"char",lower.hosted_text_call(*this,"NextScalar",Type::I32,{data,length,cursor},true)});
         } else {
             const auto range=temp("#native-range");
             call("br_range",Type::Void,{context,site(),type(source.type),source.value,type(element_type),range});

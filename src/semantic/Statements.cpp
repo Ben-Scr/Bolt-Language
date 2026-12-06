@@ -242,6 +242,7 @@ void Analyzer::statement(Stmt& s) {
             statement(block);s=std::move(block);return;
         }
         s.type=variable_type;
+        if(source=="string"){mark_portable_string_helper("ToUtf8");mark_portable_string_helper("Next");}
         if((source=="string"||collection_kind(source)=="Dictionary"||(generic_base(source)=="Ecs.Query"||generic_base(source)=="Ecs.ComponentQuery"))&&is_reference(s.type))throw Error(s.token.at,"this range yields value views; omit & and borrow individual components instead","BLT2021");
         if(collection_kind(source)=="HashSet"&&is_reference(s.type)&&!s.constant)throw Error(s.token.at,"HashSet elements cannot be borrowed mutably; use const T& or a value","BLT2021");
         if(is_reference(s.type)&&protocol.constant&&!s.constant)throw Error(s.token.at,"a const range cannot yield mutable references","BLT2021");

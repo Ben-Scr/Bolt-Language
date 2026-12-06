@@ -2,19 +2,24 @@ namespace Bolt.Runtime;
 
 // General access to the language's existing UTF-8 string storage. Bytes borrows
 // storage until the string is changed/destroyed; FromUtf8 copies the given bytes.
-[Native("bolt::platform::NativeString")]
+// Intrinsic bodies are supplied by the compiler for the selected string representation.
 public static class NativeString
 {
 public:
-    byte* Bytes(const string& value, ulong& length);
-    string FromUtf8(byte* bytes, ulong length);
+    byte* Bytes(const string& value, ulong& length) { return null; }
+    string FromUtf8(byte* bytes, ulong length) { return ""; }
 }
 
-#ifndef BoltCppCompatibility
 static class CInteropText
 {
 public:
     void CheckArgument(const string& text) {
+#ifdef BoltCppCompatibility
+        // C compatibility calls report an embedded NUL even if an earlier byte
+        // is malformed. Then validate every Unicode scalar before calling C.
+        if (text.Contains("\0"))
+            throw System.ArgumentException("An embedded NUL cannot be passed to a null-terminated C string function.");
+#endif
         for (char scalar : text) {
             if (scalar == '\0')
                 throw System.ArgumentException("An embedded NUL cannot be passed to a null-terminated C string function.");
@@ -30,7 +35,6 @@ public:
         return result;
     }
 }
-#endif
 
 #if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 private static class NativeStringMethods
@@ -57,17 +61,6 @@ private:
         return ByteComparison.Compare(left, right, count) == 0;
     }
 
-    void InvalidUtf8(int reason)
-    {
-#ifdef BoltStandaloneCore
-        throw System.FormatException("Invalid UTF-8 sequence.");
-#else
-        if (reason == 1) throw System.Exception("invalid UTF-8 continuation");
-        if (reason == 2) throw System.Exception("invalid UTF-8 scalar");
-        throw System.Exception("invalid UTF-8 text");
-#endif
-    }
-
     // A run of non-ASCII whitespace contains only two- and three-byte UTF-8
     // scalars. Stop before any other byte sequence. The ordinary decoder then
     // distinguishes visible text from invalid input at the same byte offset.
@@ -91,35 +84,10 @@ private:
         return at;
     }
 
-    uint ReadScalar(byte* data, ulong length, ulong& at)
-    {
-        uint first = (uint)data[at++];
-        if (first < 128u) return first;
-        uint tails = first >= 194u && first <= 223u ? 1u :
-                     first >= 224u && first <= 239u ? 2u :
-                     first >= 240u && first <= 244u ? 3u : 0u;
-        if (tails == 0u || length - at < (ulong)tails) InvalidUtf8(0);
-        uint b1 = (uint)data[at++];
-        if ((b1 & 192u) != 128u) InvalidUtf8(1);
-        if (tails == 1u)
-            return ((first & 31u) << 6) | (b1 & 63u);
-        uint b2 = (uint)data[at++];
-        if ((b2 & 192u) != 128u) InvalidUtf8(1);
-        if (tails == 2u) {
-            uint scalar = ((first & 15u) << 12) | ((b1 & 63u) << 6) | (b2 & 63u);
-            if (scalar < 2048u || (scalar >= 55296u && scalar <= 57343u)) InvalidUtf8(2);
-            return scalar;
-        }
-        uint b3 = (uint)data[at++];
-        if ((b3 & 192u) != 128u) InvalidUtf8(1);
-        if ((first == 240u && b1 < 144u) || (first == 244u && b1 > 143u)) InvalidUtf8(2);
-        return ((first & 7u) << 18) | ((b1 & 63u) << 12) | ((b2 & 63u) << 6) | (b3 & 63u);
-    }
-
     bool NextIsWhite(byte* data, ulong length, ulong& at)
     {
         if (data[at] < 128) return AsciiWhite(data[at++]);
-        return System.Text.EncodingPrimitives.IsUnicodeWhitespace(ReadScalar(data, length, at));
+        return System.Text.EncodingPrimitives.IsUnicodeWhitespace(StandaloneStrings.Decode(data, length, at));
     }
 
     // Only complete ASCII words are read. Interior whitespace in a word
@@ -487,7 +455,7 @@ public:
                     size++;
                 } else {
                     ulong start = cursor;
-                    scalar = ReadScalar(data, length, cursor);
+                    scalar = StandaloneStrings.Decode(data, length, cursor);
                     byte* record = FindCaseMapping(scalar, table, count);
                     byte* bytes = &data[start];
                     ulong used = cursor - start;

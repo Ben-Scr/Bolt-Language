@@ -111,6 +111,7 @@ private:
     void instantiate_nested_types(const Class& original,const Class& owner,const Substitution& substitutions);
     bool derives(const std::string& from,const std::string& to) const;
     bool stringable(const std::string& type);
+    void mark_portable_string_helper(std::string_view name);
 
     // Local bindings and optional flow facts
     static Facts intersect(const Facts& a,const Facts& b);
@@ -160,6 +161,7 @@ private:
     static std::string signature(const Method& m);
     void native_headers(const std::vector<Attribute>& attrs);
     void mark_type(std::string t);
+    void mark_native_string_method(std::string_view name);
     void require_primitive_formatter(const Expr& value);
     void prepare_method(Class& c,Method& m);
     void prepare(Class& c);

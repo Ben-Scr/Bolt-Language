@@ -67,7 +67,6 @@ public:
     struct ElementTag { std::string storage,type; };
     std::unordered_map<Reg,ElementTag> element_tags;
     std::pair<const Expr*, Reg> loop_edit_ranges{};
-    std::pair<const Expr*, Reg> utf8_write_index{};
     std::unordered_map<const Expr*,Reg> forwarded_utf8_reads;
     bool single_utf8_edit(const Stmt& scope,std::size_t start,std::size_t finish,const Expr& source);
     std::size_t lower_utf8_edits(const Stmt& scope, std::size_t start);
@@ -330,6 +329,7 @@ public:
     std::set<std::string> text_literals;
     const Class* source_core_class=nullptr;
     const Class* core() const {return source_core_class;}
+    Reg hosted_text_call(Builder&,std::string_view,Type,std::vector<Reg>,bool);
     Reg core_call(Builder&,const std::string&,Type,std::vector<Reg>,bool);
     std::set<std::string> thread_entries, lifetime_entries, boxed_formatters;
     // Descriptor callbacks are needed only if their typed invoker is reachable.

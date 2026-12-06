@@ -21,6 +21,17 @@ void Analyzer::native_headers(const std::vector<Attribute>& attrs) {
     }
 }
 
+// Built-in string syntax has no explicit Bolt call for ordinary reachability
+// to follow. Select only the methods needed by direct native lowering.
+void Analyzer::mark_native_string_method(std::string_view name) {
+    auto* cls = find_class("Bolt.Runtime.StandaloneStrings");
+    if (!cls || cls->token.at.file != "<bolt-stdlib>/System/StandaloneStrings.bolt") return;
+    for (auto& method : cls->methods) if (method.name == name) {
+        mark_type(cls->name);
+        method.referenced = true;
+    }
+}
+
 void Analyzer::mark_type(std::string t) {
     t=referred(t);if(is_array(t)||is_pointer(t)||is_optional(t)){mark_type(element_type(t));return;}
     if(is_collection(t)){for(const auto& a:generic_args(t))mark_type(a);return;}
@@ -58,14 +69,17 @@ void Analyzer::prepare_method(Class& c,Method& m) {
         }
         if(p.type=="Arena")throw Error(p.token.at,"Arena parameters must borrow an owner through Arena&", "BLT2300");
     }
-    if(m.native_abi=="C") {
+    const bool cpp_arguments = m.name=="Main" && m.parameters.size()==1 && m.parameters.front().type=="string[]" &&
+                               program.preprocessor.defines.contains("BoltCppCompatibility");
+    if(m.native_abi=="C" || cpp_arguments) {
         const bool string_input=std::any_of(m.parameters.begin(),m.parameters.end(),
             [](const auto& p){return referred(p.type)=="string";});
-        if(string_input || m.type=="string") {
+        const bool string_result = cpp_arguments || m.type=="string";
+        if(string_input || string_result) {
             if(auto* text=find_class("Bolt.Runtime.CInteropText")) {
                 mark_type(text->name);
                 for(auto& helper:text->methods)
-                    if((string_input && helper.name=="CheckArgument") || (m.type=="string" && helper.name=="CopyResult"))
+                    if((string_input && helper.name=="CheckArgument") || (string_result && helper.name=="CopyResult"))
                         helper.referenced=true;
             }
         }

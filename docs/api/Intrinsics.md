@@ -43,6 +43,10 @@ Indices and lengths in string operations count Unicode scalar values. When seria
 
 `Contains` and `IndexOf` accept a string or a character. `IndexOf` can also take a start index. Padding accepts an optional fill character. `Replace` accepts either two characters or two strings. The text-producing methods return a new string value.
 
+String methods, comparisons, concatenation and scalar iteration have Bolt implementations. Fast and LLVM use the UTF-8 payload directly. The interpreter and the C++ exporter share the portable Bolt methods. Hosted native programs use the shared runtime allocator and range tracking. A native executable built with `--no-runtime` uses the standalone Bolt storage implementation. The runtime retains the older string dispatch entries for previously compiled programs.
+
+`Bolt.Runtime.Values.Hash<string>` computes 64-bit FNV-1a over the UTF-8 bytes, including embedded NUL bytes. Earlier hosted builds used a platform-dependent hash. Recompute any string hashes persisted by those builds.
+
 For an array, `Length` counts all elements, `Rank` counts dimensions and `GetLength(dimension)` reports one dimension. `new int[2, 3]` creates a rectangular array with six elements. `grid[1, 2]` selects one element.
 
 ## Math and randomness

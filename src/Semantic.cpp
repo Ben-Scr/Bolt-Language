@@ -59,7 +59,8 @@ void Analyzer::run(bool require_entry,bool collect_references) {
     const bool standalone = program.preprocessor.defines.contains("BoltStandaloneCore");
     for (auto& c : program.classes)
         if (c.token.at.file=="<bolt-stdlib>/System/StandaloneCore.bolt" ||
-            c.token.at.file=="<bolt-stdlib>/System/StandaloneStrings.bolt" ||
+            c.token.at.file=="<bolt-stdlib>/System/HostedTextStorage.bolt" ||
+            (standalone && c.token.at.file=="<bolt-stdlib>/System/StandaloneStrings.bolt") ||
             (standalone && !c.is_native && c.token.at.file=="<bolt-stdlib>/System/PlatformMemoryOps.bolt")) {
             mark_type(c.name);
             for(auto& m:c.methods)m.referenced=true;

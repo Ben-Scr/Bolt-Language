@@ -1,6 +1,7 @@
 #pragma once
 #include "Arena.hpp"
 #include "detail/RangeObserver.hpp"
+#include "detail/TextHash.hpp"
 #include <cstddef>
 #include <limits>
 #include <memory>
@@ -54,7 +55,7 @@ public:
     String& operator=(const std::string& value) { Base::assign(value.data(), value.size()); detail::RangeObserver::changed(this); return *this; }
     String& operator=(const char* value) { Base::assign(value); detail::RangeObserver::changed(this); return *this; }
     operator std::string() const { return std::string(data(), size()); }
-    std::size_t BoltHash() const { return std::hash<std::string_view>{}(std::string_view(data(), size())); }
+    std::uint64_t BoltHash() const noexcept { return detail::text_hash({data(), size()}); }
     friend bool operator==(const String& a, const String& b) { return a.compare(b) == 0; }
     friend auto operator<=>(const String& a, const String& b) { return a.compare(b) <=> 0; }
 };

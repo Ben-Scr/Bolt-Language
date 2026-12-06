@@ -6,6 +6,10 @@
 
 namespace bolt::ir::lowering {
 void Builder::take_handle(Reg destination, Value source) {
+    if (!lower.core() && source.type=="string") {
+        lower.hosted_text_call(*this,"Take",Type::Void,{destination,source.value},true);
+        return;
+    }
     if(lower.core()) {
         lower.core_call(*this,"Take",Type::Void,{context,type(source.type),destination,source.value},true);
         return;
@@ -62,6 +66,10 @@ Reg Builder::memory(Value v) {
     return slot;
 }
 void Builder::copy_value(const std::string& t,Reg destination,Reg source) {
+    if (!lower.core() && t=="string") {
+        lower.hosted_text_call(*this,"Clone",Type::Void,{destination,source},true);
+        return;
+    }
     const auto& layout = lower.layout(t);
     const bool fieldwise = !layout.class_headers.empty() || layout.padded_field_bytes || layout.inline_optional;
     if (!layout.plain_struct && !fieldwise) {
@@ -149,6 +157,10 @@ void Builder::copy_small_value(const Layout& layout,Reg destination,Reg source) 
     for (const auto& [pos,name] : layout.class_headers) store(offset(destination,pos),type(name));
 }
 void Builder::clear_value(const std::string& t,Reg address,const char* operation) {
+    if (!lower.core() && t=="string") {
+        lower.hosted_text_call(*this,"Drop",Type::Void,{address},false);
+        return;
+    }
     const auto& layout = lower.layout(t);
     if (layout.plain_struct || layout.padded_field_bytes || !layout.class_headers.empty() || layout.inline_optional) {
         instruction(Op::Zero,Type::Void,{address},layout.size);
@@ -174,12 +186,7 @@ Reg Builder::text_header(Reg object) {
 Value Builder::byte_length(Reg slot) {
     const auto header = text_header(load(Type::Ptr, slot));
     const auto n = load(Type::I64, offset(header, offsetof(BrTextHeader, size)));
-    const auto fast = block(), slow = block(), done = block();
-    const auto result = temp("int", false);
-    branch(cmp("ule", n, integer(Type::I64, std::numeric_limits<std::int32_t>::max())), fast, slow);
-    current = fast; store(result, cast(n, Type::I32, "trunc")); jump(done);
-    current = slow; store(result, string_call("ByteLength", "int", {{"string",slot}}).value); jump(done);
-    current = done; return {"int", load(Type::I32, result)};
+    return converted({"ulong",n},"int");
 }
 
 // Compare equal-length short strings in place. Overlapping first/last words
@@ -377,7 +384,7 @@ Value Builder::new_vector(const Expr& e, Reg* length) {
 Value Builder::snapshot(Value v){if(!lower.layout(v.type).aggregate)return v;auto p=temp(v.type);copy_value(v.type,p,v.value);return {v.type,p};}
 Value Builder::concat_operand(const Expr& expr) {
     if (!lower.core() && lower.options.optimize_loops && expr.kind == K::Literal && expr.type == "string") {
-        // The hosted concatenation bridges only read the public literal header.
+        // Concatenation reads only the public literal header.
         const auto slot = alloc(sizeof(void*),false);
         store(slot,address(lower.text_literal(literal_value(expr).as_string())));
         return {"string",slot};
@@ -555,7 +562,7 @@ Reg Builder::reference(const Expr& e){
             element_tags.emplace(result,ElementTag{fn.name+".array."+std::to_string(e.args[0]->local_id),e.type});
         return result;
     };
-    if (auto it = affine_data.find(&e); it != affine_data.end() && utf8_write_index.first != &e) {
+    if (auto it = affine_data.find(&e); it != affine_data.end()) {
         const auto index = expression(*e.args[1]).value;
         const auto bytes = instruction(Op::Mul,Type::I64,
             {cast(index,Type::I64,"zext"),integer(Type::I64,lower.layout(e.type).size)});
@@ -600,7 +607,6 @@ Reg Builder::reference(const Expr& e){
         auto key=expression(*e.args[1]);at=e.token.at;
         if(collection_kind(e.owner)=="Dictionary"){key=converted(std::move(key),generic_args(e.owner)[0]);return call("br_key",Type::Ptr,{context,site(),type(e.owner),container.value,memory(key),integer(Type::I32,e.is_static?1:0)});}
         key=converted(std::move(key),"long");
-        if (utf8_write_index.first == &e) utf8_write_index.second = key.value;
         if (auto* fact = private_array(e); fact && fact->data) {
             const auto invalid = cmp("uge", key.value, fact->length);
             if (fact->nullable) {

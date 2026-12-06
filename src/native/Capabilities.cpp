@@ -22,7 +22,6 @@ bool library_type_supported(const bolt::Class& c){
     if(c.name=="Bolt.Runtime.ExecutionMemory" && c.native_cpp=="bolt::platform::ExecutionMemory")return true;
     if(c.name=="Bolt.Runtime.AtomicOps" && c.native_cpp=="bolt::platform::AtomicOps")return true;
     if(c.name=="Bolt.Runtime.ThreadCallback"&&c.native_cpp=="bolt::platform::ThreadCallback")return true;
-    if(c.name=="Bolt.Runtime.NativeString"&&c.native_cpp=="bolt::platform::NativeString")return true;
     static const std::unordered_map<std::string,std::string> types = {
 #define BOLT_LIBRARY_LAYOUT(name, type) {name,#type},
 #include "LibraryTypes.inc"
@@ -39,10 +38,6 @@ bool library_primitive_method(const bolt::Class& c,const Method& m){
     if(c.name=="Bolt.Runtime.MemoryOps" && c.native_cpp=="bolt::system::MemoryOps" && m.is_static &&
        m.name=="Address" && m.type=="ulong" && m.parameters.size()==1 && m.parameters[0].type=="byte*")
         return true;
-    if(c.name=="Bolt.Runtime.NativeString"&&c.native_cpp=="bolt::platform::NativeString"&&m.is_static&&m.parameters.size()==2){
-        if(m.name=="Bytes"&&m.type=="byte*")return m.parameters[0].type=="string&"&&m.parameters[1].type=="ulong&";
-        if(m.name=="FromUtf8"&&m.type=="string")return m.parameters[0].type=="byte*"&&m.parameters[1].type=="ulong";
-    }
     if(c.name=="Bolt.Runtime.Values"&&c.native_cpp=="bolt::platform::Values"&&m.specialization_types.size()==1){
         const auto& t=m.specialization_types[0];if(t=="void"||is_reference(t))return false;
         if((m.name=="Hash"||m.name=="Format")&&m.parameters.size()==1&&m.parameters[0].type==t+"&")return m.type==(m.name=="Hash"?"ulong":"string");

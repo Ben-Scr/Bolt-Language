@@ -5,6 +5,7 @@
 #include <limits>
 #include <new>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <variant>
 namespace bolt {
@@ -119,6 +120,7 @@ namespace bolt {
         Value& dereference()const;
         std::int64_t as_int()const;
         bool as_bool()const;
+        std::string_view as_string_view()const;
         std::string as_string()const;
         std::string to_string()const;
     };

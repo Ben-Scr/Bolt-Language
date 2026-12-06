@@ -53,9 +53,9 @@ namespace bolt {
         return obj&&*obj&&(*obj)->interface_box?unbox((*obj)->fields.at("@value")):v;
     }
     Value::~Value() = default;
-    static std::string_view string_view_of(const Value& value) {
-        if (auto* text=std::get_if<ArenaString>(&value.data)) return {text->data,text->size};
-        return std::get<std::string>(value.data);
+    std::string_view Value::as_string_view() const {
+        if (auto* text=std::get_if<ArenaString>(&data)) return {text->data,text->size};
+        return std::get<std::string>(data);
     }
     static Value::Data copy_data(const Value& source,ValueArena* arena) {
         return std::visit([&](const auto& v) -> Value::Data {
@@ -76,7 +76,7 @@ namespace bolt {
                 for(const auto& [key,field]:v->entries)collection->entries.emplace_back(key.copy_to(arena),field.copy_to(arena));
                 return collection;
             } else if constexpr(std::is_same_v<T,std::string>||std::is_same_v<T,ArenaString>) {
-                const auto text=string_view_of(source);
+                const auto text=source.as_string_view();
                 if(arena) {
                     auto* bytes=static_cast<char*>(arena->allocate(text.size()+1,alignof(char)));
                     std::copy(text.begin(),text.end(),bytes);bytes[text.size()]='\0';
@@ -204,7 +204,7 @@ namespace bolt {
         return std::get<bool>(data);
     }
     std::string Value::as_string() const {
-        return std::string(string_view_of(*this));
+        return std::string(as_string_view());
     }
     std::string Value::to_string() const {
         if(is_reference(type))return dereference().to_string();
@@ -389,7 +389,7 @@ namespace bolt {
         throw std::runtime_error("invalid arithmetic result type");
     }
     Value compare_values(const std::string& op, const Value& a, const Value& b) {
-        if (a.type == "string" && b.type == "string") return Value(compare(op, string_view_of(a), string_view_of(b)));
+        if (a.type == "string" && b.type == "string") return Value(compare(op, a.as_string_view(), b.as_string_view()));
         if (a.type == "bool" && b.type == "bool") return Value(compare(op, a.as_bool(), b.as_bool()));
         const auto type = common_numeric(a.type, b.type);
         if (type == "int") return Value(compare(op, number<std::int32_t>(a), number<std::int32_t>(b)));
@@ -458,7 +458,7 @@ namespace bolt {
         }
         if(a.type=="void")return true;
         if(auto* p=std::get_if<bool>(&a.data))return *p==std::get<bool>(b.data);
-        if(a.type=="string")return string_view_of(a)==string_view_of(b);
+        if(a.type=="string")return a.as_string_view()==b.as_string_view();
         if(auto* p=std::get_if<std::int64_t>(&a.data))return *p==std::get<std::int64_t>(b.data);
         if(auto* p=std::get_if<std::uint64_t>(&a.data))return *p==std::get<std::uint64_t>(b.data);
         if(auto* p=std::get_if<float>(&a.data))return *p==std::get<float>(b.data);

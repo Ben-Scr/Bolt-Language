@@ -243,6 +243,15 @@ std::pair<Class*,Method*> Analyzer::select(std::vector<std::pair<Class*,Method*>
     }
     auto best=std::move(viable.front());if(best.m->native_pack)best.m=&instantiate_native_pack(*best.c,*best.m,best.map,explicit_types);else if(!best.map.empty()||!best.map.type_packs.empty())best.m=&instantiate(*best.c,*best.m,best.map);
     best.m->referenced=true;mark_type(best.c->name);mark_type(best.m->type);for(const auto& p:best.m->parameters)mark_type(p.type);
+    if (best.c->name=="Bolt.Runtime.Values" && best.c->token.at.file=="<bolt-stdlib>/System/Platform.bolt") {
+        // Interpreted composite values may contain strings even when the top-level
+        // argument is an array, an object or a boxed value.
+        if (best.m->name=="Hash") {
+            mark_portable_string_helper("Hash");
+            if (!best.m->parameters.empty() && referred(best.m->parameters.front().type)=="string")
+                mark_native_string_method("Hash");
+        } else if (best.m->name=="Equal") mark_portable_string_helper("Equals");
+    }
     if(best.c->name=="System.IO.BinaryReader" && best.c->is_native && best.m->name=="ReadBytes" &&
        best.c->token.at.file=="<bolt-stdlib>/System/IO.bolt"){
         if(auto* source=find_class("Bolt.Runtime.IO.HostedBinaryReader");

@@ -257,16 +257,6 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
                 if(m.name=="Entry")return {"void*",address(lower.thread_entry())};
                 if(m.name=="Cancel"){lower.thread_call(*this,"Release",Type::Void,{load(Type::Ptr,args.at(0).second)});return {"void",0};}
             }
-            if(c.native_cpp=="bolt::platform::NativeString"){
-                if(m.name=="Bytes"){
-                    if(lower.core() && owner!="Bolt.Runtime.StandaloneStrings"){
-                        const auto bytes=lower.core_call(*this,"ExposeText",Type::Ptr,{context,site(),args[0].second,args[1].second},true);
-                        return {"byte*",instruction(Op::Select,Type::Ptr,{cmp("ne",bytes,null()),bytes,string("")})};
-                    }
-                    return {"byte*",call("br_string_data",Type::Ptr,{args[0].second,args[1].second},false)};
-                }
-                auto out=temp("string");call("br_string",Type::Void,{context,site(),out,load(Type::Ptr,args[0].second),load(Type::I64,args[1].second)});return {"string",out};
-            }
             if(lower.core() && (m.name=="Equal" || m.name=="Hash")){
                 const auto* value=lower.program.find_class(args[0].first);
                 if(value && !value->is_native){
@@ -285,7 +275,7 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
             // Values.Equal uses language equality for scalar types. Leave the operands
             // in registers, including ordered IEEE equality for NaN and signed zero.
             if (m.name == "Equal") {
-                if (lower.options.optimize_loops && args[0].first == "string")
+                if (args[0].first == "string")
                     return {"bool", string_equal(args[0].second,args[1].second)};
                 const auto& element = lower.layout(args[0].first);
                 if (native_abi::scalar_storage_kind(element.kind)) {
@@ -295,7 +285,10 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
                     return {"bool", boolean(cmp(pred, lhs, rhs))};
                 }
             }
+            if (m.name=="Format" && args[0].first=="string") return snapshot({"string",args[0].second});
             auto t=type(args[0].first);
+            if (!lower.core() && m.name=="Hash" && args[0].first=="string")
+                return string_call("Hash","ulong",{{"string",args[0].second}});
             if(m.name=="Hash")return {"ulong",call("br_value_hash",Type::I64,{context,site(),t,args[0].second})};
             if(m.name=="Equal")return {"bool",cast(call("br_compare",Type::I32,{context,site(),t,args[0].second,args[1].second,integer(Type::I32,0)}),Type::I8,"trunc")};
             auto out=temp("string");call("br_text",Type::Void,{context,site(),out,t,args[0].second});return {"string",out};
@@ -517,25 +510,19 @@ Value Builder::string_call(const std::string& method,const std::string& result,s
             return {result,output?output:reg};
         }
     }
-    if(lower.core()) {
-        const auto* cls=lower.program.find_class("Bolt.Runtime.StandaloneStrings");
-        if(cls) for(const auto& m:cls->methods) {
-            if(m.name!=method || m.parameters.size()!=values.size() || m.type!=result) continue;
-            bool matches=true;
-            for(std::size_t i=0;i<values.size();++i)matches &= referred(m.parameters[i].type)==values[i].type;
-            if(!matches)continue;
-            std::vector<Reg> args{context};
-            if(lower.layout(result).aggregate){if(!output)output=temp(result);args.push_back(output);}
-            for(auto& v:values)args.push_back(v.value);
-            auto reg=call(method_symbol(*cls,m),lower.result_type(m),std::move(args),true,false);
-            return {result,output?output:reg};
-        }
+    const auto* cls=lower.program.find_class("Bolt.Runtime.StandaloneStrings");
+    if(cls && cls->token.at.file=="<bolt-stdlib>/System/StandaloneStrings.bolt") for(const auto& m:cls->methods) {
+        if(m.name!=method || m.parameters.size()!=values.size() || m.type!=result) continue;
+        bool matches=true;
+        for(std::size_t i=0;i<values.size();++i)matches &= referred(m.parameters[i].type)==values[i].type;
+        if(!matches)continue;
+        std::vector<Reg> args{context};
+        if(lower.layout(result).aggregate){if(!output)output=temp(result);args.push_back(output);}
+        for(auto& v:values)args.push_back(v.value);
+        auto reg=call(method_symbol(*cls,m),lower.result_type(m),std::move(args),true,false);
+        return {result,output?output:reg};
     }
-    // Callers snapshot in evaluation order before a later argument can mutate
-    // the receiver. ByteLength borrows its sole argument for this synchronous read.
-    std::string key="bolt::library::Strings::"+method+"(";std::vector<std::pair<std::string,Reg>> args;
-    for(auto& value:values){if(!args.empty())key+=",";const auto t=value.type;key+=t;auto pointer=memory(std::move(value));args.emplace_back(t,pointer);}
-    return library_call(key+")->"+result,result,0,args,output);
+    throw Error(at,"no Bolt implementation for string."+method,"BLT4001");
 }
 
 Reg Builder::buffer_data(Reg header) {
@@ -762,13 +749,6 @@ Value Builder::call_expr(const Expr& e){
             if (lower.options.optimize_loops && e.text == "Equals" && values.size() == 2 &&
                 values[0].type == "string" && values[1].type == "string")
                 return {"bool",string_equal(values[0].value,values[1].value)};
-            if (lower.options.optimize_loops && lower.options.standalone_executable && !lower.core() &&
-                e.text == "IndexOf" && (values.size() == 2 || values.size() == 3) && values[1].type == "string") {
-                const auto result = temp("int",false);
-                call("br_collection",Type::Void,{context,site(),type("string"),values[0].value,
-                    string("IndexOfString"),result,values[1].value,values.size() == 3 ? memory(values[2]) : null()});
-                return {"int",load(Type::I32,result)};
-            }
             return string_call(e.resolved.empty() ? e.text : e.resolved,e.type,std::move(values));
         }
         if(e.owner=="Array"&&e.text=="GetLength"){

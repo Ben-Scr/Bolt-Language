@@ -1,0 +1,352 @@
+import System
+import System.Text
+namespace Bolt.Runtime;
+
+// The interpreter and compatibility emitter have different value storage.
+// Storage access, byte length and immutable Unicode table reads are intrinsics.
+private static class PortableStrings
+{
+private:
+    byte[] BytesOf(const string& value) { return []; }
+    string TextOf(const byte[]& bytes, int start, int count) { return ""; }
+    int CaseSize(bool upper) { return 0; }
+    uint CaseWord(bool upper, int row, int field) { return 0u; }
+
+public:
+    ulong Hash(const string& text) {
+        byte[] bytes = BytesOf(text);
+        ulong hash = 14695981039346656037ul;
+        for (int i = 0; i < bytes.Length; i++)
+            hash = Bits.Multiply64(hash ^ (ulong)bytes[i],1099511628211ul);
+        return hash;
+    }
+    byte[] ToUtf8(const string& text) { return BytesOf(text); }
+
+    char Next(const byte[]& data, int& cursor) { return ReadScalar(data, cursor, data.Length); }
+
+private:
+    char ReadScalar(const byte[]& data, int& cursor, int end)
+    {
+        if (cursor >= end) throw IndexOutOfRangeException("character index out of range");
+        int first = (int)data[cursor++];
+        if (first < 128) return (char)first;
+        int tails = first >= 194 && first <= 223 ? 1 :
+                    first >= 224 && first <= 239 ? 2 :
+                    first >= 240 && first <= 244 ? 3 : 0;
+        if (tails == 0 || end - cursor < tails) throw ArgumentException("invalid UTF-8 text");
+        int value = first & ((1 << (6 - tails)) - 1);
+        for (int i = 0; i < tails; i++) {
+            int next = (int)data[cursor++];
+            if ((next & 192) != 128) throw ArgumentException("invalid UTF-8 continuation");
+            value = (value << 6) | (next & 63);
+        }
+        if ((tails == 2 && value < 2048) || (tails == 3 && value < 65536) ||
+            (value >= 55296 && value <= 57343) || value > 1114111)
+            throw ArgumentException("invalid UTF-8 scalar");
+        return (char)value;
+    }
+
+    int CountScalars(const byte[]& data, int start, int end)
+    {
+        int count = 0;
+        while (start < end) { ReadScalar(data, start, end); count++; }
+        return count;
+    }
+
+    int Offset(const byte[]& data, int from, int count)
+    {
+        if (count < 0) throw ArgumentOutOfRangeException("String indices must be non-negative.");
+        for (int i = 0; i < count; i++) {
+            if (from == data.Length) throw IndexOutOfRangeException("string index out of range");
+            Next(data, from);
+        }
+        return from;
+    }
+
+    int End(const byte[]& data, int from, int count)
+    {
+        if (count < -1) throw ArgumentOutOfRangeException("Count must be -1 or non-negative.");
+        return count == -1 ? data.Length : Offset(data, from, count);
+    }
+
+    bool Match(const byte[]& data, int at, const byte[]& token)
+    {
+        if (at < 0 || token.Length > data.Length - at) return false;
+        for (int i = 0; i < token.Length; i++) if (data[at + i] != token[i]) return false;
+        return true;
+    }
+
+    int Search(const byte[]& data, const byte[]& token, int start, bool last)
+    {
+        if (token.Length == 0) return last ? data.Length : start;
+        if (token.Length > data.Length - start) return -1;
+        // A short token needs no allocation. For larger tokens the failure
+        // table bounds the total comparisons even for long repeated prefixes.
+        if (token.Length <= 8) {
+            int limit = data.Length - token.Length;
+            if (last) {
+                for (int at = limit; at >= start; at--) if (Match(data, at, token)) return at;
+            } else {
+                for (int at = start; at <= limit; at++) if (Match(data, at, token)) return at;
+            }
+            return -1;
+        }
+        int[] prefix = new int[token.Length];
+        int matched = 0;
+        for (int i = 1; i < token.Length; i++) {
+            while (matched > 0 && token[i] != token[matched]) matched = prefix[matched - 1];
+            if (token[i] == token[matched]) matched++;
+            prefix[i] = matched;
+        }
+        matched = 0;
+        int found = -1;
+        for (int i = start; i < data.Length; i++) {
+            while (matched > 0 && data[i] != token[matched]) matched = prefix[matched - 1];
+            if (data[i] == token[matched]) matched++;
+            if (matched == token.Length) {
+                found = i - (token.Length - 1);
+                if (!last) return found;
+                matched = prefix[matched - 1];
+            }
+        }
+        return found;
+    }
+
+    int Find(const byte[]& data, const byte[]& token, int start) { return Search(data, token, start, false); }
+
+    void Copy(const byte[]& source, int start, int count, byte[]& dest, int& output)
+    {
+        for (int i = 0; i < count; i++) dest[output++] = source[start + i];
+    }
+
+    string TrimSides(const string& text, bool left, bool right)
+    {
+        byte[] data = BytesOf(text);
+        int at = 0, start = 0, end = 0;
+        bool leading = true;
+        while (at < data.Length) {
+            if (EncodingPrimitives.IsUnicodeWhitespace((uint)Next(data, at))) {
+                if (left && leading) start = at;
+            } else {
+                leading = false;
+                end = at;
+            }
+        }
+        if (!right) end = data.Length;
+        return end <= start ? "" : TextOf(data, start, end - start);
+    }
+
+    int CaseRow(bool upper, uint scalar)
+    {
+        int low = 0, high = CaseSize(upper);
+        while (low < high) {
+            int mid = low + (high - low) / 2;
+            uint key = CaseWord(upper, mid, 0);
+            if (key == scalar) return mid;
+            if (key < scalar) low = mid + 1;
+            else high = mid;
+        }
+        return -1;
+    }
+
+    string MapCase(const string& text, bool upper)
+    {
+        byte[] input = BytesOf(text), output;
+        int size = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            if (pass == 1) output = new byte[size];
+            int at = 0;
+            size = 0;
+            bool changed = false;
+            while (at < input.Length) {
+                uint scalar = (uint)Next(input, at);
+                int row = -1;
+                if (scalar < 128u) {
+                    uint first = upper ? 97u : 65u;
+                    if (scalar >= first && scalar < first + 26u) { scalar ^= 32u; changed = true; }
+                } else row = CaseRow(upper, scalar);
+                if (row >= 0) changed = true;
+                int count = row < 0 ? 1 : (int)CaseWord(upper, row, 1);
+                for (int i = 0; i < count; i++) {
+                    int value = row < 0 ? (int)scalar : (int)CaseWord(upper, row, 2 + i);
+                    if (pass == 0) size += EncodingPrimitives.Utf8Length(value);
+                    else size = EncodingPrimitives.WriteUtf8Scalar(value, output, size);
+                }
+            }
+            if (!changed) return text;
+        }
+        return TextOf(output, 0, size);
+    }
+
+    string Pad(const string& text, int width, char padding, bool left)
+    {
+        int length = Length(text);
+        if (width < 0) throw ArgumentOutOfRangeException("Width must be non-negative.");
+        if (width <= length) return text;
+        byte[] data = BytesOf(text), unit = BytesOf((string)padding);
+        byte[] result = new byte[data.Length + (width - length) * unit.Length];
+        int pos = 0;
+        if (!left) Copy(data, 0, data.Length, result, pos);
+        for (int i = length; i < width; i++) Copy(unit, 0, unit.Length, result, pos);
+        if (left) Copy(data, 0, data.Length, result, pos);
+        return TextOf(result, 0, pos);
+    }
+
+public:
+    int ByteLength(const string& text) { return 0; }
+    string Concat(const string& left, const string& right) {
+        byte[] a = BytesOf(left), b = BytesOf(right);
+        byte[] result = new byte[a.Length + b.Length];
+        int pos = 0;
+        Copy(a, 0, a.Length, result, pos);
+        Copy(b, 0, b.Length, result, pos);
+        return TextOf(result, 0, pos);
+    }
+    string ScalarText(char value) {
+        int scalar = (int)value;
+        byte[] data = new byte[EncodingPrimitives.Utf8Length(scalar)];
+        EncodingPrimitives.WriteUtf8Scalar(scalar, data, 0);
+        return TextOf(data, 0, data.Length);
+    }
+    int Length(const string& text) { byte[] data = BytesOf(text); return CountScalars(data, 0, data.Length); }
+    char CharAt(const string& text, int index) {
+        if (index < 0) throw IndexOutOfRangeException("string index is out of range");
+        byte[] data = BytesOf(text);
+        int at = Offset(data, 0, index);
+        return Next(data, at);
+    }
+    bool IsNullOrEmpty(const string& text) { return ByteLength(text) == 0; }
+    bool IsNullOrWhiteSpace(const string& text) {
+        byte[] data = BytesOf(text);
+        int at = 0;
+        while (at < data.Length) if (!EncodingPrimitives.IsUnicodeWhitespace((uint)Next(data, at))) return false;
+        return true;
+    }
+
+    int Compare(const string& left, const string& right) {
+        byte[] a = BytesOf(left), b = BytesOf(right);
+        int count = a.Length < b.Length ? a.Length : b.Length;
+        for (int i = 0; i < count; i++) if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1;
+        return a.Length == b.Length ? 0 : (a.Length < b.Length ? -1 : 1);
+    }
+    bool Equals(const string& left, const string& right) { return Compare(left, right) == 0; }
+    bool StartsWith(const string& text, const string& prefix) { return Match(BytesOf(text), 0, BytesOf(prefix)); }
+    bool EndsWith(const string& text, const string& suffix) {
+        byte[] data = BytesOf(text), token = BytesOf(suffix);
+        return Match(data, data.Length - token.Length, token);
+    }
+    bool Contains(const string& text, const string& pattern) { return Find(BytesOf(text), BytesOf(pattern), 0) >= 0; }
+    bool Contains(const string& text, char pattern) { return Contains(text, (string)pattern); }
+
+    int IndexOf(const string& text, const string& pattern, int index) {
+        byte[] data = BytesOf(text);
+        int start = Offset(data, 0, index);
+        int found = Find(data, BytesOf(pattern), start);
+        return found < 0 ? -1 : index + CountScalars(data, start, found);
+    }
+    int IndexOf(const string& text, const string& pattern) { return IndexOf(text, pattern, 0); }
+    int IndexOf(const string& text, char pattern, int index) { return IndexOf(text, (string)pattern, index); }
+    int IndexOf(const string& text, char pattern) { return IndexOf(text, (string)pattern, 0); }
+    int LastIndexOf(const string& text, const string& pattern) {
+        byte[] data = BytesOf(text), token = BytesOf(pattern);
+        int at = Search(data, token, 0, true);
+        return at < 0 ? -1 : CountScalars(data, 0, at);
+    }
+    int LastIndexOf(const string& text, char pattern) { return LastIndexOf(text, (string)pattern); }
+
+    string Substring(const string& text, int start, int count) {
+        byte[] data = BytesOf(text);
+        int at = Offset(data, 0, start);
+        return TextOf(data, at, End(data, at, count) - at);
+    }
+    string Substring(const string& text, int start) { return Substring(text, start, -1); }
+    string Remove(const string& text, int start, int count) {
+        byte[] data = BytesOf(text);
+        int at = Offset(data, 0, start), end = End(data, at, count);
+        return TextOf(data, 0, at) + TextOf(data, end, data.Length - end);
+    }
+    string Remove(const string& text, int start) { return Remove(text, start, -1); }
+    string Insert(const string& text, int index, const string& value) {
+        byte[] data = BytesOf(text);
+        int at = Offset(data, 0, index);
+        return TextOf(data, 0, at) + value + TextOf(data, at, data.Length - at);
+    }
+    string Replace(const string& text, const string& oldValue, const string& newValue) {
+        byte[] data = BytesOf(text), token = BytesOf(oldValue), replacement = BytesOf(newValue);
+        if (token.Length == 0) throw ArgumentException("Replace needs a non-empty old value.");
+        int matches = 0, at = 0;
+        while ((at = Find(data, token, at)) >= 0) { matches++; at += token.Length; }
+        if (matches == 0) return text;
+        byte[] result = new byte[data.Length + matches * (replacement.Length - token.Length)];
+        int start = 0, pos = 0;
+        while ((at = Find(data, token, start)) >= 0) {
+            Copy(data, start, at - start, result, pos);
+            Copy(replacement, 0, replacement.Length, result, pos);
+            start = at + token.Length;
+        }
+        Copy(data, start, data.Length - start, result, pos);
+        return TextOf(result, 0, pos);
+    }
+    string Replace(const string& text, char oldValue, char newValue) { return Replace(text, (string)oldValue, (string)newValue); }
+    string Trim(const string& text) { return TrimSides(text, true, true); }
+    string TrimStart(const string& text) { return TrimSides(text, true, false); }
+    string TrimEnd(const string& text) { return TrimSides(text, false, true); }
+    string ToUpper(const string& text) { return MapCase(text, true); }
+    string ToLower(const string& text) { return MapCase(text, false); }
+    string PadLeft(const string& text, int width, char padding) { return Pad(text, width, padding, true); }
+    string PadLeft(const string& text, int width) { return Pad(text, width, ' ', true); }
+    string PadRight(const string& text, int width, char padding) { return Pad(text, width, padding, false); }
+    string PadRight(const string& text, int width) { return Pad(text, width, ' ', false); }
+
+    string[] Split(const string& text, const string& separator, bool removeEmpty) {
+        byte[] data = BytesOf(text), token = BytesOf(separator);
+        if (token.Length == 0) throw ArgumentException("Split needs a non-empty separator.");
+        string[] result;
+        int count = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            if (pass == 1) result = new string[count];
+            int start = 0;
+            count = 0;
+            while (true) {
+                int found = Find(data, token, start);
+                int end = found < 0 ? data.Length : found;
+                if (!removeEmpty || start < end) {
+                    if (pass == 1) result[count] = TextOf(data, start, end - start);
+                    count++;
+                }
+                if (found < 0) break;
+                start = found + token.Length;
+            }
+        }
+        return result;
+    }
+    string[] Split(const string& text, const string& separator) { return Split(text, separator, false); }
+    string[] Split(const string& text, char separator, bool removeEmpty) { return Split(text, (string)separator, removeEmpty); }
+    string[] Split(const string& text, char separator) { return Split(text, (string)separator, false); }
+
+    string Join(const string& separator, const string[]& values) {
+        byte[] delimiter = BytesOf(separator);
+        int size = values.Length == 0 ? 0 : (values.Length - 1) * delimiter.Length;
+        for (int i = 0; i < values.Length; i++) size += ByteLength(values[i]);
+        byte[] result = new byte[size];
+        int pos = 0;
+        for (int i = 0; i < values.Length; i++) {
+            if (i > 0) Copy(delimiter, 0, delimiter.Length, result, pos);
+            byte[] part = BytesOf(values[i]);
+            Copy(part, 0, part.Length, result, pos);
+        }
+        return TextOf(result, 0, pos);
+    }
+    char[] ToCharArray(const string& text) {
+        byte[] data = BytesOf(text);
+        char[] chars = new char[CountScalars(data, 0, data.Length)];
+        int at = 0;
+        for (int i = 0; i < chars.Length; i++) chars[i] = Next(data, at);
+        return chars;
+    }
+
+    string FromUtf8(const byte[]& data) {
+        CountScalars(data, 0, data.Length);
+        return TextOf(data, 0, data.Length);
+    }
+}

@@ -3,6 +3,14 @@
 
 namespace bolt::semantic {
 
+void Analyzer::mark_portable_string_helper(std::string_view name) {
+    auto* cls = find_class("Bolt.Runtime.PortableStrings");
+    if (!cls || cls->token.at.file != "<bolt-stdlib>/System/PortableStrings.bolt") return;
+    mark_type(cls->name);
+    for (auto& method : cls->methods)
+        if (method.is_public && method.name == name) method.referenced = true;
+}
+
 void Analyzer::collection_call(Expr& e,Expr& target) {
     const auto t=target.owner;
     const auto kind=collection_kind(t);
@@ -146,7 +154,7 @@ void Analyzer::builtin_call(Expr& e,Expr& target) {
             for(std::size_t i=0;i<n;++i)matches&=can_convert(signature.parameters[i],*e.args[i+1]);
             if(matches){
                 e.type=signature.result;e.type_args=signature.parameters;
-                program.require_cpp("Unicode string methods");
+                mark_portable_string_helper(e.text);
                 // These native helpers are called implicitly by string lowering.
                 if(auto* cls=find_class("Bolt.Runtime.NativeStringMethods");
                    cls && cls->token.at.file=="<bolt-stdlib>/System/NativeString.bolt") {
@@ -157,6 +165,9 @@ void Analyzer::builtin_call(Expr& e,Expr& target) {
                         e.resolved=map_case?e.text:method.name;mark_type(cls->name);method.referenced=true;break;
                     }
                 }
+                if (e.resolved.empty()) mark_native_string_method(e.text);
+                if (e.text=="FromUtf8")
+                    mark_native_string_method("EditUtf8Byte");
                 return;
             }
         }

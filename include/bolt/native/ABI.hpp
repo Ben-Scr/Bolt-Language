@@ -58,7 +58,8 @@ static_assert(std::is_standard_layout_v<BrTextView>);
 
 struct BrType;
 namespace bolt::native_abi {
-inline constexpr std::uint32_t Version=0x00100009;
+inline constexpr std::uint32_t LegacyVersion=0x00100009;
+inline constexpr std::uint32_t Version=0x0010000a;
 enum ReflectedFlags : std::uint32_t { ReadOnlyField=1, IgnoreJson=2, PropertyField=4, SnapshotGetter=8 };
 enum class SerialMethod { Export, Import, Count, At, Add, Key, Value, NumberOfMethods };
 enum Kind : std::int32_t { Signed=1,Unsigned,Float,Bool,String,Pointer,Class,Array,List,HashSet,Dictionary,Queue,Interface,Arena,LibraryValue,Range,Optional,ErrorState,Struct,SharedResource=23 };
@@ -73,6 +74,12 @@ void streams(BrContext*,std::istream*,std::ostream*);
 extern "C" {
 BOLT_NATIVE_EXPORT void br_destructor(BrContext*,BrType*,void*,std::uint64_t) noexcept;
 BOLT_NATIVE_EXPORT void br_copy_constructor(BrContext*,BrType*,void*) noexcept;
+// Reserve uninitialized managed storage in the arena that owns destination.
+BOLT_NATIVE_EXPORT void* br_allocate_owned(BrContext*,const char* site,const void* destination,std::uint64_t minimum,std::uint64_t* reserved,std::uint64_t* in_arena) noexcept;
+BOLT_NATIVE_EXPORT void br_free_owned(void* allocation) noexcept;
+BOLT_NATIVE_EXPORT void* br_storage_owner(const void* address) noexcept;
+BOLT_NATIVE_EXPORT void br_storage_changed(BrContext*,const void* slot) noexcept;
+BOLT_NATIVE_EXPORT void br_range_check(BrContext*,const char* site,void* range) noexcept;
 BOLT_NATIVE_EXPORT void br_allocation_owner(BrContext*,const char* site,void*,std::int32_t owned) noexcept;
 BOLT_NATIVE_EXPORT void br_new_failed(BrContext*,BrType*,void*) noexcept;
 BOLT_NATIVE_EXPORT BrContext* br_context_child(BrContext*) noexcept;
@@ -104,7 +111,9 @@ BOLT_NATIVE_EXPORT void br_process_arguments(BrContext*,std::int32_t count,const
 BOLT_NATIVE_EXPORT void br_arguments(BrContext*,const char* site,BrType*,void* output) noexcept;
 BOLT_NATIVE_EXPORT void br_range(BrContext*,const char* site,BrType*,void* source,BrType* element,void* output) noexcept;
 BOLT_NATIVE_EXPORT void* br_range_next(BrContext*,const char* site,void* range) noexcept;
+// Earlier generated programs compare br_abi_version() to the exact legacy version.
 BOLT_NATIVE_EXPORT std::uint32_t br_abi_version() noexcept;
+BOLT_NATIVE_EXPORT std::int32_t br_supports_abi(std::uint32_t required) noexcept;
 BOLT_NATIVE_EXPORT void br_library(BrContext*,const char* site,std::int32_t operation,BrType* result,void* output,void* self,BrType* const* types,void* const* args,std::uint64_t count) noexcept;
 BOLT_NATIVE_EXPORT BrContext* br_create(std::uint64_t steps,std::uint32_t depth) noexcept;
 BOLT_NATIVE_EXPORT void br_destroy(BrContext*) noexcept;

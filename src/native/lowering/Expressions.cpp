@@ -217,6 +217,8 @@ std::size_t Builder::join_local_appends(const Stmt& scope,std::size_t start) {
 }
 
 void Builder::append_with_room(Reg dest,Reg suffix,Reg room_slot) {
+    // The slow append clears the scalar-count cache before granting room. The
+    // loop proof permits only appends, so no length lookup can refill it here.
     const auto tail = text_header(suffix);
     const auto bytes = load(Type::I64,offset(tail,offsetof(BrTextHeader,size)));
     const auto room = load(Type::I64,room_slot);
@@ -370,6 +372,8 @@ Value Builder::expression(const Expr& e){
                 return converted({"ulong",found->second.length},"int");
         }
         if(e.owner=="String"&&e.text=="Empty")return {"string",temp("string")};
+        if(e.owner=="string" && (e.text=="Length" || e.text=="Count"))
+            return string_call("Length","int",{{"string",receiver(e)}});
         if(e.owner=="string" && e.text=="ByteLength") {
             const auto slot = receiver(e);
             return lower.options.optimize_loops ? byte_length(slot) : string_call("ByteLength","int",{{"string",slot}});
@@ -405,11 +409,7 @@ Value Builder::expression(const Expr& e){
             auto index = converted(expression(*e.args[1]), "int");
             at = e.token.at;
             auto ordinary = [&] {
-                // Shared modules keep the stable bridge symbol, so an older
-                // DSO can reach the ABI guard before any new call.
-                if (lower.core() || !lower.options.standalone_executable)
-                    return string_call("At", "char", {value, index});
-                return Value{"char", call("br_string_at", Type::I32, {context, site(), value.value, index.value})};
+                return string_call("At", "char", {value, index});
             };
             const auto& input = *e.args[0];
             auto it = text_views.find(input.local_id);
@@ -571,11 +571,11 @@ Value Builder::expression(const Expr& e){
                 // complete result once after evaluating all three in order.
                 const auto first = concat_operand(*a.args[0]), middle = concat_operand(*a.args[1]), last = concat_operand(b);
                 const auto result = temp("string");
-#if defined(_M_X64)
-                call("br_static_concat3",Type::Void,{context,site(),result,first.value,middle.value,last.value});
-#else
-                call("br_collection",Type::Void,{context,site(),type("string"),first.value,string("Concat3"),result,middle.value,last.value});
-#endif
+                const auto parts=alloc(3*sizeof(void*),false);
+                store(parts,load(Type::Ptr,first.value));
+                store(offset(parts,sizeof(void*)),load(Type::Ptr,middle.value));
+                store(offset(parts,2*sizeof(void*)),load(Type::Ptr,last.value));
+                lower.hosted_text_call(*this,"Join",Type::Void,{result,parts,integer(Type::I64,3)},true);
                 return {"string",result};
             }
             auto left=concat_operand(a);
@@ -645,10 +645,15 @@ Value Builder::expression(const Expr& e){
             const auto optional=is_optional(left.type)?left:right;
             return {"bool",boolean(cmp(e.text=="=="?"eq":"ne",load(Type::I8,optional.value),integer(Type::I8,0)))};
         }
-        if (lower.options.optimize_loops && left.type == "string" && right.type == "string" &&
+        if (left.type == "string" && right.type == "string" &&
             (e.text == "==" || e.text == "!=")) {
             const auto same = string_equal(left.value,right.value);
             return {"bool", e.text == "==" ? same : instruction(Op::Xor,Type::I8,{same,integer(Type::I8,1)})};
+        }
+        if (compare && left.type=="string" && right.type=="string") {
+            const auto order = string_call("Compare","int",{left,right}).value;
+            const auto predicate = e.text=="<" ? "slt" : e.text=="<=" ? "sle" : e.text==">" ? "sgt" : "sge";
+            return {"bool",boolean(cmp(predicate,order,integer(Type::I32,0)))};
         }
         if(compare){auto common=common_numeric(left.type,right.type);if(!common.empty()){left=converted(std::move(left),common);right=converted(std::move(right),common);}else if(is_pointer(left.type)&&right.type=="null")right=converted(std::move(right),left.type);else if(left.type=="null"&&is_pointer(right.type))left=converted(std::move(left),right.type);
             const auto& layout=lower.layout(left.type);Reg result=0;
