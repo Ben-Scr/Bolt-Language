@@ -56,6 +56,7 @@ struct Function {
     Location at;
     bool exported = false;
     bool cold = false;
+    bool no_inline = false;
 };
 struct External {
     std::string name;

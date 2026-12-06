@@ -1,0 +1,39 @@
+import Bolt.Runtime
+
+static class Program {
+public:
+    void Main() {
+        Buffer<int> input;
+        input.Reserve(16384);
+        for (int i = 0; i < 16384; i++) input.Add((i * 17 + 5) & 65535);
+        Buffer<int> work;
+        work.Reserve(16384);
+        work.AppendBuffer(0, 16384, input);
+        ulong checksum = 0ul;
+        for (int pass = 0; pass < 524288; pass++) {
+#if BenchSelfAppend
+            int retained = 8192 + (pass & 1023);
+            int copied = 4096 + ((pass * 31) & 2047);
+#else
+            int retained = 2048 + (pass & 1023);
+            int copied = 8192 + ((pass * 31) & 2047);
+#endif
+            int offset = (pass * 13) & 2047;
+            work.Truncate(retained);
+            work[retained - 1] = pass;
+#if BenchSelfAppend
+            work[offset] = pass ^ 37;
+            work.AppendBuffer(offset, copied, work);
+#else
+            input[offset] = pass ^ 37;
+            work.AppendBuffer(offset, copied, input);
+#endif
+            for (int i = 0; i < 32; i++) {
+                int sample = (pass * 53 + i * 233) % work.Length;
+                checksum += (ulong)work[sample];
+            }
+        }
+        for (int i = 0; i < work.Length; i++) checksum += (ulong)work[i] * (ulong)(i + 1);
+        Print(checksum);
+    }
+}

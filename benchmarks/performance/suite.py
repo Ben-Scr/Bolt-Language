@@ -79,6 +79,7 @@ TUNED_REFERENCES = {
     "utf8-roundtrip-long-simd": "utf8-roundtrip-long",
     "utf8-roundtrip-long-known-edit": "utf8-roundtrip-long",
     "utf8-roundtrip-long-inplace": "utf8-roundtrip-long",
+    "utf8-roundtrip-long-inplace-changing": "utf8-roundtrip-long",
     "list-search-long-simd-unroll4": "list-search-long",
     "list-search-long-avx2": "list-search-long",
     "dictionary-string-long-cached": "dictionary-string-long",
@@ -87,6 +88,12 @@ TUNED_REFERENCES = {
     "dictionary-string-cached": "dictionary-string",
 }
 CASES.update({name: CASES[original] for name, original in TUNED_REFERENCES.items()})
+# Both controls append from Buffer<T>. One copies from a sibling, one from itself.
+APPEND_BUFFER_CONTROLS = {
+    "buffer-append-sibling-long": "5250829785890",
+    "buffer-append-self-long": "11175423191026",
+}
+CASES.update(APPEND_BUFFER_CONTROLS)
 DEFAULT_CASES = ("arithmetic", "pointers", "memory", "buffer")
 
 # The short controls expose process startup. The same sources with more
@@ -130,6 +137,7 @@ SUSTAINED_CASES = {
     "list-search-simd-unroll4": "2146697216",
     "utf8-roundtrip-simd": "1620154368",
     "utf8-roundtrip-long-inplace": "6611671922688",
+    "utf8-roundtrip-long-inplace-changing": "6611671922688",
     "float-parse": "11358106450416173224",
     "string-equality": "3996488",
     "struct-buffer": "90453590232",
@@ -194,9 +202,19 @@ def build(case, profile, cc, bolt, directory, args, *, collect_codegen=True):
         # Pass --cflag=-mavx2 (MSVC: --cflag=/arch:AVX2) on capable hosts.
         # The same C fixture also has a portable scalar path.
         fixture = "list-search-avx2"
+    if case in APPEND_BUFFER_CONTROLS:
+        fixture = "buffer-append"
     source = ROOT / "cases" / (fixture + extension)
     src = local / (case + extension)
     body = source.read_bytes()
+    if case == "utf8-roundtrip-long-inplace-changing":
+        # Change each position again on every complete pass through the 4096 offsets.
+        write_value = b"65 + (round & 15)"
+        if body.count(write_value) != 1:
+            raise ValueError(f"expected the UTF-8 write value in {source.name}")
+        body = body.replace(write_value, b"65 + ((round + (round >> 12)) & 15)")
+    if case == "buffer-append-self-long":
+        body = b"#define BenchSelfAppend\n" + body
     if avx_search and case == "list-search-u64":
         body = b"#define BENCH_WIDE_SEARCH 1\n" + body
     if getattr(args, "sustained", False):
@@ -232,6 +250,7 @@ def build(case, profile, cc, bolt, directory, args, *, collect_codegen=True):
             "utf8-roundtrip-long-simd": b"BENCH_UTF8_SIMD",
             "utf8-roundtrip-long-known-edit": b"BENCH_UTF8_KNOWN_EDIT",
             "utf8-roundtrip-long-inplace": b"BENCH_UTF8_INPLACE_EDIT",
+            "utf8-roundtrip-long-inplace-changing": b"BENCH_UTF8_INPLACE_EDIT",
             "list-search-long-simd-unroll4": b"BENCH_VECTOR_SEARCH",
             "dictionary-string-long-cached": b"BENCH_CACHED_HASH",
             "queue-worklist-long-ring": b"BENCH_RING_QUEUE",
@@ -440,7 +459,7 @@ def main():
     args = p.parse_args()
     selection = SUSTAINED_CASES if args.sustained else CASES
     if args.regular:
-        args.cases = [case for case in selection if case not in TUNED_REFERENCES]
+        args.cases = [case for case in selection if case not in TUNED_REFERENCES and case not in APPEND_BUFFER_CONTROLS]
     elif args.all or (args.sustained and args.cases is None):
         args.cases = list(selection)
     elif args.cases is None:

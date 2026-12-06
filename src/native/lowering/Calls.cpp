@@ -705,12 +705,18 @@ void Builder::truncate_plain(const Expr& e, Reg slot, Value retained) {
     call("br_collection",Type::Void,{context,site(),type(e.owner),slot,string(e.text),null(),argument,null()});
     jump(done); current = done;
 }
-// Append plain array elements directly into spare capacity. A nonempty valid
-// source range is live, while the destination starts at the first unused slot.
+// Distinct buffers own separate storage. For a self-append the checked source
+// range ends at or before the old count, where the destination begins.
 // The runtime handles growth, ownership, observed ranges and diagnostics.
-void Builder::append_plain_range(const Expr& e, Reg slot, Reg array, Reg index, Reg amount, std::size_t stride) {
+void Builder::append_range(const Expr& e, Reg slot, Reg source, Reg index, Reg amount, const std::string& element_type) {
+    const auto& element = lower.layout(element_type);
+    if (!lower.options.optimize_loops || lower.module.instrument_budget ||
+        (!native_abi::scalar_storage_kind(element.kind) && !element.plain_struct)) {
+        call("br_buffer_append",Type::Void,{context,site(),type(e.owner),slot,source,index,amount});
+        return;
+    }
     const auto inspect = block(), copy = block(), slow = block(), done = block();
-    const auto dst = load(Type::Ptr,slot), src = load(Type::Ptr,array);
+    const auto dst = load(Type::Ptr,slot), src = load(Type::Ptr,source);
     const auto observed = load(Type::I64,offset(context,offsetof(BrContext,active_ranges)),"execution context");
     const auto missing = instruction(Op::Or,Type::I32,{cmp("eq",dst,null()),cmp("eq",src,null())});
     branch(instruction(Op::Or,Type::I32,{missing,cmp("ne",observed,integer(Type::I64,0))}),slow,inspect);
@@ -727,12 +733,10 @@ void Builder::append_plain_range(const Expr& e, Reg slot, Reg array, Reg index, 
                                                               cmp("sgt",amount,integer(Type::I32,0))});
     branch(instruction(Op::And,Type::I32,{fits,positive_range}),copy,slow);
     current = copy;
-    const auto size = integer(Type::I64,stride);
+    const auto size = integer(Type::I64,element.size);
     const auto tail = instruction(Op::Offset,Type::Ptr,{load_sequence_data(dst),instruction(Op::Mul,Type::I64,{count,size})});
     const auto from = instruction(Op::Offset,Type::Ptr,{load_sequence_data(src),instruction(Op::Mul,Type::I64,{offset64,size})});
     const auto bytes = instruction(Op::Mul,Type::I64,{n,size});
-    // Both stores are live allocations. Even for a self-append the source
-    // ends before the first unused destination element.
     if (lower.core()) {
         const auto* memory = lower.program.find_class("Bolt.Runtime.MemoryOps");
         const auto* payload = find_method(*memory, "CopyPayload");
@@ -743,7 +747,7 @@ void Builder::append_plain_range(const Expr& e, Reg slot, Reg array, Reg index, 
     }
     store(count_slot,new_count,"sequence header"); jump(done);
     current = slow;
-    call("br_buffer_append",Type::Void,{context,site(),type(e.owner),slot,array,index,amount});
+    call("br_buffer_append",Type::Void,{context,site(),type(e.owner),slot,source,index,amount});
     jump(done); current = done;
 }
 
@@ -883,17 +887,13 @@ Value Builder::call_expr(const Expr& e){
             const auto count=converted(expression(*e.args[2]),"int");
             const auto input=expression(*e.args[3]);
             at=e.token.at;
-            call("br_buffer_append",Type::Void,{context,site(),type(e.owner),object,input.value,start.value,count.value});
+            append_range(e,object,input.value,start.value,count.value,types[0]);
             return {"void",0};
         }
         if(e.text=="AppendRange") {
             auto array=expression(*e.args[1]);auto offset=converted(expression(*e.args[2]),"int");auto count=converted(expression(*e.args[3]),"int");
             at=e.token.at;
-            const auto& element = lower.layout(types[0]);
-            if (lower.options.optimize_loops && !lower.module.instrument_budget &&
-                (native_abi::scalar_storage_kind(element.kind) || element.plain_struct))
-                append_plain_range(e,object,array.value,offset.value,count.value,element.size);
-            else call("br_buffer_append",Type::Void,{context,site(),type(e.owner),object,array.value,offset.value,count.value});
+            append_range(e,object,array.value,offset.value,count.value,types[0]);
             return {"void",0};
         }
         if(e.text=="Swap")params={e.owner+"&"};else if(e.text=="Insert")params={"int",types[0]};else if(e.text=="RemoveAt"||e.text=="Reserve"||e.text=="Truncate")params={"int"};else if(e.text=="TryDequeue")params={types[0]+"&"};else if(e.text=="TryGetValue")params={types[0],types[1]+"&"};else if(collection_kind(e.owner)=="Dictionary"&&(e.text=="Add"||e.text=="Set"))params={types[0],types[1]};else if(e.args.size()>1)params={types[0]};

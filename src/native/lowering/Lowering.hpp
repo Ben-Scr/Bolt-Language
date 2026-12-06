@@ -189,7 +189,7 @@ public:
     std::size_t paired_list_edit(const Stmt& block, std::size_t index);
     // A pure scalar calculation can retry its original statements on failure.
     std::optional<Label> guard_fallback;
-    void append_plain_range(const Expr&, Reg slot, Reg array, Reg index, Reg amount, std::size_t stride);
+    void append_range(const Expr&, Reg slot, Reg source, Reg index, Reg amount, const std::string& element_type);
     void truncate_plain(const Expr& e, Reg slot, Value retained);
     bool optimize_counted_loop(const Stmt&);
     bool queue_work_loop(const Stmt&, const Expr& limit);

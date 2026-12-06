@@ -639,6 +639,8 @@ void Lower::method(const Class& c,const Method& m) {
     // and the number of matches must not consume the application's JIT budget.
     const bool shared_strings = c.name=="Bolt.Runtime.StandaloneStrings" &&
                                 c.token.at.file=="<bolt-stdlib>/System/StandaloneStrings.bolt";
+    // Keep the copy fallback's managed temporaries out of the single-byte edit loop.
+    if (shared_strings && m.name=="CopyUtf8Edit") b.fn.no_inline=true;
     if (!core() && (shared_strings || (string_methods && (m.name=="MapCase" || m.name=="FindCaseMapping"))))
         b.unmetered=true;
     if (c.name=="Bolt.Runtime.IO.StreamTransfer" && c.token.at.file=="<bolt-stdlib>/System/IO/StreamTransfer.bolt") {

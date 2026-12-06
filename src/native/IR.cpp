@@ -530,6 +530,7 @@ done:
             auto file=md("!DIFile(filename: "+q(path)+", directory: \".\")");auto params=md("!{}");auto type=md("!DISubroutineType(types: !"+std::to_string(params)+")");scope=md("distinct !DISubprogram(name: "+q(f.display_name.empty()?f.name:f.display_name)+", linkageName: "+q(f.name)+", scope: !"+std::to_string(file)+", file: !"+std::to_string(file)+", line: "+std::to_string(std::max<std::size_t>(1,f.at.line))+", type: !"+std::to_string(type)+", scopeLine: "+std::to_string(std::max<std::size_t>(1,f.at.line))+", spFlags: DISPFlagDefinition, unit: !"+std::to_string(compile_unit)+")");}
         o<<")";
         if(release && f.cold) o<<" noinline cold";
+        else if(release && f.no_inline) o<<" noinline";
         if(captures_stack) o<<" uwtable";
         if(windows_freestanding){
             o<<" \"no-builtins\"";

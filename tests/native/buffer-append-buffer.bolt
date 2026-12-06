@@ -1,7 +1,53 @@
 import Bolt.Runtime
 import System
 public class Node { public: int Tag; Buffer<Node> Children; Node(int id){Tag=id;} }
+struct Pair { public: int X; int Y; }
 static class Program {
+    bool CheckedRange() {
+        Buffer<int> source, dest;
+        for (int i = 0; i < 8; i++) source.Add(10 + i);
+        dest.Reserve(16);
+        dest.Add(42);
+        dest.AppendBuffer(8, 0, source);
+        int caught = 0;
+        try { dest.AppendBuffer(-1, 1, source); } catch { caught++; }
+        try { dest.AppendBuffer(1, -1, source); } catch { caught++; }
+        try { dest.AppendBuffer(7, 2, source); } catch { caught++; }
+        try { dest.AppendBuffer(9, 0, source); } catch { caught++; }
+        if (caught != 4 || dest.Length != 1 || dest[0] != 42) return false;
+
+        try { for (int item : dest) { dest.AppendBuffer(1, 2, source); } } catch { caught++; }
+        if (caught != 5 || dest.Length != 3 || dest[1] != 11 || dest[2] != 12) return false;
+        try { for (int item : dest) { dest.AppendBuffer(0, 1, dest); } } catch { caught++; }
+        if (caught != 6 || dest.Length != 4 || dest[3] != 42) return false;
+
+        int seen = 0;
+        for (int item : source) { dest.AppendBuffer(0, 1, source); seen++; }
+        return seen == 8 && dest.Length == 12 && dest[11] == 10;
+    }
+
+    bool CopyRecords() {
+        Buffer<Pair> dest, source;
+        dest.Reserve(160);
+        source.Reserve(100);
+        for (int i = 0; i < 75; i++) {
+            Pair item;
+            item.X = i + 7;
+            item.Y = i * 3;
+            source.Add(item);
+        }
+        for (int count = 1; count <= 65; count++) {
+            dest.Clear();
+            dest.AppendBuffer(3, count, source);
+            dest.AppendBuffer(0, count, dest);
+            for (int i = 0; i < count; i++)
+                if (dest[i].X != i + 10 || dest[i + count].Y != (i + 3) * 3) return false;
+        }
+        source[3].X = -1;
+        dest[0].Y = -1;
+        return dest[0].X == 10 && dest[65].Y == 9;
+    }
+
 public:
     int Main() {
         Buffer<int> a; a.Reserve(2); a.Add(4); a.Add(9); a.AppendBuffer(0,2,a);
@@ -15,6 +61,8 @@ public:
         if(tree[0].Children[0].Tag != 33) return 4;
         Buffer<string> names; names.Add("a"); names.Add("b"); Buffer<string> copy;
         copy.AppendBuffer(1,1,names); names[1]="changed"; if(copy[0]!="b")return 5;
+        if (!CheckedRange()) return 6;
+        if (!CopyRecords()) return 7;
         Print("append buffer OK"); return 0;
     }
 }
