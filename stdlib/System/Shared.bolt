@@ -10,12 +10,14 @@ public:
     T* Pointer = null;
     ~SharedCell() {
         if (Pointer == null) return;
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
+        PortableOwnership.DestroyOwned((byte*)Pointer);
+#else
 #if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
         ExecutionMemory.Relinquish((byte*)Pointer);
-#elif Android || IOS || Web
-        PortableOwnership.Relinquish((byte*)Pointer);
 #endif
         delete Pointer;
+#endif
     }
 }
 
@@ -29,7 +31,7 @@ private:
 #if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
         ExecutionMemory.Claim((byte*)result);
         ExecutionMemory.Claim((byte*)payload);
-#elif Android || IOS || Web
+#elif BoltCppCompatibility || Android || IOS || Web
         try { PortableOwnership.Claim((byte*)payload); }
         catch { delete result; delete payload; throw; }
 #endif

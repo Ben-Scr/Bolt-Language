@@ -1,4 +1,4 @@
-#if Android || IOS || Web
+#if !BoltStandaloneCore && (Android || IOS || Web)
 namespace Bolt.Runtime;
 
 // PMR and SDK values share one resource identity. Its adapter owns the backing

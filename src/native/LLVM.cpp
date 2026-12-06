@@ -1,3 +1,4 @@
+#include "PortableTarget.hpp"
 #include "LLVMObject.hpp"
 #include <cstdlib>
 #include <cstring>
@@ -57,6 +58,7 @@ std::string host_target() {
 #endif
 }
 std::string aot_target(const std::string& requested) {
+    if (const auto* target=portable_target(requested))return requested==target->alias?std::string(target->triple):requested;
     const auto host=host_target();
     if(requested.empty() || requested=="host" || requested==host)return host;
 #if defined(__APPLE__)
@@ -214,7 +216,7 @@ public:
         version=std::to_string(major)+"."+std::to_string(minor)+"."+std::to_string(patch);
         // Initialize the supported targets when present. The selected target must
         // be supported by the actual LLVM library; no unsupported host fallback.
-        for(const char* arch:{"X86","AArch64","RISCV"})for(const char* part:{"TargetInfo","Target","TargetMC","AsmPrinter","AsmParser"}) {
+        for(const char* arch:{"X86","AArch64","RISCV","ARM","WebAssembly"})for(const char* part:{"TargetInfo","Target","TargetMC","AsmPrinter","AsmParser"}) {
             auto n="LLVMInitialize"+std::string(arch)+part;
 #ifdef _WIN32
             auto p=GetProcAddress(static_cast<HMODULE>(library),n.c_str());
@@ -259,7 +261,11 @@ struct Build {
                 api.LLVMTargetMachineOptionsSetRelocMode(settings,2);
                 machine=api.LLVMCreateTargetMachineWithOptions(target,triple.c_str(),settings);
                 api.LLVMDisposeTargetMachineOptions(settings);
-            } else machine=api.LLVMCreateTargetMachine(target,triple.c_str(),"generic","",opt.release?3:0,2,0);
+            } else {
+                const bool wasm_threads=triple.starts_with("wasm64-") && api.LLVMGetNamedFunction(module,"pthread_create");
+                machine=api.LLVMCreateTargetMachine(target,triple.c_str(),"generic",
+                    wasm_threads?"+atomics,+bulk-memory":"",opt.release?3:0,2,0);
+            }
             if(!machine)throw std::runtime_error("LLVM could not create a target machine for "+triple);
             api.LLVMSetTarget(module,triple.c_str());auto layout=api.LLVMCreateTargetDataLayout(machine);auto dl=api.LLVMCopyStringRepOfTargetData(layout);
             api.LLVMSetDataLayout(module,dl);api.LLVMDisposeMessage(dl);api.LLVMDisposeTargetData(layout);

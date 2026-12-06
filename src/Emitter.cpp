@@ -10,6 +10,7 @@
 #include <limits>
 #include <sstream>
 #include <map>
+#include <set>
 #include <functional>
 namespace bolt {
     namespace {
@@ -219,6 +220,30 @@ namespace bolt {
             }
             std::string arena_owner_type() const { return portable_arena() ? "bolt_exported_arena" : "bolt::memory::Arena"; }
 
+            const Class* portable_ownership() const {
+                const auto* c=program.find_class("Bolt.Runtime.PortableOwnership");
+                return c && c->token.at.file=="<bolt-stdlib>/System/PortableOwnership.bolt" && emitted_class(*c) ? c : nullptr;
+            }
+            std::string heap_new(const std::string& type,const std::string& arguments) const {
+                const auto value=cpp_type(type);
+                const auto expression="new "+value+"("+arguments+")";
+                if(!portable_ownership())return expression;
+                // The class and its bases may have different addresses. Register every
+                // permitted pointer conversion while the complete object is alive.
+                std::string types=value;
+                std::set<std::string> seen;
+                std::function<void(const std::string&)> collect=[&](const std::string& name) {
+                    if(!seen.insert(name).second)return;
+                    const auto* c=program.find_class(name);
+                    if(c && !c->is_struct) {
+                        if(name!=type || c->is_interface)types+=", "+class_type(name);
+                        if(!c->base.empty())collect(c->base);
+                        for(const auto& iface:c->interfaces)collect(iface);
+                    }
+                };
+                collect(type);
+                return "bolt::portable_ownership::track<"+types+">("+expression+", bolt_register_allocation)";
+            }
             std::string construct(const Expr& e,bool allocate) {
                 const auto t=allocate?element_type(e.type):e.type;
                 const auto* c=program.find_class(t);
@@ -233,7 +258,7 @@ namespace bolt {
                 } else for(std::size_t i=allocate?0:1;i<e.args.size();++i)types.push_back(t);
                 auto passed=add_arguments(body,e.args,allocate?0:1,types,constants);
                 if(allocate&&e.arena)return body+"return bolt::native::arena_new<"+cpp_type(t)+">(b_arena"+(passed.empty()?"":", "+passed)+"); }())";
-                return body+"return "+(allocate?"new ":"")+cpp_type(t)+"("+passed+"); }())";
+                return body+"return "+(allocate?heap_new(t,passed):cpp_type(t)+"("+passed+")")+"; }())";
             }
             std::string thread_method(const std::string& name,const char* owner="Bolt.Runtime.ThreadKernel") const {
                 const auto* type=program.find_class(owner);
@@ -531,20 +556,14 @@ namespace bolt {
                     if(m.name=="Cancel")return block_expression("void",body+thread_method("Release")+"(static_cast<"+class_type("Bolt.Runtime.ThreadResource")+"*>(b_arg0));");
                     if(m.name=="Entry")return std::string("reinterpret_cast<void*>(&bolt_thread_entry)");
                 }
-                if(!e.callback_method.empty()) {
+                if(e.owner=="Bolt.Runtime.ThreadCallback" && !e.callback_method.empty()) {
                     const auto& callback=*method_by_id(*program.find_class(e.callback_owner),e.callback_method);
-                    if(e.owner=="Bolt.Runtime.ThreadCallback") {
-                        // Capture copies the original job into its final storage once.
-                        const auto job=cpp_type(m.specialization_types.at(0));
-                        const auto state=class_type("Bolt.Runtime.ThreadResource");
-                        body+="auto invoke=+[]("+state+"*,std::uint8_t* value){ reinterpret_cast<"+job+"*>(value)->"+method_name(callback)+"(); }; ";
-                        return block_expression(cpp_type(m.type),body+"return "+thread_method("Capture")+
-                            "(bolt::native::erased_descriptor<"+job+">(),reinterpret_cast<std::uint8_t*>(const_cast<"+job+"*>(&b_arg0)),reinterpret_cast<void*>(invoke));");
-                    }
-                    const auto component=cpp_type(generic_args(e.owner).front());
-                    const auto capture=m.name=="ConnectRef"?"b_handler = &b_arg0":"b_handler = std::move(b_arg0)";
-                    const auto access=m.name=="ConnectRef"?"b_handler->":"b_handler.";
-                    return block_expression(cpp_type(m.type), body+"return b_receiver.Connect(["+capture+"](bolt::library::ecs::Registry& b_registry, bolt::library::ecs::Entity b_entity, "+component+"& b_component) mutable { "+access+method_name(callback)+"(b_registry,b_entity,b_component); });");
+                    // Capture copies the original job into its final storage once.
+                    const auto job=cpp_type(m.specialization_types.at(0));
+                    const auto state=class_type("Bolt.Runtime.ThreadResource");
+                    body+="auto invoke=+[]("+state+"*,std::uint8_t* value){ reinterpret_cast<"+job+"*>(value)->"+method_name(callback)+"(); }; ";
+                    return block_expression(cpp_type(m.type),body+"return "+thread_method("Capture")+
+                        "(bolt::native::erased_descriptor<"+job+">(),reinterpret_cast<std::uint8_t*>(const_cast<"+job+"*>(&b_arg0)),reinterpret_cast<void*>(invoke));");
                 }
                 return block_expression(cpp_type(m.type), body+"return "+callee+"("+args+");");
             }
@@ -1159,10 +1178,10 @@ namespace bolt {
                 --indent;line("};");--indent;line("} // namespace bolt::native");line(generated_namespace());++indent;
             }
             void struct_interface_adapters() {
-                bool any=false;for(const auto& c:program.classes)any|=c.is_struct&&!c.interfaces.empty()&&!c.is_native;
+                bool any=false;for(const auto& c:program.classes)any|=emitted_class(c)&&c.is_struct&&!c.interfaces.empty()&&!c.is_native;
                 if(!any)return;
                 --indent;line("} // namespace bolt_generated");line("namespace bolt::native {");++indent;line("using namespace bolt_generated;");
-                for(const auto& c:program.classes)if(c.is_struct&&!c.interfaces.empty()&&!c.is_native&&(c.generic_parameters.empty()&&c.pack_parameter.empty())) {
+                for(const auto& c:program.classes)if(emitted_class(c)&&c.is_struct&&!c.interfaces.empty()&&!c.is_native&&(c.generic_parameters.empty()&&c.pack_parameter.empty())) {
                     std::vector<std::string> interfaces;
                     std::function<void(const std::string&)> collect=[&](const std::string& name){
                         if(std::find(interfaces.begin(),interfaces.end(),name)!=interfaces.end())return;
@@ -1194,7 +1213,7 @@ namespace bolt {
                 // The Itanium C++ ABI omits ordinary return types from symbol names.
                 // Reject older library layouts even for a factory with no parameters.
                 if(program.library_mode || !program.external_sources.empty())
-                    return "namespace bolt_generated::inline abi_v4 {";
+                    return "namespace bolt_generated::inline abi_v5 {";
                 return "namespace bolt_generated {";
             }
             bool dependency_class(const Class& c) const {
@@ -1368,7 +1387,7 @@ namespace bolt {
                 line("#include <bolt/API.hpp>");
                 line("#include <bolt/native/Jit.hpp>");
                 line("#include <bolt/Path.hpp>");
-                if(!program.cpp_features.empty())line("#include <bolt/library/Library.hpp>");
+                if(!program.cpp_features.empty())line("#include <bolt/library/GeneratedLibrary.hpp>");
                 // Header names are preprocessor tokens: UTF-8 bytes and native
                 // path separators must reach the driver without string-literal escapes.
                 for(const auto& header:program.cpp_headers) {
@@ -1385,8 +1404,16 @@ namespace bolt {
                 line("#if defined(_WIN32) && defined(BOLT_SHARED_LIBRARY)");
                 line("#define BOLT_PROJECT_EXPORT __declspec(dllexport)");
                 line("#else");line("#define BOLT_PROJECT_EXPORT");line("#endif");
+                // A host may link several script archives with renamed generated namespaces.
+                if(const auto* state=program.find_class("Ecs.State"); state && emitted_class(*state) &&
+                   state->token.at.file=="<bolt-stdlib>/System/Ecs.bolt")
+                    line("#include <bolt/detail/EcsWorld.h>");
                 line(generated_namespace());
                 ++indent;
+                const auto* registry=portable_ownership();
+                const auto* publish=registry ? find_method(*registry,"Register") : nullptr;
+                if(publish && concrete(*publish))
+                    line("inline void bolt_register_allocation(std::uint8_t**, std::int32_t, std::uint8_t*);");
                 line("template<class T> inline bolt::native::String primitive_text(const T& value) { return bolt::native::text(value); }");
                 primitive_text_overloads(false);
                 for(const auto& c:program.classes)if(emitted_class(c)&&(c.generic_parameters.empty()&&c.pack_parameter.empty())&&!c.is_native){
@@ -1522,6 +1549,9 @@ namespace bolt {
                     if(c.is_interface)interface_wrapper(c);
                     if(c.name=="System.IStringable")primitive_adapter(c);
                 }
+                if(publish && concrete(*publish))
+                    line("inline void bolt_register_allocation(std::uint8_t** aliases, std::int32_t count, std::uint8_t* destructor) { "+
+                         class_type(registry->name)+"::"+method_name(*publish)+"(aliases, count, destructor); }");
                 primitive_text_overloads(true);
                 if (const auto* lock=program.find_class("Bolt.Runtime.LockStorage"); lock && emitted_class(*lock)) {
                     const auto storage=class_type(lock->name);
@@ -1545,7 +1575,10 @@ namespace bolt {
                         field_initializer=true;
                         auto init=f.initializer?cast_to(f.type,expression(*f.initializer)):default_value(f.type);
                         if(f.initializer)source(f.initializer->token);
-                        line(body_prefix(c)+cpp_type(f.type)+"& "+class_type(c.name)+"::"+field_name(f.name)+"() { static "+cpp_type(f.type)+" value = "+init+"; return value; }");
+                        const bool world=c.name=="Ecs.State" && f.name=="nextWorld" && c.token.at.file=="<bolt-stdlib>/System/Ecs.bolt";
+                        const auto body=world ? std::string("return bolt_ecs_world_counter;")
+                                              : "static "+cpp_type(f.type)+" value = "+init+"; return value;";
+                        line(body_prefix(c)+cpp_type(f.type)+"& "+class_type(c.name)+"::"+field_name(f.name)+"() { "+body+" }");
                         field_initializer=false;
                     }
                     line((c.is_global?std::string("inline "):body_prefix(c))+"void "+class_type(c.name)+"::bolt_internal_initialize() {");
@@ -1590,6 +1623,12 @@ namespace bolt {
                     }else line(body_prefix(c,&m)+cpp_type(m.type)+" "+class_type(c.name)+"::"+method_name(m)+"("+parameters(m)+")"+accessor_const(m)+" {");
                     ++indent;
                     if(c.name=="Bolt.Runtime.PortableOwnership" && c.token.at.file=="<bolt-stdlib>/System/PortableOwnership.bolt" &&
+                       m.name=="InvokeDestructor"){
+                        const auto& op=m.parameters[0]; const auto& address=m.parameters[1];
+                        line("bolt::portable_ownership::destroy("+local_name(op.local_id,op.name)+", "+local_name(address.local_id,address.name)+");");
+                        --indent;line("}");continue;
+                    }
+                    if(c.name=="Bolt.Runtime.PortableOwnership" && c.token.at.file=="<bolt-stdlib>/System/PortableOwnership.bolt" &&
                        (m.name=="Gates" || m.name=="Heads")){
                         line(std::string("return bolt::portable_ownership::")+(m.name=="Gates"?"gates;":"heads;"));
                         --indent;line("}");continue;
@@ -1598,7 +1637,7 @@ namespace bolt {
                        m.specialization_types.size()==1 && (m.name=="Copy" || m.name=="Address")){
                         const auto& value=m.parameters.front();
                         const auto argument=local_name(value.local_id,value.name);
-                        if(m.name=="Copy") line("return new "+cpp_type(m.specialization_types.front())+"("+argument+");");
+                        if(m.name=="Copy") line("return "+heap_new(m.specialization_types.front(),argument)+";");
                         else line("return static_cast<std::uint8_t*>(const_cast<void*>(static_cast<const void*>(&"+argument+")));");
                         --indent;line("}");
                         continue;

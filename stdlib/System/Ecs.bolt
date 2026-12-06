@@ -1,9 +1,12 @@
-#if BoltStandaloneCore || !BoltCppCompatibility
 import System
 import System.Memory
 import System.Collections.Generic
 import Bolt.Runtime
 namespace Ecs;
+
+#if BoltStandaloneCore && (Android || IOS || Web)
+[Native("bolt_aot_ecs_world")] extern "C" ulong* WorldCounter();
+#endif
 
 // ECS policy is ordinary Bolt code. Only allocation, typed storage and value
 // lifetime use the same compiler primitives as other source-authored libraries.
@@ -119,7 +122,9 @@ public:
 }
 public struct State {
 private:
+#if !BoltStandaloneCore || !(Android || IOS || Web)
     static ulong nextWorld;
+#endif
 public:
     ulong World;
     // Capacity and logical length are separate: Create writes reserved slots
@@ -138,11 +143,16 @@ public:
     int Iterators=0;
     int Dispatch=0;
     State() {
-        ulong observed=Bolt.Runtime.AtomicOps.Load(nextWorld);
+#if BoltStandaloneCore && (Android || IOS || Web)
+        ulong& counter=*WorldCounter();
+#else
+        ulong& counter=nextWorld;
+#endif
+        ulong observed=Bolt.Runtime.AtomicOps.Load(counter);
         while(true) {
             if(observed==ulong.MaxValue) throw OverflowException("ECS world identity exhausted.");
             ulong next=observed+1ul;
-            ulong actual=Bolt.Runtime.AtomicOps.Cas(nextWorld,observed,next);
+            ulong actual=Bolt.Runtime.AtomicOps.Cas(counter,observed,next);
             if(actual==observed) { World=next; return; }
             observed=actual;
         }
@@ -460,73 +470,3 @@ public:
 private:
     Registry(Shared<State> value) { state=value; }
 }
-#else
-namespace Ecs;
-[Native("bolt::library::ecs::Entity")] public struct Entity {
-public:
-    const uint Index;
-    const uint Generation;
-    string ToString();
-}
-[Native("bolt::library::ecs::ComponentSignal")] public class ComponentSignal<T> {
-public:
-    ulong Connect<H>(H handler);
-    ulong ConnectRef<H>(H& handler);
-    bool Disconnect(ulong token);
-    void Clear();
-    [NativeProperty("Count")] const int Count;
-}
-[Native("bolt::library::ecs::Components")] public class Components {
-public:
-    T& Get<T>();
-    T* TryGet<T>();
-    [NativePack(1)] bool Has<T...>();
-    bool IsValid();
-}
-[Native("bolt::library::ecs::Row")] public class Row : Components {
-public:
-    [NativeProperty("Entity")] const Entity Entity;
-}
-[Native("bolt::library::ecs::Query")] public class Query {
-public:
-    [NativePack(1)] Query With<T...>();
-    [NativePack(1)] Query Without<T...>();
-    ComponentQuery WithoutEntity();
-    Query Stable();
-    [NativeProperty("Count")] const long Count;
-    bool IsEmpty();
-}
-[Native("bolt::library::ecs::ComponentQuery")] public class ComponentQuery {
-public:
-    [NativePack(1)] ComponentQuery With<T...>();
-    [NativePack(1)] ComponentQuery Without<T...>();
-    ComponentQuery WithoutEntity();
-    ComponentQuery Stable();
-    [NativeProperty("Count")] const long Count;
-    bool IsEmpty();
-}
-[Native("bolt::library::ecs::Registry")] public class Registry {
-public:
-    Registry();
-    void Reserve(long capacity);
-    Entity Create();
-    [NativePack(1)] Entity Create<T...>();
-    void Destroy(Entity entity);
-    bool IsValid(Entity entity);
-    long GetEntityCount();
-    [NativeProperty("EntityCount")] const long EntityCount;
-    T& Add<T>(Entity entity);
-    T& Add<T>(Entity entity, const T& initialValue);
-    [NativePack(2)] Row Add<T...>(Entity entity);
-    T& Get<T>(Entity entity);
-    [NativePack(2)] Row Get<T...>(Entity entity);
-    T* TryGet<T>(Entity entity);
-    T& GetOrAdd<T>(Entity entity);
-    [NativePack(1)] bool Has<T...>(Entity entity);
-    [NativePack(1)] void Remove<T...>(Entity entity);
-    ComponentSignal<T> OnAdd<T>();
-    [NativePack] Query Query<T...>();
-    void Clear();
-    void Reset();
-}
-#endif

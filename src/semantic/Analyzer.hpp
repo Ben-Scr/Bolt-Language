@@ -161,6 +161,7 @@ private:
     static std::string signature(const Method& m);
     void native_headers(const std::vector<Attribute>& attrs);
     void mark_type(std::string t);
+    void mark_portable_ownership_method(std::string_view name);
     void mark_native_string_method(std::string_view name);
     void require_primitive_formatter(const Expr& value);
     void prepare_method(Class& c,Method& m);

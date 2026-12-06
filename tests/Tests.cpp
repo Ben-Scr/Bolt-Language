@@ -333,6 +333,28 @@ int main() {
                       "Web file moves require hard-link support");
         }
     });
+    test("portable-ecs-runs-source-registry-and-callbacks", [] {
+        const auto source=R"(
+            import Ecs
+            struct Position { public: int X; }
+            class Observer { public: void OnAdd(Registry& r, Entity e, Position& p) { p.X=7; } }
+            static class Program {public: int Main(){
+                Registry r; Observer observer; r.OnAdd<Position>().ConnectRef(observer);
+                Entity e=r.Create<Position>();
+                for(row : r.Query<Position>().Stable()) row.Get<Position>().X++;
+                return r.Get<Position>(e).X;
+            }})";
+        for(const auto& [platform,arch] : std::vector<std::pair<std::string,std::string>>{
+                {"Android","ARM32"},{"Android","X86"},{"Android","ARM64"},{"Android","X64"},
+                {"IOS","ARM64"},{"IOS","X64"},{"Web","WASM64"}}) {
+            const auto program=bolt::compile_source(source,"portable-ecs.bolt",true,
+                {platform,arch,"Release",{{"BoltCppCompatibility",true}}});
+            const auto code=bolt::emit_mobile_cpp(program);
+            check(code.find("bolt::library::ecs::")==code.npos && code.find("bM_GetEnumerator")!=code.npos &&
+                  code.find("bM_Publish")!=code.npos && code.find("return bolt_ecs_world_counter;")!=code.npos,
+                  platform+" must export the source ECS query, signal and shared world identities");
+        }
+    });
     test("portable-workers-use-source-execution-context", [] {
         const auto source=R"(
             import System.Threading

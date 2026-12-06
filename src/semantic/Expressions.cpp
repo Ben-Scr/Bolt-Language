@@ -300,15 +300,12 @@ void Analyzer::expression(Expr& e,bool callee,const std::string& expected,bool a
             }else if(args.size()>1)throw Error(e.token.at,"scalar allocation expects zero or one argument", "BLT2000");
             else if(args.size()==1)convertible(t,*args[0]);
             e.type=t+"*";
+            if(!e.arena)mark_portable_ownership_method("Register");
         }
     }else if(e.kind==K::Delete) {
         expression(*e.args[0]);narrow(*e.args[0]);
         if(!is_pointer(e.args[0]->type)||element_type(e.args[0]->type)=="void")throw Error(e.token.at,"delete requires a typed pointer", "BLT2000");
-        if(auto* registry=find_class("Bolt.Runtime.PortableOwnership"); registry &&
-           registry->token.at.file=="<bolt-stdlib>/System/PortableOwnership.bolt"){
-            mark_type(registry->name);
-            for(auto& method:registry->methods)if(method.name=="CheckDelete")method.referenced=true;
-        }
+        mark_portable_ownership_method("CheckDelete");
         e.type="void";
     } else if(e.kind==K::Index) {
         auto& base=*e.args[0];

@@ -81,36 +81,27 @@ struct DispatchTable {
     const DispatchTable* parent=nullptr;
 };
 static_assert(offsetof(DispatchTable,count)==8 && offsetof(DispatchTable,boxed)==16 && offsetof(DispatchTable,borrowed_struct)==17 && offsetof(DispatchTable,parent)==24);
-struct RecordField {
-    std::size_t offset;
-    BrType* type;
-    std::uint64_t scalar_bytes;
-    std::uint8_t text, thread;
-};
-static_assert(sizeof(RecordField)==32 && offsetof(RecordField,text)==24 && offsetof(RecordField,thread)==25);
-struct BrType {
+struct BrType : BrHostedTypeHeader {
     DispatchTable dispatch;
     std::unique_ptr<ReflectedType> metadata;
     ReflectedType& get_metadata(){if(!metadata)metadata=std::make_unique<ReflectedType>();return *metadata;}
     std::string name;
-    std::int32_t kind;
-    std::size_t size;
     std::size_t rank=0;
-    BrType* base=nullptr;
-    std::vector<RecordField> fields;
-    BrType* key=nullptr;
+    std::vector<BrRecordField> fields;
     BrType* value=nullptr;
     void (*initialize)(BrContext*,void*)=nullptr;
     void (*destructor)(BrContext*,void*)=nullptr;
     void (*copy_construct)(BrContext*,void*,const void*)=nullptr;
-    std::size_t marker=static_cast<std::size_t>(-1);
     std::vector<void*> methods;
     void (*format)(BrContext*,void*,void*)=nullptr;
     void (*retain_resource)(BrContext*,void*)=nullptr, (*release_resource)(BrContext*,void*)=nullptr;
+    void* (*stage_box)(BrContext*,const char*,BrType*,BrType*,const void*,void*,std::uint8_t)=nullptr;
+    void (*release_box)(BrContext*,void*)=nullptr;
     BrContext* context=nullptr;
     std::uint8_t (*equal_value)(BrContext*,const void*,const void*)=nullptr;
     std::uint64_t (*hash_value)(BrContext*,const void*)=nullptr;
 };
+static_assert(offsetof(BrType,size)==0);
 namespace {
 using namespace bolt::native_abi;
 struct Box;
@@ -407,7 +398,9 @@ struct Box {
 // Interface storage is [static interface descriptor, owning Box*]. References
 // may point directly at a concrete class instead; all interface operations accept both.
 Box* interface_box(const void* p){return read<Box*>(static_cast<const std::byte*>(p)+8);}
-static_assert(offsetof(Box,type)==0 && offsetof(Box,inline_storage)==8 && offsetof(Box,large)==40);
+static_assert(offsetof(Box,type)==offsetof(BrHostedInterfaceBox,descriptor) &&
+              offsetof(Box,inline_storage)==offsetof(BrHostedInterfaceBox,inline_payload) &&
+              offsetof(Box,large)==offsetof(BrHostedInterfaceBox,large_payload));
 struct CaptureBox : Box {
     std::atomic<std::size_t> references{1};
     CaptureBox(BrType* t,const void* value):Box(t,value){}
@@ -423,7 +416,12 @@ std::pair<BrType*,const void*> unwrapped(BrType* t,const void* p){
         }
         if(dynamic)t=dynamic;
         if(interface_view && t->kind==Struct)return {t,read<const void*>(static_cast<const std::byte*>(p)+8)};
-        if(t->kind==Interface){auto* value=interface_box(p);if(!value)throw std::runtime_error("uninitialized interface value");return {value->type,value->data()};}
+        if(t->kind==Interface){
+            auto* header=reinterpret_cast<const std::byte*>(interface_box(p));
+            if(!header)throw std::runtime_error("uninitialized interface value");
+            auto* large=read<const void*>(header+offsetof(BrHostedInterfaceBox,large_payload));
+            return {read<BrType*>(header),large ? large : header+offsetof(BrHostedInterfaceBox,inline_payload)};
+        }
     }
     return {t,p};
 }
@@ -757,7 +755,9 @@ void drop(BrType* t,void* p)noexcept{
     case String:Text::destroy(read<Text*>(p));break;
     case Interface:
         if(auto* boxed=interface_box(p)) {
-            if(bolt::capture_cell_type(t->name)) {
+            if(t->release_box)
+                bolt::native_backend::detail::call_generated(t->release_box,active_worker_context?active_worker_context:t->context,boxed);
+            else if(bolt::capture_cell_type(t->name)) {
                 auto* cell=static_cast<CaptureBox*>(boxed);
                 if(cell->references.fetch_sub(1,std::memory_order_acq_rel)==1)delete cell;
             }else bolt::memory::destroy(boxed);
@@ -818,6 +818,12 @@ void clone(BrType* t,void* dest,const void* src,bolt::memory::Arena* owner){
     case Arena:throw std::runtime_error("arena owners cannot be copied");
     case String:if(auto* p=read<Text*>(src))write(dest,p->clone(owner));break;
     case Interface:{
+        if(t->stage_box){
+            auto* c=active_worker_context?active_worker_context:t->context;
+            auto* box=bolt::native_backend::detail::call_generated(t->stage_box,c,nullptr,t,t,src,owner,bolt::capture_cell_type(t->name));
+            if(c->failed)throw std::runtime_error("interface value copy failed");
+            write(dest,t);write(static_cast<std::byte*>(dest)+8,box);break;
+        }
         Box* boxed;
         if(bolt::capture_cell_type(t->name)&&read<BrType*>(src)==t) {
             auto* cell=static_cast<CaptureBox*>(interface_box(src));
@@ -1363,7 +1369,8 @@ std::int32_t br_memory_compare(BrContext* c, const char* site, const std::uint8_
 std::uint32_t br_abi_version() noexcept {return bolt::native_abi::LegacyVersion;}
 std::int32_t br_supports_abi(std::uint32_t required) noexcept {
     return required==bolt::native_abi::LegacyVersion || required==bolt::native_abi::TextStorageVersion ||
-           required==bolt::native_abi::ObjectStorageVersion || required==bolt::native_abi::Version;
+           required==bolt::native_abi::ObjectStorageVersion || required==bolt::native_abi::OwnershipVersion ||
+           required==bolt::native_abi::Version;
 }
 #if defined(BOLT_WINDOWS_AOT_RUNTIME)
 // Individual entries let the COFF linker discard unused adapters and their dependencies.
@@ -1594,7 +1601,17 @@ BrType* br_type(BrContext* c,const char* name,std::int32_t kind,std::uint64_t by
     state.type_addresses.insert(state.types.back().get());
     out=state.types.back().get();
 });return out;}
-void br_field(BrContext* c,BrType* t,std::uint64_t offset,BrType* field)noexcept{checked(c,nullptr,[&]{if(!t||!field||offset>t->size||field->size>t->size-offset)throw std::runtime_error("invalid native field layout");t->fields.push_back({static_cast<std::size_t>(offset),field,scalar_storage_kind(field->kind)?field->size:0,static_cast<std::uint8_t>(field->kind==String),static_cast<std::uint8_t>(field->kind==SharedResource && field->name=="Bolt.Runtime.ThreadHandle")});});}
+void br_field(BrContext* c,BrType* t,std::uint64_t offset,BrType* field) noexcept {
+    checked(c,nullptr,[&]{
+        if(!t || !field || offset>t->size || field->size>t->size-offset)
+            throw std::runtime_error("invalid native field layout");
+        t->fields.push_back({static_cast<std::size_t>(offset),field,scalar_storage_kind(field->kind)?field->size:0,
+            static_cast<std::uint8_t>(field->kind==String),
+            static_cast<std::uint8_t>(field->kind==SharedResource && field->name=="Bolt.Runtime.ThreadHandle")});
+        t->record_fields=t->fields.data();
+        t->field_count=t->fields.size();
+    });
+}
 void br_elements(BrContext* c,BrType* t,BrType* key,BrType* value)noexcept{checked(c,nullptr,[&]{t->key=key;t->value=value;});}
 void br_initializer(BrContext* c,BrType* t,void* fn)noexcept{checked(c,nullptr,[&]{t->initialize=reinterpret_cast<void(*)(BrContext*,void*)>(fn);});}
 void br_virtual(BrContext* c,BrType* t,std::int32_t slot,void* fn)noexcept{checked(c,nullptr,[&]{if(slot<0)throw std::runtime_error("invalid native virtual slot");if(t->methods.size()<=static_cast<std::size_t>(slot))t->methods.resize(static_cast<std::size_t>(slot)+1);t->methods[static_cast<std::size_t>(slot)]=fn;t->dispatch.methods=t->methods.data();t->dispatch.count=t->methods.size();});}
@@ -1608,6 +1625,12 @@ void* br_dispatch(BrContext* c,const char* site,void* self,std::int32_t slot)noe
     result=t->methods[static_cast<std::size_t>(slot)];
 });return result;}
 void br_box(BrContext* c,const char* site,BrType* target,void* dest,BrType* source,const void* value)noexcept{checked(c,site,[&]{
+    if(target->stage_box){
+        auto* box=bolt::native_backend::detail::call_generated(target->stage_box,c,site,target,source,value,
+            bolt::memory::owner_of(dest),bolt::capture_cell_type(target->name));
+        if(c->failed)return;
+        drop(target,dest);write(dest,target);write(static_cast<std::byte*>(dest)+8,box);return;
+    }
     if(bolt::capture_cell_type(target->name)) {
         CaptureBox* boxed;
         if(source->kind==Interface&&read<BrType*>(value)==target) {
@@ -1647,6 +1670,15 @@ void* br_new(BrContext* c,const char* site,BrType* t)noexcept{
         catch(...){::operator delete(p);throw;}
         result=p;
     });
+    return result;
+}
+void br_interface_hooks(BrType* type,void* stage,void* release) noexcept {
+    type->stage_box=reinterpret_cast<decltype(type->stage_box)>(stage);
+    type->release_box=reinterpret_cast<decltype(type->release_box)>(release);
+}
+void* br_allocate_in_arena(BrContext* c,const char* site,void* arena,std::uint64_t bytes) noexcept {
+    void* result=nullptr;
+    checked(c,site,[&]{result=bolt::memory::allocate_bytes(static_cast<bolt::memory::Arena*>(arena),bytes,alignof(std::uint64_t));});
     return result;
 }
 void* br_allocate_owned(BrContext* c,const char* site,const void* dest,std::uint64_t minimum,std::uint64_t* reserved,std::uint64_t* in_arena) noexcept {
@@ -2235,7 +2267,7 @@ std::vector<native_backend::Symbol> symbols(){std::vector<native_backend::Symbol
 S(br_math_atan);S(br_math_exp);S(br_math_log);S(br_math_log2);S(br_math_log10);S(br_math_sin);S(br_math_cos);
 S(br_buffer_reserve);S(br_value_clone_owned);S(br_value_relocate);
 S(br_arena_attach);S(br_arena_view);S(br_arena_backing);S(br_arena_release_backing);S(br_arena_error);
-S(br_sequence_allocate);S(br_drop_incomplete);S(br_install_heap);S(br_object_error);S(br_dispatch_table);S(br_record_fields);S(br_heap_foreign);S(br_abandon_arena);
+S(br_sequence_allocate);S(br_drop_incomplete);S(br_install_heap);S(br_object_error);S(br_dispatch_table);S(br_record_fields);S(br_interface_hooks);S(br_allocate_in_arena);S(br_heap_foreign);S(br_abandon_arena);
 S(br_allocate_owned);S(br_free_owned);S(br_storage_owner);S(br_storage_changed);S(br_range_check);S(br_string_data);S(br_string_at);S(br_replace_utf8_edits);S(br_edit_utf8_byte);S(br_concat_parts);S(br_append_room);S(br_string_view);
 S(br_context_child);S(br_context_activate);S(br_context_registry);S(br_type_size);S(br_context_cleanup);S(br_shared_hooks);S(br_destructor);S(br_copy_constructor);S(br_allocation_owner);S(br_new_failed);S(br_base);S(br_raise);S(br_pending_type);S(br_exception_match);S(br_catch_begin);S(br_catch_end);S(br_rethrow);S(br_error_suspend);S(br_error_restore);S(br_reflected_type);S(br_reflected_field);S(br_reflected_method);S(br_serialization_method);S(br_reflection);S(br_tree_object);S(br_library_schema);S(br_process_arguments);S(br_arguments);S(br_range);S(br_range_next);S(br_abi_version);S(br_supports_abi);S(br_library);S(br_create);S(br_destroy);S(br_finish);S(br_process_exit);S(br_fail);S(br_frame);S(br_tick);S(br_enter);S(br_leave);S(br_project_bind);S(br_project_lookup);S(br_type);S(br_field);S(br_elements);S(br_initializer);S(br_virtual);S(br_dispatch);S(br_box);S(br_unbox);S(br_formatter);S(br_value_contract);S(br_memory_copy);S(br_memory_move);S(br_memory_set);S(br_memory_compare);S(br_zero);S(br_drop);S(br_reset);S(br_copy);S(br_new);S(br_arena_create);S(br_arena_action);S(br_arena_stat);S(br_arena_new);S(br_delete);S(br_string);S(br_text);S(br_concat);S(br_compare);S(br_write);S(br_read);S(br_count);S(br_capacity);S(br_value_hash);S(br_cast);S(br_parse);S(br_try_parse);S(br_array);S(br_array_shape);S(br_array_length);S(br_array_index);S(br_index);S(br_key);S(br_buffer_append);S(br_collection);S(br_runtime);
 #undef S

@@ -25,7 +25,66 @@ private static class HostedDispatch {
         if (box == null) Report(site, 8);
         return box;
     }
+    byte* AllocateBox(byte* site, byte* arena, ulong size) { return null; }
+    void FreeBox(byte* box) {}
+    void ClonePayload(byte* site, byte* type, byte* dest, byte* source, byte* owner) {}
+    void DropPayload(byte* type, byte* value) {}
+    bool Failed() { return false; }
+    byte* ArenaOf(byte* value) { return null; }
+    byte* Payload(byte* box) {
+        byte* large=*((byte**)&box[40]);
+        return large==null ? &box[8] : large;
+    }
 public:
+    // The leading descriptor, inline payload and large-payload pointer retain
+    // the layout used by legacy dispatchers. New boxes have a reference count
+    // at offset 48. A large payload follows in the same allocation.
+    byte* StageBox(byte* site,byte* target,byte* source,byte* value,byte* arena,bool shared) {
+        HostedTypeHeader* t=(HostedTypeHeader*)source;
+        if(t->kind==7 || t->kind==13 || t->kind==15) {
+            byte* actual=*((byte**)value);
+            if(t->kind==13 && actual!=source) {
+                if(actual==null) { Report(site,8); return null; }
+                if(Registered(actual)==null) { Report(site,6); return null; }
+            }
+            if(actual!=null)t=(HostedTypeHeader*)actual;
+            if(t->kind==19)value=*((byte**)&value[8]);
+            if(t->kind==13) {
+                byte* old=*((byte**)&value[8]);
+                if(shared && source==target && actual==target) {
+                    if(old!=null)AtomicOps.Add(*((ulong*)&old[48]),1ul);
+                    return old;
+                }
+                if(old==null) { Report(site,8); return null; }
+                t=*((HostedTypeHeader**)old); value=Payload(old);
+            }
+        }
+        ulong bytes=56ul;
+        if(t->size>32ul) {
+            if(t->size>ulong.MaxValue-bytes) { Report(site,0); return null; }
+            bytes+=t->size;
+        }
+        byte* box=AllocateBox(site,shared ? null : arena,bytes);
+        if(box==null)return null;
+        *((HostedTypeHeader**)box)=t; *((ulong*)&box[48])=1ul;
+        *((byte**)&box[40])=t->size>32ul ? &box[56] : null;
+        ClonePayload(site,(byte*)t,Payload(box),value,box);
+        if(Failed()) { FreeBox(box); return null; }
+        return box;
+    }
+    void ReleaseBox(byte* box) {
+        if(box!=null && AtomicOps.Add(*((ulong*)&box[48]),ulong.MaxValue)==1ul) {
+            DropPayload(*((byte**)box),Payload(box));
+            FreeBox(box);
+        }
+    }
+    void BoxValue(byte* site,byte* target,byte* dest,byte* source,byte* value,bool shared) {
+        byte* next=StageBox(site,target,source,value,ArenaOf(dest),shared);
+        if(Failed())return;
+        byte* old=*((byte**)&dest[8]);
+        *((byte**)dest)=target; *((byte**)&dest[8])=next;
+        ReleaseBox(old);
+    }
     int MatchException(byte* target) {
         DispatchTable* actual = Pending();
         if (actual == null) return 0;
@@ -60,10 +119,7 @@ public:
         if (!table->boxed) return self;
         byte* box = Box(site, self);
         if (box == null) return null;
-        // The type precedes the 32-byte inline payload. Larger boxes have an
-        // external payload immediately after it (asserted by the native ABI).
-        byte* large = *((byte**)&box[40]);
-        return large == null ? &box[8] : large;
+        return Payload(box);
     }
 }
 #endif

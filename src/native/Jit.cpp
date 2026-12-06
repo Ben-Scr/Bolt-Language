@@ -1,4 +1,5 @@
 #include "JitCall.hpp"
+#include "Lower.hpp"
 #include "../RuntimeInternal.hpp"
 #include <bolt/native/Jit.hpp>
 #include <bolt/native/ABI.hpp>
@@ -31,8 +32,69 @@ struct InheritedExecutionGuard {
     ~InheritedExecutionGuard(){inherited_execution=std::move(previous);}
 };
 
+void* host_symbol(const std::string& name) {
+#ifdef _WIN32
+    const auto kernel=GetModuleHandleW(L"kernel32.dll");
+    if(!kernel){const auto error=GetLastError();throw std::runtime_error("cannot resolve Windows extern C symbols: kernel32.dll is unavailable (Win32 error "+std::to_string(error)+")");}
+    auto address=GetProcAddress(kernel,name.c_str());
+    if(!address) {
+        const auto ntdll=GetModuleHandleW(L"ntdll.dll");
+        if(ntdll)address=GetProcAddress(ntdll,name.c_str());
+    }
+    if(!address) {
+        // Secure random uses the Windows CNG API directly. Keep bcrypt.dll
+        // loaded for the process lifetime so JIT code can call its symbol.
+        static const HMODULE bcrypt=LoadLibraryW(L"bcrypt.dll");
+        if(bcrypt)address=GetProcAddress(bcrypt,name.c_str());
+    }
+    if(!address) {
+        static const HMODULE winsock=LoadLibraryExW(L"ws2_32.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if(winsock)address=GetProcAddress(winsock,name.c_str());
+    }
+    if(!address){const auto error=GetLastError();throw std::runtime_error("unresolved Windows extern C symbol '"+name+"' in kernel32.dll/ntdll.dll/bcrypt.dll/ws2_32.dll (Win32 error "+std::to_string(error)+")");}
+    return reinterpret_cast<void*>(address);
+#else
+#ifdef BOLT_LINUX_MUSL
+    if (name == "bolt_diagnostic_backtrace") {
+        return reinterpret_cast<void*>(&bolt_diagnostic_backtrace);
+    }
+#endif
+    dlerror();
+    const auto address=dlsym(RTLD_DEFAULT,name.c_str());
+    const auto* error=dlerror();
+    if(error||!address)throw std::runtime_error("unresolved extern C symbol '"+name+"' in the host process: "+(error?std::string(error):std::string("symbol address is null")));
+    return address;
+#endif
+}
+
 using native_backend::detail::call_generated;
 }
+int run_standalone_jit(const ir::Module& module,const JitOptions& options,const std::function<void()>& before_run) {
+    if(!module.runtime_free_entry || !module.instrument_budget)
+        throw std::runtime_error("JIT requires a verified, instrumented entry point");
+    native_backend::Options settings;
+    settings.release=options.release;
+    settings.debug_symbols=!options.release;
+    settings.llvm_library=options.llvm_library;
+    std::vector<native_backend::Symbol> symbols;
+    for(const auto& external:module.externals){
+        if(!external.foreign)throw std::runtime_error("unresolved runtime service: "+external.name);
+        symbols.push_back({external.name.c_str(),host_symbol(external.name)});
+    }
+    auto image=options.backend=="fast"?native_backend::fast_jit(module,symbols,settings):
+                                       native_backend::llvm_jit(module,symbols,settings);
+    using Entry=std::int32_t(*)(std::int32_t,const char* const*);
+    const auto entry=reinterpret_cast<Entry>(image->symbol("bolt_program_entry"));
+    std::vector<const char*> argv{"bolt"};
+    for(const auto& argument:options.arguments)argv.push_back(argument.c_str());
+    if(argv.size()>static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
+        throw std::runtime_error("too many JIT arguments");
+    const auto argc=static_cast<std::int32_t>(argv.size());
+    argv.push_back(nullptr);
+    before_run();
+    return call_generated(entry,argc,argv.data());
+}
+
 struct NativeProgram::Impl {
     JitOptions options;
     // Symbol stores a borrowed name pointer. Keep these strings unchanged and
@@ -85,42 +147,8 @@ struct NativeProgram::Impl {
                 symbols.push_back({foreign_names.back().c_str(),reinterpret_cast<void*>(binding->second)});
                 continue;
             }
-#ifdef _WIN32
-            const auto kernel=GetModuleHandleW(L"kernel32.dll");
-            if(!kernel){const auto error=GetLastError();throw std::runtime_error("cannot resolve Windows extern C symbols: kernel32.dll is unavailable (Win32 error "+std::to_string(error)+")");}
-            auto address=GetProcAddress(kernel,external.name.c_str());
-            if(!address) {
-                const auto ntdll=GetModuleHandleW(L"ntdll.dll");
-                if(ntdll)address=GetProcAddress(ntdll,external.name.c_str());
-            }
-            if(!address) {
-                // Secure random uses the Windows CNG API directly. Keep bcrypt.dll
-                // loaded for the process lifetime so JIT code can call its symbol.
-                static const HMODULE bcrypt=LoadLibraryW(L"bcrypt.dll");
-                if(bcrypt)address=GetProcAddress(bcrypt,external.name.c_str());
-            }
-            if(!address) {
-                static const HMODULE winsock=LoadLibraryExW(L"ws2_32.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
-                if(winsock)address=GetProcAddress(winsock,external.name.c_str());
-            }
-            if(!address){const auto error=GetLastError();throw std::runtime_error("unresolved Windows extern C symbol '"+external.name+"' in kernel32.dll/ntdll.dll/bcrypt.dll/ws2_32.dll (Win32 error "+std::to_string(error)+")");}
             foreign_names.push_back(external.name);
-            symbols.push_back({foreign_names.back().c_str(),reinterpret_cast<void*>(address)});
-#else
-#ifdef BOLT_LINUX_MUSL
-            if (external.name == "bolt_diagnostic_backtrace") {
-                foreign_names.push_back(external.name);
-                symbols.push_back({foreign_names.back().c_str(), reinterpret_cast<void*>(&bolt_diagnostic_backtrace)});
-                continue;
-            }
-#endif
-            dlerror();
-            const auto address=dlsym(RTLD_DEFAULT,external.name.c_str());
-            const auto* error=dlerror();
-            if(error||!address)throw std::runtime_error("unresolved extern C symbol '"+external.name+"' in the host process: "+(error?std::string(error):std::string("symbol address is null")));
-            foreign_names.push_back(external.name);
-            symbols.push_back({foreign_names.back().c_str(),address});
-#endif
+            symbols.push_back({foreign_names.back().c_str(),host_symbol(external.name)});
         }
         if(recipe) {
             *recipe=native_backend::fast_recipe(module,symbols,settings);

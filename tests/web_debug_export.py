@@ -2,19 +2,25 @@
 """Build and run a debuggable Web export from an installed Bolt SDK."""
 import argparse
 import hashlib
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 from urllib.parse import quote, unquote
 
-SOURCE = """import System.IO
+SOURCE = """import System
+import System.IO
 import System.Memory
 public static class Program {
 public:
-    int Main() {
+    int Main(string[] args) {
+        if (args.Length != 1 || args[0] != "Funke 🌍") return 1;
+        if (DateTime.Today.Hour != 0 || DateTime.UtcNow.Year < 2020) return 5;
         Arena region = Arena.Fixed(32);
         int* score = new(region) int(42);
         Owner<int> owned(*score);
@@ -38,12 +44,38 @@ public:
 }
 """
 
+
+def run_browser(browser, output):
+    page = output.with_name("run-browser.html")
+    page.write_text("""<!doctype html><meta charset="utf-8"><body><script type="module">
+        import initialize from %s;
+        const lines = [];
+        const app = await initialize({print: line => lines.push(line)});
+        document.body.textContent = JSON.stringify([app.callMain(["Funke 🌍"]), lines]);
+        </script></body>""" % json.dumps("./" + quote(output.name)), encoding="utf-8")
+    handler = partial(SimpleHTTPRequestHandler, directory=str(page.parent))
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/{page.name}"
+            result = subprocess.run([browser, "--headless", "--no-sandbox", "--disable-gpu",
+                                     "--disable-dev-shm-usage", "--dump-dom", "--virtual-time-budget=30000",
+                                     url], check=True, capture_output=True, text=True, timeout=45)
+            assert '<body>[0,["42"]]</body>' in result.stdout, result.stdout
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sdk", type=Path)
     parser.add_argument("--bolt", default=os.environ.get("BOLT_COMPILER", "bolt"))
+    parser.add_argument("--backend", choices=("auto", "llvm", "cpp"), default="llvm")
     parser.add_argument("--emxx", default=os.environ.get("EMXX", "em++"))
     parser.add_argument("--node", default="node")
+    parser.add_argument("--browser", help="optionally run the exported module in headless Chromium")
     args = parser.parse_args()
     sdk = args.sdk.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="bolt-web-debug-") as folder:
@@ -52,7 +84,7 @@ def main():
         source.write_text(SOURCE, encoding="utf-8")
         output = root / "web output" / ("Schritt #1 50% " + "ä" * 22 + ".mjs")
         command = [sys.executable, str(sdk / "bolt-web-build.py"), str(source), "-o", str(output),
-                   "--bolt", args.bolt, "--emxx", args.emxx, "--debug"]
+                   "--backend", args.backend, "--bolt", args.bolt, "--emxx", args.emxx, "--debug"]
         subprocess.run(command, check=True)
         wasm = output.with_suffix(".wasm")
         source_map = wasm.with_suffix(".wasm.map")
@@ -82,18 +114,21 @@ def main():
             const initialize = (await import(pathToFileURL(process.argv[1]))).default;
             const output = [];
             const app = await initialize({print: line => output.push(line)});
-            assert.equal(app.callMain([]), 0);
+            assert.equal(app.callMain(["Funke 🌍"]), 0);
             assert.deepEqual(output, ['42']);
             const requested = [];
             const custom = await initialize({print: () => {}, locateFile(name) {
                 requested.push(name);
                 return pathToFileURL(process.argv[2]).href;
             }});
-            assert.equal(custom.callMain([]), 0);
+            assert.equal(custom.callMain(["Funke 🌍"]), 0);
             assert.deepEqual(requested, [basename(process.argv[2])]);
         """
         subprocess.run([args.node, "--input-type=module", "-e", script, str(output), str(wasm),
                         "./" + quote(source_map.name, safe="")], check=True)
+        if args.browser:
+            run_browser(args.browser, output)
+
         def hashes():
             return [hashlib.sha256(p.read_bytes()).digest() for p in (output, wasm, source_map)]
         original = hashes()
@@ -113,7 +148,7 @@ def main():
         console = output.parent / "console.mjs"
         console_source = Path(__file__).resolve().parent / "portable/console.bolt"
         subprocess.run([sys.executable, str(sdk / "bolt-web-build.py"), str(console_source),
-                        "--sdk", str(sdk), "--bolt", args.bolt, "--emxx", args.emxx,
+                        "--sdk", str(sdk), "--backend", args.backend, "--bolt", args.bolt, "--emxx", args.emxx,
                         "-o", str(console)], check=True)
         # Emscripten's Node TTY supplies stdin and publishes complete UTF-8 lines.
         console_runner = console.with_name("run-console.mjs")
@@ -130,11 +165,11 @@ def main():
         threaded = output.parent / "threaded.mjs"
         threading_source = Path(__file__).resolve().parent / "native/runtime-free-threading.bolt"
         subprocess.run([sys.executable, str(sdk / "bolt-web-build.py"), str(threading_source),
-                        "--sdk", str(sdk), "--bolt", args.bolt, "--emxx", args.emxx,
+                        "--sdk", str(sdk), "--backend", args.backend, "--bolt", args.bolt, "--emxx", args.emxx,
                         "--workers", "8", "-o", str(threaded)], check=True)
         runner = threaded.with_name("run-threaded.mjs")
         runner.write_text("import make from './threaded.mjs';\n"
-                          "const app = await make();\nprocess.exit(app.callMain([]));\n",
+                          "const app = await make();\nconst status = app.callMain([]); process.exit(Number.isInteger(status) ? status : 1);\n",
                           encoding="utf-8")
         subprocess.run([args.node, str(runner)], check=True, timeout=45)
     print("PASS Web debug export, source paths, execution, rollback and owned map cleanup")

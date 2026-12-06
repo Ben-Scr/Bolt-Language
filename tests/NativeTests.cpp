@@ -42,7 +42,7 @@ int main(){
     test("binary-writer-extension-preserves-library-schema",[]{
         check(br_abi_version()==native_abi::LegacyVersion && br_supports_abi(native_abi::Version) &&
               br_supports_abi(native_abi::LegacyVersion) && br_supports_abi(native_abi::TextStorageVersion) &&
-              br_supports_abi(native_abi::ObjectStorageVersion) && !br_supports_abi(native_abi::Version+1),
+              br_supports_abi(native_abi::ObjectStorageVersion) && br_supports_abi(native_abi::OwnershipVersion) && !br_supports_abi(native_abi::Version+1),
               "native runtime layout version negotiation");
         check(native_abi::library_schema()==0xdfea8f549e9aa4fcull,"old hosted executables would reject the extended runtime");
         check(native_abi::library_operation("bolt::platform::WriterLease::WriteRaw(System.IO.Stream,string)->void")==391 &&
@@ -90,13 +90,13 @@ int main(){
             for(const auto& block:fn.blocks) for(const auto& op:block.code)
                 if(op.op==ir::Op::Call) calls.insert(op.text);
         for(const auto* name:{"HostedObjectHeap.Create","HostedObjectHeap.Delete","HostedDispatch.Method",
-                             "HostedDispatch.Unbox","HostedRecords.Assign","HostedRecords.Drop"}) {
+                             "HostedDispatch.Unbox","HostedDispatch.BoxValue","HostedRecords.Assign","HostedRecords.Drop"}) {
             const auto display=std::string("Bolt.Runtime.")+name;
             check(std::any_of(module.functions.begin(),module.functions.end(),[&](const auto& fn){
                 return fn.display_name==display && calls.contains(fn.name);
             }),"missing direct call to "+display);
         }
-        for(const auto* name:{"br_new","br_delete","br_dispatch","br_unbox"})
+        for(const auto* name:{"br_new","br_delete","br_dispatch","br_unbox","br_box"})
             check(!calls.contains(name),std::string("object operation still calls ")+name);
     });
     test("worker-entry-uses-bolt-lifetime-and-fault-handling",[]{

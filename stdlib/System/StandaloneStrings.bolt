@@ -15,7 +15,7 @@ public:
     }
     string FloatText(double value, int precision) { return FloatFormatting.Format(value,precision); }
     string[] Arguments(int count,byte** argv) {
-#ifdef Windows
+#if Windows && !BoltStandaloneJit
         ushort** wide=Bolt.Runtime.StandaloneWindows.Arguments(Bolt.Runtime.StandaloneWindows.CommandLine(),&count);
         if(wide==null)throw SystemException("Cannot read process arguments.");
         try {
@@ -24,11 +24,16 @@ public:
             return result;
         } finally {Bolt.Runtime.StandaloneWindows.FreeArguments(wide);}
 #else
-        string[] result=new string[count<=1 ? 0 : count-1];
-        for(int i=1;i<count;i++){
+#if Android || IOS
+        int first=0;
+#else
+        int first=1;
+#endif
+        string[] result=new string[count<=first ? 0 : count-first];
+        for(int i=first;i<count;i++){
             byte* data=argv[i];ulong n=StandaloneCore.CLength(data),at=0ul;
             while(at<n)Decode(data,n,at);
-            result[i-1]=NativeString.FromUtf8(data,n);
+            result[i-first]=NativeString.FromUtf8(data,n);
         }
         return result;
 #endif

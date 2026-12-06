@@ -1,58 +1,99 @@
-#if Android || IOS || Web
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
 import System
 namespace Bolt.Runtime;
 
-// The exported script modules in one linked application share these buckets.
-// Nodes contain two native pointers (payload, next), including on 32-bit targets.
+// Script archives rename their generated classes independently. These tables
+// contain only native pointer words so modules can look up one another's entries.
+// An allocation stores [address, destructor, owned flag, end of aliases] followed
+// by one [address, allocation, next in bucket] entry per distinct base address.
 static class PortableOwnership {
     static ulong* Gates() { return null; }
     static byte** Heads() { return null; }
     static uint Bucket(const byte* value) {
-        ulong address = MemoryOps.Address(value) >> 3;
+        ulong address=MemoryOps.Address(value) >> 3;
         return (uint)((address ^ (address >> 17)) & 255ul);
     }
-    static void Lock(uint index) {
-        while (AtomicOps.Cas(Gates()[index], 0ul, 1ul) != 0ul) {}
-    }
-    static void Unlock(uint index) { AtomicOps.Exchange(Gates()[index], 0ul); }
-    static byte** Find(uint index, const byte* value) {
-        byte** link = &Heads()[index];
-        while (*link != null) {
-            byte** node = (byte**)*link;
-            if (node[0] == value) break;
-            link = &node[1];
+    static void Lock() { while (AtomicOps.Cas(Gates()[0],0ul,1ul)!=0ul) {} }
+    static void Unlock() { AtomicOps.Exchange(Gates()[0],0ul); }
+    static byte** Find(const byte* value) {
+        byte** link=&Heads()[Bucket(value)];
+        while(*link!=null) {
+            byte** alias=(byte**)*link;
+            if(alias[0]==value)break;
+            link=&alias[2];
         }
         return link;
     }
+    static byte** Allocation(const byte* value) {
+        byte** alias=(byte**)*Find(value);
+        return alias==null ? null : (byte**)alias[1];
+    }
 public:
-    // The caller owns the fresh payload until registration succeeds.
+    static void Register(byte** addresses,int count,byte* destructor) {
+        ulong bytes=(4ul+3ul*(ulong)count)*(ulong)sizeof(byte*);
+        byte** group=(byte**)ResourceStorage.Allocate(bytes);
+        if(group==null)throw OutOfMemoryException("Cannot register a live allocation.");
+        group[0]=addresses[0]; group[1]=destructor;
+        byte** first=&group[4], end=first;
+        for(int i=0;i<count;i++) {
+            bool known=false;
+            for(byte** p=first;p!=end;p=&p[3])if(p[0]==addresses[i])known=true;
+            if(!known) { end[0]=addresses[i]; end[1]=(byte*)group; end=&end[3]; }
+        }
+        group[3]=(byte*)end;
+        Lock();
+        for(byte** p=first;p!=end;p=&p[3]) {
+            uint bucket=Bucket(p[0]);
+            p[2]=Heads()[bucket]; Heads()[bucket]=(byte*)p;
+        }
+        Unlock();
+    }
     static void Claim(byte* value) {
-        byte** node = (byte**)ResourceStorage.Allocate(2ul * (ulong)sizeof(byte*));
-        if (node == null) throw OutOfMemoryException("Cannot register an owned allocation.");
-        uint index = Bucket(value);
-        node[0] = value;
-        Lock(index);
-        node[1] = Heads()[index];
-        Heads()[index] = (byte*)node;
-        Unlock(index);
+        Lock();
+        byte** group=Allocation(value);
+        bool available=group!=null && group[2]==null;
+        if(available)group[2]=(byte*)group;
+        Unlock();
+        if(!available)throw InvalidOperationException("Invalid allocation ownership transfer.");
     }
     static void Relinquish(byte* value) {
-        if (value == null) return;
-        uint index = Bucket(value);
-        Lock(index);
-        byte** link = Find(index,value);
-        byte** node = (byte**)*link;
-        if (node != null) *link = node[1];
-        Unlock(index);
-        ResourceStorage.Free((byte*)node);
+        if(value==null)return;
+        Lock();
+        byte** group=Allocation(value);
+        bool owned=group!=null && group[2]!=null;
+        if(owned)group[2]=null;
+        Unlock();
+        if(!owned)throw InvalidOperationException("Invalid allocation ownership transfer.");
     }
-    static void CheckDelete(const byte* value) {
-        if (value == null) return;
-        uint index = Bucket(value);
-        Lock(index);
-        bool owned = *Find(index,value) != null;
-        Unlock(index);
-        if (owned) throw InvalidOperationException("Release the owner before deleting its payload.");
+    static void CheckDelete(const byte* value,byte*& address,byte*& destructor) {
+        Take(value,false,address,destructor);
+    }
+    // Reset and final shared release remove an owned payload under the same
+    // lock as the owner check. A borrower never observes a transient raw root.
+    static void DestroyOwned(byte* value) {
+        if(value==null)return;
+        byte* address=null, destructor=null;
+        Take(value,true,address,destructor);
+        InvokeDestructor(destructor,address);
+    }
+private:
+    static void InvokeDestructor(byte* destructor,byte* address) {}
+    static void Take(const byte* value,bool owned,byte*& address,byte*& destructor) {
+        Lock();
+        byte** group=Allocation(value);
+        if(group==null) {
+            Unlock();
+            throw InvalidOperationException("delete requires a live allocation created with new; an arena allocation is released by Reset or Dispose.");
+        }
+        if((group[2]!=null)!=owned) {
+            Unlock();
+            if(owned)throw InvalidOperationException("Invalid allocation ownership transfer.");
+            throw InvalidOperationException("Release the owner before deleting its payload.");
+        }
+        address=group[0]; destructor=group[1];
+        for(byte** p=&group[4];(byte*)p!=group[3];p=&p[3])*Find(p[0])=p[2];
+        Unlock();
+        ResourceStorage.Free((byte*)group);
     }
 }
 #endif

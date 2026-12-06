@@ -3,15 +3,21 @@ namespace Bolt.Runtime.HostTime;
 
 // These names refer to the target SDK's C types. In particular time_t and
 // the fields in timespec need not have the same widths across hosted ABIs.
+#ifndef BoltStandaloneCore
 [Native("time_t")]
+#endif
 public enum TimeValue : long { Zero = 0 }
+#ifndef BoltStandaloneCore
 [Native("timespec")]
+#endif
 public struct ClockSample
 {
 public:
     long tv_sec, tv_nsec;
 }
+#ifndef BoltStandaloneCore
 [Native("tm")]
+#endif
 public struct Calendar
 {
 public:
@@ -19,10 +25,22 @@ public:
     long tm_gmtoff;
 }
 
+#ifdef BoltStandaloneCore
+[Native("bolt_aot_clock")]
+#else
 [Header("time.h"), Native("clock_gettime")]
+#endif
 extern "C" int ReadClock(int clock, ClockSample* sample);
+#ifdef BoltStandaloneCore
+[Native("bolt_aot_localtime")]
+#else
 [Header("time.h"), Native("localtime_r")]
+#endif
 extern "C" Calendar* LocalTime(TimeValue* stamp, Calendar* calendar);
+#ifdef BoltStandaloneCore
+[Native("bolt_aot_mktime")]
+#else
 [Header("time.h"), Native("mktime")]
+#endif
 extern "C" long MakeTime(Calendar* calendar);
 #endif

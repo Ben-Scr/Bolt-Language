@@ -21,7 +21,7 @@ public:
         return StandaloneCore.ValidText(StandaloneCore.Ptr(Address<string>(value), 0ul));
     }
 #endif
-#if BoltCppCompatibility || Android || IOS || Web
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
     // The export constructs T directly using its generated copy constructor.
     T* Copy<T>(const T& value) { return null; }
 #else

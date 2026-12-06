@@ -108,6 +108,16 @@ def main():
         passed('object-only code generation does not require the runtime shared library or linker')
         for engine,available in [('fast',fast), ('llvm',llvm)]:
             if available:
+                jit_source=tmp/'ClosedJit.bolt'
+                jit_source.write_text('static class Program{public:int Main(string[] args){Print(args[0]);return 17;}}')
+                r=run('run',jit_source,'--no-runtime','--jit','--backend',engine,'--','Grüße 😀')
+                assert r.returncode==17 and r.stdout=='Grüße 😀\n',(engine,r.stdout,r.stderr)
+                jit_source.write_text('static class Program{public:void Main(){for(;;){}}}')
+                r=run('run',jit_source,'--no-runtime','--jit','--backend',engine,'--steps','40')
+                assert r.returncode==1 and 'runtime instruction budget exceeded' in r.stderr,(engine,r.stderr)
+                jit_source.write_text('static class Program{public:void Recur(){Recur();} void Main(){Recur();}}')
+                r=run('run',jit_source,'--no-runtime','--jit','--backend',engine)
+                assert r.returncode==1 and 'runtime call-depth limit exceeded' in r.stderr,(engine,r.stderr)
                 r=run('run',ROOT/'tests/native/hosted-owner.bolt','--jit','--backend',engine)
                 assert r.returncode==0 and r.stdout=='owner payload retired\n', (engine,r.stdout,r.stderr)
                 r=run('run',ROOT/'tests/native/shared-ownership.bolt','--jit','--backend',engine)
@@ -121,6 +131,15 @@ def main():
         passed('Hosted owners deep-copy, release, roll back failed assignments and reclaim remaining payloads')
         passed('Hosted heap growth, failed construction and record copy rollback preserve object lifetimes')
         passed('Hosted arrays unwind partial constructors and arena growth raises OutOfMemoryException')
+        if fast:
+            native=tmp/('fast-source.exe' if os.name=='nt' else 'fast-source')
+            for fixture,expected in [('shared-ownership','shared cycle reclaimed\n'),('runtime-free-threading',''),
+                                     ('runtime-free-memory-ecs',''),('runtime-free-collection-values','')]:
+                r=run('compile',ROOT/f'tests/native/{fixture}.bolt','--backend','fast','--no-debug-info','-o',native)
+                assert r.returncode==0,(fixture,r.stderr)
+                r=run('run',ROOT/f'tests/native/{fixture}.bolt','--backend','fast','--no-compile','--no-runtime','-o',native)
+                assert r.returncode==0 and r.stdout==expected,(fixture,r.returncode,r.stdout,r.stderr)
+            passed('Fast AOT selects the source runtime and its saved executables pass the dependency check')
         if llvm:
             ecs=tmp/('ecs.exe' if os.name=='nt' else 'ecs')
             r=run('run',ROOT/'tests/native/runtime-free-memory-ecs.bolt','--release','--require-native','-o',ecs)

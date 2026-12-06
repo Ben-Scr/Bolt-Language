@@ -16,10 +16,10 @@ private static class HostedBufferStorage {
     ulong Capacity(HostedBufferHeader* h) { return h == null ? 0ul : h->Capacity; }
 
     // These operations cross into the allocator or the dynamic element's
-    // registered copy, relocation and destruction callbacks.
+    // registered copy and destruction callbacks.
     void ReserveStorage(byte* site, byte* type, byte* slot, byte* owner, ulong capacity, bool snapshot) {}
     void Clone(byte* site, byte* element, byte* dest, byte* source, byte* owner) {}
-    void Relocate(byte* element, byte* dest, byte* source) {}
+    void Relocate(byte* element, byte* dest, byte* source) { HostedRecords.MoveChild(element,dest,source); }
     void Drop(byte* type, byte* value) {}
     byte* ArenaOf(byte* slot) { return null; }
     void Changed(byte* slot) {}

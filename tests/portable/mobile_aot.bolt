@@ -1,6 +1,14 @@
 #if Android || IOS
 import System
 import System.Memory
+import Ecs
+public interface IResource {int Read();}
+public class Resource : IResource {
+public:
+    static int Drops;
+    int Read() {return 7;}
+    ~Resource() {Drops++;}
+}
 public struct PointerRecord { public: byte Tag; int* Address; double Offset; }
 public struct DoubleRecord { public: byte Tag; double Number; }
 public static class Program {
@@ -16,10 +24,26 @@ public:
         int* released = copy.Release();
         if (released == borrowed || *released != Calls+1) return false;
         delete released;
+        try { delete released; return false; } catch (InvalidOperationException& error) {}
+        int before=Resource.Drops;
+        Resource* item=new Resource(); IResource* view=item;
+        if(view->Read()!=7)return false;
+        delete view;
+        if(Resource.Drops!=before+1)return false;
+        try {delete item;return false;} catch(InvalidOperationException& error) {}
         Shared<int> shared(23), alias=shared;
         try { delete alias.Borrow(); return false; } catch (InvalidOperationException& error) {}
         alias.Get()++;
         return shared.Get()==24;
+    }
+    static bool CheckEcs() {
+        Registry world, other;
+        Entity e=world.Create<int>();
+        if(!world.Has<int>(e) || other.IsValid(e))return false;
+        world.Get<int>(e)=41;
+        for(row : world.Query<int>().Stable()) row.Get<int>()++;
+        try {world.Reserve(2147483648l);return false;} catch(ArgumentOutOfRangeException& error) {}
+        return world.EntityCount==1l && world.Get<int>(e)==42;
     }
     static long* WriteTo(Arena& destination,long value) {
         return new(destination) long(value);
@@ -53,6 +77,7 @@ public:
         if (args.Length != 1 || args[0] != "Funke 🌍") return 5;
         if (!CheckOwnership()) return 8;
         if (!CheckArena()) return 9;
+        if (!CheckEcs()) return 11;
         int[] parts = {10, 12, 19};
         int sum = 0;
         for (int part : parts) sum += part;

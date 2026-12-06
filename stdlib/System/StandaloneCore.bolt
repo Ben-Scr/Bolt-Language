@@ -22,7 +22,7 @@ public:
 #elif Linux
         return (byte*)Bolt.Runtime.Linux.Allocate(bytes);
 #else
-        return (byte*)Bolt.Runtime.MacOS.Allocate(bytes);
+        return (byte*)Bolt.Runtime.StandalonePosix.Allocate(bytes);
 #endif
     }
     void Free(byte* p) {
@@ -32,7 +32,7 @@ public:
 #elif Linux
         Bolt.Runtime.Linux.Free(p);
 #else
-        Bolt.Runtime.MacOS.Free(p);
+        Bolt.Runtime.StandalonePosix.Release(p);
 #endif
     }
     // Workers share their root's object registry and snapshot lock. The
@@ -123,10 +123,38 @@ public:
         if(child!=null){
             // The reachable storage kernels use the same CPU features on every thread.
             *((uint*)&child[4ul])=*((uint*)&parent[4ul]);
+            *((uint*)&child[20ul])=*((uint*)&parent[20ul]);
             Bytes(&child[56ul],&parent[56ul],40ul);Put(child,168ul,Ptr(parent,168ul));
             byte* root=Ptr(parent,192ul);Put(child,192ul,root==null ? parent : root);
         }
         return child;
+    }
+    // All workers debit the same instruction counter. Each worker keeps its
+    // own call depth so concurrent invocations cannot exhaust each other's stack.
+    void br_tick(byte* ctx,byte* site,byte* type,byte* message) {
+        if(*((int*)ctx)!=0 || (*((uint*)&ctx[4ul]) & 1u)==0u)return;
+        byte* root=Ptr(ctx,192ul);
+        if(root==null)root=ctx;
+        ulong* steps=(ulong*)&root[8ul];
+        ulong old=AtomicOps.Load(*steps);
+        while(old!=0ul){
+            ulong actual=AtomicOps.Cas(*steps,old,old-1ul);
+            if(actual==old)return;
+            old=actual;
+        }
+        CheckedFailure(ctx,site,type,message);
+    }
+    int br_enter(byte* ctx,byte* site,byte* type,byte* message) {
+        if(*((int*)ctx)!=0)return 0;
+        uint limit=*((uint*)&ctx[20ul]);
+        uint* depth=(uint*)&ctx[16ul];
+        if(limit!=0u && *depth>=limit){CheckedFailure(ctx,site,type,message);return 0;}
+        (*depth)++;
+        return 1;
+    }
+    void br_leave(byte* ctx,int entered) {
+        uint* depth=(uint*)&ctx[16ul];
+        if(entered!=0 && *depth!=0u)(*depth)--;
     }
     byte* br_context_activate(byte* ctx){return null;}
     ulong br_type_size(byte* type){return Word(type,8ul);}
@@ -259,7 +287,7 @@ public:
 #elif Linux
         Bolt.Runtime.Linux.Write(2,data,size);
 #else
-        Bolt.Runtime.MacOS.Write(2,data,size);
+        Bolt.Runtime.StandalonePosix.WriteBytes(2,*data,size);
 #endif
     }
 
@@ -638,10 +666,10 @@ public:
     }
     void br_drop(byte* type,byte* slot) {
         ulong k=Word(type,0ul),size=Word(type,8ul);
-#if Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64))
+#if Windows || MacOS || FreeBSD || Android || IOS || Web || (Linux && (X64 || ARM64 || RISCV64))
         if(k==20ul) Bolt.Runtime.IO.StreamLifetime.Release((Bolt.Runtime.IO.StreamState*)Ptr(slot,8ul));
 #endif
-#if Windows || Linux || MacOS || FreeBSD
+#if Windows || Linux || MacOS || FreeBSD || Android || IOS || Web
         if(k==22ul)SystemLifetime.Release((SystemState*)Ptr(slot,8ul));
 #endif
         if(k==24ul)ReleaseShared(Ptr(slot,8ul));
@@ -753,7 +781,7 @@ public:
     void CopyInto(byte* ctx,byte* site,byte* type,byte* dest,byte* source,Region* region,bool fresh=false) {
         if(dest==source)return;
         ulong k=Word(type,0ul);
-#if Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64))
+#if Windows || MacOS || FreeBSD || Android || IOS || Web || (Linux && (X64 || ARM64 || RISCV64))
         if(k==20ul){
             Bolt.Runtime.IO.StreamState* state=(Bolt.Runtime.IO.StreamState*)Ptr(source,8ul);
             if(state!=null)AtomicOps.Add(state->References,1ul);
@@ -761,7 +789,7 @@ public:
             Bytes(dest,source,Word(type,8ul));return;
         }
 #endif
-#if Windows || Linux || MacOS || FreeBSD
+#if Windows || Linux || MacOS || FreeBSD || Android || IOS || Web
         if(k==22ul){
             SystemState* state=(SystemState*)Ptr(source,8ul);
             if(state!=null)AtomicOps.Add(state->References,1ul);

@@ -2,6 +2,10 @@
 namespace Bolt.Runtime.StandalonePosix;
 [Header("unistd.h"), Native("close")]
 extern "C" int CloseDescriptor(int fd);
+[Header("stdlib.h"), Native("malloc")]
+extern "C" byte* Allocate(ulong bytes);
+[Header("stdlib.h"), Native("free")]
+extern "C" void Release(byte* value);
 [Header("stdlib.h"), Native("calloc")]
 extern "C" byte* AllocateZeroed(ulong count, ulong bytes);
 [Header("unistd.h"), Native("getcwd")]

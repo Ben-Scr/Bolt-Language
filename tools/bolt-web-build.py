@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 from urllib.parse import quote
 
@@ -91,7 +92,10 @@ def publishable_source_map(staged, output, entry, originals):
         # The synthetic label starts at the root. On Windows the output can
         # be on a different drive from the caller's working directory.
         label = "/" + source.relative_to(source.anchor).as_posix()
-        source = originals.get(label, source)
+        if label.startswith("/__bolt_web_dwarf__/"):
+            source = Path(bytes.fromhex(source.stem).decode("utf-8")).resolve()
+        else:
+            source = originals.get(label, source)
         try:
             relative = os.path.relpath(source, output.parent)
             sources.append(quote(Path(relative).as_posix(), safe="/"))
@@ -117,10 +121,137 @@ def generated_map(path, wasm):
     return isinstance(data, dict) and data.get("x_bolt_wasm") == wasm.name and data.get("version") == 3
 
 
+def object_starts_workers(obj):
+    """Read the import section of a relocatable Wasm module before linking."""
+    data = obj.read_bytes()
+    if not data.startswith(b"\0asm\1\0\0\0"):
+        raise ValueError("Expected a WebAssembly object from the Bolt LLVM backend.")
+    pos = 8
+
+    def number():
+        nonlocal pos
+        value = 0
+        for shift in range(0, 70, 7):
+            if pos >= len(data):
+                break
+            byte = data[pos]
+            pos += 1
+            value |= (byte & 127) << shift
+            if byte < 128:
+                return value
+        raise ValueError("Invalid integer in WebAssembly object")
+
+    def name():
+        nonlocal pos
+        size = number()
+        value = data[pos:pos + size]
+        pos += size
+        return value
+
+    def limits():
+        flags = number()
+        number()
+        if flags & 1:
+            number()
+
+    while pos < len(data):
+        section = number()
+        size = number()
+        end = pos + size
+        if end > len(data):
+            raise ValueError("Invalid section size in WebAssembly object")
+        if section == 2:
+            for _ in range(number()):
+                module, field, kind = name(), name(), number()
+                if kind == 0:
+                    if module == b"env" and field == b"pthread_create":
+                        return True
+                    number()
+                elif kind == 1:
+                    number()
+                    limits()
+                elif kind == 2:
+                    limits()
+                elif kind in (3, 4):
+                    number()
+                    number()
+                else:
+                    raise ValueError("Unsupported WebAssembly import descriptor")
+            if pos != end:
+                raise ValueError("Invalid import section in WebAssembly object")
+            return False
+        pos = end
+    return False
+
+
+def web_inputs(args, backend, entry, sdk, stage):
+    profile = "--debug" if args.debug else "--release"
+    if backend == "llvm":
+        emcc = args.emcc
+        emxx = shutil.which(args.emxx)
+        if not emcc and emxx:
+            sibling = Path(emxx).with_name("emcc" + Path(emxx).suffix)
+            if sibling.is_file():
+                emcc = str(sibling)
+        emcc = emcc or shutil.which("emcc")
+        if not emcc:
+            raise ValueError("Emscripten C linker unavailable. Set EMCC or pass --emcc.")
+        obj = stage / "program.o"
+        compile_command = [args.bolt, "compile", str(entry), "--backend", "llvm",
+                           "--target", "web", "--no-runtime", "--object-only", profile,
+                           "--debug-info" if args.debug else "--no-debug-info", "-o", str(obj)]
+        environment = {**os.environ, "BOLT_WEB_DWARF_PATHS": "1"} if args.debug else None
+        subprocess.run(compile_command, check=True, env=environment)
+        threaded = object_starts_workers(obj)
+        shim = stage / "sdk.c"
+        shim.write_text("#include <bolt/detail/PortableAot.h>\n", encoding="utf-8")
+        return [emcc, "-nostdlib++", str(obj), str(shim)], threaded, {}
+
+    generated = stage / "program.cpp"
+    subprocess.run([args.bolt, "emit", str(entry), "--target", "web", profile,
+                    "-o", str(generated)], check=True)
+    thread_markers = {"#define BOLT_GENERATED_USES_THREADS 1",
+                      "inline void* bolt_thread_entry(void* argument) {"}
+    with generated.open(encoding="utf-8") as emitted:
+        threaded = any(line.strip() in thread_markers for line in emitted)
+    archive = sdk / "lib" / ("libBoltInterpreter-mt.a" if threaded else "libBoltInterpreter.a")
+    runtime_inputs = [str(archive)] if archive.is_file() else []
+    if not runtime_inputs:
+        diagnostics = stage / "diagnostics.cpp"
+        diagnostics.write_text("#include <bolt/detail/DiagnosticsImplementation.inc>\n", encoding="utf-8")
+        runtime_inputs.append(str(diagnostics))
+    originals = map_debug_sources(generated) if args.debug else {}
+    return [args.emxx, "-std=c++20", "-fexceptions", str(generated), *runtime_inputs], threaded, originals
+
+
+def link_module(args, backend, entry, sdk, stage, output, wasm, encoded):
+    compiler, threaded, originals = web_inputs(args, backend, entry, sdk, stage)
+    thread_flags = []
+    if threaded:
+        thread_flags = ["-pthread", f"-sPTHREAD_POOL_SIZE={args.workers}", "-sPTHREAD_POOL_SIZE_STRICT=2"]
+    profile_flags = ["-O0", "-gsource-map", "--source-map-base", "./"] if args.debug else ["-O3"]
+    command = [*compiler, "-sMEMORY64=2", "-I", str(sdk / "include"), *thread_flags,
+               *profile_flags, "-sMODULARIZE=1", "-sEXPORT_ES6=1",
+               "-sENVIRONMENT=web,worker,node", "-sALLOW_MEMORY_GROWTH=1", "-sSTACK_SIZE=4194304",
+               "-sINVOKE_RUN=0", "-sEXPORTED_RUNTIME_METHODS=callMain",
+               "-o", str(stage / output.name)]
+    if encoded != wasm.name:
+        # Emscripten's default loader passes an unescaped filename to URL.
+        # Retain the original filename for applications with a locateFile hook.
+        loader = stage / "asset-url.js"
+        loader.write_text(
+            "if (!Module['locateFile']) {\n"
+            "  Module['locateFile'] = (path, prefix) => path === " + json.dumps(wasm.name) + "\n"
+            "    ? new URL(" + json.dumps("./" + encoded) + ", import.meta.url).href : prefix + path;\n"
+            "}\n", encoding="utf-8")
+        command.extend(["--pre-js", str(loader)])
+    subprocess.run(command, check=True)
+    return originals
+
+
 def build(args):
     sdk = args.sdk.resolve()
     header = sdk / "include/bolt/Version.hpp"
-    archive = sdk / "lib/libBoltInterpreter.a"
     if not header.is_file():
         raise ValueError(f"Expected a Web SDK with headers under {sdk / 'include/bolt'}")
     output = args.output.resolve()
@@ -135,51 +266,18 @@ def build(args):
             raise ValueError(f"Output must be a file: {target}")
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".bolt-web-", dir=output.parent) as folder:
-        stage = Path(folder)
-        generated = stage / "program.cpp"
-        subprocess.run([args.bolt, "emit", str(entry), "--target", "web",
-                        "--debug" if args.debug else "--release", "-o", str(generated)], check=True)
-        # Atomics and resource locks also use hosted intrinsics. Only programs
-        # with the worker runtime need preloaded Web Workers.
-        thread_markers = {"#define BOLT_GENERATED_USES_THREADS 1",
-                          "inline void* bolt_thread_entry(void* argument) {"}  # Older compilers.
-        with generated.open(encoding="utf-8") as emitted:
-            threaded = any(line.strip() in thread_markers for line in emitted)
-        thread_flags = []
-        runtime_inputs = [str(archive)] if archive.is_file() else []
-        if threaded:
-            # callMain is synchronous. Preload workers before resolving the ES module
-            # and let pthread_create report EAGAIN if no worker is available.
-            thread_flags = ["-pthread", f"-sPTHREAD_POOL_SIZE={args.workers}", "-sPTHREAD_POOL_SIZE_STRICT=2"]
-            threaded_archive = sdk / "lib/libBoltInterpreter-mt.a"
-            if threaded_archive.is_file():
-                runtime_inputs = [str(threaded_archive)]
-        if not runtime_inputs or (threaded and not threaded_archive.is_file()):
-            # AOT uses only the standard diagnostics unless a program explicitly
-            # embeds the interpreter. Compile these with the requested memory ABI.
-            diagnostics = stage / "diagnostics.cpp"
-            diagnostics.write_text("#include <bolt/detail/DiagnosticsImplementation.inc>\n", encoding="utf-8")
-            runtime_inputs.insert(0, str(diagnostics))
-        originals = map_debug_sources(generated) if args.debug else {}
-        profile_flags = ["-O0", "-gsource-map", "--source-map-base", "./"] if args.debug else ["-O3"]
-        command = [args.emxx, "-std=c++20", "-fexceptions", "-sMEMORY64=2",
-                   "-I", str(sdk / "include"), str(generated), *runtime_inputs, *thread_flags,
-                   *profile_flags, "-sMODULARIZE=1", "-sEXPORT_ES6=1",
-                   "-sENVIRONMENT=web,worker,node", "-sALLOW_MEMORY_GROWTH=1", "-sSTACK_SIZE=4194304",
-                   "-sINVOKE_RUN=0", "-sEXPORTED_RUNTIME_METHODS=callMain",
-                   "-o", str(stage / output.name)]
         encoded = quote(wasm.name, safe="")
-        if encoded != wasm.name:
-            # Emscripten's default loader passes an unescaped filename to URL.
-            # Retain the original filename for applications with a locateFile hook.
-            loader = stage / "asset-url.js"
-            loader.write_text(
-                "if (!Module['locateFile']) {\n"
-                "  Module['locateFile'] = (path, prefix) => path === " + json.dumps(wasm.name) + "\n"
-                "    ? new URL(" + json.dumps("./" + encoded) + ", import.meta.url).href : prefix + path;\n"
-                "}\n", encoding="utf-8")
-            command.extend(["--pre-js", str(loader)])
-        subprocess.run(command, check=True)
+        backends = ("llvm", "cpp") if args.backend == "auto" else (args.backend,)
+        for backend in backends:
+            stage = Path(folder) / backend
+            stage.mkdir()
+            try:
+                originals = link_module(args, backend, entry, sdk, stage, output, wasm, encoded)
+                break
+            except (ValueError, OSError, subprocess.CalledProcessError) as error:
+                if backend == backends[-1]:
+                    raise
+                print(f"Direct Web export failed: {error}\nTrying the C++ compatibility export.", file=sys.stderr)
         # Some Emscripten versions emit a separate worker bootstrap.
         for worker in stage.iterdir():
             if worker.is_file() and worker.name.startswith(output.stem + ".worker."):
@@ -221,6 +319,9 @@ def main():
     parser.add_argument("--sdk", type=Path, default=Path(__file__).resolve().parent,
                         help="extracted Bolt Web SDK directory")
     parser.add_argument("--bolt", default=os.environ.get("BOLT_COMPILER", "bolt"), help="desktop Bolt compiler")
+    parser.add_argument("--backend", choices=("llvm", "auto", "cpp"), default="llvm",
+                        help="require direct LLVM objects (default), try both exporters, or select C++ compatibility")
+    parser.add_argument("--emcc", default=os.environ.get("EMCC"), help="Emscripten C linker for LLVM objects")
     parser.add_argument("--emxx", default=os.environ.get("EMXX", "em++"), help="Emscripten C++ driver")
     parser.add_argument("--workers", type=int, default=8, help="preloaded workers for threaded Web programs (default 8)")
     parser.add_argument("--debug", action="store_true", help="emit unoptimized WebAssembly and its .wasm.map for source debugging")

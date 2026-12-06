@@ -71,7 +71,7 @@ Reg Builder::dispatch_slot(const std::string& id){
 Reg Builder::type(const std::string& t){
     const auto& layout=lower.layout(t);
     auto r=lower.program.library_mode&&!lower.options.source_core?project_symbol("type:"+layout.name):load(Type::Ptr,address(layout.symbol));
-    if(lower.core() || t=="string" || is_array(t) || collection_kind(t)=="List" || primitive_formatter(t).owner)core_types.emplace(r,t);
+    if(lower.core() || layout.kind==native_abi::Interface || t=="string" || is_array(t) || collection_kind(t)=="List" || primitive_formatter(t).owner)core_types.emplace(r,t);
     return r;
 }
 Reg Builder::string(const std::string& s){
@@ -139,6 +139,7 @@ bool Builder::hosted_buffer(const std::string& symbol,const std::vector<Reg>& ar
 }
 Reg Builder::call(const std::string& name,Type result,std::vector<Reg> args,bool inspect,bool ext){
     if (ext && !lower.core()) {
+        if(name=="br_type_size")return load(Type::I64,offset(args.at(0),offsetof(BrHostedTypeHeader,size)));
         if ((name=="br_buffer_append" || name=="br_collection") && hosted_buffer(name,args,inspect))
             return 0;
         if(name=="br_array" || name=="br_array_shape" || name=="br_array_length" || name=="br_array_index" || name=="br_index" || name=="br_compare" || name=="br_value_hash") {
@@ -184,6 +185,13 @@ Reg Builder::call(const std::string& name,Type result,std::vector<Reg> args,bool
                                call("br_type_size",Type::I64,{args[3]},false));
             }
             return call(method_symbol(*arena,*find_method(*arena,method)),result,std::move(args),inspect,false);
+        }
+    }
+    if(ext && !lower.core() && name=="br_box"){
+        const auto* dispatch=lower.program.find_class("Bolt.Runtime.HostedDispatch");
+        if(dispatch && dispatch->token.at.file=="<bolt-stdlib>/System/HostedDispatch.bolt"){
+            args.push_back(integer(Type::I8,capture_cell_type(core_types.at(args[2]))));
+            return call(method_symbol(*dispatch,*find_method(*dispatch,"BoxValue")),result,std::move(args),inspect,false);
         }
     }
     if(ext && !lower.core() && (name=="br_dispatch" || name=="br_unbox" || name=="br_exception_match")){
@@ -244,6 +252,11 @@ Reg Builder::call(const std::string& name,Type result,std::vector<Reg> args,bool
                     return lower.core_call(*this,"BufferAction",result,std::move(args),inspect);
                 }
             }
+        }
+        if(name=="br_tick" || name=="br_enter"){
+            args.push_back(type("System.Exception"));
+            args.push_back(string(name=="br_tick"?"runtime instruction budget exceeded":"runtime call-depth limit exceeded"));
+            return lower.core_call(*this,name,result,std::move(args),inspect);
         }
         if(name=="br_fail") {
             const auto& message=core_strings.at(args[2]);

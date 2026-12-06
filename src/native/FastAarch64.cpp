@@ -1,3 +1,4 @@
+#include <unordered_set>
 #include "Dwarf.hpp"
 #include <algorithm>
 #include <bit>
@@ -56,6 +57,9 @@ class ArmEncoder {
     const ArmAddressing addresses;
     DebugRecorder* debug;
     Image image;
+    // ELF default-visibility functions can resolve in another shared image.
+    // Obtain their addresses through data relocations, including definitions.
+    std::unordered_set<std::string> exported_addresses;
     std::map<std::string,const External*> externals;
     std::map<std::string,std::string> imports;
     const Function* function=nullptr;
@@ -121,7 +125,7 @@ class ArmEncoder {
             return;
         }
         auto target=symbol;
-        if (externals.contains(symbol)) {
+        if (externals.contains(symbol) || exported_addresses.contains(symbol)) {
             auto [it,inserted]=imports.try_emplace(symbol,".bolt.arm.import."+std::to_string(imports.size()));
             target=it->second;
             if (inserted) {
@@ -527,7 +531,9 @@ class ArmEncoder {
         if(debug)debug->end(image.text.size());
     }
 public:
-    ArmEncoder(const Module& m,ArmABI target,ArmAddressing mode,DebugRecorder* positions):module(m),abi(target),addresses(mode),debug(positions) {}
+    ArmEncoder(const Module& m,ArmABI target,ArmAddressing mode,DebugRecorder* positions,bool elf_exports):module(m),abi(target),addresses(mode),debug(positions) {
+        if(elf_exports)for(const auto& fn:m.functions)if(fn.exported)exported_addresses.insert(fn.name);
+    }
     Image encode() {
         verify(module);
         image.machine=Machine::AArch64;
@@ -562,5 +568,5 @@ void apply_arm_address_fixup(std::uint8_t* at,RelocKind kind,std::uintptr_t targ
     std::memcpy(at,&instruction,sizeof(instruction));
 }
 
-Image aarch64_image(const ir::Module& module,ArmABI abi,ArmAddressing mode,DebugRecorder* debug) { return ArmEncoder(module,abi,mode,debug).encode(); }
+Image aarch64_image(const ir::Module& module,ArmABI abi,ArmAddressing mode,DebugRecorder* debug,bool elf_exports) { return ArmEncoder(module,abi,mode,debug,elf_exports).encode(); }
 }

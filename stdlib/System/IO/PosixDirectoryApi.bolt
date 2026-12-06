@@ -24,7 +24,9 @@ extern "C" int DirectoryDescriptor(void* directory);
 extern "C" void* FromDescriptor(int fd);
 #ifndef Linux
 // No creation flags are passed. The openat mode variadic argument is absent.
-#if Android || IOS || Web
+#if BoltStandaloneCore && (Android || IOS || Web)
+[Native("bolt_aot_opendir_at")]
+#elif Android || IOS || Web
 [Header("bolt/detail/PosixDirectory.h"), Native("bolt_posix_open_directory_at")]
 #else
 [Header("fcntl.h"), Native("openat")]

@@ -1,18 +1,33 @@
 #pragma once
-#include <bolt/ArenaCpp.hpp>
 #include <cstdint>
+#include <memory>
 
-// Mobile static archives rename their generated Bolt namespaces. Storage for
-// ownership checks must have the same linker identity in every translation unit.
+// Module namespaces are renamed independently. The registry's storage and the
+// calling convention of typed destructors have a single ABI in the application.
 namespace bolt::portable_ownership {
-alignas(8) inline std::uint64_t gates[256]{};
+inline namespace abi_v5 {
+alignas(8) inline std::uint64_t gates[1]{};
 inline std::uint8_t* heads[256]{};
+using Destructor = void (*)(std::uint8_t*);
 
-template<class T,class Check> void checked_delete(T* pointer,Check check) {
+template<class T,class... Bases,class Register> T* track(T* pointer,Register publish) {
+    std::unique_ptr<T> pending(pointer);
+    static Destructor destroy=[](std::uint8_t* address){ delete reinterpret_cast<T*>(address); };
+    std::uint8_t* aliases[]{reinterpret_cast<std::uint8_t*>(pointer),
+                            reinterpret_cast<std::uint8_t*>(static_cast<Bases*>(pointer))...};
+    publish(aliases,static_cast<std::int32_t>(sizeof...(Bases)+1),reinterpret_cast<std::uint8_t*>(&destroy));
+    return pending.release();
+}
+
+inline void destroy(std::uint8_t* descriptor,std::uint8_t* allocation) {
+    (*reinterpret_cast<Destructor*>(descriptor))(allocation);
+}
+
+template<class T,class Check> void checked_delete(T* pointer,Check take) {
     if(!pointer)return;
-    const void* allocation=pointer;
-    if constexpr(std::is_polymorphic_v<T>)allocation=dynamic_cast<const void*>(pointer);
-    check(static_cast<std::uint8_t*>(const_cast<void*>(allocation)));
-    native::checked_delete(pointer);
+    std::uint8_t *allocation=nullptr,*descriptor=nullptr;
+    take(const_cast<std::uint8_t*>(reinterpret_cast<const std::uint8_t*>(pointer)),allocation,descriptor);
+    destroy(descriptor,allocation);
+}
 }
 }

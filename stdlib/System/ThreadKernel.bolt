@@ -2,7 +2,14 @@ import System
 namespace Bolt.Runtime;
 
 // Inline storage for the target mutex and condition-variable ABIs.
-struct LockStorage { public: ulong A,B,C,D,E,F,G,H; }
+struct LockStorage {
+public:
+    ulong A,B,C,D,E,F,G,H;
+#ifdef Web
+    // Emscripten's wasm64 musl condition variable contains 12 pointer-sized slots.
+    ulong I,J,K,L;
+#endif
+}
 enum ThreadResourceKind { Word, Mutex, Condition, Guard, Completion, JoinLease, Exception, LocalKey }
 struct ThreadResource {
 public:
@@ -27,7 +34,7 @@ public:
 }
 struct ThreadHandle { public: ThreadResource* Pointer; }
 
-#if BoltCppCompatibility || Android || IOS || Web
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
 // Each host entry has a separate join list. Workers inherit its address and
 // nested invocations restore the registry that was active on the calling thread.
 struct WorkerRegistry { public: ulong Gate; byte* Head; }
@@ -255,7 +262,7 @@ public:
         DropArguments(p);
         if(p->HasResult)DropValue(p->ResultType,p->Result);else Free(p->Result);
         DropValue(p->FaultType,p->Fault);
-#if !(BoltCppCompatibility || Android || IOS || Web)
+#if (BoltStandaloneCore || !(BoltCppCompatibility || Android || IOS || Web))
         if(p->Context!=null)ExecutionMemory.Dispose(p->Context);
 #endif
 #ifndef Windows
@@ -267,7 +274,7 @@ public:
     byte* CopyValue(byte* ctx,byte* type,byte* source) {
         byte* value=Allocate(ExecutionMemory.Size(type));
         if(value==null){ExecutionMemory.OutOfMemory(ctx);return null;}
-#if BoltCppCompatibility || Android || IOS || Web
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
         try { ExecutionMemory.Copy(ctx,type,value,source); }
         catch { Free(value);throw; }
 #else
@@ -276,7 +283,7 @@ public:
 #endif
         return value;
     }
-#if !(BoltCppCompatibility || Android || IOS || Web)
+#if (BoltStandaloneCore || !(BoltCppCompatibility || Android || IOS || Web))
     // A throwing finally can propagate the fault or enter a catch that returns again.
     // Publish lifetime separately from readiness so an unwritten result never
     // runs a destructor and a completed one still does when finally throws.
@@ -301,7 +308,7 @@ public:
     }
 #endif
     void Dispatch(ThreadResource* completion, ThreadResource* callback) {
-#if BoltCppCompatibility || Android || IOS || Web
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
         // A mobile entry can publish a pending task created by an earlier entry.
         callback->Context=ExecutionMemory.Context();
 #endif
@@ -344,7 +351,7 @@ public:
         if(p->CallbackEntry!=null){Release(p->Target);p->Target=null;}
         Publish(p);
     }
-#if BoltCppCompatibility || Android || IOS || Web
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
     ThreadResource* Capture(byte* type,byte* value,void* body) {
         ThreadResource* p=Create(ThreadResourceKind.Completion,1ul);
         if(p==null)throw OutOfMemoryException("Cannot allocate a worker.");
@@ -376,7 +383,7 @@ public:
         }
     }
     void Run(ThreadResource* p) {
-#if BoltCppCompatibility || Android || IOS || Web
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
         try { InvokeWorker(p); }
         finally { Finish(p); }
 #else
@@ -387,7 +394,7 @@ public:
         Finish(p);
 #endif
     }
-#if BoltCppCompatibility || Android || IOS || Web
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
     void Schedule(ThreadResource* p) {
         if(!Launch(ExecutionMemory.Context(),p,ExecutionMemory.Entry())){
             Release(p);throw InvalidOperationException("Operating system could not create a thread.");

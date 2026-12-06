@@ -8,4 +8,4 @@ To compile a script ahead of time, run the following command on a Mac with Xcode
 python3 tools/build-ios-aot.py examples/iOSAot/Scene.bolt --output Scene-iOS.zip
 ```
 
-Add the resulting script framework and the matching interpreter framework to the application. See `examples/iOSAot/host.c` for the C entry point and argument handling.
+Add the resulting script framework to the application. The default LLVM export contains its reachable Bolt runtime and C platform adapter. To build a script using C++ interop, pass `--backend cpp` and link the matching interpreter framework and C++ standard library. See `examples/iOSAot/host.c` for the C entry point and argument handling.

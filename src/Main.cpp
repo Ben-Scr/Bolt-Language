@@ -1,3 +1,4 @@
+#include "native/PortableTarget.hpp"
 #include <bolt/Bolt.hpp>
 #include <bolt/Version.hpp>
 #include <bolt/CompilerHost.h>
@@ -111,7 +112,9 @@ namespace {
                 "  --runtime-dir PATH  Directory with the matching BoltRuntime/startup files.\n"
                 "  --sysroot PATH  Override Windows SDK libraries, Linux library root or macOS SDK.\n"
                 "  --target TRIPLE  Linux AOT accepts x86_64-linux-gnu, aarch64-linux-gnu and riscv64-linux-gnu.\n"
-                "  --object-only   Emit an object file without linking.\n"
+                "  --object-only   Emit an object file without linking. Direct LLVM targets also include\n"
+                "                  android-arm64/x64/armv7/x86, ios-arm64, ios-sim-arm64/x64, and web.\n"
+                "  --mobile-symbol NAME  Set the C entry point for a direct Android or iOS object.\n"
                 "  --cxx COMPILER  Select the compatibility C++20 backend/toolchain.\n"
                 "  --include PATH  Override the Bolt header directory.\n"
                 "  --library PATH  Override the matching BoltCore static archive.\n"
@@ -751,31 +754,6 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
         return sdk;
     }
 #endif
-    bool uses_standalone_library(const bolt::Program& program) {
-        return program.uses_value_operations || std::any_of(program.classes.begin(),program.classes.end(),[](const bolt::Class& c){
-            // The hosted exception root always implements IStringable, including
-            // when it is reachable only from an implicitly checked operation.
-            if(!bolt::emitted_class(c) || c.token.at.file=="<bolt-stdlib>/System/HostedExceptions.bolt")return false;
-            if(c.is_interface && c.name!="System.IStringable")return c.generic_parameters.empty() && c.pack_parameter.empty();
-            return (!c.interfaces.empty() && !c.is_native && c.generic_parameters.empty() && c.pack_parameter.empty()) ||
-                   c.name=="System.Converter" || c.name=="Bolt.Runtime.ScalarConversion" ||
-                   c.name=="Bolt.Runtime.NumericParsing" ||
-                   c.name=="Bolt.Runtime.CInteropText" || c.name=="System.Text.Latin1Encoding" ||
-                   c.token.at.file=="<bolt-stdlib>/System/IO/Path.bolt" ||
-                   c.token.at.file=="<bolt-stdlib>/System/Ecs.bolt" ||
-                   c.name=="Bolt.Runtime.ThreadKernel" || c.name=="Bolt.Runtime.ValueTree" ||
-                   c.token.at.file=="<bolt-stdlib>/System/Random.bolt" ||
-                   c.token.at.file=="<bolt-stdlib>/System/Security/Cryptography/RandomNumberGenerator.bolt" ||
-                   c.token.at.file=="<bolt-stdlib>/System/Reflection.bolt" ||
-                   c.token.at.file=="<bolt-stdlib>/System/Diagnostics.bolt" ||
-                   c.token.at.file=="<bolt-stdlib>/System/PlatformProcess.bolt" ||
-                   c.token.at.file=="<bolt-stdlib>/System/PlatformSockets.bolt" ||
-                   c.token.at.file=="<bolt-stdlib>/System/NetTypes.bolt";
-        }) || std::any_of(program.source_types.begin(),program.source_types.end(),[](const bolt::SourceType& t){
-            return t.token.text=="IStringable" && !t.token.at.file.starts_with("<bolt-stdlib>");
-        });
-    }
-
     int build_direct(const bolt::Program& program,const fs::path& root,const fs::path& target,const fs::path& compiler_executable,const NativeBuild& options,std::optional<bolt::ir::Module> module={}) {
         auto run_application=[&](){
             application_phase();
@@ -817,7 +795,7 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
 #endif
         if(!options.project_kind.empty())standalone=false;
         bolt::ir::LowerOptions lower_options{.optimize_loops=options.optimize,.standalone_executable=standalone,
-            .try_runtime_free_entry=(options.optimize||options.require_runtime_free)&&options.project_kind.empty()&&!options.object_only&&backend=="llvm",
+            .try_runtime_free_entry=(options.optimize||options.require_runtime_free)&&options.project_kind.empty()&&!options.object_only&&(backend=="llvm" || (backend=="fast" && options.require_runtime_free)),
             .source_core=options.require_runtime_free};
         if(!module && lower_options.try_runtime_free_entry)module=bolt::ir::lower_direct_program(program,lower_options);
         const bool runtime_free=module&&module->runtime_free();
@@ -876,6 +854,7 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
         auto fingerprint=hash_bytes(14695981039346656037ull,"Bolt-native-cli-v9:"+engine+triple+std::to_string(options.release));
         bool reusable=!options.rebuild;
         if(options.debug_info) {
+            if(module)for(const auto& f:module->functions)if(f.exported)fingerprint=hash_bytes(fingerprint,f.name);
             fingerprint=debug_source_fingerprint(fingerprint,program);
             // The compiler contains the standard library and the code generators.
             // On Linux /proc/self/exe continues to name this process after an SDK upgrade.
@@ -1369,6 +1348,8 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
         fs::path dependency_root;
         std::string output,compiler,library,include=BOLT_INCLUDE_DIR,backend="auto",llvm,linker,runtime_dir,sysroot,requested_target;
         bool mobile_entry=false;
+        const bolt::native_backend::PortableTarget* portable=nullptr;
+        std::string mobile_symbol;
         bool show_timing=command=="run"||command=="compile"||command=="build",require_native=false,require_runtime_free=false;
         bolt::ExecutionOptions options;
         bolt::PreprocessorOptions preprocessing;
@@ -1439,19 +1420,13 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
             if(i+1>=args.size())throw std::runtime_error("missing value for '"+option+"'");
             const auto& v=args[++i];
             if(option=="--target") {
-                struct HostedTarget {const char* platform;const char* arch;};
-                static const std::map<std::string,HostedTarget> hosted={
-                    {"web",{"Web","WASM64"}},
-                    {"android-arm64",{"Android","ARM64"}},{"android-x64",{"Android","X64"}},
-                    {"android-armv7",{"Android","ARM32"}},{"android-x86",{"Android","X86"}},
-                    {"ios-arm64",{"IOS","ARM64"}},{"ios-sim-arm64",{"IOS","ARM64"}},{"ios-sim-x64",{"IOS","X64"}}
-                };
+                portable=bolt::native_backend::portable_target(v);
                 mobile_entry=false;
-                if(auto target=hosted.find(v);target!=hosted.end()) {
-                    if(command!="emit" && command!="check")throw std::runtime_error("--target "+v+" is available for emit and check");
-                    requested_target.clear();
-                    preprocessing.platform=target->second.platform;preprocessing.architecture=target->second.arch;
-                    mobile_entry=v!="web";
+                if(portable) {
+                    requested_target=(command=="emit" || command=="check")?"":bolt::native_backend::aot_target(v);
+                    preprocessing.platform=portable->platform;
+                    preprocessing.architecture=portable->architecture;
+                    mobile_entry=portable->platform!="Web";
                 } else {
                     requested_target=bolt::native_backend::aot_target(v);
                     preprocessing.platform.clear();preprocessing.architecture.clear();
@@ -1464,6 +1439,7 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
                     }
                 }
             }
+            else if(option=="--mobile-symbol")mobile_symbol=v;
             else if(option=="--define"){preprocessing.defines[v]=true;}
             else if(option=="--profile")selected_profile=v;
             else if(option=="--project-dependency-root")dependency_root=fs::canonical(bolt::path_from_utf8(v));
@@ -1486,6 +1462,19 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
                 }
                 ||p.ptr!=v.data()+v.size())throw std::runtime_error("--steps requires a nonnegative integer");
             } else throw std::runtime_error("unknown option '"+option+"'");
+        }
+        const bool portable_object=portable && !requested_target.empty();
+        if(portable_object) {
+            if(command!="emit-ir" && !((command=="compile" || command=="build") && object_only))
+                throw std::runtime_error("use compile --object-only or emit-ir for a direct Android, iOS or Web target");
+            if(backend!="auto" && backend!="llvm")throw std::runtime_error("portable object generation requires --backend llvm");
+            backend="llvm";require_runtime_free=true;require_native=true;
+        }
+        if(!mobile_symbol.empty()){
+            if(!portable_object || !mobile_entry)throw std::runtime_error("--mobile-symbol requires a direct Android or iOS target");
+            if(!std::isalpha(static_cast<unsigned char>(mobile_symbol.front())) ||
+               !std::all_of(mobile_symbol.begin(),mobile_symbol.end(),[](unsigned char c){return std::isalnum(c)||c=='_';}))
+                throw std::runtime_error("--mobile-symbol requires a C identifier starting with a letter");
         }
         const auto target_triple=bolt::native_backend::aot_target(requested_target);
         const bool cross=target_triple!=bolt::native_backend::host_target();
@@ -1541,7 +1530,7 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
         if((native_set&&jit_run)||(runtime_run&&(native_set||jit_run)))
             throw std::runtime_error("choose one execution mode: native AOT (default), --jit, or --runtime");
         if(no_compile&&command!="run")throw std::runtime_error("--no-compile only applies to run");
-        if(require_runtime_free&&(jit_run||runtime_run||object_only||(command!="compile"&&command!="build"&&command!="run")))
+        if(require_runtime_free&&!portable_object&&(runtime_run||object_only||(command!="compile"&&command!="build"&&command!="run")))
             throw std::runtime_error("--no-runtime applies to native executable and shared-library builds and to native runs.");
         if(object_only&&command!="compile"&&command!="build")throw std::runtime_error("--object-only only applies to compile");
         if(command=="exec"&&!jit_run&&(debug_set||release_set))
@@ -1575,7 +1564,7 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
         }
         if(require_runtime_free && project_model && project_model->main.kind=="static-library")
             throw std::runtime_error("Build the consuming executable or shared library with --no-runtime to verify this static library");
-        const bool runtime_free_shared=require_runtime_free && project_model &&
+        const bool runtime_free_shared=require_runtime_free && !portable_object && project_model &&
             (project_model->main.kind=="shared-library" || std::any_of(project_model->dependencies.begin(),project_model->dependencies.end(),
                 [](const auto& dep){return dep.kind=="shared-library";}));
         const bool project_link=project_model && !require_runtime_free &&
@@ -1584,7 +1573,7 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
         const std::string requested_backend=backend;
 #if defined(__linux__) && defined(__GLIBC_PREREQ) && !defined(BOLT_LINUX_MUSL)
 #if __GLIBC_PREREQ(2,34)
-        preprocessing.defines["BoltSpawnCloseFrom"]=true;
+        if(!portable)preprocessing.defines["BoltSpawnCloseFrom"]=true;
 #endif
 #endif
         // A self-contained Win64 executable owns its PE TLS directory. Linked
@@ -1592,10 +1581,14 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
         const bool executable_tls=target_triple=="x86_64-pc-windows-msvc" && link_libraries.empty() &&
             (!project_model || (project_model->main.kind=="executable" && project_model->dependencies.empty()));
         if(require_runtime_free&&!no_compile){
-            preprocessing.defines["BoltStandaloneCore"]=true;
-            if(executable_tls)preprocessing.defines["BoltExecutableTls"]=true;
-            if(backend!="auto"&&backend!="llvm")throw std::runtime_error("--no-runtime requires the LLVM backend.");
-            backend="llvm";
+            if(!portable_object || (portable->architecture!="X86" && portable->architecture!="ARM32"))
+                preprocessing.defines["BoltStandaloneCore"]=true;
+            if(jit_run)preprocessing.defines["BoltStandaloneJit"]=true;
+            else if(executable_tls)preprocessing.defines["BoltExecutableTls"]=true;
+            if(backend=="auto")backend="llvm";
+            if(backend!="llvm" && backend!="fast")throw std::runtime_error("--no-runtime requires a direct native backend.");
+            if(backend=="fast" && !bolt::native_backend::fast_target_supported(target_triple))
+                throw std::runtime_error("Fast cannot produce a runtime-free object for "+target_triple);
         }
         const bool auto_backend=backend=="auto";
         backend=native_backend_name(backend,optimize,requested_target);
@@ -1651,7 +1644,6 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
         std::unique_ptr<bolt::project::BuildLock> project_lock,output_lock;
         if(project_model&&!runtime_run&&!jit_run)project_lock=std::make_unique<bolt::project::BuildLock>(project_model->main,selected_profile);
         BuildTiming timing(show_timing);
-        auto program=bolt::load_project(inputs,input_path,{},true,false,preprocessing);
         std::vector<bolt::Diagnostic> warnings;
         auto analyze_source=[&](bolt::Program& source,std::vector<bolt::Diagnostic>& diagnostics){
             bolt::analyze_program(source,!source.library_mode,false,warn_missing_override?&diagnostics:nullptr);
@@ -1659,7 +1651,33 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
         auto print_warnings=[&](){
             for(const auto& warning:warnings)std::cerr<<bolt::format_diagnostic(warning,diagnostic_format);
         };
-        analyze_source(program,warnings);
+        std::optional<bolt::ir::Module> standalone;
+        auto program=[&]{
+            // Prove the complete application, regardless of its imports. Most
+            // closed programs only need a single analysis in the source profile.
+            if(!project_link && !require_runtime_free && !object_only && !jit_run && backend!="cpp" &&
+               (command=="compile" || command=="build" || native_run)){
+                try{
+                    auto pp=preprocessing;
+                    pp.defines["BoltStandaloneCore"]=true;
+                    if(executable_tls)pp.defines["BoltExecutableTls"]=true;
+                    auto candidate=bolt::load_project(inputs,input_path,{},true,false,pp);
+                    std::vector<bolt::Diagnostic> diagnostics;
+                    analyze_source(candidate,diagnostics);
+                    auto module=bolt::ir::lower(candidate,{.optimize_loops=optimize,.try_runtime_free_entry=true,.source_core=true});
+                    if(module.runtime_free_entry){
+                        standalone=std::move(module);
+                        warnings=std::move(diagnostics);
+                        return candidate;
+                    }
+                }catch(const std::exception& error){
+                    if(verbose)status_message("info",std::string("[bolt] Standalone probe: ")+error.what());
+                }
+            }
+            auto selected=bolt::load_project(inputs,input_path,{},true,false,preprocessing);
+            analyze_source(selected,warnings);
+            return selected;
+        }();
 
         if(runtime_run) {
             print_warnings();
@@ -1671,28 +1689,30 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
         }
         // Select a viable source implementation before a hosted ABI requirement
         // can reject it or send the executable through the C++ backend.
-        std::optional<bolt::ir::Module> standalone;
-        if(!project_link && !require_runtime_free && !object_only && !jit_run && backend!="cpp" &&
-           (auto_backend || backend=="llvm") && (command=="compile" || command=="build" || native_run) &&
-           uses_standalone_library(program)){
-            try{
-                bolt::native_backend::Options probe;probe.llvm_library=llvm;
-                (void)bolt::native_backend::llvm_version(probe);
-                auto pp=preprocessing;pp.defines["BoltStandaloneCore"]=true;
-                if(executable_tls)pp.defines["BoltExecutableTls"]=true;
-                auto candidate=bolt::load_project(inputs,input_path,{},true,false,pp);
-                std::vector<bolt::Diagnostic> candidate_warnings;
-                analyze_source(candidate,candidate_warnings);
-                auto module=bolt::ir::lower(candidate,{.optimize_loops=optimize,.try_runtime_free_entry=true,.source_core=true});
-                if(module.runtime_free_entry){
-                    standalone=std::move(module);
-                    program=std::move(candidate);
-                    warnings=std::move(candidate_warnings);
-                    backend="llvm";
-                }
-            }catch(const std::exception& error){
-                if(verbose)status_message("info",std::string("[bolt] Standalone probe: ")+error.what());
+        if(portable_object) {
+            const bool source_core=portable->architecture!="X86" && portable->architecture!="ARM32";
+            standalone=bolt::ir::lower_direct_program(program,{.optimize_loops=optimize,.try_runtime_free_entry=true,.source_core=source_core});
+            if(!standalone->runtime_free_entry)
+                throw std::runtime_error("direct "+std::string(portable->alias)+" object requires a runtime-free Main ("+standalone->runtime_requirement+")");
+            const auto symbol=mobile_entry?(mobile_symbol.empty()?"bolt_mobile_run":mobile_symbol):"main";
+            for(auto& function:standalone->functions){
+                function.exported=function.name=="bolt_program_entry";
+                if(function.exported)function.name=symbol;
+                else if(function.name==symbol)throw std::runtime_error("mobile entry collides with a Bolt function: "+symbol);
             }
+            for(const auto& external:standalone->externals)
+                if(external.name==symbol)throw std::runtime_error("entry collides with a native import: "+symbol);
+        }
+        if(require_runtime_free && jit_run) {
+            standalone=bolt::ir::lower(program,{.instrument_budget=true,.try_runtime_free_entry=true,.source_core=true,
+                .standalone_steps=options.max_steps,.standalone_call_depth=static_cast<std::uint32_t>(options.max_call_depth)});
+            if(!standalone->runtime_free_entry)throw std::runtime_error("--no-runtime: Bolt runtime required ("+standalone->runtime_requirement+").");
+            print_warnings();
+            bolt::project::WorkingDirectory cwd(work_dir);
+            return bolt::run_standalone_jit(*standalone,jit,[&]{
+                timing.finish("JIT compilation");
+                application_phase();
+            });
         }
         const auto native_requirement=standalone?std::string{}:bolt::native_abi::direct_requirement(program);
         if(!native_requirement.empty()) {
@@ -1718,9 +1738,18 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
             bolt::native_backend::Options probe;probe.llvm_library=llvm;
             try{(void)bolt::native_backend::llvm_version(probe);}
             catch(const std::exception& error){
-                if(require_native)throw std::runtime_error(std::string("--require-native: ")+error.what());
-                status_message("warning",std::string("[bolt] LLVM is unavailable (")+error.what()+"). Falling back to the installed C++20 toolchain.");
-                backend="cpp";
+                bool fast_available=bolt::native_backend::fast_target_supported(target_triple);
+#if !defined(__linux__)
+                if((project_model || debug_info_set) && debug_info)fast_available=false;
+#endif
+                if(fast_available){
+                    status_message("info","[bolt] LLVM is unavailable. Using the direct Fast backend.");
+                    backend="fast";
+                } else {
+                    if(require_native)throw std::runtime_error(std::string("--require-native: ")+error.what());
+                    status_message("warning",std::string("[bolt] LLVM is unavailable (")+error.what()+"). Falling back to the installed C++20 toolchain.");
+                    backend="cpp";
+                }
             }
         }
         if(command=="emit-ir" || (command!="emit" && backend!="cpp"))print_warnings();
@@ -1790,7 +1819,7 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
             lock_model.root=root;lock_model.parallel=true;
             output_lock=std::make_unique<bolt::project::BuildLock>(lock_model,"output-"+hex_hash(hash_bytes(14695981039346656037ull,bolt::path_to_utf8(target))));
         }
-        if(command=="emit-ir"){write_file(target,bolt::ir::llvm_text(bolt::ir::lower_direct_program(program, {.optimize_loops = release}),target_triple,!release,release));std::cout<<"Generated native IR: "<<bolt::path_to_utf8(target)<<'\n';timing.finish("IR generation");return 0;}
+        if(command=="emit-ir"){write_file(target,bolt::ir::llvm_text(standalone?*standalone:bolt::ir::lower_direct_program(program, {.optimize_loops = release}),target_triple,!release,release));std::cout<<"Generated native IR: "<<bolt::path_to_utf8(target)<<'\n';timing.finish("IR generation");return 0;}
         if(command!="emit"&&backend!="cpp"){
             if(!library.empty()||include_set||!pch)throw std::runtime_error("--library, --include and --no-pch are C++-backend options; use --backend cpp");
             NativeBuild direct;direct.backend=backend;direct.llvm=llvm;direct.linker=linker;direct.runtime_dir=runtime_dir;direct.sysroot=sysroot;direct.target_triple=target_triple;direct.release=release;direct.rebuild=rebuild;direct.verbose=verbose;direct.run=native_run;direct.object_only=object_only;direct.timing=&timing;direct.arguments=application_arguments;
@@ -2053,7 +2082,7 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
         }
         if(!cpp_inputs&&verbose)status_message("info","[bolt] C++ input scan unavailable; rebuilding without a cache receipt.");
         std::vector<std::string> use_pch;
-        const std::string preamble=std::string("#include <bolt/Std.hpp>\n#include <bolt/API.hpp>\n#include <bolt/native/Jit.hpp>\n#include <bolt/Path.hpp>\n")+(program.cpp_features.empty()?"":"#include <bolt/library/Library.hpp>\n");
+        const std::string preamble=std::string("#include <bolt/Std.hpp>\n#include <bolt/API.hpp>\n#include <bolt/native/Jit.hpp>\n#include <bolt/Path.hpp>\n")+(program.cpp_features.empty()?"":"#include <bolt/library/GeneratedLibrary.hpp>\n");
         if(pch&&!msvc&&cpp_inputs) {
             bolt::project::Model lock_model;lock_model.root=root;lock_model.parallel=true;
             bolt::project::BuildLock pch_lock(lock_model,"pch-"+hex_hash(tool_hash));

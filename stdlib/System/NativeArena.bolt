@@ -14,7 +14,7 @@ struct RegionRoot {
 public:
     RegionRoot* Next;
     byte* Value, Descriptor;
-#if Android || IOS || Web
+#if !BoltStandaloneCore && (Android || IOS || Web)
     byte* Argument;
 #endif
 }
@@ -38,7 +38,7 @@ public:
 // user-visible arena budget.
 static class ArenaBlocks {
     static ulong Prefix() {
-#if Android || IOS || Web
+#if !BoltStandaloneCore && (Android || IOS || Web)
         // Preserve the backing allocator's alignment on 32-bit ABIs too.
         return ((ulong)sizeof(RegionBlock)+15ul)&~15ul;
 #else
@@ -47,7 +47,7 @@ static class ArenaBlocks {
     }
     static RegionBlock* NewBlock(Region* state,ulong capacity) {
         ulong prefix=Prefix();
-#if Android || IOS || Web
+#if !BoltStandaloneCore && (Android || IOS || Web)
         if(capacity>PortableArena.AddressLimit()-prefix)return null;
 #else
         if(capacity>ulong.MaxValue-prefix)return null;
@@ -83,7 +83,7 @@ public:
     static byte* Attempt(Region* state,RegionBlock* block,ulong bytes,ulong alignment,bool clear) {
         byte* payload=&((byte*)block)[Prefix()];
         byte* position=&payload[block->Used];
-#if Android || IOS || Web
+#if !BoltStandaloneCore && (Android || IOS || Web)
         ulong address=PortableArena.Address(position);
 #else
         ulong address=*((ulong*)&position);
@@ -161,7 +161,7 @@ public:
             block=next;
         }
         if(dispose!=0){
-#if Android || IOS || Web
+#if !BoltStandaloneCore && (Android || IOS || Web)
             PortableArena.ReleaseBacking(state->Adapter);
 #elif !BoltStandaloneCore
             HostedArena.ReleaseBacking(state->Adapter);

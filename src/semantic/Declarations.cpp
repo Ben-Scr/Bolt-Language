@@ -32,6 +32,13 @@ void Analyzer::mark_native_string_method(std::string_view name) {
     }
 }
 
+void Analyzer::mark_portable_ownership_method(std::string_view name) {
+    auto* registry=find_class("Bolt.Runtime.PortableOwnership");
+    if(!registry || registry->token.at.file!="<bolt-stdlib>/System/PortableOwnership.bolt")return;
+    mark_type(registry->name);
+    for(auto& method:registry->methods)if(method.name==name)method.referenced=true;
+}
+
 void Analyzer::mark_type(std::string t) {
     t=referred(t);if(is_array(t)||is_pointer(t)||is_optional(t)){mark_type(element_type(t));return;}
     if(is_collection(t)){for(const auto& a:generic_args(t))mark_type(a);return;}
@@ -45,6 +52,8 @@ void Analyzer::prepare_method(Class& c,Method& m) {
     native_headers(m.attributes);
     if(m.prepared)return;
     if(!m.generic_parameters.empty()||!m.pack_parameter.empty())return;
+    if(c.name=="Bolt.Runtime.TypedMemory" && c.token.at.file=="<bolt-stdlib>/System/TypedMemory.bolt" && m.name=="Copy")
+        mark_portable_ownership_method("Register");
     SignatureArguments bindings(*this,m.specialization_types);
     m.type=resolve(m.type,&c,m.token,true);
     if(m.is_conversion) {

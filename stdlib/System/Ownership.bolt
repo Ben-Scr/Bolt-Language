@@ -9,7 +9,7 @@ private:
     static T* Own(T* fresh) {
 #if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
         Bolt.Runtime.ExecutionMemory.Claim((byte*)fresh);
-#elif Android || IOS || Web
+#elif BoltCppCompatibility || Android || IOS || Web
         try { Bolt.Runtime.PortableOwnership.Claim((byte*)fresh); }
         catch { delete fresh; throw; }
 #endif
@@ -36,13 +36,20 @@ public:
     [ReadOnly] bool HasValue => pointer != null;
     [ReadOnly] T& Get() { if (pointer == null) throw InvalidOperationException("The Owner is empty."); return *pointer; }
     [ReadOnly] T* Borrow() { return pointer; }
-    void Reset() { T* old = Release(); delete old; }
+    void Reset() {
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
+        T* old=pointer; pointer=null;
+        Bolt.Runtime.PortableOwnership.DestroyOwned((byte*)old);
+#else
+        T* old=Release(); delete old;
+#endif
+    }
     void Reset(const T& value) { T* next = Own(Bolt.Runtime.TypedMemory.Copy<T>(value)); Reset(); pointer = next; }
     T* Release() {
         T* result = pointer;
 #if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
         if (result != null) Bolt.Runtime.ExecutionMemory.Relinquish((byte*)result);
-#elif Android || IOS || Web
+#elif BoltCppCompatibility || Android || IOS || Web
         Bolt.Runtime.PortableOwnership.Relinquish((byte*)result);
 #endif
         pointer = null;

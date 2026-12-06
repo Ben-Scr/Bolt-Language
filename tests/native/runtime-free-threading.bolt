@@ -44,7 +44,7 @@ public:
     void Run() { Total.Add(Pending.Result); }
 }
 
-#if BoltCppCompatibility || Android || IOS || Web
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
 class RegistryJob {
 public:
     byte* Expected;
@@ -118,7 +118,7 @@ public:
             catch (WorkerCanceled& error) { if(error.Code!=27)return 19; }
         }
         if(!canceled.IsCanceled || canceled.IsFaulted || UnwrittenResult.Destructions!=0)return 20;
-#if BoltCppCompatibility || Android || IOS || Web
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
         // An embedded host can invoke another entry while its own registry is active.
         Bolt.Runtime.WorkerRegistry registry;
         byte* nested=(byte*)&registry;

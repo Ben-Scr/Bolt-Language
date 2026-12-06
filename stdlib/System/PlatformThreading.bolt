@@ -68,14 +68,14 @@ public:
         }finally{ThreadKernel.Unlock(p);}
     }
     System.Exception* Fault(ThreadResource* p) {
-#if BoltCppCompatibility || Android || IOS || Web
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
         return ExecutionMemory.ExceptionBase(p->FaultType,p->Fault);
 #else
         return (System.Exception*)p->Fault;
 #endif
     }
     void SaveException(ThreadResource* p,System.Exception& error,bool canceled) {
-#if BoltCppCompatibility || Android || IOS || Web
+#if !BoltStandaloneCore && (BoltCppCompatibility || Android || IOS || Web)
         byte* type=ExecutionMemory.ExceptionDescriptor(error);
         byte* data=ThreadKernel.CopyValue(ExecutionMemory.Context(),type,ExecutionMemory.ExceptionAddress(error));
 #else

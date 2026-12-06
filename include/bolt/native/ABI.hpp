@@ -68,11 +68,45 @@ struct BrTextView {
 static_assert(std::is_standard_layout_v<BrTextView>);
 
 struct BrType;
+// Shared prefix read by dispatch in existing x64 and ARM64 binaries. Only
+// source-created boxes use the reference counter after the payload pointer.
+struct BrHostedInterfaceBox {
+    BrType* descriptor;
+    alignas(8) std::byte inline_payload[32];
+    void* large_payload;
+    std::uint64_t references;
+};
+static_assert(std::is_standard_layout_v<BrHostedInterfaceBox> && sizeof(BrHostedInterfaceBox)==56);
+static_assert(offsetof(BrHostedInterfaceBox,descriptor)==0 && offsetof(BrHostedInterfaceBox,inline_payload)==8 &&
+              offsetof(BrHostedInterfaceBox,large_payload)==40 && offsetof(BrHostedInterfaceBox,references)==48);
+struct BrRecordField {
+    std::size_t offset;
+    BrType* type;
+    std::uint64_t scalar_bytes;
+    std::uint8_t text, thread;
+};
+// The compiler publishes this read-only view before running user code. The
+// field list is refreshed after every successful registration or reallocation.
+struct BrHostedTypeHeader {
+    std::size_t size = 0;
+    const BrRecordField* record_fields = nullptr;
+    std::size_t field_count = 0;
+    std::int32_t kind = 0;
+    BrType* base = nullptr;
+    BrType* key = nullptr;
+    std::size_t marker = static_cast<std::size_t>(-1);
+};
+static_assert(offsetof(BrHostedTypeHeader,size)==0 && offsetof(BrHostedTypeHeader,record_fields)==8 &&
+              offsetof(BrHostedTypeHeader,field_count)==16 && offsetof(BrHostedTypeHeader,kind)==24 &&
+              offsetof(BrHostedTypeHeader,base)==32 && offsetof(BrHostedTypeHeader,key)==40 &&
+              offsetof(BrHostedTypeHeader,marker)==48 && sizeof(BrHostedTypeHeader)==56);
+static_assert(sizeof(BrRecordField)==32 && offsetof(BrRecordField,text)==24 && offsetof(BrRecordField,thread)==25);
 namespace bolt::native_abi {
 inline constexpr std::uint32_t LegacyVersion=0x00100009;
 inline constexpr std::uint32_t TextStorageVersion=0x0010000a;
 inline constexpr std::uint32_t ObjectStorageVersion=0x0010000b;
-inline constexpr std::uint32_t Version=0x0010000c;
+inline constexpr std::uint32_t OwnershipVersion=0x0010000c;
+inline constexpr std::uint32_t Version=0x0010000d;
 enum ReflectedFlags : std::uint32_t { ReadOnlyField=1, IgnoreJson=2, PropertyField=4, SnapshotGetter=8 };
 enum class SerialMethod { Export, Import, Count, At, Add, Key, Value, NumberOfMethods };
 enum Kind : std::int32_t { Signed=1,Unsigned,Float,Bool,String,Pointer,Class,Array,List,HashSet,Dictionary,Queue,Interface,Arena,LibraryValue,Range,Optional,ErrorState,Struct,SharedResource=23 };
@@ -85,6 +119,8 @@ void arguments(BrContext*,const std::vector<std::string>&);
 void streams(BrContext*,std::istream*,std::ostream*);
 }
 extern "C" {
+BOLT_NATIVE_EXPORT void br_interface_hooks(BrType*,void* stage,void* release) noexcept;
+BOLT_NATIVE_EXPORT void* br_allocate_in_arena(BrContext*,const char* site,void* arena,std::uint64_t bytes) noexcept;
 BOLT_NATIVE_EXPORT void br_install_heap(BrContext*,std::uint64_t bytes,void* const* hooks) noexcept;
 BOLT_NATIVE_EXPORT const void* br_record_fields(BrType*,std::uint64_t* count) noexcept;
 BOLT_NATIVE_EXPORT const void* br_dispatch_table(BrContext*,BrType*) noexcept;

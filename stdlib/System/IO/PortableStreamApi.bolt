@@ -1,13 +1,35 @@
 #if Android || IOS || Web
 namespace Bolt.Runtime.PortableStreamApi;
 
+#ifdef BoltStandaloneCore
+[Native("bolt_aot_stream_constant")] extern "C" int Constant(int index);
+static class Constants {
+public:
+    int BOLT_STREAM_READ => Bolt.Runtime.PortableStreamApi.Constant(0);
+    int BOLT_STREAM_WRITE => Bolt.Runtime.PortableStreamApi.Constant(1);
+    int BOLT_STREAM_READ_WRITE => Bolt.Runtime.PortableStreamApi.Constant(2);
+    int BOLT_STREAM_CREATE => Bolt.Runtime.PortableStreamApi.Constant(3);
+    int BOLT_STREAM_EXCLUSIVE => Bolt.Runtime.PortableStreamApi.Constant(4);
+    int BOLT_STREAM_TRUNCATE => Bolt.Runtime.PortableStreamApi.Constant(5);
+    int BOLT_STREAM_APPEND => Bolt.Runtime.PortableStreamApi.Constant(6);
+}
+#else
 [Header("bolt/detail/PosixStream.h"), Native("bolt_posix_stream_constants")]
 enum Constants : int {
     BOLT_STREAM_READ, BOLT_STREAM_WRITE, BOLT_STREAM_READ_WRITE, BOLT_STREAM_CREATE,
     BOLT_STREAM_EXCLUSIVE, BOLT_STREAM_TRUNCATE, BOLT_STREAM_APPEND
 }
+#endif
+#ifdef BoltStandaloneCore
+[Native("bolt_aot_seek")]
+#else
 [Header("bolt/detail/PosixStream.h"), Native("bolt_posix_stream_seek")]
+#endif
 extern "C" long Seek(int descriptor, long offset, int origin);
+#ifdef BoltStandaloneCore
+[Native("bolt_aot_resize")]
+#else
 [Header("bolt/detail/PosixStream.h"), Native("bolt_posix_stream_resize")]
+#endif
 extern "C" int Resize(int descriptor, long length);
 #endif

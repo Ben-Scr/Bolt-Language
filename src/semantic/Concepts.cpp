@@ -23,7 +23,6 @@ Analyzer::IterationElement Analyzer::iteration_element(const std::string& source
         if(is_array(type))return {element_type(type),true,constant};
         if(type=="string")return {"char",false,true};
         if(is_collection(type))return {generic_args(type)[0],true,constant};
-        if((type=="Ecs.Query"||type=="Ecs.ComponentQuery")&&find_class(type)->is_native)return {resolve(type=="Ecs.Query"?"Ecs.Row":"Ecs.Components",context,at),false,false};
     }
     // Check the same ordinary calls/member access used by range-for lowering.
     // This checks accessibility, overloads, reference results and const receivers
