@@ -18422,7 +18422,16 @@ R"BOLT_LIB(d(Ptr(slot,(ulong)sizeof(byte*)));
     void MovePrepared(byte* ctx,byte* type,byte* dest,byte* source) {
         if(dest==source)return;
         Mutated(ctx,dest);
-        br_drop(type,dest);ulong size=Word(type,8ul);Bytes(dest,source,size);Zero(source,size);
+        ulong kind=Word(type,0ul),size=Word(type,8ul);
+        if((kind==5ul || kind==8ul || kind==9ul) && size==(ulong)sizeof(byte*)){
+            // Strings, arrays and buffers own one handle. An empty slot has nothing to release.
+            if(Ptr(dest,0ul)!=null)br_drop(type,dest);
+            // Preserve the forward copy order for potentially overlapping slots.
+            Bytes(dest,source,(ulong)sizeof(byte*));
+            Put(source,0ul,null);
+            return;
+        }
+        br_drop(type,dest);Bytes(dest,source,size);Zero(source,size);
     }
     void br_array_shape(byte* ctx,byte* site,byte* type,byte* dest,ulong* dims,ulong rank,int initialize) {
         ArrayInto(ctx,site,type,dest,dims,rank,RegionOf(ctx,dest));
@@ -18447,7 +18456,8 @@ R"BOLT_LIB(d(Ptr(slot,(ulong)sizeof(byte*)));
         }else if(region==null && snapshot){
             // Snapshots overwrite all elements before publication.
             h=AllocateUninitialized(prefix+bytes);
-        }else h=Storage(region,prefix+bytes);
+        })BOLT_LIB"
+R"BOLT_LIB(else h=Storage(region,prefix+bytes);
         if(h==null){OutOfMemory(ctx,site);return;}
         Put(h,0ul,&h[prefix]);WordSet(h,8ul,count);WordSet(h,16ul,count);
         Bytes(&h[24ul],(byte*)dims,rank*8ul);
@@ -18456,8 +18466,7 @@ R"BOLT_LIB(d(Ptr(slot,(ulong)sizeof(byte*)));
     void br_array(byte* ctx,byte* site,byte* type,byte* dest,ulong count,int initialize) {
         br_array_shape(ctx,site,type,dest,&count,1ul,initialize);
     }
-    int br_array_lengt)BOLT_LIB"
-R"BOLT_LIB(h(byte* ctx,byte* site,byte* type,byte* slot,long dimension) {
+    int br_array_length(byte* ctx,byte* site,byte* type,byte* slot,long dimension) {
         if(dimension<0l || (ulong)dimension>=Word(type,40ul)){Bounds(ctx,site);return 0;}
         byte* h=Ptr(slot,0ul);ulong size=h==null ? 0ul : Word(h,24ul+8ul*(ulong)dimension);
         if(size>2147483647ul){Error(ctx,site,Ptr(ctx,72ul),null);return 0;}
@@ -18527,7 +18536,8 @@ R"BOLT_LIB(h(byte* ctx,byte* site,byte* type,byte* slot,long dimension) {
             if(temporary==null){OutOfMemory(ctx,site);return;}
             if(k==7ul){
                 Put(temporary,0ul,type);
-                if(HasExceptionBase(type))CopyException(ctx,site,type,temporary,source);
+                if(HasExceptionBase(type))CopyException(ctx,site,type,tem)BOLT_LIB"
+R"BOLT_LIB(porary,source);
             }
             for(ulong i=0ul;i<Word(type,40ul);i++){
                 ulong field=48ul+i*16ul,offset=Word(type,field);
@@ -18535,8 +18545,7 @@ R"BOLT_LIB(h(byte* ctx,byte* site,byte* type,byte* slot,long dimension) {
                 if(*((int*)ctx)!=0){
                     DropFields(type,temporary,i,0ul);
                     if(k==7ul && HasExceptionBase(type))ReleaseExceptionText((StandaloneExceptionValue*)temporary);
-    )BOLT_LIB"
-R"BOLT_LIB(                Free(temporary);return;
+                    Free(temporary);return;
                 }
             }
             ulong tail=48ul+16ul*Word(type,40ul),marker=Word(type,tail);
@@ -18602,7 +18611,8 @@ R"BOLT_LIB(                Free(temporary);return;
         }
         if(kind==7ul || kind==19ul || kind==20ul || kind==22ul || kind==24ul){
             byte* equal=Ptr(type,72ul+16ul*Word(type,40ul));
-            if(equal!=null)return InvokeEquality(equal,a,b);
+            if(equal!=nul)BOLT_LIB"
+R"BOLT_LIB(l)return InvokeEquality(equal,a,b);
             for(ulong i=0ul;i<Word(type,40ul);i++){
                 ulong field=48ul+i*16ul,n=Word(type,field);
                 if(!EqualValue(Ptr(type,field+8ul),&a[n],&b[n]))return false;
@@ -18613,8 +18623,7 @@ R"BOLT_LIB(                Free(temporary);return;
         return true;
     }
     int CompareValue(byte* type,byte* a,byte* b,int operation) {
-        return EqualValue(type,)BOLT_LIB"
-R"BOLT_LIB(a,b)==(operation==0) ? 1 : 0;
+        return EqualValue(type,a,b)==(operation==0) ? 1 : 0;
     }
     ulong Mix(ulong a,ulong b) {return a^(b+2654435769ul+(a<<6)+(a>>2));}
     ulong ScalarHash(byte* value,ulong size) {
@@ -18682,14 +18691,14 @@ R"BOLT_LIB(a,b)==(operation==0) ? 1 : 0;
         if(BitwiseElement(element) && region==null){
             // Buffer storage has the one-dimensional sequence header followed by capacity elements.
             ulong prefix=32ul,maximum=sizeof(byte*)==4 ? 4294967295ul : 9223372036854775807ul;
-            if(stride==0ul || required>(maximum-prefix)/stride){Error(ctx,site,Ptr(ctx,72ul),null);return null;}
+            if(stride==0ul || required>(maximum-prefix)/stride){Error(ctx,site,Ptr(ctx,72)BOLT_LIB"
+R"BOLT_LIB(ul),null);return null;}
             ulong bytes=prefix+required*stride;
             // At least half the capacity must contain live data. Resizing a sparse
             // allocation could copy many unused bytes if the allocator moves it.
             if(count*stride>=1024ul && count>=capacity-count && RegionOf(ctx,h)==null){
                 ulong base=MemoryOps.Address(h),address=MemoryOps.Address(suffix);
-                bool internal=appended!=0ul && addre)BOLT_LIB"
-R"BOLT_LIB(ss>=base && address-base<prefix+capacity*stride;
+                bool internal=appended!=0ul && address>=base && address-base<prefix+capacity*stride;
                 replacement=ResizeBufferStorage(h,bytes);
                 if(replacement!=null){
                     // realloc may move an element or range appended from this same buffer.
@@ -18753,15 +18762,15 @@ R"BOLT_LIB(ss>=base && address-base<prefix+capacity*stride;
         if(offset<0 || length<0 || (ulong)offset>count || (ulong)length>count-(ulong)offset){Bounds(ctx,site);return;}
         if(length==0)return;
         ulong stride=Word(Ptr(type,16ul),8ul);byte* data=Ptr(h,0ul);
-        InsertBuffer(ctx,site,type,slot,Count(Ptr(slot,0ul)),&data[(ulong)offset*stride],(ulong)length);
+        InsertBuffer(ctx,site,type,slo)BOLT_LIB"
+R"BOLT_LIB(t,Count(Ptr(slot,0ul)),&data[(ulong)offset*stride],(ulong)length);
     }
     // Opcodes follow the table in Builder::call. ToArray has the same element
     // descriptor and one-dimensional header as a buffer, with an exact capacity.
     void BufferAction(byte* ctx,byte* site,byte* type,byte* slot,int operation,byte* output,byte* a,byte* b) {
         byte* h=Ptr(slot,0ul),element=Ptr(type,16ul);
         ulong count=Count(h),stride=Word(element,8ul);
-       )BOLT_LIB"
-R"BOLT_LIB( if(operation==6){
+        if(operation==6){
             if(slot!=a && RegionOf(ctx,slot)!=RegionOf(ctx,a)){
                 byte* left=null,right=null;
                 CopyInto(ctx,site,type,(byte*)&left,a,RegionOf(ctx,slot));
@@ -18829,7 +18838,8 @@ R"BOLT_LIB( if(operation==6){
     byte* br_range_next(byte* ctx,byte* site,byte* slot) {
         byte* r=Ptr(slot,0ul),h=Ptr(r,32ul),type=Ptr(r,56ul);
         if(Word(r,40ul)!=0ul || h!=Ptr(Ptr(r,24ul),0ul)){
-            byte* ex=Ptr(ctx,80ul);CheckedFailure(ctx,site,ex,Ptr(ex,48ul));return null;
+            byte* ex=Ptr(ctx,80ul);CheckedFailure(ctx)BOLT_LIB"
+R"BOLT_LIB(,site,ex,Ptr(ex,48ul));return null;
         }
         ulong i=Word(r,48ul);
         if(h==null || i>=Word(h,8ul))return null;
@@ -18840,8 +18850,7 @@ R"BOLT_LIB( if(operation==6){
         uint scalar=ReadScalar(data,Word(h,8ul),i);
         if(scalar==uint.MaxValue){
             byte* ex=Ptr(ctx,168ul);CheckedFailure(ctx,site,ex,Ptr(ex,48ul));return null;
-        )BOLT_LIB"
-R"BOLT_LIB(}
+        }
         WordSet(r,48ul,i);*((uint*)&r[64ul])=scalar;return &r[64ul];
     }
     void br_raise(byte* ctx,byte* site,byte* type,byte* value) {
@@ -18917,7 +18926,8 @@ R"BOLT_LIB(}
     void br_frame(byte* ctx,byte* site,byte* method) {
         byte* e=Ptr(ctx,40ul);if(*((int*)ctx)==0 || e==null)return;
         StandaloneExceptionValue* object=(StandaloneExceptionValue*)ErrorValue(e);
-        byte* stack=(byte*)&object->StackTrace;
+    )BOLT_LIB"
+R"BOLT_LIB(    byte* stack=(byte*)&object->StackTrace;
         ulong previous=0ul,n=CLength(method);byte* text=br_string_data(stack,&previous);
         ulong file=0ul,length=0ul,line=0ul,extra=0ul;
         if(site!=null){
@@ -18925,8 +18935,7 @@ R"BOLT_LIB(}
             SiteNumber(site,&file);SiteNumber(site,&file);length=SiteNumber(site,&file);
             extra=5ul+length+line;
         }
-        byte* h=NewText(previous+n+6ul+extra,RegionOf(ctx,stack));)BOLT_LIB"
-R"BOLT_LIB(if(h==null)return;
+        byte* h=NewText(previous+n+6ul+extra,RegionOf(ctx,stack));if(h==null)return;
         byte* data=Ptr(h,0ul);Bytes(data,text,previous);
         data[previous]=32;data[previous+1ul]=32;data[previous+2ul]=97;data[previous+3ul]=116;data[previous+4ul]=32;
         Bytes(&data[previous+5ul],method,n);ulong at=previous+5ul+n;

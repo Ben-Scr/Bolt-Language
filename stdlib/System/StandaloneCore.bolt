@@ -829,7 +829,16 @@ public:
     void MovePrepared(byte* ctx,byte* type,byte* dest,byte* source) {
         if(dest==source)return;
         Mutated(ctx,dest);
-        br_drop(type,dest);ulong size=Word(type,8ul);Bytes(dest,source,size);Zero(source,size);
+        ulong kind=Word(type,0ul),size=Word(type,8ul);
+        if((kind==5ul || kind==8ul || kind==9ul) && size==(ulong)sizeof(byte*)){
+            // Strings, arrays and buffers own one handle. An empty slot has nothing to release.
+            if(Ptr(dest,0ul)!=null)br_drop(type,dest);
+            // Preserve the forward copy order for potentially overlapping slots.
+            Bytes(dest,source,(ulong)sizeof(byte*));
+            Put(source,0ul,null);
+            return;
+        }
+        br_drop(type,dest);Bytes(dest,source,size);Zero(source,size);
     }
     void br_array_shape(byte* ctx,byte* site,byte* type,byte* dest,ulong* dims,ulong rank,int initialize) {
         ArrayInto(ctx,site,type,dest,dims,rank,RegionOf(ctx,dest));

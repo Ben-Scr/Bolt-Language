@@ -1,7 +1,58 @@
 import System
+import Bolt.Runtime
+import System.Collections.Generic
 
 public static class Program {
 public:
+    bool ArrayRead(int start, long seed, long expected, bool shouldFail) {
+        int[] a=[3,5,-7,11];
+        long sum=seed; bool fail=false;
+        try { for(int i=start;i<a.Length;i++) sum+=(long)a[i]; }
+        catch(IndexOutOfRangeException& e) { if (start >= 0) return false; fail = true; }
+        catch(OverflowException& e) { if (start < 0) return false; fail = true; }
+        return sum==expected && fail==shouldFail;
+    }
+    bool ListRead(int start,long seed,long expected,bool shouldFail) {
+        List<int> a; a.Add(3);a.Add(5);a.Add(-7);a.Add(11);
+        long sum=seed; bool fail=false;
+        try { for(int i=start;i<a.Count;i++) sum+=(long)a[i]; }
+        catch(IndexOutOfRangeException& e) { if (start >= 0) return false; fail = true; }
+        catch(OverflowException& e) { if (start < 0) return false; fail = true; }
+        return sum==expected && fail==shouldFail;
+    }
+    bool BufferRead(int start,long seed,long expected,bool shouldFail) {
+        Buffer<int> a; a.Add(3);a.Add(5);a.Add(-7);a.Add(11);
+        long sum=seed; bool fail=false;
+        try { for(int i=start;i<a.Length;i++) sum+=(long)a[i]; }
+        catch(IndexOutOfRangeException& e) { if (start >= 0) return false; fail = true; }
+        catch(OverflowException& e) { if (start < 0) return false; fail = true; }
+        return sum==expected && fail==shouldFail;
+    }
+    bool All(int start,long seed,long expected,bool shouldFail) {
+        return ArrayRead(start,seed,expected,shouldFail) && ListRead(start,seed,expected,shouldFail) && BufferRead(start,seed,expected,shouldFail);
+    }
+    bool SeparateBounds() {
+        int[] a=[7,4,8,6], b=[0,1,9];
+        long x=300l,y=200l;
+        try { for(int i=1;i<a.Length;i++){x+=(long)a[i];y+=(long)b[i];} }
+        catch(IndexOutOfRangeException& e) { return x==318l && y==210l; }
+        return false;
+    }
+    bool ComputedStart() {
+        int[] a=[4,3,2];
+        int high=int.MaxValue;
+        long x=7l;
+        try { for(int i=high+1;i<a.Length;i++) x+=(long)a[i]; }
+        catch(OverflowException& e) { return x==7l; }
+        return false;
+    }
+    bool Empty() {
+        Buffer<int> b; List<int> l; int[] a=new int[0]; long total=11l;
+        for(int i=0;i<a.Length;i++) total+=(long)a[i];
+        for(int i=0;i<b.Length;i++) total+=(long)b[i];
+        for(int i=0;i<l.Length;i++) total+=(long)l[i];
+        return total==11l;
+    }
     int Main() {
         int[] values = [7, 3, 4, -1, 10, 1];
         ulong total = 5ul;
@@ -49,6 +100,12 @@ public:
         try {
             for (int i = 0; i < signed.Length; i++) total += (ulong)signed[i];
         } catch (Exception error) { caught = error.Message == "integer conversion out of range"; }
-        return caught && total == 8589935110ul ? 0 : 8;
+        if (!caught || total != 8589935110ul) return 8;
+        if (!All(0,7l,19l,false) || !All(1,4l,13l,false) || !All(2,0l,4l,false))return 9;
+        if (!All(-1,17l,17l,true) || !All(4,9l,9l,false) || !All(21,19l,19l,false))return 10;
+        if (!All(0,long.MaxValue-5l,long.MaxValue-2l,true) || !All(2,long.MinValue+2l,long.MinValue+2l,true))return 11;
+        if (!All(2,long.MaxValue-5l,long.MaxValue-1l,false) || !All(0,long.MinValue,long.MinValue+12l,false))return 12;
+        if (!SeparateBounds() || !ComputedStart() || !Empty()) return 13;
+        return 0;
     }
 }

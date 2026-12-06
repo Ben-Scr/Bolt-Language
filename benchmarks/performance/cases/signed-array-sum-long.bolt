@@ -1,0 +1,16 @@
+static class Program {
+public:
+    void Main() {
+        int[] data = new int[8192];
+        for (int k = 0; k < data.Length; k++) data[k] = ((k * 37) & 2047) - 1024;
+        long checksum = 0l;
+        for (int pass = 0; pass < 131072; pass++) {
+            int changed = (pass * 7919) & 8191;
+            data[changed] = ((pass * 113) & 4095) - 2048;
+            long sum = (long)(pass & 255) - 127l;
+            for (int i = pass & 7; i < data.Length; i++) sum += (long)data[i];
+            checksum += sum;
+        }
+        Print(checksum);
+    }
+}

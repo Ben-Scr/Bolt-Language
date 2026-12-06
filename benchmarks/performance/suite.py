@@ -102,6 +102,8 @@ APPEND_BUFFER_CONTROLS = {
     "buffer-counted-fill-long": "20888686723072",
 }
 CASES.update(APPEND_BUFFER_CONTROLS)
+SIGNED_SUM_CONTROLS = {"signed-array-sum-long": "-431891764", "signed-list-sum-long": "-431891764"}
+CASES.update(SIGNED_SUM_CONTROLS)
 PATH_CONTROLS = {
     "path-normalize-varied": "31424512",
     "path-normalize-canonical": "35672064",
@@ -213,6 +215,8 @@ def build(case, profile, cc, bolt, directory, args, *, collect_codegen=True):
     fixture = "memory" if base_case == "memory-long" else base_case
     if base_case in LONG_FIXTURES:
         fixture = LONG_FIXTURES[base_case][0]
+    if profile == "c" and case == "signed-list-sum-long":
+        fixture = "signed-array-sum-long"
     if profile == "c" and case in {"pointers-mask", "buffer-fused", "buffer-long-fused"}:
         fixture = case
     if profile == "c" and case == "buffer-long-fused-unroll8":
@@ -487,7 +491,8 @@ def main():
     args = p.parse_args()
     selection = SUSTAINED_CASES if args.sustained else CASES
     if args.regular:
-        args.cases = [case for case in selection if case not in TUNED_REFERENCES and case not in APPEND_BUFFER_CONTROLS and case not in PATH_CONTROLS]
+        args.cases = [case for case in selection if case not in TUNED_REFERENCES and case not in APPEND_BUFFER_CONTROLS and case not in PATH_CONTROLS
+                      and case not in SIGNED_SUM_CONTROLS]
     elif args.all or (args.sustained and args.cases is None):
         args.cases = list(selection)
     elif args.cases is None:

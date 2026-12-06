@@ -4,10 +4,8 @@
 bool Builder::widening_sequence_sum(const Stmt& loop, const Expr& limit) {
     using S = Stmt::Kind;
     const auto* first = loop.init->expression.get();
-    if (!first || first->kind != K::Literal || first->type != "int" || literal_value(*first).as_int() != 0 ||
-        limit.type != "int" || (limit.kind != K::Literal && (limit.kind != K::Name ||
-        limit.binding != B::Local || is_reference(limit.declared_type) || limit.local_id == loop.init->local_id)))
-        return false;
+    if (!first || first->type != "int" || !pure_scalar_value(*first) ||
+        !independent_of(*first,loop.init->local_id) || limit.type != "int") return false;
 
     struct Sum { Reg result; const Expr* source; Reg data = 0; };
     std::vector<Sum> sums;
@@ -36,7 +34,7 @@ bool Builder::widening_sequence_sum(const Stmt& loop, const Expr& limit) {
         } else if (access->kind != K::Index || access->binding != B::None ||
                    (source->type != "int[]" && source->type != "Bolt.Runtime.Buffer<int>")) return false;
         if (source->kind != K::Name || source->binding != B::Local || is_reference(source->declared_type) ||
-            projected_lists.contains(source->local_id)) return false;
+            projected_lists.contains(source->local_id) || indexed_arrays.contains(source->local_id)) return false;
         const auto slot = locals.at(dest.local_id);
         if (std::any_of(sums.begin(),sums.end(),[&](const Sum& s){return s.result == slot;})) return false;
         sums.push_back({slot,source});
@@ -46,6 +44,26 @@ bool Builder::widening_sequence_sum(const Stmt& loop, const Expr& limit) {
         for (const auto& st : loop.body->statements) if (!inspect(*st)) return false;
     } else if (!inspect(*loop.body)) return false;
     if (sums.empty()) return false;
+    const bool scalar_limit = limit.kind == K::Literal || (limit.kind == K::Name &&
+        limit.binding == B::Local && !is_reference(limit.declared_type) && limit.local_id != loop.init->local_id);
+    // Only the built-in length of a local being scanned can serve as a member
+    // bound. Each accepted body statement reads an int and writes a long local;
+    // it cannot resize the collection or call user code between iterations.
+    if (!scalar_limit) {
+        const Expr* owner = nullptr;
+        if (limit.kind == K::Member && limit.binding == B::Property && !limit.arrow && limit.args.size() == 1 &&
+            (limit.owner == "int[]" || limit.owner == "Bolt.Runtime.Buffer<int>") &&
+            (limit.text == "Length" || limit.text == "Count")) owner = limit.args[0].get();
+        if (limit.kind == K::Call && limit.binding == B::Method && !limit.is_extension &&
+            limit.owner == "System.Collections.Generic.List<int>" && limit.args.size() == 1) {
+            const auto& member = *limit.args[0];
+            if (member.kind == K::Member && !member.arrow && member.args.size() == 1 &&
+                (member.text == "@get.Count" || member.text == "@get.Length")) owner = member.args[0].get();
+        }
+        if (!owner || owner->kind != K::Name || owner->binding != B::Local ||
+            std::none_of(sums.begin(),sums.end(),[&](const Sum& sum) { return sum.source->local_id == owner->local_id; }))
+            return false;
+    }
 
     const auto fallback = block(), done = block(), positive = block();
     auto require = [&](Reg condition) {
@@ -53,10 +71,15 @@ bool Builder::widening_sequence_sum(const Stmt& loop, const Expr& limit) {
         branch(condition,next,fallback);
         current = next;
     };
+    const auto begin = expression(*first).value;
     const auto stop = expression(limit).value;
-    branch(cmp("sgt",stop,integer(Type::I32,0)),positive,done);
+    branch(cmp("slt",begin,stop),positive,done);
     current = positive;
-    const auto length = cast(stop,Type::I64,"zext");
+    // A negative start, a short source or insufficient headroom replays the
+    // original checked loop before committing any observable accumulator.
+    require(cmp("sge",begin,integer(Type::I32,0)));
+    const auto start = cast(begin,Type::I64,"zext"), stop64 = cast(stop,Type::I64,"zext");
+    const auto length = instruction(Op::Sub,Type::I64,{stop64,start});
     // Every possible prefix lies between initial - n*2^31 and
     // initial + n*(2^31-1). These headroom thresholds themselves fit i64.
     const auto low = instruction(Op::Add,Type::I64,{integer(Type::I64,UINT64_C(1)<<63),
@@ -69,14 +92,14 @@ bool Builder::widening_sequence_sum(const Stmt& loop, const Expr& limit) {
         if (source.type == "System.Collections.Generic.List<int>") slot = lower.field(*this,source.type,"storage",slot);
         const auto header = load(Type::Ptr,slot);
         require(cmp("ne",header,null()));
-        require(cmp("ule",length,load(Type::I64,offset(header,offsetof(BrSequenceHeader,count)))));
+        require(cmp("ule",stop64,load(Type::I64,offset(header,offsetof(BrSequenceHeader,count)))));
         sum.data = load_sequence_data(header);
         const auto initial = load(Type::I64,sum.result);
         require(cmp("sge",initial,low));
         require(cmp("sle",initial,high));
     }
     const auto cursor = alloc(8), scan = block();
-    store(cursor,integer(Type::I64,0));
+    store(cursor,start);
     jump(scan);
     current = scan;
     const auto i = load(Type::I64,cursor);
@@ -88,7 +111,7 @@ bool Builder::widening_sequence_sum(const Stmt& loop, const Expr& limit) {
     }
     const auto next = instruction(Op::Add,Type::I64,{i,integer(Type::I64,1)});
     store(cursor,next);
-    branch(cmp("ne",next,length),scan,done,4);
+    branch(cmp("ne",next,stop64),scan,done,4);
     current = fallback;
     ordinary_for(loop);
     jump(done);

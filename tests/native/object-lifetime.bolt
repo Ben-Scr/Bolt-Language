@@ -33,6 +33,33 @@ public:
 class Envelope { public: Entry Value; }
 
 static class Program {
+    List<Record> EmptyRecords() {
+        List<Record> result;
+        return result;
+    }
+    bool ReplacesOwnedHandles() {
+        Record[] items = [Record(1), Record(2)];
+        Record[] savedItems = items;
+        int previous = Record.Drops;
+        Record[] empty;
+        items = empty;
+        if (Record.Drops != previous + 2 || items.Length != 0 || savedItems[1].Value != 2) return false;
+
+        List<Record> records;
+        records.Add(Record(3));
+        records.Add(Record(4));
+        List<Record> savedRecords = records;
+        previous = Record.Drops;
+        records = EmptyRecords();
+        if (Record.Drops != previous + 2 || records.Count != 0 || savedRecords[0].Value != 3) return false;
+
+        byte[] letters = [97, 98];
+        string text = string.FromUtf8(letters);
+        string earlier = text;
+        letters[1] = 99;
+        text = string.FromUtf8(letters);
+        return earlier == "ab" && text == "ac";
+    }
     bool IndependentCopies() {
         Entry source;
         source.Label="source";
@@ -86,6 +113,7 @@ public:
         if(complete->Value!=2)return 9;
         region.Dispose();
         if(Element.Drops!=1 || Child.Drops!=3)return 10;
-        return IndependentCopies() ? 0 : 11;
+        if (!IndependentCopies()) return 11;
+        return ReplacesOwnedHandles() ? 0 : 12;
     }
 }
