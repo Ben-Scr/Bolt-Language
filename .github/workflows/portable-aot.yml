@@ -8,6 +8,7 @@ on:
       - 'stdlib/**'
       - 'tests/portable/**'
       - 'tests/mobile_aot_host.c'
+      - 'tests/direct_mobile_aot.py'
       - 'tests/portable_device_aot.py'
       - 'tools/*aot.py'
       - 'tools/apple_xcframework.py'
@@ -58,6 +59,9 @@ jobs:
         run: |
           cmake -S . -B build -DBOLT_BUILD_TESTS=OFF -DBOLT_BUILD_EMBEDDING=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG"
           cmake --build build --target Bolt --parallel 3
+      - name: Verify mobile object formats, ABI and exported entry points
+        if: matrix.platform == 'android-x64'
+        run: python3 tests/direct_mobile_aot.py build/bin/bolt
       - name: Run the XCFramework on iOS Simulator
         if: runner.os == 'macOS'
         run: python3 tests/portable_device_aot.py ios --bolt build/bin/bolt

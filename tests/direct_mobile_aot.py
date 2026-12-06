@@ -82,7 +82,8 @@ public:
             if c_host:
                 if nm:
                     defined = subprocess.check_output([nm, "-g", "--defined-only", obj], text=True)
-                    assert "scene_run" in defined and "bolt_program_entry" not in defined, defined
+                    assert any(line.split()[-2:] == ["T", "scene_run"] for line in defined.splitlines()), defined
+                    assert "bolt_program_entry" not in defined, defined
                 abi = work/"platform.c"
                 # The Linux harness runs target machine code and supplies Bionic's
                 # spelling for errno. The NDK provides this symbol in an Android app.

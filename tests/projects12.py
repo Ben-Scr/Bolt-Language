@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory(prefix='bolt-project12-') as d:
  lib=root/'Math';shared=root/'Shared';app=root/'Application'
  manifest(lib,'Math','static-library');src(lib,'namespace GameMath; public static class Arithmetic {public: int Value(){return 7;} T Echo<T>(T v){return v;} }')
  write(lib/'src/Functions.bolt','namespace GameMath; public int Identity(int value) { return value; }')
- manifest(shared,'Shared','shared-library')
+ manifest(shared,'Shared','shared-library',extra='[dependencies]\nMath={path="../Math"}\n')
  src(shared,'''import System.IO
 import Ecs
 namespace GameWorld;
@@ -123,20 +123,25 @@ public:
   # join fresh images and reject a late switch after choosing a different one.
   import ctypes, shutil
   images=[]
-  for number in range(3):
+  for number in range(4):
    copied=root/f'domain-{number}.so'
    shutil.copy2(si['artifact'],copied)
    image=ctypes.CDLL(str(copied),mode=os.RTLD_LOCAL)
    bind=image.bolt_cpp_bind_v6_Shared
    bind.argtypes=[ctypes.c_void_p];bind.restype=ctypes.c_void_p
    images.append((image,bind))
-  first,second,third=(item[1] for item in images)
+  first,second,third,fourth=(item[1] for item in images)
   domain=first(None)
   check(domain and second(domain)==domain and second(None)==domain,
         'a foreign host can bind RTLD_LOCAL project libraries to one runtime domain')
   separate=third(None)
   check(separate and (separate==domain or not third(domain)),
         'a library already using an independent domain rejects rebinding')
+  if separate!=domain:
+   leaf=images[3][0].bolt_cpp_bind_v6_Math
+   leaf.argtypes=[ctypes.c_void_p];leaf.restype=ctypes.c_void_p
+   check(leaf(separate)==separate and not fourth(domain) and fourth(separate)==separate,
+         'a transitive conflict leaves fresh graph members available for a compatible retry')
   # A pre-migration C++ caller refers to this exact generated method. Its
   # non-template Itanium symbol omits the return type, even for a class.
   probe=root/'legacy-stream-caller.cpp'
