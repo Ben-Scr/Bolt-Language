@@ -1,4 +1,4 @@
-#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
+#if BoltStandaloneCore || Android || IOS || Web || ((Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 import System
 namespace Bolt.Runtime;
 
@@ -6,6 +6,7 @@ namespace Bolt.Runtime;
 static class ByteComparison
 {
 private:
+#ifndef BoltCppCompatibility
     ulong SkipEqualBlocks(byte*& left, byte*& right, ulong& count)
     {
         // Unaligned word loads stay within the requested range. Fold the changed bits of
@@ -33,10 +34,15 @@ private:
         return firstByte;
     }
 
+#endif
 public:
     int Compare(byte* left, byte* right, ulong count)
     {
         if (left == right) return 0;
+#ifdef BoltCppCompatibility
+        // C++ typed word loads from arbitrary byte storage may be unaligned.
+        ulong firstByte = 0ul;
+#else
         ulong firstByte = count >= 128ul ? SkipEqualBlocks(left, right, count) : 0ul;
         while (count >= 32ul)
         {
@@ -54,6 +60,7 @@ public:
             right = &right[8];
             count -= 8ul;
         }
+#endif
         for (ulong i = firstByte; i < count; i++)
         {
             if (left[i] < right[i]) return -1;
@@ -63,10 +70,8 @@ public:
     }
 }
 
-// Standalone and hosted desktop native execution share the same Bolt bodies.
-// These targets have little-endian, 64-bit pointers; the compatibility and
-// other target paths retain their existing native bindings below.
-// Native backends lower Address directly to a pointer-to-integer instruction.
+// Direct backends lower Address to a pointer-to-integer instruction. C++ exports
+// read the unsigned byte representation of their target's pointer.
 public static class MemoryOps
 {
 public:
@@ -75,9 +80,10 @@ public:
         byte* local = (byte*)pointer;
         byte* bits = (byte*)&local;
         ulong result = 0ul;
-        for (int i = 0; i < 8; i++) result |= (ulong)bits[i] << (i * 8);
+        for (int i = 0; i < sizeof(byte*); i++) result |= (ulong)bits[i] << (i * 8);
         return result;
     }
+    ulong MaximumSize() { return sizeof(byte*) == 4 ? 4294967295ul : ulong.MaxValue; }
     void ValidateAlignment(ulong alignment)
     {
         if (alignment == 0ul || (alignment & (alignment - 1ul)) != 0ul)
@@ -107,7 +113,8 @@ private:
     {
         if (count == 0ul) return;
         if (a == null || b == null) NullRange();
-        if (Address(a) > ulong.MaxValue - (count - 1ul) || Address(b) > ulong.MaxValue - (count - 1ul))
+        ulong last = count - 1ul, maximum = MaximumSize();
+        if (last > maximum || Address(a) > maximum - last || Address(b) > maximum - last)
             RangeOverflow();
     }
 public:

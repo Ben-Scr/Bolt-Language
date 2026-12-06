@@ -41,17 +41,22 @@ public:
 #if !BoltStandaloneCore && !BoltCppCompatibility
     byte* Allocate(byte* context,byte* descriptor);
     void Abandon(byte* context,byte* descriptor,byte* value);
+#endif
+#if BoltStandaloneCore || !BoltCppCompatibility
     void Claim(byte* value);
     void Relinquish(byte* value);
 #endif
     void OutOfMemory(byte* context);
     byte* Descriptor<T>();
     void RunEntry(ThreadResource* state);
+    void Invoke(ThreadResource* state);
+#if !(BoltCppCompatibility || Android || IOS || Web)
+    void CloneNew(byte* context,byte* descriptor,byte* dest,byte* source);
+#endif
 #if BoltCppCompatibility || Android || IOS || Web
     byte* ExceptionDescriptor(System.Exception& error);
     byte* ExceptionAddress(System.Exception& error);
     System.Exception* ExceptionBase(byte* type,byte* value);
-    void Invoke(void* body, ThreadResource* state, byte* capture);
     void* Entry();
 #endif
 }
@@ -109,6 +114,22 @@ public:
         return p;
     }
     void Retain(ThreadResource* p) { if(p!=null)AtomicOps.Add(p->References,1ul); }
+    void StageHandle(ThreadResource** dest, ThreadResource** source) {
+        ThreadResource* next=*source;
+        Retain(next);
+        *dest=next;
+    }
+    void ClearHandle(ThreadResource** slot) {
+        ThreadResource* old=*slot;
+        *slot=null;
+        Release(old);
+    }
+    void AssignHandle(ThreadResource** dest, ThreadResource** source) {
+        if(dest==source)return;
+        ThreadResource* old=*dest;
+        StageHandle(dest,source);
+        Release(old);
+    }
     void Lock(ThreadResource* p) { Bolt.Runtime.Threading.MutexLock((void*)&p->Gate); }
     void Unlock(ThreadResource* p) { Bolt.Runtime.Threading.MutexUnlock((void*)&p->Gate); }
     void Wake(ThreadResource* p) { Bolt.Runtime.Threading.NotifyAll((void*)&p->Changed); }
@@ -200,7 +221,9 @@ public:
             Join(p->Target);
         }
         if(p->Target!=null)Release(p->Target);
-        DropArguments(p); DropValue(p->ResultType,p->Result); DropValue(p->FaultType,p->Fault);
+        DropArguments(p);
+        if(p->HasResult)DropValue(p->ResultType,p->Result);else Free(p->Result);
+        DropValue(p->FaultType,p->Fault);
         if(p->Context!=null)ExecutionMemory.Dispose(p->Context);
 #ifndef Windows
         if(p->Kind==ThreadResourceKind.Mutex || p->Kind==ThreadResourceKind.Completion)Bolt.Runtime.Threading.MutexDestroy((void*)&p->Gate);
@@ -215,12 +238,20 @@ public:
         try { ExecutionMemory.Copy(ctx,type,value,source); }
         catch { Free(value);throw; }
 #else
-        ExecutionMemory.Copy(ctx,type,value,source);
-        if(*(int*)ctx!=0){DropValue(type,value);return null;}
+        ExecutionMemory.CloneNew(ctx,type,value,source);
+        if(*(int*)ctx!=0){Free(value);return null;}
 #endif
         return value;
     }
 #if !(BoltCppCompatibility || Android || IOS || Web)
+    // A throwing finally can propagate the fault or enter a catch that returns again.
+    // Publish lifetime separately from readiness so an unwritten result never
+    // runs a destructor and a completed one still does when finally throws.
+    void StoreOutput(byte* ctx,byte* type,byte* dest,byte* source,bool* live) {
+        if(*live)ExecutionMemory.Copy(ctx,type,dest,source);
+        else ExecutionMemory.CloneNew(ctx,type,dest,source);
+        if(*(int*)ctx==0)*live=true;
+    }
     ThreadResource* Prepare(byte* ctx,byte* resultType,void* body,byte** types,byte** values,ulong count) {
         ThreadResource* p=Create(ThreadResourceKind.Completion,count);
         if(p==null){ExecutionMemory.OutOfMemory(ctx);return null;}
@@ -278,7 +309,6 @@ public:
     void Finish(ThreadResource* p) {
         DropArguments(p);
         if(p->CallbackEntry!=null){Release(p->Target);p->Target=null;}
-        p->HasResult=p->Result!=null;
         Publish(p);
     }
 #if BoltCppCompatibility || Android || IOS || Web
@@ -293,24 +323,38 @@ public:
         return p;
     }
     void StoreResult(ThreadResource* p,byte* type,byte* value) {
-        p->Result=CopyValue(ExecutionMemory.Context(),type,value);p->ResultType=type;
+        p->Result=CopyValue(ExecutionMemory.Context(),type,value);p->ResultType=type;p->HasResult=true;
     }
+#endif
     void RecordFailure(ThreadResource* p,System.Exception& error,bool canceled) {
         p->Failed=true;p->Canceled=canceled;
         try { ThreadHandles.SaveException(p,error,canceled); }
         catch { /* A missing saved exception is reported by Observe. */ }
     }
-    void Run(ThreadResource* p) {
+    void InvokeWorker(ThreadResource* p) {
         try {
-            ExecutionMemory.Invoke(p->Body,p,p->Arguments[0]);
+            ExecutionMemory.Invoke(p);
         } catch(System.OperationCanceledException& error) {
             RecordFailure(p,error,true);
         } catch(System.Exception& error) {
             RecordFailure(p,error,false);
         } catch {
             p->Failed=true;
-        } finally { Finish(p);Release(p); }
+        }
     }
+    void Run(ThreadResource* p) {
+#if BoltCppCompatibility || Android || IOS || Web
+        try { InvokeWorker(p); }
+        finally { Finish(p); }
+#else
+        // Materializing a fault can itself run out of memory. Publication must
+        // still wake every observer without allocating another exception frame.
+        InvokeWorker(p);
+        if(*(int*)p->Context!=0)p->Failed=true;
+        Finish(p);
+#endif
+    }
+#if BoltCppCompatibility || Android || IOS || Web
     void Schedule(ThreadResource* p) {
         if(!Launch(ExecutionMemory.Context(),p,ExecutionMemory.Entry())){
             Release(p);throw InvalidOperationException("Operating system could not create a thread.");

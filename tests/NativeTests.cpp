@@ -42,12 +42,28 @@ int main(){
     test("binary-writer-extension-preserves-library-schema",[]{
         check(br_abi_version()==native_abi::LegacyVersion && br_supports_abi(native_abi::Version) &&
               br_supports_abi(native_abi::LegacyVersion) && br_supports_abi(native_abi::TextStorageVersion) &&
-              !br_supports_abi(native_abi::Version+1),
+              br_supports_abi(native_abi::ObjectStorageVersion) && !br_supports_abi(native_abi::Version+1),
               "native runtime layout version negotiation");
         check(native_abi::library_schema()==0xdfea8f549e9aa4fcull,"old hosted executables would reject the extended runtime");
         check(native_abi::library_operation("bolt::platform::WriterLease::WriteRaw(System.IO.Stream,string)->void")==391 &&
               native_abi::library_operation("bolt::library::BinaryWriter::Write(byte[])->void")==392,
               "the binary writer must append an operation without renumbering older operations");
+    });
+    test("atomic-word-calls-lower-to-machine-operations",[]{
+        const auto program=compile_source(R"(
+            static class Program { public: int Main(){
+                ulong word=1ul;
+                Bolt.Runtime.AtomicOps.Exchange(word,2ul);
+                Bolt.Runtime.AtomicOps.Add(word,3ul);
+                Bolt.Runtime.AtomicOps.Cas(word,5ul,8ul);
+                return (int)Bolt.Runtime.AtomicOps.Load(word);
+            } })","atomic-word.bolt",true,{"Linux","X64","Debug",{}});
+        const auto module=ir::lower(program);
+        std::unordered_set<ir::Op> ops;
+        for(const auto& fn:module.functions) if(fn.display_name=="Program.Main")
+            for(const auto& block:fn.blocks) for(const auto& inst:block.code) ops.insert(inst.op);
+        for(auto op:{ir::Op::AtomicLoad, ir::Op::AtomicExchange, ir::Op::AtomicAdd, ir::Op::AtomicCompareExchange})
+            check(ops.contains(op),"direct atomic call lost its machine operation");
     });
     test("unicode-block-boundaries",[]{bolt::tests::verify_utf8_block_boundaries();});
     test("native-integer-hash", bolt::tests::verify_native_integer_hash);
@@ -82,6 +98,34 @@ int main(){
         }
         for(const auto* name:{"br_new","br_delete","br_dispatch","br_unbox"})
             check(!calls.contains(name),std::string("object operation still calls ")+name);
+    });
+    test("worker-entry-uses-bolt-lifetime-and-fault-handling",[]{
+        const auto program=compile_source(R"BOLT(
+            import System.Threading.Tasks
+            static class Program { public:
+                static async Task<int> Work(int number) { return number; }
+                static int Main() { return Work(42).Result; }
+            })BOLT","worker-source.bolt",true,{"Linux","X64","Debug",{}});
+        const auto module=ir::lower(program);
+        for(const auto& external:module.externals)
+            check(external.name!="br_context_registry" && external.name!="br_context_cleanup",
+                  "worker registry still uses "+external.name);
+        const auto run=std::find_if(module.functions.begin(),module.functions.end(),[](const auto& fn){
+            return fn.display_name=="Bolt.Runtime.ThreadKernel.Run";
+        });
+        check(run!=module.functions.end(),"missing Bolt worker body");
+        bool enters_run=false,invokes_worker=false,records_failure=false,finishes=false;
+        for(const auto& fn:module.functions)for(const auto& block:fn.blocks)for(const auto& op:block.code){
+            if(op.op!=ir::Op::Call)continue;
+            if(fn.name=="bolt_thread_entry")enters_run|=op.text==run->name;
+            if(fn.name==run->name){
+                invokes_worker|=op.text.find("ThreadKernel_3a_3aInvokeWorker")!=std::string::npos;
+                finishes|=op.text.find("ThreadKernel_3a_3aFinish")!=std::string::npos;
+            }
+            if(fn.display_name=="Bolt.Runtime.ThreadKernel.InvokeWorker")
+                records_failure|=op.text.find("ThreadKernel_3a_3aRecordFailure")!=std::string::npos;
+        }
+        check(enters_run && invokes_worker && records_failure && finishes,"worker did not enter Bolt fault handling and publication");
     });
     test("hosted-native-string-calls",[]{
         const auto program = compile_source(R"(
@@ -191,6 +235,36 @@ int main(){
                 }
             }
             check(source_insert && source_append && source_hash,"expected generated calls to Bolt buffer mutations and hashing");
+        }
+    });
+    test("typed-arena-uses-source-storage",[]{
+        const auto program=compile_source(R"(
+            class Item { public: string Name; }
+            static class Program { public: int Main() {
+                Arena storage=Arena.Growable(256,16384);
+                Item* value=new(storage) Item();
+                value->Name="nontrivial payload in the destination arena";
+                ulong peak=storage.PeakBytes;
+                storage.Reset(); storage.Dispose();
+                return peak==0ul ? 1 : 0;
+            }}
+        )","arena-storage.bolt",true,{"Linux","X64","Debug",{}});
+        for(const bool optimize:{false,true}){
+            const auto module=ir::lower(program,{.optimize_loops=optimize});
+            std::unordered_set<std::string> calls;
+            for(const auto& fn:module.functions)if(fn.display_name=="Program.Main")
+                for(const auto& block:fn.blocks)for(const auto& op:block.code)
+                    if(op.op==ir::Op::Call)calls.insert(op.text);
+            for(const auto* method:{"Create","Allocate","Stat","Action"}){
+                const auto display=std::string("Bolt.Runtime.HostedArena.")+method;
+                check(std::any_of(module.functions.begin(),module.functions.end(),[&](const auto& fn){
+                    return fn.display_name==display && calls.contains(fn.name);
+                }),"expected direct call to "+display);
+            }
+            for(const auto& external:module.externals)
+                check(external.name!="br_arena_create" && external.name!="br_arena_stat" &&
+                      external.name!="br_arena_action" && external.name!="br_arena_new",
+                      "generated module imports an old typed arena operation: "+external.name);
         }
     });
     test("hosted-array-shape-index-and-hash-use-bolt",[]{

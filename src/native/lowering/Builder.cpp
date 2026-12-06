@@ -172,6 +172,20 @@ Reg Builder::call(const std::string& name,Type result,std::vector<Reg> args,bool
         if (name=="br_concat_parts") return lower.hosted_text_call(*this,"Join",result,{args[2],args[3],args[4]},inspect);
         if (name=="br_append_room") return lower.hosted_text_call(*this,"Append",result,{args[2],args[3]},inspect);
     }
+    if(ext && !lower.core() && (name=="br_arena_create" || name=="br_arena_new" ||
+                                name=="br_arena_action" || name=="br_arena_stat")) {
+        const auto* arena=lower.program.find_class("Bolt.Runtime.HostedArena");
+        if(arena && arena->token.at.file=="<bolt-stdlib>/System/HostedArena.bolt") {
+            const char* method=name=="br_arena_create"?"Create":name=="br_arena_new"?"Allocate":
+                               name=="br_arena_action"?"Action":"Stat";
+            if(name=="br_arena_new"){
+                const auto descriptor=core_types.find(args[3]);
+                args.push_back(descriptor!=core_types.end() ? integer(Type::I64,lower.layout(descriptor->second).size) :
+                               call("br_type_size",Type::I64,{args[3]},false));
+            }
+            return call(method_symbol(*arena,*find_method(*arena,method)),result,std::move(args),inspect,false);
+        }
+    }
     if(ext && !lower.core() && (name=="br_dispatch" || name=="br_unbox" || name=="br_exception_match")){
         const auto* dispatch=lower.program.find_class("Bolt.Runtime.HostedDispatch");
         if(dispatch && dispatch->token.at.file=="<bolt-stdlib>/System/HostedDispatch.bolt"){

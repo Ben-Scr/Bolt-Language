@@ -1,4 +1,3 @@
-#if BoltStandaloneCore || !BoltCppCompatibility || Android || IOS || Web || ((Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 namespace Bolt.Runtime;
 
 static class TypedMemory {
@@ -22,21 +21,23 @@ public:
         return StandaloneCore.ValidText(StandaloneCore.Ptr(Address<string>(value), 0ul));
     }
 #endif
-#ifndef BoltCppCompatibility
+#if BoltCppCompatibility || Android || IOS || Web
+    // The export constructs T directly using its generated copy constructor.
+    T* Copy<T>(const T& value) { return null; }
+#else
     void InvalidDelete() { throw System.InvalidOperationException("delete requires a live allocation created with new; an arena allocation is released by Reset or Dispose."); }
+    void InvalidOwnership() { throw System.InvalidOperationException("Invalid allocation ownership transfer."); }
+    void OwnedDelete() { throw System.InvalidOperationException("Release the owner before deleting its payload."); }
     T* Copy<T>(const T& value) {
         byte* ctx=ExecutionMemory.Context(), descriptor=ExecutionMemory.Descriptor<T>();
 #ifdef BoltStandaloneCore
         byte* result=StandaloneCore.br_new(ctx,null,descriptor);
-        try { StandaloneCore.br_copy(ctx,null,descriptor,result,Address<T>(value)); }
-        catch { StandaloneCore.AbandonCopy(ctx,result); throw; }
 #else
         byte* result=ExecutionMemory.Allocate(ctx,descriptor);
-        try { ExecutionMemory.Copy(ctx,descriptor,result,Address<T>(value)); }
-        catch { ExecutionMemory.Abandon(ctx,descriptor,result); throw; }
 #endif
+        try { ExecutionMemory.CloneNew(ctx,descriptor,result,Address<T>(value)); }
+        catch { HostedObjectHeap.DiscardCopy(result); throw; }
         return (T*)result;
     }
 #endif
 }
-#endif

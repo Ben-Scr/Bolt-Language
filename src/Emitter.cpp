@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <bolt/Frontend.hpp>
 #include "SourceFailure.hpp"
+#include "AtomicWord.hpp"
 #include <bolt/Version.hpp>
 #include <bolt/native/Layout.hpp>
 #include <bolt/Types.hpp>
@@ -238,7 +239,7 @@ namespace bolt {
             // fields support a no-throw commit participate in staged assignment.
             std::map<std::string,bool> staged_records;
             void record_assignment(const Class& c) {
-                if(c.is_static || c.is_interface || !c.base.empty() || c.name=="Bolt.Runtime.ThreadHandle" ||
+                if(c.is_static || c.is_interface || c.name=="Bolt.Runtime.ThreadHandle" ||
                    c.name=="Bolt.Runtime.IO.StreamHandle") return;
                 for(const auto& method:c.methods) {
                     if(method.is_destructor || (method.is_constructor && method.parameters.size()==1 &&
@@ -246,6 +247,14 @@ namespace bolt {
                 }
                 bool managed=false;
                 std::string own_fields,other_fields;
+                if(!c.base.empty()){
+                    const auto base=staged_records.find(c.base);
+                    if(base==staged_records.end() || !base->second) return;
+                    const auto type=class_type(c.base);
+                    own_fields="static_cast<"+type+"&>(*this)";
+                    other_fields="static_cast<const "+type+"&>(other)";
+                    managed=true;
+                }
                 for(const auto& field:c.fields) if(!field.is_static) {
                     const auto& type=field.type;
                     if(type=="string" || is_array(type) || is_collection(type)) managed=true;
@@ -303,6 +312,7 @@ namespace bolt {
                 line("    auto* previous=bolt::platform::ExecutionMemory::Activate(state->"+field_name("Context")+");");
                 line("    "+kernel_method("Run")+"(state);");
                 line("    bolt::platform::ExecutionMemory::Activate(previous);");
+                line("    "+kernel_method("Release")+"(state);");
                 line("    return 0;");
                 line("}");
                 line("template<class F> inline "+state+"* bolt_capture(F work) {");
@@ -505,8 +515,6 @@ namespace bolt {
                     const bool scalar=is_numeric(t)||t=="bool"||t=="char"||program.find_enum(t);
                     return std::to_string(scalar ? 1 : t=="string" ? 2 : t=="byte[]" ? 3 : 0);
                 }
-                if (e.owner=="Bolt.Runtime.TypedMemory" && m.name=="Address" && m.token.at.file=="<bolt-stdlib>/System/TypedMemory.bolt")
-                    return block_expression(cpp_type(m.type),body+"return static_cast<std::uint8_t*>(const_cast<void*>(static_cast<const void*>(&b_arg0)));");
                 if(e.owner=="Bolt.Runtime.Values" && m.token.at.file=="<bolt-stdlib>/System/Platform.bolt" &&
                    !m.parameters.empty() && referred(m.parameters.front().type)=="string") {
                     if(m.name=="Hash")return block_expression(cpp_type(m.type),body+"return "+string_method("Hash", {"string"})+"("+args+");");
@@ -516,7 +524,7 @@ namespace bolt {
                 if(e.owner=="Bolt.Runtime.ExecutionMemory") {
                     if(m.name=="RunEntry")return block_expression("void",body+"bolt_thread_entry(b_arg0);");
                     if(m.name=="Entry")return std::string("reinterpret_cast<void*>(&bolt_thread_entry)");
-                    if(m.name=="Invoke")return block_expression("void",body+"reinterpret_cast<void(*)("+class_type("Bolt.Runtime.ThreadResource")+"*, std::uint8_t*)>(b_arg0)(b_arg1,b_arg2);");
+                    if(m.name=="Invoke")return block_expression("void",body+"reinterpret_cast<void(*)("+class_type("Bolt.Runtime.ThreadResource")+"*, std::uint8_t*)>(b_arg0->"+field_name("Body")+")(b_arg0,b_arg0->"+field_name("Arguments")+"[0]);");
                 }
                 if(e.owner=="Bolt.Runtime.ThreadCallback") {
                     if(m.name=="Cancel")return block_expression("void",body+kernel_method("Release")+"(static_cast<"+class_type("Bolt.Runtime.ThreadResource")+"*>(b_arg0));");
@@ -1169,7 +1177,7 @@ namespace bolt {
                 // The Itanium C++ ABI omits ordinary return types from symbol names.
                 // Reject older library layouts even for a factory with no parameters.
                 if(program.library_mode || !program.external_sources.empty())
-                    return "namespace bolt_generated::inline abi_v2 {";
+                    return "namespace bolt_generated::inline abi_v3 {";
                 return "namespace bolt_generated {";
             }
             bool dependency_class(const Class& c) const {
@@ -1187,6 +1195,26 @@ namespace bolt {
             }
             std::string body_prefix(const Class& c,const Method* method=nullptr) const {
                 return inline_class(c)||(method&&(method->is_specialization||method->token.at.file.starts_with("<bolt-stdlib>")))?"inline ":"";
+            }
+            bool emit_atomic_word(const Class& c,const Method& m) {
+                const auto op=atomic_word_operation(c,m);
+                if(!op)return false;
+                auto arg=[&](std::size_t i){const auto& p=m.parameters.at(i);return local_name(p.local_id,p.name);};
+                const auto word=arg(0);
+                line("#if defined(__cpp_lib_atomic_ref)");
+                line("std::atomic_ref<std::uint64_t> location("+word+");");
+                if(*op==ir::Op::AtomicLoad)line("return location.load();");
+                else if(*op==ir::Op::AtomicAdd)line("return location.fetch_add("+arg(1)+");");
+                else if(*op==ir::Op::AtomicExchange)line("return location.exchange("+arg(1)+");");
+                else line("location.compare_exchange_strong("+arg(1)+", "+arg(2)+"); return "+arg(1)+";");
+                // Older Apple/Android libc++ versions provide the compiler primitives.
+                line("#else");
+                if(*op==ir::Op::AtomicLoad)line("return __atomic_load_n(&"+word+", __ATOMIC_SEQ_CST);");
+                else if(*op==ir::Op::AtomicAdd)line("return __atomic_fetch_add(&"+word+", "+arg(1)+", __ATOMIC_SEQ_CST);");
+                else if(*op==ir::Op::AtomicExchange)line("return __atomic_exchange_n(&"+word+", "+arg(1)+", __ATOMIC_SEQ_CST);");
+                else line("__atomic_compare_exchange_n(&"+word+", &"+arg(1)+", "+arg(2)+", false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return "+arg(1)+";");
+                line("#endif");
+                return true;
             }
             // A generated C++ program owns its strings and arrays in the destination
             // allocator. Only the storage conversions and immutable Unicode table data
@@ -1251,7 +1279,8 @@ namespace bolt {
                 const bool threads=kernel && emitted_class(*kernel);
                 if (threads) line("#define BOLT_GENERATED_USES_THREADS 1");
                 const auto* atomics=program.find_class("Bolt.Runtime.AtomicOps");
-                if(threads || (atomics && emitted_class(*atomics)))line("#include <bolt/detail/HostedIntrinsics.hpp>");
+                if(threads)line("#include <bolt/detail/HostedIntrinsics.hpp>");
+                if(atomics && emitted_class(*atomics))line("#include <atomic>");
                 if (const auto* strings=program.find_class("Bolt.Runtime.PortableStrings"); strings && emitted_class(*strings))
                     line("#include <bolt/library/detail/UnicodeCase.hpp>");
                 if(mobile_entry)line("#include <bolt/MobileAot.h>");
@@ -1367,6 +1396,24 @@ namespace bolt {
                         else if(m.is_constructor)line(class_type(c.name)+"("+parameters(m,true)+");");
                         else line(std::string(m.is_static?"static ":m.is_virtual&&!c.is_struct?"virtual ":"")+cpp_type(m.type)+" "+method_name(m)+"("+parameters(m,true)+")"+accessor_const(m)+(m.is_override&&!c.is_struct?" override":"")+(m.is_sealed&&m.is_virtual&&!c.is_struct?" final":"")+(m.is_abstract?" = 0":"")+";");
                     }
+                    if((c.token.at.file=="<bolt-stdlib>/System/Ownership.bolt" && generic_base(c.name)=="System.Memory.Owner") ||
+                       (c.token.at.file=="<bolt-stdlib>/System/Shared.bolt" && generic_base(c.name)=="System.Memory.Shared")){
+                        // C++ invokes these members implicitly when a Bolt value is passed,
+                        // assigned or moved. Keep the ownership policy in its Bolt methods.
+                        const auto type=class_type(c.name);
+                        const auto field=field_name(c.fields.front().name);
+                        const auto copy=method_name(*find_method(c,"CopyFrom"));
+                        const auto assign=method_name(*find_method(c,"AssignFrom"));
+                        line("public:");
+                        staged_records.emplace(c.name,true);
+                        line("template<class Next> void bolt_stage_copy(const "+type+"& other,Next& next) { "+type+
+                             " replacement(other); next(); std::swap("+field+",replacement."+field+"); }");
+                        line(type+"(const "+type+"& other) : "+field+"(nullptr) { "+copy+"(other); }");
+                        line(type+"& operator=(const "+type+"& other) { "+assign+"(other); return *this; }");
+                        line(type+"("+type+"&& other) noexcept : "+field+"(std::exchange(other."+field+",nullptr)) {}");
+                        line(type+"& operator=("+type+"&& other) noexcept { if(this!=&other){ "+type+
+                             " previous(std::move(*this)); "+field+"=std::exchange(other."+field+",nullptr); } return *this; }");
+                    }
                     record_assignment(c);
                     equality(c);
                     if(!c.is_static&&!c.is_interface&&!c.is_abstract&&!c.is_struct) {
@@ -1439,7 +1486,13 @@ namespace bolt {
                             for(std::size_t i=0;i<m.base_arguments.size();++i) {
                                 if(!args.empty())args+=", ";
                                 auto v=expression(*m.base_arguments[i]);
-                                args+=target?cast_to(target->parameters[i].type,v):v;
+                                if(!target) args+=v;
+                                else {
+                                    const auto& parameter=target->parameters[i];
+                                    args+=parameter.constant && is_reference(parameter.type)
+                                        ? "static_cast<"+qualified_type(parameter.type,true)+">("+v+")"
+                                        : cast_to(parameter.type,v);
+                                }
                             }
                             // Braced initializer guarantees left-to-right argument evaluation.
                             signature+=" : "+class_type(c.base)+"{"+args+"}";
@@ -1455,7 +1508,16 @@ namespace bolt {
                         line(signature+" {");
                     }else line(body_prefix(c,&m)+cpp_type(m.type)+" "+class_type(c.name)+"::"+method_name(m)+"("+parameters(m)+")"+accessor_const(m)+" {");
                     ++indent;
-                    if (emit_string_primitive(c, m)) {
+                    if(c.name=="Bolt.Runtime.TypedMemory" && c.token.at.file=="<bolt-stdlib>/System/TypedMemory.bolt" &&
+                       m.specialization_types.size()==1 && (m.name=="Copy" || m.name=="Address")){
+                        const auto& value=m.parameters.front();
+                        const auto argument=local_name(value.local_id,value.name);
+                        if(m.name=="Copy") line("return new "+cpp_type(m.specialization_types.front())+"("+argument+");");
+                        else line("return static_cast<std::uint8_t*>(const_cast<void*>(static_cast<const void*>(&"+argument+")));");
+                        --indent;line("}");
+                        continue;
+                    }
+                    if (emit_atomic_word(c,m) || emit_string_primitive(c, m)) {
                         --indent;line("}");
                         continue;
                     }
@@ -1556,7 +1618,7 @@ namespace bolt {
     Program prepare_cpp_emission(const Program& original);
     static std::string emit_entry(const Program& program,bool mobile) {
         if(const auto* kernel=program.find_class("Bolt.Runtime.ThreadKernel");kernel && emitted_class(*kernel) &&
-           kernel->token.at.file=="<bolt-stdlib>/System/ThreadKernel.bolt" && !find_method(*kernel,"Run"))
+           kernel->token.at.file=="<bolt-stdlib>/System/ThreadKernel.bolt" && !find_method(*kernel,"Schedule"))
             return emit_entry(prepare_cpp_emission(program),mobile);
         if(!program.preprocessor.defines.contains("BoltCppCompatibility") && program.entry_accepts_arguments)
             return emit_entry(prepare_cpp_emission(program),mobile);

@@ -60,6 +60,7 @@ void Analyzer::run(bool require_entry,bool collect_references) {
     for (auto& c : program.classes)
         if (c.token.at.file=="<bolt-stdlib>/System/StandaloneCore.bolt" ||
             c.token.at.file=="<bolt-stdlib>/System/HostedArrayStorage.bolt" ||
+            c.token.at.file=="<bolt-stdlib>/System/HostedArena.bolt" ||
             c.token.at.file=="<bolt-stdlib>/System/HostedTextStorage.bolt" ||
             c.token.at.file=="<bolt-stdlib>/System/HostedObjectHeap.bolt" ||
             c.token.at.file=="<bolt-stdlib>/System/HostedDispatch.bolt" ||
@@ -146,8 +147,9 @@ void Analyzer::analyze_reachable_classes() {
             if(!c.is_native&&(c.is_reflected||c.is_struct))program.require_cpp(c.is_reflected?"opt-in reflection":"struct value layout");
             if(c.is_native){for(auto& m:c.methods)if(m.prepared){for(auto& parameter:m.parameters)check_default(c,parameter);m.analyzed=true;}fields_done.insert(c.name);continue;}
             if(fields_done.insert(c.name).second) {
-                if(c.token.at.file=="<bolt-stdlib>/System/Ownership.bolt" && generic_base(c.name)=="System.Memory.Owner")
-                    for(auto& method:c.methods)if(method.name=="CopyValue" || method.name=="CopyFrom")method.referenced=true;
+                if((c.token.at.file=="<bolt-stdlib>/System/Ownership.bolt" && generic_base(c.name)=="System.Memory.Owner") ||
+                   (c.token.at.file=="<bolt-stdlib>/System/Shared.bolt" && generic_base(c.name)=="System.Memory.Shared"))
+                    for(auto& method:c.methods)if(method.name=="CopyValue" || method.name=="CopyFrom" || method.name=="AssignFrom")method.referenced=true;
                 if(c.name=="Bolt.Runtime.IO.StreamHandle" && c.token.at.file=="<bolt-stdlib>/System/IO/StreamHandle.bolt") {
                     if(auto* lifetime=find_class("Bolt.Runtime.IO.StreamLifetime");
                        lifetime && lifetime->token.at.file==c.token.at.file) {

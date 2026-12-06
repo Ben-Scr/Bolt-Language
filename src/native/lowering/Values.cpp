@@ -75,6 +75,10 @@ Reg Builder::memory(Value v) {
     return slot;
 }
 void Builder::copy_value(const std::string& t,Reg destination,Reg source) {
+    if(t=="Bolt.Runtime.ThreadHandle" && lower.layout(t).kind==native_abi::SharedResource){
+        lower.thread_call(*this,"AssignHandle",Type::Void,{destination,source});
+        return;
+    }
     if(!lower.core() && is_array(t)) {
         hosted_array_transfer(t,destination,source,"Clone"); return;
     }
@@ -83,6 +87,20 @@ void Builder::copy_value(const std::string& t,Reg destination,Reg source) {
         return;
     }
     const auto& layout = lower.layout(t);
+    if(!lower.core() && layout.marker!=native_abi::no_marker){
+        const auto* cls=lower.program.find_class(t);
+        if(cls && ((cls->token.at.file=="<bolt-stdlib>/System/Ownership.bolt" && generic_base(t)=="System.Memory.Owner") ||
+                   (cls->token.at.file=="<bolt-stdlib>/System/Shared.bolt" && generic_base(t)=="System.Memory.Shared"))){
+            // A fresh destination needs a receiver for Bolt method dispatch.
+            // Assigning through a base reference must preserve the derived header.
+            const auto descriptor=type(t),header=load(Type::Ptr,destination);
+            store(destination,instruction(Op::Select,Type::Ptr,{cmp("eq",header,null()),descriptor,header}));
+            call(method_symbol(*cls,*find_method(*cls,"AssignFrom")),Type::Void,{context,destination,source},true,false);
+            const auto marker_slot=offset(destination,layout.marker),marker=load(Type::Ptr,marker_slot);
+            store(marker_slot,instruction(Op::Select,Type::Ptr,{cmp("eq",marker,null()),descriptor,marker}));
+            return;
+        }
+    }
     const bool fieldwise = !layout.class_headers.empty() || layout.padded_field_bytes || layout.inline_optional;
     if (!layout.plain_struct && !fieldwise) {
         if(layout.source_record && !kernel_body){
@@ -178,6 +196,10 @@ void Builder::copy_small_value(const Layout& layout,Reg destination,Reg source) 
     for (const auto& [pos,name] : layout.class_headers) store(offset(destination,pos),type(name));
 }
 void Builder::clear_value(const std::string& t,Reg address,const char* operation) {
+    if(t=="Bolt.Runtime.ThreadHandle" && lower.layout(t).kind==native_abi::SharedResource){
+        lower.thread_call(*this,"ClearHandle",Type::Void,{address});
+        return;
+    }
     if(!lower.core() && is_array(t)) {
         const auto element=element_type(t);
         const auto& entry=lower.layout(element);
@@ -472,7 +494,6 @@ Reg Builder::borrow(const std::string& source,const std::string& target,Reg addr
     // Classes already carry their descriptor. Struct storage starts at the
     // first field and needs a typed view when borrowed through an interface.
     if (!c->is_struct) return address;
-    if (lower.core()) return lower.core_call(*this,"BorrowStruct",Type::Ptr,{context,site(),type(source),address},true);
     if (const auto* heap=lower.program.find_class("Bolt.Runtime.HostedObjectHeap"))
         return call(method_symbol(*heap,*find_method(*heap,"BorrowStruct")),Type::Ptr,{context,site(),type(source),address},true,false);
     return address;

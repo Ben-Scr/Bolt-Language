@@ -1,5 +1,6 @@
 #include "Lowering.hpp"
 #include "../../SourceFailure.hpp"
+#include "../../AtomicWord.hpp"
 #include <bolt/Value.hpp>
 #include <bolt/Unicode.hpp>
 #include <bolt/library/detail/UnicodeCase.hpp>
@@ -33,6 +34,17 @@ static Reg foreign_array_data(Builder& b,Reg slot) {
 }
 
 Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vector<ExprPtr>& arguments,std::size_t start,bool dispatch,const std::vector<Reg>* prepared){
+    if(const auto op=atomic_word_operation(c,m)){
+        std::vector<Reg> operands;
+        for(std::size_t i=0;i<m.parameters.size();++i){
+            if(prepared)operands.push_back(prepared->at(i));
+            else {
+                const auto& argument=*arguments.at(start+i);
+                operands.push_back(i==0 ? reference(argument) : converted(expression(argument),"ulong").value);
+            }
+        }
+        return {"ulong",instruction(*op,Type::I64,std::move(operands))};
+    }
     if(const auto* raised=source_failure(c,m)) {
         const auto* cls=lower.program.find_class(raised->type);
         const auto origin=at;
@@ -232,6 +244,21 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
                     call("br_allocation_owner",Type::Void,{context,site(),values.at(0),integer(Type::I32,m.name=="Claim")});
                     return {"void",0};
                 }
+                if(m.name=="Invoke"){
+                    auto state=values[0];
+                    auto field=[&](const char* name){return load(Type::Ptr,lower.field(*this,"Bolt.Runtime.ThreadResource",name,state));};
+                    instruction(Op::CallIndirect,Type::Void,{field("Body"),context,field("Result"),field("Arguments"),
+                            lower.field(*this,"Bolt.Runtime.ThreadResource","HasResult",state)});
+                    check();return {"void",0};
+                }
+                if(m.name=="Registry" && !lower.core())
+                    return {m.type,load(Type::Ptr,offset(values[0],offsetof(BrContext,worker_registry)))};
+                if(m.name=="CloneNew"){
+                    if(lower.core())lower.core_call(*this,"CopyInto",Type::Void,{values[0],site(),values[1],values[2],values[3],null(),integer(Type::I8,1)},false);
+                    else call("br_value_clone_owned",Type::Void,{values[0],site(),values[1],values[2],values[3],null()},false);
+                    if(!kernel_body)check();
+                    return {"void",0};
+                }
                 if(m.name=="RunEntry"){
                     auto result=lower.program.preprocessor.platform=="Windows"?Type::I32:Type::Ptr;
                     call(lower.thread_entry(),result,std::move(values),false,false);
@@ -253,15 +280,6 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
                 const bool checked=m.name=="Allocate" || (m.name=="Copy" && !kernel_body);
                 return {m.type,lower.core()?lower.core_call(*this,target,result,std::move(values),false):
                     call(target,result,std::move(values),checked)};
-            }
-            if(c.native_cpp=="bolt::platform::AtomicOps"){
-                std::vector<Reg> operands{args[0].second};
-                for(std::size_t n=1;n<args.size();++n)operands.push_back(load(Type::I64,args[n].second));
-                auto op = Op::AtomicAdd;
-                if (m.name=="Load") op=Op::AtomicLoad;
-                else if (m.name=="Exchange") op=Op::AtomicExchange;
-                else if (m.name=="Cas") op=Op::AtomicCompareExchange;
-                return {"ulong",instruction(op,Type::I64,std::move(operands))};
             }
             if(c.native_cpp=="bolt::platform::ThreadCallback"){
                 if(m.name=="Entry")return {"void*",address(lower.thread_entry())};
@@ -853,7 +871,8 @@ Value Builder::call_expr(const Expr& e){
         std::vector<Reg> args;for(std::size_t n=0;n<params.size();++n){if(is_reference(params[n]))args.push_back(reference(*e.args[n+1]));else args.push_back(memory(snapshot(converted(expression(*e.args[n+1]),params[n]))));}while(args.size()<2)args.push_back(null());at=e.token.at;auto p=e.type=="void"?null():temp(e.type);call("br_collection",Type::Void,{context,site(),type(e.owner),object,string(e.text),p,args[0],args[1]});return e.type=="void"?Value{"void",0}:from_memory(e.type,p);
     }
     if(e.owner=="Bolt.Runtime.ThreadCallback" && !e.callback_method.empty()) {
-        auto value=snapshot(expression(*e.args[1]));
+        // Prepare clones the only argument synchronously, before scheduling.
+        auto value=expression(*e.args[1]);
         const auto& owner=*lower.program.find_class(e.callback_owner);
         const auto& method=*method_by_id(owner,e.callback_method);
         const auto types=alloc(8,false), values=alloc(8,false);

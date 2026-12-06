@@ -403,7 +403,15 @@ void Builder::statement(const Stmt& s){
                 auto value = expression(*s.expression);
                 at = s.token.at;
                 const auto dest = structure_return ? structure_return : return_slot;
-                if (lower.options.optimize_loops && return_type == value.type && fresh_handle(*s.expression))
+                if(async_result_live){
+                    value=converted(std::move(value),return_type);
+                    if(lower.layout(return_type).aggregate)
+                        lower.thread_call(*this,"StoreOutput",Type::Void,{context,type(return_type),dest,value.value,async_result_live},true);
+                    else {
+                        store(dest,value.value);
+                        store(async_result_live,integer(Type::I8,1));
+                    }
+                } else if (lower.options.optimize_loops && return_type == value.type && fresh_handle(*s.expression))
                     take_handle(dest,value);
                 else assign(return_type,dest,value);
             }

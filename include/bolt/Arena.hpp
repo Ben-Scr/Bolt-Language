@@ -31,7 +31,7 @@ struct Scope {
 
 // Control structures live outside the user backing budget. Payload, alignment
 // padding and obsolete buffers occupy the bounded backing blocks until reset.
-class Arena final:public std::pmr::memory_resource {
+class Arena:public std::pmr::memory_resource {
     struct Block {
         std::byte* data;
         std::size_t capacity,offset=0;
@@ -88,6 +88,13 @@ class Arena final:public std::pmr::memory_resource {
     }
     void do_deallocate(void*,std::size_t,std::size_t) override {}
     bool do_is_equal(const std::pmr::memory_resource& other) const noexcept override{return this==&other;}
+protected:
+    // A native generated arena supplies its own allocation policy. Keeping its
+    // backing blocks here preserves owner_of() for SDK and PMR allocations.
+    explicit Arena(std::nullptr_t) { arenas.push_back(this); }
+    void* append_backing(std::size_t bytes) { blocks_.emplace_back(bytes); return blocks_.back().data; }
+    void cancel_backing() noexcept { blocks_.pop_back(); }
+    void free_backing() noexcept { blocks_.clear(); }
 public:
     Arena(std::size_t initial,std::size_t maximum,bool grow=false):limit_(maximum),initial_(initial),grow_(grow) {
         if(!initial||!maximum||initial>maximum||(!grow&&initial!=maximum))throw std::runtime_error("invalid arena capacity");

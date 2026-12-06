@@ -1,103 +1,74 @@
-#ifdef BoltStandaloneCore
 import System
 import Bolt.Runtime
 namespace System.Memory;
 
+// Every alias points to one cell. The payload has its own address so that a
+// borrowed T stays in place across copies, moves and worker handoffs.
 struct SharedCell<T> {
 public:
     ulong References = 1ul;
-    T* Pointer;
-    ~SharedCell() { delete Pointer; }
-}
-public sealed class Shared<T> {
-private:
-    SharedCell<T>* cell;
-public:
-    Shared() {}
-    Shared(T initial) { cell=new SharedCell<T>(); cell->Pointer=TypedMemory.Copy<T>(initial); }
-    static Shared<T> Create() {
-        Shared<T> result;
-        result.cell=new SharedCell<T>();
-        result.cell->Pointer=new T();
-        return result;
-    }
-    [ReadOnly] bool HasValue => cell!=null && cell->Pointer!=null;
-    [ReadOnly] T& Get() {
-        if(!HasValue)throw InvalidOperationException("The Shared is empty.");
-        return *cell->Pointer;
-    }
-    [ReadOnly] T* Borrow() { return cell==null ? null : cell->Pointer; }
-}
-#else
-import Bolt.Runtime
-namespace System.Memory;
-
-class SharedPayload<T> {
-    public T* Pointer;
-    ~SharedPayload() {
-        if(Pointer==null)return;
-#if !BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)
+    T* Pointer = null;
+    ~SharedCell() {
+        if (Pointer == null) return;
+#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
         ExecutionMemory.Relinquish((byte*)Pointer);
 #endif
         delete Pointer;
     }
 }
 
-#if (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 public sealed class Shared<T> {
 private:
-    ICaptureCell<SharedPayload<T>>? cell;
-    T* pointer = null;
-    static Shared<T> Allocate() {
-        Shared<T> result;
-        SharedPayload<T> empty;
-        result.cell=ClosureStorage.Create<SharedPayload<T>>(empty);
-        result.pointer=new T();
-        ExecutionMemory.Claim((byte*)result.pointer);
-        result.cell.Value.Get().Pointer=result.pointer;
+    SharedCell<T>* cell = null;
+    static SharedCell<T>* Adopt(T* payload) {
+        SharedCell<T>* result;
+        try { result = new SharedCell<T>(); }
+        catch { delete payload; throw; }
+#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
+        ExecutionMemory.Claim((byte*)result);
+        ExecutionMemory.Claim((byte*)payload);
+#endif
+        result->Pointer = payload;
         return result;
     }
+#ifndef BoltStandaloneCore
+    void ReleaseCell() {
+        SharedCell<T>* previous = cell;
+        cell = null;
+        if (previous != null && AtomicOps.Add(previous->References, ulong.MaxValue) == 1ul) {
+#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
+            ExecutionMemory.Relinquish((byte*)previous);
+#endif
+            delete previous;
+        }
+    }
+    void CopyFrom(const Shared<T>& source) {
+        cell = source.cell;
+        if (cell != null) AtomicOps.Add(cell->References, 1ul);
+    }
+    void AssignFrom(const Shared<T>& source) {
+        if (source.cell == cell) return;
+        SharedCell<T>* next = source.cell;
+        if (next != null) AtomicOps.Add(next->References, 1ul);
+        ReleaseCell();
+        cell = next;
+    }
+#endif
 public:
     Shared() {}
-    Shared(T initial) {
-        Shared<T> result=Allocate();
-        cell=result.cell;
-        pointer=result.pointer;
-        *pointer=initial;
-    }
-    static Shared<T> Create() { return Allocate(); }
-    [ReadOnly] bool HasValue => pointer!=null;
-    [ReadOnly] T& Get() {
-        if(!HasValue)throw System.InvalidOperationException("The Shared is empty.");
-        return *pointer;
-    }
-    [ReadOnly] T* Borrow() { return pointer; }
-}
-#else
-public sealed class Shared<T> {
-private:
-    ICaptureCell<SharedPayload<T>>? cell;
-    static Shared<T> Allocate() {
-        Shared<T> result;
-        SharedPayload<T> empty;
-        result.cell=ClosureStorage.Create<SharedPayload<T>>(empty);
-        return result;
-    }
-public:
-    Shared() {}
-    Shared(T initial) {
-        cell=Allocate().cell;
-        cell.Value.Get().Pointer=new T();
-        *cell.Value.Get().Pointer=initial;
-    }
+    Shared(T initial) { cell = Adopt(TypedMemory.Copy<T>(initial)); }
     static Shared<T> Create() {
-        Shared<T> result=Allocate();
-        result.cell.Value.Get().Pointer=new T();
+        Shared<T> result;
+        result.cell = Adopt(new T());
         return result;
     }
-    bool HasValue => cell!=null;
-    T& Get() { return *cell.Value.Get().Pointer; }
-    T* Borrow() { if(cell==null)return null; return cell.Value.Get().Pointer; }
+#ifndef BoltStandaloneCore
+    ~Shared() { ReleaseCell(); }
+#endif
+    [ReadOnly] bool HasValue => cell != null;
+    [ReadOnly] T& Get() {
+        if (cell == null) throw InvalidOperationException("The Shared is empty.");
+        return *cell->Pointer;
+    }
+    [ReadOnly] T* Borrow() { return cell == null ? null : cell->Pointer; }
 }
-#endif
-#endif

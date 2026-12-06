@@ -419,9 +419,43 @@ int main() {
         auto source=wrap("string text=\"x\"; ulong size=0ul; Bolt.Runtime.NativeString.Bytes(text,size);");
         check(bolt::interpreter_requirement(bolt::compile_source(source))=="raw string storage",
               "an unsupported raw UTF-8 storage pointer escaped into the interpreter");
-        auto atomic=wrap("ulong word=0ul; Print(Bolt.Runtime.AtomicOps.Load(word));");
-        check(bolt::interpreter_requirement(bolt::compile_source(atomic))=="native type Bolt.Runtime.AtomicOps",
-              "a direct atomic operation was mistaken for compiled string storage");
+    });
+    test("atomic-word-functions-in-interpreter", [] {
+        const auto source=wrap(R"(
+            ulong word=ulong.MaxValue;
+            Print(Bolt.Runtime.AtomicOps.Add(word,2ul)==ulong.MaxValue);
+            Print(Bolt.Runtime.AtomicOps.Cas(word,3ul,10ul));
+            Print(Bolt.Runtime.AtomicOps.Cas(word,1ul,10ul));
+            Print(Bolt.Runtime.AtomicOps.Exchange(word,23ul));
+            Print(Bolt.Runtime.AtomicOps.Load(word));
+        )");
+        check(run(source)=="true\n1\n1\n10\n23\n","word atomics changed their return or wrap semantics");
+    });
+    test("exported-memory-and-atomics-use-bolt", [] {
+        const auto source = R"(
+            import System.Memory
+            static class Program { public: int Main() {
+                Allocator allocator;
+                MemoryBlock block=allocator.Allocate(8ul);
+                Memory.Set(block.Data, 7, block.Length);
+                ulong word=1ul;
+                Bolt.Runtime.AtomicOps.Add(word, 2ul);
+                Bolt.Runtime.AtomicOps.Cas(word, 3ul, 4ul);
+                Bolt.Runtime.AtomicOps.Exchange(word, 9ul);
+                return (int)Bolt.Runtime.AtomicOps.Load(word) + block.Read(0ul);
+            } })";
+        for(const auto& [platform, arch] : std::vector<std::pair<std::string,std::string>>{
+                {"Linux","X64"},{"Windows","X64"},{"MacOS","ARM64"},{"FreeBSD","X64"},
+                {"Android","ARM32"},{"IOS","ARM64"},{"Web","WASM64"}}) {
+            const auto program=bolt::compile_source(source,"exported-memory.bolt",true,
+                {platform,arch,"Release",{{"BoltCppCompatibility",true}}});
+            const auto code=bolt::emit_cpp(program);
+            for(const auto* symbol:{"std::atomic_ref<std::uint64_t>", "location.load()", "location.fetch_add(",
+                                     "location.exchange(", "location.compare_exchange_strong("})
+                check(code.find(symbol)!=code.npos,platform+" missing atomic operation "+symbol);
+            for(const auto* bridge:{"bolt::platform::AtomicOps","bolt::system::Allocator","bolt::system::MemoryBlock","bolt::system::MemoryOps"})
+                check(code.find(bridge)==code.npos,platform+" still uses "+bridge);
+        }
     });
     test("embedded-null", [] { check(run(wrap("Console.Write(\"a\\0b\");")) == std::string("a\0b",3), "NUL was lost"); });
     output("runtime-statements", "Runtime.Execute(\"int n=3; Console.WriteLine(n*7);\");", "21\n");

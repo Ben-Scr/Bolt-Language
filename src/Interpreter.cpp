@@ -1429,7 +1429,9 @@ namespace bolt {
                 if(c.token.at.file=="<bolt-stdlib>/System/HostedBufferStorage.bolt" || c.token.at.file=="<bolt-stdlib>/System/SequenceSearch.bolt" ||
                    c.token.at.file=="<bolt-stdlib>/System/ScalarValueHash.bolt")return;
                 if(c.name=="Bolt.Runtime.HostedArrayStorage" && c.token.at.file=="<bolt-stdlib>/System/HostedArrayStorage.bolt")return;
-                if(c.token.at.file=="<bolt-stdlib>/System/HostedRecords.bolt")return;
+                if(c.token.at.file=="<bolt-stdlib>/System/HostedRecords.bolt" ||
+                   c.token.at.file=="<bolt-stdlib>/System/HostedArena.bolt" ||
+                   c.token.at.file=="<bolt-stdlib>/System/NativeArena.bolt")return;
                 if(c.token.at.file=="<bolt-stdlib>/System/HostedObjectHeap.bolt" || c.token.at.file=="<bolt-stdlib>/System/HostedDispatch.bolt")return;
                 if(c.name=="Bolt.Runtime.HostedTextStorage" && c.token.at.file=="<bolt-stdlib>/System/HostedTextStorage.bolt")return;
                 if(platform_console(c)||platform_datetime(c)||desktop_clock_or_thread_ops(c)||windows_counter_frequency(c)||random_word(c))return;
@@ -1483,10 +1485,6 @@ namespace bolt {
         }
         for(const auto& c:program.classes)if(c.is_native&&c.reachable&&c.name!="Bolt.Runtime.Values"&&c.name!="Bolt.Runtime.Clock"&&c.name!="Bolt.Runtime.TimeZone"&&c.name!="Bolt.Runtime.ThreadOps") {
             if(platform_console(c)||platform_datetime(c)||native_exception(c)||generic_base(c.name)=="System.Collections.Generic.KeyValuePair")continue;
-            // The compiled storage layout uses an atomic ownership flag. Only
-            // an actual interpreted reference to AtomicOps requires that API.
-            if(c.name=="Bolt.Runtime.AtomicOps" && c.token.at.file=="<bolt-stdlib>/System/AtomicOps.bolt" &&
-               !used_types.contains(c.name))continue;
             if((console_fallback||datetime_fallback||crypto_fallback||scheduler_fallback)&&!used_types.contains(c.name)&&c.token.at.file.starts_with("<bolt-stdlib>")&&
                (c.name=="Bolt.Runtime.NativeString"||c.token.at.file.ends_with("/System/Exceptions.bolt")||platform_api_source(c.token.at.file)))continue;
             return "native type "+c.name;

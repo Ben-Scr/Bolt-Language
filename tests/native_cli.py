@@ -110,10 +110,12 @@ def main():
             if available:
                 r=run('run',ROOT/'tests/native/hosted-owner.bolt','--jit','--backend',engine)
                 assert r.returncode==0 and r.stdout=='owner payload retired\n', (engine,r.stdout,r.stderr)
+                r=run('run',ROOT/'tests/native/shared-ownership.bolt','--jit','--backend',engine)
+                assert r.returncode==0 and r.stdout=='shared cycle reclaimed\n', (engine,r.returncode,r.stdout,r.stderr)
                 writer=ROOT/'tests/native/binary-writer-bytes.bolt'
                 r=run('run',writer,'--jit','--backend',engine,'--',writer)
                 assert r.returncode==0, (engine,r.stdout,r.stderr)
-                for fixture in ('partial-struct-array','runtime-free-memory-ecs','object-lifetime','record-copy-rollback'):
+                for fixture in ('contended-atomic-word','partial-struct-array','runtime-free-memory-ecs','object-lifetime','record-copy-rollback','typed-arena-storage'):
                     r=run('run',ROOT/'tests/native'/f'{fixture}.bolt','--jit','--backend',engine)
                     assert r.returncode==0, (engine,fixture,r.stdout,r.stderr)
         passed('Hosted owners deep-copy, release, roll back failed assignments and reclaim remaining payloads')
@@ -129,6 +131,11 @@ def main():
             r=run('run',ROOT/'tests/native/partial-struct-array.bolt','--release','--no-runtime','-o',tmp/'partial-array')
             assert r.returncode==0,r.stdout+r.stderr
             passed('Standalone arrays unwind completed elements in reverse construction order')
+            ownership_exe=tmp/('shared-ownership.exe' if os.name=='nt' else 'shared-ownership')
+            r=run('compile',ROOT/'tests/native/shared-ownership.bolt','--release','--no-runtime','-o',ownership_exe)
+            assert r.returncode==0,r.stdout+r.stderr
+            assert subprocess.check_output([ownership_exe],text=True,timeout=20)=='shared cycle reclaimed\n'
+            passed('Standalone shared aliases retain payloads, reject borrowed deletes and reclaim cycles at shutdown')
             hosted_ecs=tmp/'HostedEcs.bolt'
             hosted_ecs.write_text('import Ecs\nstatic class Program { public: int Main() { Registry world; world.Create(); '
                                   'int n=Runtime.ExecuteProgram("static class Program {public:int Main(){return 7;}}"); '
@@ -216,7 +223,7 @@ def main():
                    'native/runtime-free-float-formatting':'','native/runtime-free-integer-formatting':'',
                    'native/runtime-free-bool-char-formatting':'',
                    'native/runtime-free-file-read':'','native/runtime-free-file-write':'',
-                   'native/runtime-free-memory-ecs':'','systems14/Memory':'MEMORY14:46\n',
+                   'native/contended-atomic-word':'','native/typed-arena-storage':'','native/runtime-free-memory-ecs':'','systems14/Memory':'MEMORY14:46\n',
                    'native/runtime-free-file-lines':'','systems14/Diagnostics':'DIAGNOSTICS14:passed\n',
                    'native/runtime-free-threading':'','native/runtime-free-continuations':'',
                    'fixtures/HostedTaskCompletion':'','systems14/Threading':'THREADING14:24\n',
@@ -304,7 +311,7 @@ def main():
                     if fixture=='native/runtime-free-file-lines':
                         assert (work/'Zeilen-ü😀.txt').read_bytes()=='Grüße😀\n\nA\0B\noffen+Ende\n\nΩ\n'.encode('utf-8')
                         assert (work/'opaque').read_bytes()==b'\xff\x00\xc3\xa9x\n'
-                    if (fixture in interface_cases or fixture in ('native/runtime-free-memory-ecs','systems14/Memory','systems14/Diagnostics','native/runtime-free-systems','native/runtime-free-threading','native/runtime-free-continuations','fixtures/HostedTaskCompletion','systems14/Threading','native/path-components','native/runtime-free-filesystem','native/runtime-free-streams',
+                    if (fixture in interface_cases or fixture in ('native/contended-atomic-word','native/typed-arena-storage','native/runtime-free-memory-ecs','systems14/Memory','systems14/Diagnostics','native/runtime-free-systems','native/runtime-free-threading','native/runtime-free-continuations','fixtures/HostedTaskCompletion','systems14/Threading','native/path-components','native/runtime-free-filesystem','native/runtime-free-streams',
                                     'native/scalar-math','native/runtime-free-numeric-parsing','native/runtime-free-collection-values','native/runtime-free-float-formatting','native/runtime-free-integer-formatting','native/runtime-free-bool-char-formatting','native/runtime-free-reflection-json','features/variadic-reflection','nine/PropertyReflection') or fixture.startswith('native/runtime-free-file-')) and profile=='--release':
                         inspect=shutil.which('dumpbin') if os.name=='nt' else shutil.which('readelf')
                         if inspect:

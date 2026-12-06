@@ -6,7 +6,7 @@ public:
     ulong offset;
     byte* descriptor;
     ulong scalarBytes;
-    bool text;
+    bool text, thread;
 }
 // Ordinary records with no custom copy or destructor. Clone every field before
 // changing the destination: aliases, overlapping references and a failing copy
@@ -16,6 +16,8 @@ private static class HostedRecords {
     void CloneChild(byte* site, byte* type, byte* destination, byte* source, byte* owner) {}
     void MoveChild(byte* type, byte* destination, byte* source) {}
     void DropChild(byte* type, byte* value) {}
+    void StageThread(byte* site, byte* type, byte* dest, byte* source, byte* owner) {}
+    void DropThread(byte* type, byte* slot) {}
     void CopyBytes(byte* destination, byte* source, ulong count) {
         for(ulong i=0ul; i<count; i++) destination[i]=source[i];
     }
@@ -29,6 +31,7 @@ private static class HostedRecords {
             RecordField* field=&fields[--count];
             byte* slot=&value[field->offset];
             if(field->text)HostedTextStorage.Drop(slot);
+            else if(field->thread)DropThread(field->descriptor,slot);
             else if(field->scalarBytes==0ul)DropChild(field->descriptor,slot);
         }
     }
@@ -52,6 +55,7 @@ public:
             if(field->scalarBytes!=0ul)CopyBytes(child,prior,field->scalarBytes);
             else {
                 if(field->text)HostedTextStorage.Stage(child,prior,dest);
+                else if(field->thread)StageThread(site,field->descriptor,child,prior,dest);
                 else CloneChild(site,field->descriptor,child,prior,dest);
                 if(Failed()){DropFields(fields,i,scratch);return;}
             }
@@ -64,7 +68,7 @@ public:
             RecordField* field=&fields[i];
             byte* child=&dest[field->offset], staged=&scratch[field->offset];
             if(field->scalarBytes!=0ul)CopyBytes(child,staged,field->scalarBytes);
-            else if(field->text)*((byte**)child)=*((byte**)staged);
+            else if(field->text || field->thread)*((byte**)child)=*((byte**)staged);
             else MoveChild(field->descriptor,child,staged);
         }
     }

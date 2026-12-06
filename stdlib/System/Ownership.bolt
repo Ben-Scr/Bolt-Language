@@ -1,4 +1,3 @@
-#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 import System
 namespace System.Memory;
 
@@ -8,17 +7,22 @@ public class Owner<T>
 private:
     T* pointer = null;
     static T* Own(T* fresh) {
-#ifndef BoltStandaloneCore
+#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
         Bolt.Runtime.ExecutionMemory.Claim((byte*)fresh);
 #endif
         return fresh;
     }
 #ifdef BoltStandaloneCore
-    void CopyValue() { T* previous = pointer; pointer = null; if (previous != null) pointer = Bolt.Runtime.TypedMemory.Copy<T>(*previous); }
+    void CopyValue() { T* previous = pointer; pointer = null; if (previous != null) pointer = Own(Bolt.Runtime.TypedMemory.Copy<T>(*previous)); }
 #else
-    // Hosted value cloning supplies a fresh, zeroed destination.
+    // The compiler passes a fresh, zeroed instance to the copy constructor.
     void CopyFrom(const Owner<T>& source) {
         if (source.pointer != null) pointer = Own(Bolt.Runtime.TypedMemory.Copy<T>(*source.pointer));
+    }
+    void AssignFrom(const Owner<T>& source) {
+        if (source.pointer == pointer) return;
+        if (source.pointer == null) Reset();
+        else Reset(*source.pointer);
     }
 #endif
 public:
@@ -33,7 +37,7 @@ public:
     void Reset(const T& value) { T* next = Own(Bolt.Runtime.TypedMemory.Copy<T>(value)); Reset(); pointer = next; }
     T* Release() {
         T* result = pointer;
-#ifndef BoltStandaloneCore
+#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
         if (result != null) Bolt.Runtime.ExecutionMemory.Relinquish((byte*)result);
 #endif
         pointer = null;
@@ -45,18 +49,3 @@ public:
     }
     [ReadOnly] ulong GetHashCode() { return pointer==null ? 0ul : Bolt.Runtime.Values.Hash<T>(*pointer); }
 }
-#else
-namespace System.Memory;
-[Native("bolt::library::Owner")] public class Owner<T> {
-public:
-    Owner();
-    Owner(const T& value);
-    static Owner<T> Create();
-    [NativeProperty("HasValue")] const bool HasValue;
-    T& Get();
-    T* Borrow();
-    void Reset();
-    void Reset(const T& value);
-    T* Release();
-}
-#endif

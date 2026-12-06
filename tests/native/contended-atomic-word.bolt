@@ -1,0 +1,35 @@
+import System.Memory
+import System.Threading
+import Bolt.Runtime
+
+class Increment {
+    Shared<ulong> word;
+    Semaphore start;
+public:
+    Increment(Shared<ulong> value, Semaphore gate) { word = value; start = gate; }
+    void Run() {
+        start.Wait();
+        for (int i = 0; i < 256; i++) {
+            ulong before = AtomicOps.Load(word.Get());
+            while (AtomicOps.Cas(word.Get(), before, before + 1ul) != before)
+                before = AtomicOps.Load(word.Get());
+            AtomicOps.Add(word.Get(), 1ul);
+        }
+    }
+}
+
+static class Program {
+public:
+    int Main() {
+        Shared<ulong> word(ulong.MaxValue);
+        if (AtomicOps.Add(word.Get(), 2ul) != ulong.MaxValue) return 1;
+        if (AtomicOps.Cas(word.Get(), 3ul, 7ul) != 1ul) return 2;
+        if (AtomicOps.Exchange(word.Get(), 0ul) != 1ul) return 3;
+        Semaphore gate(0, 4);
+        Thread a = Thread.Start(Increment(word, gate)), b = Thread.Start(Increment(word, gate));
+        Thread c = Thread.Start(Increment(word, gate)), d = Thread.Start(Increment(word, gate));
+        gate.Release(4);
+        if (!a.Join(10000) || !b.Join(10000) || !c.Join(10000) || !d.Join(10000)) return 4;
+        return AtomicOps.Load(word.Get()) == 2048ul ? 0 : 5;
+    }
+}

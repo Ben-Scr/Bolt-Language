@@ -1,0 +1,78 @@
+import System
+import System.Memory
+
+class Observed {
+public:
+    static int Drops;
+    bool Watch;
+    ~Observed() { if (Watch) Drops++; }
+}
+class Ring {
+public:
+    Shared<Ring> Next;
+    bool Watch;
+    ~Ring() { if (Watch) Print("shared cycle reclaimed"); }
+}
+class Required {
+public:
+    int Number;
+    Required(int value) { Number=value; }
+}
+class Snapshot : Owner<int> {
+public:
+    string Text;
+    Snapshot() : base(3) {}
+}
+struct Both { public: Owner<int> Owned; Shared<Observed> Alias; }
+
+static class Program {
+    static int Aliases() {
+        Shared<Observed> first=Shared<Observed>.Create(), alias=first;
+        first.Get().Watch=true;
+        if (alias.Borrow()!=first.Borrow()) return 1;
+        Both a; a.Owned.Reset(23); a.Alias=first;
+        Both b=a; b.Alias=b.Alias; b.Owned.Get()++;
+        if (a.Owned.Get()!=23 || b.Owned.Get()!=24 || b.Alias.Borrow()!=first.Borrow()) return 2;
+#ifndef BoltCppCompatibility
+        try { delete first.Borrow(); return 3; } catch (InvalidOperationException& e) {}
+        try { delete b.Owned.Borrow(); return 4; } catch (InvalidOperationException& e) {}
+#endif
+        Shared<Observed> empty;
+        a.Alias=empty; b.Alias=empty; first=empty;
+        if (Observed.Drops!=0 || !alias.Get().Watch || first.Borrow()!=null) return 5;
+        alias=empty;
+        try { alias.Get(); return 7; } catch (InvalidOperationException& e) {}
+        Required initial(17);
+        Shared<Required> nonDefault(initial);
+        if (nonDefault.Get().Number!=17) return 8;
+        return 0;
+    }
+    static int Rollback() {
+        Arena arena=Arena.Fixed(1024);
+        Snapshot* destination=new(arena) Snapshot();
+        int* original=destination->Borrow();
+        Snapshot source; source.Reset(9); source.Text="x";
+        for (int i=0;i<13;i++) source.Text+=source.Text;
+        try { *destination=source; return 9; } catch (Exception& e) {}
+        if(destination->Borrow()!=original || destination->Get()!=3 || destination->Text!="" || source.Get()!=9) return 10;
+        arena.Dispose();
+        return 0;
+    }
+    static void PublishCycle() {
+        Shared<Ring> cycle=Shared<Ring>.Create();
+        cycle.Get().Watch=true;
+        cycle.Get().Next=cycle;
+#ifdef BoltCppCompatibility
+        Shared<Ring> empty;
+        cycle.Get().Next=empty;
+#endif
+    }
+public:
+    static int Main() {
+        int result=Aliases(); if(result!=0) return result;
+        if(Observed.Drops!=1) return 6;
+        result=Rollback(); if(result!=0) return result;
+        PublishCycle();
+        return 0;
+    }
+}

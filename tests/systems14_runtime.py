@@ -29,7 +29,7 @@ def main():
   child=work/('child.exe' if os.name=='nt' else 'child')
   child_flags=['--backend','cpp','--cxx',args.cxx] if args.cpp_only else ['--require-native']
   call([bolt,'compile',ROOT/'tests/systems14/Child.bolt',*child_flags,'-o',child,'--no-timings'],work)
-  for fixture in ('native/runtime-free-threading','fixtures/HostedTaskCompletion'):
+  for fixture in ('native/runtime-free-threading','native/shared-ownership','fixtures/HostedTaskCompletion'):
    call([bolt,'run',ROOT/'tests'/f'{fixture}.bolt','--backend','cpp','--cxx',args.cxx,
          '-o',work/('completion'+('.exe' if os.name=='nt' else ''))],work)
    groups+=1

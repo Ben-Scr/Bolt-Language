@@ -85,9 +85,9 @@ struct RecordField {
     std::size_t offset;
     BrType* type;
     std::uint64_t scalar_bytes;
-    std::uint8_t text;
+    std::uint8_t text, thread;
 };
-static_assert(sizeof(RecordField)==32 && offsetof(RecordField,text)==24);
+static_assert(sizeof(RecordField)==32 && offsetof(RecordField,text)==24 && offsetof(RecordField,thread)==25);
 struct BrType {
     DispatchTable dispatch;
     std::unique_ptr<ReflectedType> metadata;
@@ -226,7 +226,6 @@ public:
     }
 };
 struct Context {
-    void (*drain)(BrContext*)=nullptr;
     alignas(8) std::uint64_t thread_registry[2]{};
     SequenceStorage sequence_storage;
     Context* type_owner=nullptr;
@@ -1363,7 +1362,8 @@ std::int32_t br_memory_compare(BrContext* c, const char* site, const std::uint8_
 }
 std::uint32_t br_abi_version() noexcept {return bolt::native_abi::LegacyVersion;}
 std::int32_t br_supports_abi(std::uint32_t required) noexcept {
-    return required==bolt::native_abi::LegacyVersion || required==bolt::native_abi::TextStorageVersion || required==bolt::native_abi::Version;
+    return required==bolt::native_abi::LegacyVersion || required==bolt::native_abi::TextStorageVersion ||
+           required==bolt::native_abi::ObjectStorageVersion || required==bolt::native_abi::Version;
 }
 #if defined(BOLT_WINDOWS_AOT_RUNTIME)
 // Individual entries let the COFF linker discard unused adapters and their dependencies.
@@ -1410,6 +1410,7 @@ BrContext* br_create(std::uint64_t steps,std::uint32_t depth) noexcept {
             p->options.max_call_depth=depth;
         }
         p->budget=std::make_shared<bolt::detail::ExecutionBudget>(p->options.max_steps,steps ? &c->steps : nullptr);
+        c->worker_registry=p->thread_registry;
         c->implementation=p.release();
         return c.release();
     } catch (...) { return nullptr; }
@@ -1433,13 +1434,14 @@ BrContext* br_context_child(BrContext* parent) noexcept {
         parent->flags &= ~BR_PRIVATE_STEPS;
         child->flags=parent->flags;
         child->object_heap=parent->object_heap;
+        child->worker_registry=parent->worker_registry;
     }
     return child;
 }
 BrContext* br_context_activate(BrContext* c) noexcept {return std::exchange(active_worker_context,c);}
-void* br_context_registry(BrContext* c) noexcept {return allocation_owner(impl(c)).thread_registry;}
+void* br_context_registry(BrContext* c) noexcept {return c->worker_registry;}
 std::uint64_t br_type_size(BrType* t) noexcept {return t->size;}
-void br_context_cleanup(BrContext* c,void* fn) noexcept {impl(c).drain=reinterpret_cast<void(*)(BrContext*)>(fn);}
+void br_context_cleanup(BrContext* c,void* fn) noexcept {c->worker_drain=reinterpret_cast<void(*)(BrContext*)>(fn);}
 void br_shared_hooks(BrContext*,BrType* t,void* retain,void* release) noexcept {
     t->retain_resource=reinterpret_cast<decltype(t->retain_resource)>(retain);
     t->release_resource=reinterpret_cast<decltype(t->release_resource)>(release);
@@ -1534,7 +1536,7 @@ void br_destroy(BrContext* c)noexcept{
         // execution owns that ledger; returning from a worker must not free it.
         for(;;){
             // A user destructor can submit more work while reclaiming the root heap.
-            if(p->drain)bolt::native_backend::detail::call_generated(p->drain,c);
+            if(c->worker_drain)bolt::native_backend::detail::call_generated(c->worker_drain,c);
             if(p->heap.reclaim && bolt::native_backend::detail::call_generated(p->heap.reclaim,c))continue;
             HeapAllocations::Cleanup next;
             {
@@ -1592,7 +1594,7 @@ BrType* br_type(BrContext* c,const char* name,std::int32_t kind,std::uint64_t by
     state.type_addresses.insert(state.types.back().get());
     out=state.types.back().get();
 });return out;}
-void br_field(BrContext* c,BrType* t,std::uint64_t offset,BrType* field)noexcept{checked(c,nullptr,[&]{if(!t||!field||offset>t->size||field->size>t->size-offset)throw std::runtime_error("invalid native field layout");t->fields.push_back({static_cast<std::size_t>(offset),field,scalar_storage_kind(field->kind)?field->size:0,static_cast<std::uint8_t>(field->kind==String)});});}
+void br_field(BrContext* c,BrType* t,std::uint64_t offset,BrType* field)noexcept{checked(c,nullptr,[&]{if(!t||!field||offset>t->size||field->size>t->size-offset)throw std::runtime_error("invalid native field layout");t->fields.push_back({static_cast<std::size_t>(offset),field,scalar_storage_kind(field->kind)?field->size:0,static_cast<std::uint8_t>(field->kind==String),static_cast<std::uint8_t>(field->kind==SharedResource && field->name=="Bolt.Runtime.ThreadHandle")});});}
 void br_elements(BrContext* c,BrType* t,BrType* key,BrType* value)noexcept{checked(c,nullptr,[&]{t->key=key;t->value=value;});}
 void br_initializer(BrContext* c,BrType* t,void* fn)noexcept{checked(c,nullptr,[&]{t->initialize=reinterpret_cast<void(*)(BrContext*,void*)>(fn);});}
 void br_virtual(BrContext* c,BrType* t,std::int32_t slot,void* fn)noexcept{checked(c,nullptr,[&]{if(slot<0)throw std::runtime_error("invalid native virtual slot");if(t->methods.size()<=static_cast<std::size_t>(slot))t->methods.resize(static_cast<std::size_t>(slot)+1);t->methods[static_cast<std::size_t>(slot)]=fn;t->dispatch.methods=t->methods.data();t->dispatch.count=t->methods.size();});}
@@ -1679,6 +1681,69 @@ void br_allocation_owner(BrContext* c,const char* site,void* pointer,std::int32_
         owner.allocations.set_owned(pointer,owned!=0);
     });
 }
+namespace {
+const char* arena_error(std::int32_t reason) noexcept {
+    switch(reason){
+        case 1:return "uninitialized arena";
+        case 2:return "arena belongs to another thread";
+        case 3:return "arena has been disposed";
+        case 4:return "arena cleanup cannot be reentered";
+        case 5:return "invalid arena capacity";
+        default:return "arena capacity exhausted";
+    }
+}
+// Native SDK values take a memory_resource*. This adapter keeps that identity
+// and backing address ranges valid while the generated allocator owns layout,
+// accounting and typed roots. Base Arena remains the implementation for old code.
+class SourceArena final : public bolt::memory::Arena {
+    BrContext* context_;
+    std::unique_ptr<std::byte[]> region_;
+    void* (*reserve_)(BrContext*,void*,std::uint64_t,std::uint64_t,std::int32_t*);
+    void (*finalize_)(BrContext*,void*);
+    void (*abandon_)(BrContext*,void*,BrType*,void*);
+    void* do_allocate(std::size_t bytes,std::size_t alignment) override {
+        std::int32_t error=0;
+        auto* value=bolt::native_backend::detail::call_generated(reserve_,context_,region_.get(),bytes,alignment,&error);
+        if(!value)throw std::runtime_error(arena_error(error));
+        return value;
+    }
+public:
+    SourceArena(BrContext* context,std::size_t bytes,void* const* hooks):
+        Arena(nullptr),context_(context),region_(std::make_unique<std::byte[]>(bytes)),
+        reserve_(reinterpret_cast<decltype(reserve_)>(hooks[0])),
+        finalize_(reinterpret_cast<decltype(finalize_)>(hooks[1])),
+        abandon_(reinterpret_cast<decltype(abandon_)>(hooks[2])) {}
+    ~SourceArena() override { bolt::native_backend::detail::call_generated(finalize_,context_,region_.get()); }
+    void* view() noexcept { return region_.get(); }
+    void* backing(std::size_t bytes) { return append_backing(bytes); }
+    void release(bool all) noexcept { if(all)free_backing();else cancel_backing(); }
+    void abandon(BrType* type,void* value) noexcept {
+        bolt::native_backend::detail::call_generated(abandon_,context_,region_.get(),type,value);
+    }
+};
+}
+void* br_arena_attach(BrContext* c,const char* site,void* slot,std::uint64_t bytes,void* const* hooks) noexcept {
+    void* result=nullptr;
+    checked(c,site,[&]{
+        auto arena=std::make_unique<SourceArena>(c,bytes,hooks);
+        result=arena->view();
+        write(slot,static_cast<bolt::memory::Arena*>(arena.release()));
+    });
+    return result;
+}
+void* br_arena_view(void* resource) noexcept {
+    return resource?static_cast<SourceArena*>(resource)->view():nullptr;
+}
+void* br_arena_backing(void* resource,std::uint64_t bytes) noexcept {
+    try { return static_cast<SourceArena*>(resource)->backing(bytes); }
+    catch(const std::exception&) { return nullptr; }
+}
+void br_arena_release_backing(void* resource,std::int32_t all) noexcept {
+    if(resource)static_cast<SourceArena*>(resource)->release(all!=0);
+}
+void br_arena_error(BrContext* c,const char* site,std::int32_t reason) noexcept {
+    failure(c,site,arena_error(reason));
+}
 void br_arena_create(BrContext* c,const char* site,void* slot,std::uint64_t initial,std::uint64_t maximum,std::int32_t grow)noexcept{checked(c,site,[&]{
     auto owner=std::make_unique<bolt::memory::Arena>(bolt::native::cast<std::size_t>(initial),bolt::native::cast<std::size_t>(maximum),grow!=0);
     write(slot,owner.release());
@@ -1728,6 +1793,7 @@ void br_object_error(BrContext* c,const char* site,std::int32_t reason) noexcept
 }
 void br_abandon_arena(BrType* type,void* value) noexcept {
     if(auto* arena=bolt::memory::owner_of(value)){
+        if(auto* source=dynamic_cast<SourceArena*>(arena)){source->abandon(type,value);return;}
         arena->remove_root(value);
         br_drop_incomplete(type,value);
     }
@@ -2168,6 +2234,7 @@ std::vector<native_backend::Symbol> symbols(){std::vector<native_backend::Symbol
 #define S(n) s.push_back({#n,reinterpret_cast<void*>(&n)})
 S(br_math_atan);S(br_math_exp);S(br_math_log);S(br_math_log2);S(br_math_log10);S(br_math_sin);S(br_math_cos);
 S(br_buffer_reserve);S(br_value_clone_owned);S(br_value_relocate);
+S(br_arena_attach);S(br_arena_view);S(br_arena_backing);S(br_arena_release_backing);S(br_arena_error);
 S(br_sequence_allocate);S(br_drop_incomplete);S(br_install_heap);S(br_object_error);S(br_dispatch_table);S(br_record_fields);S(br_heap_foreign);S(br_abandon_arena);
 S(br_allocate_owned);S(br_free_owned);S(br_storage_owner);S(br_storage_changed);S(br_range_check);S(br_string_data);S(br_string_at);S(br_replace_utf8_edits);S(br_edit_utf8_byte);S(br_concat_parts);S(br_append_room);S(br_string_view);
 S(br_context_child);S(br_context_activate);S(br_context_registry);S(br_type_size);S(br_context_cleanup);S(br_shared_hooks);S(br_destructor);S(br_copy_constructor);S(br_allocation_owner);S(br_new_failed);S(br_base);S(br_raise);S(br_pending_type);S(br_exception_match);S(br_catch_begin);S(br_catch_end);S(br_rethrow);S(br_error_suspend);S(br_error_restore);S(br_reflected_type);S(br_reflected_field);S(br_reflected_method);S(br_serialization_method);S(br_reflection);S(br_tree_object);S(br_library_schema);S(br_process_arguments);S(br_arguments);S(br_range);S(br_range_next);S(br_abi_version);S(br_supports_abi);S(br_library);S(br_create);S(br_destroy);S(br_finish);S(br_process_exit);S(br_fail);S(br_frame);S(br_tick);S(br_enter);S(br_leave);S(br_project_bind);S(br_project_lookup);S(br_type);S(br_field);S(br_elements);S(br_initializer);S(br_virtual);S(br_dispatch);S(br_box);S(br_unbox);S(br_formatter);S(br_value_contract);S(br_memory_copy);S(br_memory_move);S(br_memory_set);S(br_memory_compare);S(br_zero);S(br_drop);S(br_reset);S(br_copy);S(br_new);S(br_arena_create);S(br_arena_action);S(br_arena_stat);S(br_arena_new);S(br_delete);S(br_string);S(br_text);S(br_concat);S(br_compare);S(br_write);S(br_read);S(br_count);S(br_capacity);S(br_value_hash);S(br_cast);S(br_parse);S(br_try_parse);S(br_array);S(br_array_shape);S(br_array_length);S(br_array_index);S(br_index);S(br_key);S(br_buffer_append);S(br_collection);S(br_runtime);

@@ -1,4 +1,4 @@
-#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
+#if BoltStandaloneCore || Android || IOS || Web || ((Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 import System
 import Bolt.Runtime
 namespace System.Memory;
@@ -36,7 +36,7 @@ public:
             if (!Live) return;
             Live = false;
             if (Base != null) {
-                ThreadKernel.Free(Base);
+                ResourceStorage.Free(Base);
                 Base = null; Pointer = null;
                 Ledger.Get().Bytes -= Bytes; Ledger.Get().Count--;
             }
@@ -80,13 +80,14 @@ public:
         block.Get().Ledger = state; block.Get().Bytes = bytes; block.Get().Alignment = alignment;
         if (bytes == 0ul) return MemoryBlock(block);
         // Reject overflow before touching the ledger or requesting pages.
-        if (bytes > ulong.MaxValue - (alignment - 1ul)) throw OutOfMemoryException("Allocation size exceeds address space.");
+        ulong maximum = MemoryOps.MaximumSize();
+        if (alignment - 1ul > maximum || bytes > maximum - (alignment - 1ul)) throw OutOfMemoryException("Allocation size exceeds address space.");
         ulong size = bytes + alignment - 1ul;
         state.Get().Lock();
         try {
             if (bytes > state.Get().Limit - state.Get().Bytes || state.Get().Remaining == 0l)
                 throw OutOfMemoryException("Allocator budget or injected allocation failure.");
-            byte* raw = ThreadKernel.Allocate(size);
+            byte* raw = ResourceStorage.Allocate(size);
             if(raw==null) throw OutOfMemoryException("Allocation failed.");
             ulong address = MemoryOps.Address(raw);
             ulong padding = (alignment - (address & (alignment - 1ul))) & (alignment - 1ul);

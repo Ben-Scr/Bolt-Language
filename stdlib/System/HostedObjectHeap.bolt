@@ -1,4 +1,4 @@
-#if !BoltStandaloneCore && !BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)
+#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 namespace Bolt.Runtime;
 
 // The payload follows its entry. Look up an address before accessing it so a
@@ -28,8 +28,28 @@ public:
     HeapEntry* retired;
     StructBorrow** borrows;
 }
-private static class HostedObjectHeap {
+static class HostedObjectHeap {
 private:
+#ifdef BoltStandaloneCore
+    ObjectHeap* Registry() {
+        byte* root = StandaloneCore.HeapRoot(ExecutionMemory.Context());
+        return (ObjectHeap*)&root[240];
+    }
+    void DropValue(byte* type, byte* value) { StandaloneCore.br_drop(type,value); }
+    void DropIncomplete(byte* type, byte* value) { StandaloneCore.DropIncomplete(type,value); }
+    // Standalone arena construction unwinds via StandaloneCore.br_arena_failed.
+    bool InArena(byte* value) { return false; }
+    void AbandonArena(byte* type, byte* value) {}
+    void Foreign(byte* site, byte* value, int action) {
+        if (action==0) TypedMemory.InvalidDelete();
+        else TypedMemory.InvalidOwnership();
+    }
+    void Report(byte* site, int reason) {
+        if (reason==0) StandaloneCore.OutOfMemory(ExecutionMemory.Context(),site);
+        else if (reason==1) TypedMemory.InvalidOwnership();
+        else TypedMemory.OwnedDelete();
+    }
+#else
     ObjectHeap* Registry() { return null; }
     void DropValue(byte* type, byte* value) {}
     void DropIncomplete(byte* type, byte* value) {}
@@ -37,6 +57,7 @@ private:
     void Foreign(byte* site, byte* value, int action) {}
     bool InArena(byte* value) { return false; }
     void Report(byte* site, int reason) {}
+#endif
     void Lock(ObjectHeap* heap) { while (AtomicOps.Cas(heap->gate, 0ul, 1ul) != 0ul) {} }
     void Unlock(ObjectHeap* heap) { AtomicOps.Exchange(heap->gate, 0ul); }
     byte* Payload(HeapEntry* entry) { return &((byte*)entry)[sizeof(HeapEntry)]; }
@@ -85,6 +106,16 @@ private:
     void ForgetRoot(ObjectHeap* heap, HeapEntry** link, HeapEntry* entry) {
         Unlink(heap->firstRoot, heap->lastRoot, entry);
         *link = entry->bucketNext; heap->count--;
+    }
+    HeapEntry* DetachRoot(byte* value) {
+        ObjectHeap* heap = Registry();
+        Lock(heap);
+        HeapEntry** link = Find(heap,value);
+        HeapEntry* entry = link == null ? null : *link;
+        if (entry != null && entry->state == 0) ForgetRoot(heap,link,entry);
+        else entry = null;
+        Unlock(heap);
+        return entry;
     }
 public:
     byte* BorrowStruct(byte* site, byte* descriptor, byte* address) {
@@ -163,16 +194,14 @@ public:
         DropValue(entry->descriptor, value);
         ResourceStorage.Free((byte*)entry);
     }
+    void DiscardCopy(byte* value) {
+        ResourceStorage.Free((byte*)DetachRoot(value));
+    }
     void Abandon(byte* type, byte* value) {
         if (value == null) return;
         if (InArena(value)) { AbandonArena(type, value); return; }
-        ObjectHeap* heap = Registry();
-        Lock(heap);
-        HeapEntry** link = Find(heap, value);
-        if (link == null || *link == null || (*link)->state != 0) { Unlock(heap); return; }
-        HeapEntry* entry = *link;
-        ForgetRoot(heap, link, entry);
-        Unlock(heap); DropIncomplete(type, value); ResourceStorage.Free((byte*)entry);
+        HeapEntry* entry = DetachRoot(value);
+        if (entry != null) { DropIncomplete(type,value); ResourceStorage.Free((byte*)entry); }
     }
     // Run one destructor between worker drains. A cycle's retired nodes must
     // keep their addresses until the final back-reference has been released.

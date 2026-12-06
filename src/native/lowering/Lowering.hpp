@@ -55,6 +55,7 @@ public:
     Function fn;
     Label current=0,exit=0,error=0,failure=0;
     Reg context=1,self=0,return_slot=0,structure_return=0,entered_slot=0;
+    Reg async_result_live=0; // The caller owns a result only after its construction succeeds.
     std::string return_type="void",owner,completes_type;
     Location at;
     std::vector<Instruction> prologue;

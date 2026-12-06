@@ -30,6 +30,8 @@ struct BrContext {
     void* implementation;
     std::uint64_t active_ranges = 0;
     void* object_heap = nullptr; // Shared by the root execution and its workers.
+    void* worker_registry = nullptr;
+    void (*worker_drain)(BrContext*) = nullptr;
 };
 // Array and Buffer slots are nullable. All backends share the first three words.
 struct BrSequenceHeader {
@@ -69,7 +71,8 @@ struct BrType;
 namespace bolt::native_abi {
 inline constexpr std::uint32_t LegacyVersion=0x00100009;
 inline constexpr std::uint32_t TextStorageVersion=0x0010000a;
-inline constexpr std::uint32_t Version=0x0010000b;
+inline constexpr std::uint32_t ObjectStorageVersion=0x0010000b;
+inline constexpr std::uint32_t Version=0x0010000c;
 enum ReflectedFlags : std::uint32_t { ReadOnlyField=1, IgnoreJson=2, PropertyField=4, SnapshotGetter=8 };
 enum class SerialMethod { Export, Import, Count, At, Add, Key, Value, NumberOfMethods };
 enum Kind : std::int32_t { Signed=1,Unsigned,Float,Bool,String,Pointer,Class,Array,List,HashSet,Dictionary,Queue,Interface,Arena,LibraryValue,Range,Optional,ErrorState,Struct,SharedResource=23 };
@@ -87,6 +90,11 @@ BOLT_NATIVE_EXPORT const void* br_record_fields(BrType*,std::uint64_t* count) no
 BOLT_NATIVE_EXPORT const void* br_dispatch_table(BrContext*,BrType*) noexcept;
 BOLT_NATIVE_EXPORT void br_object_error(BrContext*,const char* site,std::int32_t reason) noexcept;
 BOLT_NATIVE_EXPORT void br_heap_foreign(BrContext*,const char* site,void* value,std::int32_t action) noexcept;
+BOLT_NATIVE_EXPORT void* br_arena_attach(BrContext*,const char* site,void* slot,std::uint64_t bytes,void* const* hooks) noexcept;
+BOLT_NATIVE_EXPORT void* br_arena_view(void* resource) noexcept;
+BOLT_NATIVE_EXPORT void* br_arena_backing(void* resource,std::uint64_t bytes) noexcept;
+BOLT_NATIVE_EXPORT void br_arena_release_backing(void* resource,std::int32_t all) noexcept;
+BOLT_NATIVE_EXPORT void br_arena_error(BrContext*,const char* site,std::int32_t reason) noexcept;
 BOLT_NATIVE_EXPORT void br_abandon_arena(BrType*,void* value) noexcept;
 BOLT_NATIVE_EXPORT void br_destructor(BrContext*,BrType*,void*,std::uint64_t) noexcept;
 BOLT_NATIVE_EXPORT void br_copy_constructor(BrContext*,BrType*,void*) noexcept;

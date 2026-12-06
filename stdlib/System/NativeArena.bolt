@@ -1,10 +1,14 @@
-#ifdef BoltStandaloneCore
+#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 namespace Bolt.Runtime;
 
 struct RegionBlock {
 public:
     RegionBlock* Next;
     ulong Capacity, Used;
+#ifndef BoltStandaloneCore
+    // Keep the payload at the native allocator's default 16-byte alignment.
+    ulong Padding;
+#endif
 }
 struct RegionRoot {
 public:
@@ -20,104 +24,174 @@ public:
     bool Grow, Disposed, Clearing;
     RegionBlock* SearchFrom;
     ulong EarlierSpace;
+#ifndef BoltStandaloneCore
+    byte* Adapter;
+#endif
 }
 
-static class NativeArena {
-private:
-    static RegionBlock* NewBlock(ulong capacity) {
+// Both native profiles use the same bounded first-fit allocator. EarlierSpace
+// counts unaligned free bytes so a later request with a different alignment can
+// still reuse holes in earlier blocks. None of the control records consume the
+// user-visible arena budget.
+static class ArenaBlocks {
+    static RegionBlock* NewBlock(Region* state,ulong capacity) {
         ulong prefix=(ulong)sizeof(RegionBlock);
-        if(capacity>ulong.MaxValue-prefix)throw System.OutOfMemoryException("arena capacity exceeds address space");
-        RegionBlock* block=(RegionBlock*)StandaloneCore.Allocate(prefix+capacity);
-        if(block==null)throw System.OutOfMemoryException("Could not allocate arena block.");
-        block->Capacity=capacity;
+        if(capacity>ulong.MaxValue-prefix)return null;
+#ifdef BoltStandaloneCore
+        RegionBlock* block=(RegionBlock*)ResourceStorage.Allocate(prefix+capacity);
+#else
+        RegionBlock* block=(RegionBlock*)HostedArena.Backing(state->Adapter,prefix+capacity);
+#endif
+        if(block!=null) { block->Next=null; block->Capacity=capacity; block->Used=0ul; }
         return block;
     }
-    static void Validate(Region* state) {
-        if(state==null)throw System.InvalidOperationException("uninitialized arena");
-        if(state->Thread!=ThreadKernel.Identity())throw System.InvalidOperationException("arena belongs to another thread");
-        if(state->Disposed)throw System.InvalidOperationException("arena has been disposed");
-        if(state->Clearing)throw System.InvalidOperationException("arena cleanup cannot be reentered");
+    static void Fill(byte* destination,byte value,ulong bytes) {
+        for(ulong i=0ul;i<bytes;i++)destination[i]=value;
     }
 public:
-    static byte* Reserve(Region* state,ulong bytes) {
-        Validate(state);
+    static bool Open(Region* state,ulong initial,ulong limit,int grow) {
+        RegionBlock* first=NewBlock(state,initial);
+        if(first==null)return false;
+        state->Last=first;state->First=first;state->SearchFrom=first;
+        state->Initial=initial;state->Capacity=initial;state->Limit=limit;
+        state->Grow=grow!=0;state->Thread=(ulong)Bolt.Runtime.Threading.Self();
+        return true;
+    }
+    static int Status(Region* state) {
+        if(state==null)return 1;
+        if(state->Thread!=(ulong)Bolt.Runtime.Threading.Self())return 2;
+        if(state->Disposed)return 3;
+        return state->Clearing ? 4 : 0;
+    }
+    static byte* Attempt(Region* state,RegionBlock* block,ulong bytes,ulong alignment,bool clear) {
+        byte* payload=&((byte*)block)[(ulong)sizeof(RegionBlock)];
+        byte* position=&payload[block->Used];
+        ulong address=*((ulong*)&position),mask=alignment-1ul;
+        ulong padding=(alignment-(address&mask))&mask;
+        ulong room=block->Capacity-block->Used;
+        if(padding>room || bytes>room-padding)return null;
+        ulong consumed=bytes+padding;
+        block->Used+=consumed;state->Used+=consumed;
+        if(state->Used>state->Peak)state->Peak=state->Used;
+        byte* value=&position[padding];
+        if(clear)Fill(value,0,bytes);
+        return value;
+    }
+    static byte* Reserve(Region* state,ulong bytes,ulong alignment,bool clear) {
         if(bytes==0ul)bytes=1ul;
-        if(bytes>ulong.MaxValue-7ul)throw System.OutOfMemoryException("arena capacity exhausted");
-        // EarlierSpace bounds the space in every block before SearchFrom.
-        // Smaller requests can still fill those holes in first-fit order.
+        if(alignment==0ul || (alignment&(alignment-1ul))!=0ul || bytes>ulong.MaxValue-(alignment-1ul))return null;
         RegionBlock* block=bytes>state->EarlierSpace ? state->SearchFrom : state->First;
-        ulong start=0ul;
         while(block!=null) {
-            start=(block->Used+7ul)&(ulong.MaxValue-7ul);
-            if(start<=block->Capacity && bytes<=block->Capacity-start)break;
-            if(block==state->SearchFrom){
-                ulong space=start<=block->Capacity ? block->Capacity-start : 0ul;
-                if(space>state->EarlierSpace)state->EarlierSpace=space;
+            byte* value=Attempt(state,block,bytes,alignment,clear);
+            if(value!=null)return value;
+            if(block==state->SearchFrom) {
+                ulong room=block->Capacity-block->Used;
+                if(room>state->EarlierSpace)state->EarlierSpace=room;
                 state->SearchFrom=block->Next;
             }
             block=block->Next;
         }
-        if(block==null){
-            ulong remaining=state->Limit-state->Capacity;
-            if(!state->Grow || bytes>remaining)throw System.OutOfMemoryException("arena capacity exhausted");
-            ulong capacity=bytes+7ul;
-            if(capacity<state->Initial)capacity=state->Initial;
-            if(capacity>remaining)capacity=remaining;
-            block=NewBlock(capacity);
-            state->Last->Next=block;state->Last=block;state->Capacity+=capacity;
-            state->SearchFrom=block;
-            start=0ul;
+        ulong remaining=state->Limit-state->Capacity;
+        if(!state->Grow || bytes>remaining)return null;
+        ulong capacity=bytes+(alignment-1ul);
+        if(capacity<state->Initial)capacity=state->Initial;
+        if(capacity>remaining)capacity=remaining;
+        block=NewBlock(state,capacity);
+        if(block==null)return null;
+        byte* result=Attempt(state,block,bytes,alignment,clear);
+        if(result==null) {
+#ifdef BoltStandaloneCore
+            ResourceStorage.Free((byte*)block);
+#else
+            HostedArena.CancelBacking(state->Adapter);
+#endif
+            return null;
         }
-        ulong end=start+bytes;
-        state->Used+=end-block->Used;block->Used=end;
-        if(state->Used>state->Peak)state->Peak=state->Used;
-        byte* storage=(byte*)block;
-        byte* value=&storage[(ulong)sizeof(RegionBlock)+start];
-        StandaloneCore.Zero(value,bytes);
+        state->Last->Next=block;state->Last=block;state->Capacity+=capacity;
+        state->SearchFrom=block;
+        return result;
+    }
+    static byte* Root(Region* state,ulong bytes,byte* descriptor) {
+        RegionRoot* root=(RegionRoot*)ResourceStorage.Allocate((ulong)sizeof(RegionRoot));
+        if(root==null)return null;
+        byte* value=Reserve(state,bytes,8ul,true);
+        if(value==null){ResourceStorage.Free((byte*)root);return null;}
+        root->Value=value;root->Descriptor=descriptor;root->Next=state->Roots;state->Roots=root;
         return value;
     }
-public:
-    static Region* Create(ulong initial,ulong limit,int grow) {
-        if(initial==0ul || initial>limit || (grow==0 && initial!=limit))
-            throw System.ArgumentException("invalid arena capacity");
-        Region* state=(Region*)StandaloneCore.Allocate((ulong)sizeof(Region));
-        if(state==null)throw System.OutOfMemoryException("Could not allocate arena state.");
-        try { state->First=NewBlock(initial); }
-        catch { StandaloneCore.Free((byte*)state);throw; }
-        state->Last=state->First;state->Initial=initial;state->Capacity=initial;state->Limit=limit;
-        state->SearchFrom=state->First;
-        state->Grow=grow!=0;state->Thread=ThreadKernel.Identity();
-        return state;
-    }
-    static byte* Allocate(Region* state,ulong bytes,byte* descriptor) {
-        RegionRoot* root=(RegionRoot*)StandaloneCore.Allocate((ulong)sizeof(RegionRoot));
-        if(root==null)throw System.OutOfMemoryException("Could not register arena root.");
-        try { root->Value=Reserve(state,bytes); }
-        catch { StandaloneCore.Free((byte*)root);throw; }
-        root->Descriptor=descriptor;root->Next=state->Roots;state->Roots=root;
-        return root->Value;
-    }
-    static bool Begin(Region* state,int dispose) {
-        if(state!=null && dispose!=0 && state->Disposed)return false;
-        Validate(state);state->Clearing=true;return true;
+    static void Forget(Region* state,byte* value) {
+        RegionRoot** link=&state->Roots;
+        while(*link!=null && (*link)->Value!=value)link=&(*link)->Next;
+        if(*link!=null){RegionRoot* root=*link;*link=root->Next;ResourceStorage.Free((byte*)root);}
     }
     static void End(Region* state,int dispose) {
         RegionBlock* block=state->First;
-        while(block!=null){
+        while(block!=null) {
             RegionBlock* next=block->Next;
-            if(dispose!=0)StandaloneCore.Free((byte*)block);
+#ifdef BoltStandaloneCore
+            if(dispose!=0)ResourceStorage.Free((byte*)block);
             else block->Used=0ul;
+#else
+            if(dispose==0)block->Used=0ul;
+#endif
             block=next;
         }
-        if(dispose!=0){state->First=null;state->Last=null;state->Capacity=0ul;state->Disposed=true;}
+        if(dispose!=0){
+#ifndef BoltStandaloneCore
+            HostedArena.ReleaseBacking(state->Adapter);
+#endif
+            state->First=null;state->Last=null;state->Capacity=0ul;state->Disposed=true;
+        }
         state->SearchFrom=state->First;state->EarlierSpace=0ul;
         state->Used=0ul;state->Clearing=false;
     }
     static ulong Stat(Region* state,int property) {
-        if(state==null)throw System.InvalidOperationException("uninitialized arena");
         if(property==0)return state->Used;
         if(property==1)return state->Capacity;
         return property==2 ? state->Peak : state->Limit;
     }
 }
+
+#ifdef BoltStandaloneCore
+static class NativeArena {
+    static void Validate(Region* state) {
+        int status=ArenaBlocks.Status(state);
+        if(status==1)throw System.InvalidOperationException("uninitialized arena");
+        if(status==2)throw System.InvalidOperationException("arena belongs to another thread");
+        if(status==3)throw System.InvalidOperationException("arena has been disposed");
+        if(status==4)throw System.InvalidOperationException("arena cleanup cannot be reentered");
+    }
+public:
+    static Region* Create(ulong initial,ulong limit,int grow) {
+        if(initial==0ul || initial>limit || (grow==0 && initial!=limit))
+            throw System.ArgumentException("invalid arena capacity");
+        Region* state=(Region*)ResourceStorage.Allocate((ulong)sizeof(Region));
+        if(state==null)throw System.OutOfMemoryException("Could not allocate arena state.");
+        if(!ArenaBlocks.Open(state,initial,limit,grow)){
+            ResourceStorage.Free((byte*)state);throw System.OutOfMemoryException("Could not allocate arena block.");
+        }
+        return state;
+    }
+    static byte* Reserve(Region* state,ulong bytes) {
+        Validate(state);
+        byte* result=ArenaBlocks.Reserve(state,bytes,8ul,true);
+        if(result==null)throw System.OutOfMemoryException("arena capacity exhausted");
+        return result;
+    }
+    static byte* Allocate(Region* state,ulong bytes,byte* descriptor) {
+        Validate(state);
+        byte* result=ArenaBlocks.Root(state,bytes,descriptor);
+        if(result==null)throw System.OutOfMemoryException("arena capacity exhausted");
+        return result;
+    }
+    static bool Begin(Region* state,int dispose) {
+        if(state!=null && dispose!=0 && state->Disposed)return false;
+        Validate(state);state->Clearing=true;return true;
+    }
+    static ulong Stat(Region* state,int property) {
+        if(state==null)throw System.InvalidOperationException("uninitialized arena");
+        return ArenaBlocks.Stat(state,property);
+    }
+}
+#endif
 #endif

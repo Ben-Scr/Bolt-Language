@@ -18,7 +18,6 @@ bool library_type_supported(const bolt::Class& c){
     if(library_pair(c))return true;
     if(!c.is_native||!c.token.at.file.starts_with("<bolt-stdlib>"))return false;
     if(c.name=="Bolt.Runtime.ExecutionMemory" && c.native_cpp=="bolt::platform::ExecutionMemory")return true;
-    if(c.name=="Bolt.Runtime.AtomicOps" && c.native_cpp=="bolt::platform::AtomicOps")return true;
     if(c.name=="Bolt.Runtime.ThreadCallback"&&c.native_cpp=="bolt::platform::ThreadCallback")return true;
     static const std::unordered_map<std::string,std::string> types = {
 #define BOLT_LIBRARY_LAYOUT(name, type) {name,#type},
@@ -30,8 +29,6 @@ bool library_type_supported(const bolt::Class& c){
 bool library_primitive_method(const bolt::Class& c,const Method& m){
     if(!c.is_native||!c.token.at.file.starts_with("<bolt-stdlib>"))return false;
     if(c.name=="Bolt.Runtime.ExecutionMemory" && c.native_cpp=="bolt::platform::ExecutionMemory")return true;
-    if(c.name=="Bolt.Runtime.AtomicOps" && c.native_cpp=="bolt::platform::AtomicOps")
-        return m.name=="Load" || m.name=="Exchange" || m.name=="Add" || m.name=="Cas";
     if(c.name=="Bolt.Runtime.ThreadCallback"&&c.native_cpp=="bolt::platform::ThreadCallback")return m.name=="Capture"||m.name=="Entry"||m.name=="Cancel";
     if(c.name=="Bolt.Runtime.MemoryOps" && c.native_cpp=="bolt::system::MemoryOps" && m.is_static &&
        m.name=="Address" && m.type=="ulong" && m.parameters.size()==1 && m.parameters[0].type=="byte*")

@@ -35,63 +35,23 @@ public:
         Bolt.Runtime.MacOS.Free(p);
 #endif
     }
-    // New allocations are registered by address. Validate delete without
-    // reading freed or foreign storage. Workers share the root registry.
-    // Nodes store the bucket link, descriptor and allocation-order links.
-    // The root appends new objects so shutdown visits parents before allocations
-    // made by their constructors. Child contexts never own this table.
+    // Workers share their root's object registry and snapshot lock. The
+    // registry occupies the former fixed bucket area starting at byte 240.
     byte* HeapRoot(byte* ctx) { byte* root=Ptr(ctx,192ul);return root==null ? ctx : root; }
-    ulong HeapBucket(byte* p) { return 240ul+8ul*((Word((byte*)&p,0ul)>>4)&255ul); }
     void HeapLock(byte* root) { while(AtomicOps.Cas(*((ulong*)&root[216ul]),0ul,1ul)!=0ul){} }
     void HeapUnlock(byte* root) { AtomicOps.Cas(*((ulong*)&root[216ul]),1ul,0ul); }
     byte* br_new(byte* ctx,byte* site,byte* type) {
-        ulong size=Word(type,8ul);
-        if(size>ulong.MaxValue-32ul){OutOfMemory(ctx,site);return null;}
-        byte* node=Allocate(32ul+size);
-        if(node==null){OutOfMemory(ctx,site);return null;}
-        byte* value=&node[32ul],root=HeapRoot(ctx);ulong bucket=HeapBucket(value);
-        Put(node,8ul,type);
-        HeapLock(root);
-        Put(node,0ul,Ptr(root,bucket));Put(root,bucket,node);
-        byte* tail=Ptr(root,232ul);Put(node,16ul,tail);
-        if(tail==null)Put(root,224ul,node);else Put(tail,24ul,node);
-        Put(root,232ul,node);HeapUnlock(root);
-        return value;
+        return HostedObjectHeap.Create(site,type,Word(type,8ul));
     }
-    byte* UnlinkAllocation(byte* ctx,byte* value) {
-        byte* root=HeapRoot(ctx),link=&root[HeapBucket(value)];
-        HeapLock(root);
-        byte* node=Ptr(link,0ul);
-        while(node!=null && &node[32ul]!=value){link=node;node=Ptr(link,0ul);}
-        if(node!=null){
-            Put(link,0ul,Ptr(node,0ul));
-            byte* previous=Ptr(node,16ul),next=Ptr(node,24ul);
-            if(previous==null)Put(root,224ul,next);else Put(previous,24ul,next);
-            if(next==null)Put(root,232ul,previous);else Put(next,16ul,previous);
-        }
-        HeapUnlock(root);return node;
+    void br_allocation_owner(byte* ctx,byte* site,byte* value,int owned) {
+        HostedObjectHeap.Ownership(site,value,owned);
     }
-    void AbandonCopy(byte* ctx,byte* value) { Free(UnlinkAllocation(ctx,value)); }
-    void br_new_failed(byte* ctx,byte* type,byte* value) {
-        byte* node=UnlinkAllocation(ctx,value);
-        DropIncomplete(type,value);Free(node);
-    }
-    void br_delete(byte* ctx,byte* site,byte* value) {
-        if(value==null)return;
-        byte* node=UnlinkAllocation(ctx,value);
-        if(node==null){TypedMemory.InvalidDelete();return;}
-        br_drop(Ptr(node,8ul),value);Free(node);
-    }
-    bool ReclaimAllocation(byte* ctx) {
-        byte* first=Ptr(ctx,224ul);
-        if(first==null){ReleaseStructBorrows(ctx);return false;}
-        br_delete(ctx,null,&first[32ul]);return true;
-    }
+    void br_new_failed(byte* ctx,byte* type,byte* value) { HostedObjectHeap.Abandon(type,value); }
+    void br_delete(byte* ctx,byte* site,byte* value) { HostedObjectHeap.Delete(site,value); }
+    bool ReclaimAllocation(byte* ctx) { return HostedObjectHeap.Reclaim(); }
     void br_arena_failed(byte* ctx,byte* slot,byte* type,byte* value) {
         Region* state=(Region*)Ptr(slot,0ul);
-        RegionRoot** link=&state->Roots;
-        while(*link!=null && (*link)->Value!=value)link=&(*link)->Next;
-        if(*link!=null){RegionRoot* root=*link;*link=root->Next;Free((byte*)root);}
+        ArenaBlocks.Forget(state,value);
         DropIncomplete(type,value);
     }
     // Active arenas are local to this execution. Locate the region containing
@@ -144,7 +104,7 @@ public:
             RegionRoot* root=state->Roots;state->Roots=root->Next;
             br_drop(root->Descriptor,root->Value);Free((byte*)root);
         }
-        NativeArena.End(state,dispose);
+        ArenaBlocks.End(state,dispose);
         if(dispose!=0){
             Region** link=(Region**)&ctx[176ul];
             while(*link!=null && *link!=state)link=&(*link)->Next;
@@ -574,40 +534,6 @@ public:
     void br_box(byte* ctx,byte* site,byte* target,byte* dest,byte* source,byte* value) {
         BoxInto(ctx,site,target,dest,source,value,RegionOf(ctx,dest));
     }
-    // Headerless structs keep their native layout. An interface pointer or
-    // reference to one uses a stable [descriptor, original address] view.
-    // Intern the pair so copies and returned borrows keep the same identity.
-    byte* BorrowStruct(byte* ctx,byte* site,byte* type,byte* value) {
-        if(value==null)return null;
-        byte* root=HeapRoot(ctx);
-        HeapLock(root);
-        byte* table=Ptr(root,2288ul);
-        if(table==null){table=Allocate(2048ul);Put(root,2288ul,table);}
-        byte* view=null;
-        if(table!=null){
-            ulong bucket=HeapBucket(value)-240ul;
-            view=Ptr(table,bucket);
-            while(view!=null && (Ptr(view,0ul)!=type || Ptr(view,8ul)!=value))view=Ptr(view,16ul);
-            if(view==null){
-                view=Allocate(24ul);
-                if(view!=null){
-                    Put(view,0ul,type);Put(view,8ul,value);Put(view,16ul,Ptr(table,bucket));Put(table,bucket,view);
-                }
-            }
-        }
-        HeapUnlock(root);
-        if(view==null)OutOfMemory(ctx,site);
-        return view;
-    }
-    void ReleaseStructBorrows(byte* root) {
-        byte* table=Ptr(root,2288ul);
-        if(table==null)return;
-        for(ulong bucket=0ul;bucket<2048ul;bucket+=8ul){
-            byte* view=Ptr(table,bucket);
-            while(view!=null){byte* next=Ptr(view,16ul);Free(view);view=next;}
-        }
-        Free(table);Put(root,2288ul,null);
-    }
     void BoxInto(byte* ctx,byte* site,byte* target,byte* dest,byte* source,byte* value,Region* region) {
         byte* box=null;
         // An interface borrow can address a class directly, including a derived
@@ -698,8 +624,11 @@ public:
         if(base!=null && Word(base,0ul)==7ul)DropRecord(base,slot,ready);
     }
     void ReleaseShared(byte* cell) {
-        if(cell!=null && AtomicOps.Add(*((ulong*)cell),ulong.MaxValue)==1ul)
-            br_delete(ExecutionMemory.Context(),null,cell);
+        if(cell!=null && AtomicOps.Add(*((ulong*)cell),ulong.MaxValue)==1ul) {
+            byte* ctx=ExecutionMemory.Context();
+            br_allocation_owner(ctx,null,cell,0);
+            br_delete(ctx,null,cell);
+        }
     }
     // Struct descriptors carry the compiler's proof that scalar fields cover
     // every byte and no destructor runs. Padded records require field-wise copies.
