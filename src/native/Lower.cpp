@@ -92,7 +92,7 @@ void Lower::core_descriptors() {
         if(l.kind==Interface)word(40,capture_cell_type(name));
         if(l.kind==Array || l.kind==Optional){
             d.relocations.push_back({16,layouts.at(element_type(name)).symbol+"_core",0});
-            if(l.kind==Array)word(40,array_rank(name));
+            word(40,l.kind==Array?array_rank(name):l.alignment);
         }
         if(l.kind==List){
             d.relocations.push_back({16,layouts.at(generic_args(name).front()).symbol+"_core",0});
@@ -203,65 +203,7 @@ std::string_view Lower::source_line(const std::string& file,int line) {
     return bytes.substr(starts[i],end-starts[i]);
 }
 
-// The managed runtime's descriptors and owned slots use an eight-byte pointer
-// layout. On ILP32 lower only scalar value code, whose memory layout and calling
-// convention are independent of those descriptors.
-static bool mobile_scalar_type(const Program& program,const std::string& type) {
-    return type=="void" || type=="bool" || type=="char" || is_numeric(type) || program.find_enum(type);
-}
-static void check_mobile_scalar(const Program& program,const Expr* e){
-    if(!e)return;
-    using B=Expr::Binding;
-    const bool symbol=e->binding==B::Class || e->binding==B::Namespace ||
-        e->type.starts_with("#") || e->type.empty();
-    if((!symbol && !mobile_scalar_type(program,e->type)) || e->lambda || e->arena ||
-       (e->kind==Expr::Kind::SizeOf && !mobile_scalar_type(program,e->text)) ||
-       (!e->declared_type.empty() && is_reference(e->declared_type)))
-        throw Error(e->token.at,"32-bit Android direct AOT requires scalar values; unsupported expression '"+e->text+"'","BLT4001");
-    for(const auto& arg:e->args)check_mobile_scalar(program,arg.get());
-}
-static void check_mobile_scalar(const Program& program,const Stmt* s){
-    if(!s)return;
-    if(s->kind==Stmt::Kind::Variable && !mobile_scalar_type(program,s->type))
-        throw Error(s->token.at,"32-bit Android direct AOT cannot store '"+s->type+"'","BLT4001");
-    for(auto* e:{s->expression.get(),s->condition.get(),s->increment.get()})check_mobile_scalar(program,e);
-    for(auto* child:{s->init.get(),s->body.get(),s->alternative.get()})check_mobile_scalar(program,child);
-    for(const auto& child:s->statements)check_mobile_scalar(program,child.get());
-}
-
 Module Lower::run() {
-    if(options.try_runtime_free_entry && program.preprocessor.platform=="Android" &&
-       (program.preprocessor.architecture=="ARM32" || program.preprocessor.architecture=="X86")){
-        for(const auto& c:program.classes)if(!library_class(c) && c.generic_parameters.empty() && c.pack_parameter.empty()) {
-            for(const auto& f:c.fields)if(f.is_static){
-                if(!mobile_scalar_type(program,f.type))
-                    throw Error(f.token.at,"32-bit Android direct AOT cannot store static '"+f.type+"'","BLT4001");
-                check_mobile_scalar(program,f.initializer.get());
-                statics.emplace_back(&c,&f);
-                module.globals.push_back({static_name(c.name,f.name),std::vector<std::uint8_t>(layout(f.type).size),true});
-            }
-            for(const auto& m:c.methods)if(m.analyzed && !m.is_abstract && !m.is_extern){
-                if(!m.is_static || m.is_async || !mobile_scalar_type(program,m.type) ||
-                   std::any_of(m.parameters.begin(),m.parameters.end(),[&](const auto& p){return !mobile_scalar_type(program,p.type);}))
-                    throw Error(m.token.at,"32-bit Android direct AOT requires a static scalar method: "+c.name+"."+m.name,"BLT4001");
-                check_mobile_scalar(program,m.body.get());
-                method(c,m);
-            }
-        }
-        if(program.library_mode)throw std::runtime_error("32-bit Android direct AOT requires an executable Main");
-        const auto* owner=program.find_class(program.entry_class.empty()?"Program":program.entry_class);
-        const auto* main=owner?find_method(*owner,"Main"):nullptr;
-        if(!main)throw std::runtime_error("32-bit Android direct AOT requires Program.Main");
-        // Checked scalar arithmetic reports failure through the same context word.
-        // No managed payload or stack trace crosses the mobile C entry.
-        for(auto& f:module.functions)for(auto& block:f.blocks)for(auto& op:block.code)
-            if(op.op==Op::Call && op.text=="br_fail")op.text="bolt_scalar_failure";
-        Builder fail(*this,"bolt_scalar_failure",Type::Void,{Type::Ptr,Type::Ptr,Type::Ptr},main->token.at);
-        fail.frames=false;fail.store(1,fail.integer(Type::I32,1));fail.finish();
-        module.runtime_free_entry=prove_runtime_free(owner,main);
-        if(module.runtime_free_entry)verify(module);
-        return std::move(module);
-    }
     for(const auto& c:program.classes)if(emitted_class(c)&&(c.generic_parameters.empty()&&c.pack_parameter.empty())&&!c.is_native){
         (void)layout(c.name);
         for(const auto& f:c.fields)if(f.is_static){statics.emplace_back(&c,&f);const auto& l=layout(f.type);module.globals.push_back({static_name(c.name,f.name),std::vector<std::uint8_t>(l.size),true,8,{}});module.globals.push_back({static_name(c.name,f.name)+"_state",std::vector<std::uint8_t>(4),true,4,{}});}
@@ -355,15 +297,16 @@ void Lower::async_method(const Class& c,const Method& m){
     Builder body(*this,symbol+"_body",Type::Void,{Type::Ptr,Type::Ptr,Type::Ptr,Type::Ptr},m.token.at);
     body.owner=c.name;body.fn.display_name=start.fn.display_name;body.return_type=payload;body.structure_return=2;body.async_result_live=4;
     const auto count=m.parameters.size()+!m.is_static;
-    const auto types=count?start.alloc(count*8,false):start.null();
-    const auto values=count?start.alloc(count*8,false):start.null();
+    const auto pointer_bytes=layout("null").size;
+    const auto types=count?start.alloc(count*pointer_bytes,false):start.null();
+    const auto values=count?start.alloc(count*pointer_bytes,false):start.null();
     Reg next=3;
     auto capture=[&](const std::string& t){
         const auto index=next-3;
         const auto source=start.memory({t,next++});
-        start.store(start.offset(types,index*8),start.type(t));
-        start.store(start.offset(values,index*8),source);
-        return body.load(Type::Ptr,body.offset(3,index*8));
+        start.store(start.offset(types,index*pointer_bytes),start.type(t));
+        start.store(start.offset(values,index*pointer_bytes),source);
+        return body.load(Type::Ptr,body.offset(3,index*pointer_bytes));
     };
     if(!m.is_static)body.self=capture(c.name);
     for(const auto& p:m.parameters)body.locals[p.local_id]=capture(p.type);
@@ -1093,22 +1036,12 @@ bool Lower::prove_runtime_free(const Class* owner, const Method* main) {
             start.store(flags,start.instruction(Op::Or,Type::I32,{start.load(Type::I32,flags),start.integer(Type::I32,1)}));
         }
     }
-    Label statics_ready=0;
-    if(mobile && !core() && !statics.empty()){
-        const auto once=start.block();
-        statics_ready=start.block();
-        module.globals.push_back({"bolt_mobile_initialized",std::vector<std::uint8_t>(1),true});
-        auto initialized=start.address("bolt_mobile_initialized");
-        start.branch(start.load(Type::I8,initialized),statics_ready,once);
-        start.current=once;start.store(initialized,start.integer(Type::I8,1));
-    }
     for (const auto& [type, field] : statics) {
         const auto slot = static_name(type->name, field->name);
         if(core())start.call(getter(type->name,field->name),Type::Ptr,{ctx},true,false);
         else if (field->initializer && live_data.contains(slot))
             start.store(start.address(slot), start.expression(*field->initializer).value);
     }
-    if(statics_ready){start.jump(statics_ready);start.current=statics_ready;}
     std::vector<Reg> inputs{ctx};
     if(!read_arguments.empty()){
         const auto arguments=start.temp("string[]");
@@ -1122,8 +1055,6 @@ bool Lower::prove_runtime_free(const Class* owner, const Method* main) {
     } else {
         auto value = start.call(root, main->type == "void" ? Type::Void : Type::I32, inputs, false, false);
         if (main->type == "void") value=start.integer(Type::I32,0);
-        if(mobile && !core())value=start.instruction(Op::Select,Type::I32,
-            {start.load(Type::I32,ctx),start.integer(Type::I32,1),value});
         start.store(start.return_slot, value);
     }
     start.jump(cleanup);

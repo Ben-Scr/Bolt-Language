@@ -128,11 +128,11 @@ void Builder::copy_frame_part(Reg to,Reg from,Reg size) {
 Reg Builder::hosted_byte_join(Reg headers,std::size_t count,Reg result,Reg scratch,std::size_t capacity) {
     const auto slow = block(), done = block();
     const auto output = offset(scratch,sizeof(BrTextHeader));
-    const auto selected = alloc(sizeof(void*),false);
+    const auto selected = alloc(lower.layout("null").size,false);
     const auto limit = integer(Type::I64,capacity);
     auto used = integer(Type::I64,0);
     for (std::size_t i = 0; i < count; ++i) {
-        const auto header = text_header(load(Type::Ptr,offset(headers,i*sizeof(void*))));
+        const auto header = text_header(load(Type::Ptr,offset(headers,i*lower.layout("null").size)));
         const auto size = load(Type::I64,offset(header,offsetof(BrTextHeader,size)));
         const auto fits = block();
         branch(cmp("ule",size,instruction(Op::Sub,Type::I64,{limit,used})),fits,slow);
@@ -156,13 +156,13 @@ Reg Builder::hosted_byte_join(Reg headers,std::size_t count,Reg result,Reg scrat
 }
 
 Value Builder::join_strings(const std::vector<const Expr*>& parts,const Location& location,bool local_bytes) {
-    const auto headers = alloc(parts.size() * sizeof(void*),false);
+    const auto headers = alloc(parts.size() * lower.layout("null").size,false);
     for (std::size_t i = 0; i < parts.size(); ++i) {
         const auto& part = *parts[i];
         const auto header = part.kind == K::Literal ?
             address(lower.text_literal(literal_value(part).as_string())) :
             load(Type::Ptr,expression(part).value);
-        store(offset(headers,i * sizeof(void*)),header);
+        store(offset(headers,i * lower.layout("null").size),header);
     }
     const auto result = temp("string");
     at = location;
@@ -175,7 +175,7 @@ Value Builder::join_strings(const std::vector<const Expr*>& parts,const Location
         const auto header = lower.core() ? lower.core_call(*this,"JoinTextParts",Type::Ptr,
             {context,site(),result,headers,count,scratch,integer(Type::I64,capacity)},true) :
             hosted_byte_join(headers,parts.size(),result,scratch,capacity);
-        const auto borrowed = alloc(sizeof(void*),false);
+        const auto borrowed = alloc(lower.layout("null").size,false);
         store(borrowed,header);
         return {"string",borrowed};
     }
@@ -548,7 +548,7 @@ Value Builder::expression(const Expr& e){
         if(e.text=="??"&&is_optional(a.type)) {
             auto left=expression(a);auto result=temp(e.type);auto present=block(),missing=block(),done=block();
             branch(load(Type::I8,left.value),present,missing);current=present;
-            assign(e.type,result,is_optional(e.type)?left:from_memory(element_type(a.type),offset(left.value,8)));jump(done);
+            assign(e.type,result,is_optional(e.type)?left:from_memory(element_type(a.type),offset(left.value,lower.layout(a.type).alignment)));jump(done);
             current=missing;assign(e.type,result,expression(b));jump(done);current=done;return from_memory(e.type,result);
         }
         if(e.text=="??"){
@@ -571,10 +571,10 @@ Value Builder::expression(const Expr& e){
                 // complete result once after evaluating all three in order.
                 const auto first = concat_operand(*a.args[0]), middle = concat_operand(*a.args[1]), last = concat_operand(b);
                 const auto result = temp("string");
-                const auto parts=alloc(3*sizeof(void*),false);
+                const auto parts=alloc(3*lower.layout("null").size,false);
                 store(parts,load(Type::Ptr,first.value));
-                store(offset(parts,sizeof(void*)),load(Type::Ptr,middle.value));
-                store(offset(parts,2*sizeof(void*)),load(Type::Ptr,last.value));
+                store(offset(parts,lower.layout("null").size),load(Type::Ptr,middle.value));
+                store(offset(parts,2*lower.layout("null").size),load(Type::Ptr,last.value));
                 lower.hosted_text_call(*this,"Join",Type::Void,{result,parts,integer(Type::I64,3)},true);
                 return {"string",result};
             }

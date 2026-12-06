@@ -156,7 +156,7 @@ void Builder::copy_value(const std::string& t,Reg destination,Reg source) {
         current = present;
         const auto& payload = lower.layout(element_type(t));
         // Snapshot the payload before changing the tag: references can partially overlap.
-        copy_small_value(payload,offset(destination,8),offset(source,8));
+        copy_small_value(payload,offset(destination,layout.alignment),offset(source,layout.alignment));
         store(destination,integer(Type::I64,1));
         const auto end = 8 + payload.size;
         if (end < layout.size) instruction(Op::Zero,Type::Void,{offset(destination,end)},layout.size-end);
@@ -508,9 +508,9 @@ Value Builder::converted(Value v,const std::string& t){
         if(v.type=="null")return {t,p};
         if(is_optional(v.type)) {
             auto present=block(),done=block();branch(load(Type::I8,v.value),present,done);current=present;
-            assign(payload,offset(p,8),from_memory(element_type(v.type),offset(v.value,8)));
+            assign(payload,offset(p,dst.alignment),from_memory(element_type(v.type),offset(v.value,src.alignment)));
             store(p,integer(Type::I8,1));jump(done);current=done;
-        } else {assign(payload,offset(p,8),v);store(p,integer(Type::I8,1));}
+        } else {assign(payload,offset(p,dst.alignment),v);store(p,integer(Type::I8,1));}
         return {t,p};
     }
     if(dst.kind==native_abi::Pointer&&(src.kind==native_abi::Pointer||v.type=="null")){
@@ -638,7 +638,7 @@ Reg Builder::reference(const Expr& e){
     if(e.binding==B::Local)return locals.at(e.local_id);
     if(e.binding==B::This)return self;
     if(e.binding==B::Field){if(e.is_static)return call(lower.getter(e.owner,e.text),Type::Ptr,{context},true,false);auto object=e.kind==K::Member?receiver(e):self;return lower.field(*this,e.owner,e.text,object);}
-    if(e.kind==K::OptionalValue){auto p=expression(*e.args[0]).value;at=e.token.at;guard(cmp("eq",load(Type::I8,p),integer(Type::I8,0)),"optional value is empty");return offset(p,8);}
+    if(e.kind==K::OptionalValue){auto p=expression(*e.args[0]).value;at=e.token.at;guard(cmp("eq",load(Type::I8,p),integer(Type::I8,0)),"optional value is empty");return offset(p,lower.layout(e.args[0]->type).alignment);}
     if(e.kind==K::Unary&&e.text=="*"){auto p=expression(*e.args[0]).value;at=e.token.at;guard(cmp("eq",p,null()),"null pointer dereference");return p;}
     if(e.kind==K::Call&&is_reference(e.declared_type))return call_expr(e).value;
     if(e.kind==K::Index){auto container=expression(*e.args[0]);

@@ -311,6 +311,7 @@ std::string llvm_text(const Module& m,const std::string& triple,bool debug,bool 
     if(std::any_of(m.functions.begin(),m.functions.end(),[](const auto& f){return !f.exported && f.name=="bolt_mobile_finalize";}))
         o<<"@llvm.global_dtors = appending global [1 x { i32, ptr, ptr }] "
            "[{ i32, ptr, ptr } { i32 65535, ptr @bolt_mobile_finalize, ptr null }]\n";
+    const auto relocation_bytes=(triple.starts_with("i686-") || triple.starts_with("armv7"))?4u:8u;
     for(const auto& g:m.globals){
         const std::string_view bytes(reinterpret_cast<const char*>(g.bytes.data()), g.bytes.size());
         if(g.relocations.empty()) {
@@ -319,10 +320,10 @@ std::string llvm_text(const Module& m,const std::string& triple,bool debug,bool 
         } else { // Pointer relocations are only used in descriptor/function tables.
             o<<sym(g.name)<<" = internal "<<(g.writable?"global":"constant")<<" <{ ";
             std::size_t pos=0;bool first=true;
-            for(const auto& rel:g.relocations){if(rel.offset<pos)throw std::runtime_error("overlapping IR relocations");if(rel.offset>pos){if(!first)o<<", ";o<<"["<<rel.offset-pos<<" x i8]";first=false;}if(!first)o<<", ";o<<"ptr";first=false;pos=rel.offset+8;}
+            for(const auto& rel:g.relocations){if(rel.offset<pos)throw std::runtime_error("overlapping IR relocations");if(rel.offset>pos){if(!first)o<<", ";o<<"["<<rel.offset-pos<<" x i8]";first=false;}if(!first)o<<", ";o<<"ptr";first=false;pos=rel.offset+relocation_bytes;}
             if(pos<g.bytes.size()){if(!first)o<<", ";o<<"["<<g.bytes.size()-pos<<" x i8]";}
             o<<" }> <{ ";pos=0;first=true;
-            for(const auto& rel:g.relocations){if(rel.offset>pos){if(!first)o<<", ";o<<"["<<rel.offset-pos<<" x i8] c"<<q(bytes.substr(pos, rel.offset - pos));first=false;}if(!first)o<<", ";o<<"ptr ";if(rel.addend)o<<"getelementptr (i8, ptr "<<sym(rel.symbol)<<", i64 "<<rel.addend<<")";else o<<sym(rel.symbol);first=false;pos=rel.offset+8;}
+            for(const auto& rel:g.relocations){if(rel.offset>pos){if(!first)o<<", ";o<<"["<<rel.offset-pos<<" x i8] c"<<q(bytes.substr(pos, rel.offset - pos));first=false;}if(!first)o<<", ";o<<"ptr ";if(rel.addend)o<<"getelementptr (i8, ptr "<<sym(rel.symbol)<<", i64 "<<rel.addend<<")";else o<<sym(rel.symbol);first=false;pos=rel.offset+relocation_bytes;}
             if(pos<g.bytes.size()){if(!first)o<<", ";o<<"["<<g.bytes.size()-pos<<" x i8] c"<<q(bytes.substr(pos));}o<<" }>, align "<<g.alignment<<"\n";
         }
     }

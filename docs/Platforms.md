@@ -14,9 +14,9 @@ Choose the host that will run the compiler and the target that will run the resu
 
 ## Memory and threads in Android, iOS and Web exports
 
-Bolt source implements arena allocation and growth, registers typed destructors, checks explicit deletes against live owners and manages worker contexts and joins. These exports still generate C++20. The SDK supplies the PMR resource and backing blocks for arenas, concrete C++ copy and destructor operations, thread-local storage and the callback that enters Bolt from pthreads. The browser export uses Emscripten's pthread implementation and Web Workers. The console reads and writes buffered libc streams. Clearing the browser console calls JavaScript.
+Bolt source implements arena allocation and growth, registers typed destructors, checks explicit deletes against live owners and manages worker contexts and joins. The direct LLVM exporter compiles this code into the target object. The C++20 compatibility exporter uses an SDK memory resource for arena backing blocks, concrete C++ copy and destructor operations, thread-local storage and a callback that enters Bolt from pthreads. The browser export uses Emscripten's pthread implementation and Web Workers. The console reads and writes buffered libc streams. Clearing the browser console calls JavaScript.
 
-Rebuild script modules, separately compiled project libraries, and their SDK dependencies together when upgrading to this version. Project libraries emitted as C++ now use the inline namespace `abi_v5`. Static script modules in the same executable share ownership checks, the worker context and the counter that gives each ECS registry a distinct world ID. Each mobile module retains its own script statics across calls to its entry point. [Ownership and arena semantics](Types-and-Ownership.md)
+Rebuild script modules, separately compiled project libraries, and their SDK dependencies together when upgrading to this version. Project libraries emitted as C++ now use the inline namespace `abi_v5`. Statically linked C++ script modules share ownership checks and the worker context. Mobile modules share a counter that gives each ECS registry a distinct world ID. Each mobile module retains its own script statics across calls to its entry point. [Ownership and arena semantics](Types-and-Ownership.md)
 
 ## Desktop builds
 
@@ -44,6 +44,8 @@ Bolt streams and file operations use Emscripten's virtual filesystem inside each
 
 Deploy `hello.mjs` and `hello.wasm` together. Serve them over HTTP from the same directory. The ES module exports an initializer. After initialization, `callMain` accepts an array of script arguments. With `--debug` the exporter also produces a source map. [Web build tool](../tools/bolt-web-build.py)
 
+A C++ compatibility module keeps its statics across repeated calls to `callMain`. Call `app.shutdown()` when the embedding application has finished using the module. It runs the C++ finalizers, reclaims shared ownership cycles and terminates the module’s worker pool. Repeated shutdown calls are safe. Under Node the same cleanup also runs at process exit.
+
 Threaded exports create their worker pool during module initialization. Serve them with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` so the browser enables shared memory. The exporter preloads eight workers by default. Set `--workers N` for workloads that need more simultaneous blocking threads. A full pool reports a thread-start failure. For responsive UI during blocking Bolt calls, invoke `callMain` from an application Web Worker. SDKs that expose the interpreter to threaded Web programs can provide a `lib/libBoltInterpreter-mt.a` built with `-pthread`.
 
 ```javascript
@@ -57,7 +59,7 @@ For an interactive source editor, the **browser interpreter** exposes a differen
 
 ## Android and iOS
 
-For Android, extract a Bolt Android SDK and install the NDK. Each invocation produces one architecture's archive. The default LLVM backend supports the 64-bit `arm64-v8a` and `x86_64` source runtime. On 32-bit `armeabi-v7a` and `x86`, direct compilation currently accepts static scalar methods and literal scalar static fields. For managed values, pointers or `Main(string[])` on those ABIs, select `--backend cpp` explicitly.
+For Android, extract a Bolt Android SDK and install the NDK. Each invocation produces one architecture's archive. The default LLVM backend accepts `arm64-v8a`, `x86_64`, `armeabi-v7a` and `x86`. The two 32-bit targets use four-byte pointers and target struct alignment, including arguments, arrays, ownership handles and arenas.
 
 ```sh
 python tools/bolt-android-aot.py examples/iOSAot/Scene.bolt --abi arm64-v8a --sdk /path/to/Bolt-Android --ndk /path/to/android-ndk -o out/libscene.a

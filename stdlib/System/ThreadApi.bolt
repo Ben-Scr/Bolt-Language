@@ -17,10 +17,18 @@ namespace Bolt.Runtime.Threading;
 [Header("windows.h"), Native("WakeAllConditionVariable")] extern "C" void NotifyAll(void* condition);
 [Header("windows.h"), Native("GetLastError")] extern "C" uint LastError();
 #else
+#if Android && (ARM32 || X86)
+[Header("pthread.h"), Native("pthread_self")] extern "C" uint Self();
+#else
 [Header("pthread.h"), Native("pthread_self")] extern "C" ulong Self();
+#endif
 [Header("stdlib.h"), Native("abort")] extern "C" void Abort();
 [Header("pthread.h"), Native("pthread_create")] extern "C" int Create(void* thread, void* attributes, void* entry, void* argument);
+#if Android && (ARM32 || X86)
+[Header("pthread.h"), Native("pthread_join")] extern "C" int Join(uint thread, void* result);
+#else
 [Header("pthread.h"), Native("pthread_join")] extern "C" int Join(ulong thread, void* result);
+#endif
 [Header("pthread.h"), Native("pthread_mutex_init")] extern "C" int MutexInit(void* mutex, void* attributes);
 [Header("pthread.h"), Native("pthread_mutex_destroy")] extern "C" int MutexDestroy(void* mutex);
 [Header("pthread.h"), Native("pthread_mutex_lock")] extern "C" int MutexLock(void* mutex);

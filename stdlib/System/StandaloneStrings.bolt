@@ -39,19 +39,20 @@ public:
 #endif
     }
     string DescribeException(byte* object) {
-        byte* type=StandaloneCore.Ptr(object,0ul),name=StandaloneCore.Ptr(type,32ul);
+        StandaloneExceptionValue* error=(StandaloneExceptionValue*)object;
+        byte* type=error->Descriptor,name=StandaloneCore.Ptr(type,32ul);
         string fullName=NativeString.FromUtf8(name,StandaloneCore.CLength(name));
         int start=LastIndexOf(fullName,'.')+1;
         ulong n=0ul;
-        byte* data=StandaloneCore.br_string_data(&object[8ul],&n);
+        byte* data=StandaloneCore.br_string_data((byte*)&error->Message,&n);
         string result=Substring(fullName,start)+": "+NativeString.FromUtf8(data,n);
-        if(StandaloneCore.Ptr(object,16ul)!=null){
-            ulong at=0ul;byte* site=StandaloneCore.Ptr(object,16ul);
+        if(error->Site!=null){
+            ulong at=0ul;byte* site=error->Site;
             ulong line=StandaloneCore.SiteNumber(site,&at),column=StandaloneCore.SiteNumber(site,&at);
             StandaloneCore.SiteNumber(site,&at);ulong length=StandaloneCore.SiteNumber(site,&at);
             result+="\n"+NativeString.FromUtf8(&site[at],length)+":"+(string)line+":"+(string)column;
         }
-        data=StandaloneCore.br_string_data(&object[24ul],&n);
+        data=StandaloneCore.br_string_data((byte*)&error->StackTrace,&n);
         if(n>0ul)result+="\n"+NativeString.FromUtf8(data,n);
         return result;
     }

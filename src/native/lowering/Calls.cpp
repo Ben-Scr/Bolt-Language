@@ -335,7 +335,7 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
         }
         if(lower.core() && c.token.at.file=="<bolt-stdlib>/System/Exceptions.bolt" && m.is_constructor) {
             store(object,type(c.name));
-            lower.core_call(*this,"AssignText",Type::Void,{context,site(),offset(object,8),load(Type::Ptr,args.at(0).second)},true);
+            lower.core_call(*this,"AssignText",Type::Void,{context,site(),lower.field(*this,"Bolt.Runtime.StandaloneExceptionValue","Message",object),load(Type::Ptr,args.at(0).second)},true);
             return {c.name,object};
         }
         if(dispatch&&m.is_virtual&&!m.is_static&&!m.is_constructor){
@@ -448,7 +448,7 @@ Value Builder::library_call(const std::string& key,const std::string& result,Reg
     if(lower.core() && (key=="bolt::library::Exception::Message()->string" ||
                         key=="bolt::library::Exception::StackTrace()->string")) {
         if(!output)output=temp("string");
-        auto slot=offset(object,key.find("StackTrace")!=key.npos?24:8);
+        auto slot=lower.field(*this,"Bolt.Runtime.StandaloneExceptionValue",key.find("StackTrace")!=key.npos?"StackTrace":"Message",object);
         lower.core_call(*this,"AssignText",Type::Void,{context,site(),output,load(Type::Ptr,slot)},true);
         return {result,output};
     }

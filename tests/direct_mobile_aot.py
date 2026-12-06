@@ -1,5 +1,6 @@
 """Check direct mobile object formats and the C entry used by an embedding host."""
 from pathlib import Path
+import ctypes
 import os
 import platform
 import shutil
@@ -58,7 +59,7 @@ public:
         for target in TARGETS:
             obj = work/(target+".o")
             c_host = platform.system()=="Linux" and target==host_target and cc
-            source = fixture if c_host or target=="ios-arm64" else scalar
+            source = fixture if c_host or target in ("ios-arm64", "android-armv7", "android-x86") else scalar
             cmd = [str(bolt), "compile", str(source), "--target", target, "--backend", "llvm",
                    "--release", "--object-only", "--mobile-symbol", "scene_run", "-o", str(obj)]
             result = subprocess.run(cmd, env=env, text=True, capture_output=True)
@@ -70,10 +71,6 @@ public:
                 raise RuntimeError(result.stderr)
             generated += 1
             inspect_object(target, obj)
-            if target in ("android-x86", "android-armv7"):
-                denied = subprocess.run(cmd[:2]+[str(fixture)]+cmd[3:], env=env, text=True,
-                                        capture_output=True)
-                assert denied.returncode and "32-bit Android" in denied.stderr, denied.stderr
             if c_host:
                 if nm:
                     defined = subprocess.check_output([nm, "-g", "--defined-only", obj], text=True)
@@ -86,6 +83,30 @@ public:
                 subprocess.run([cc, "-std=gnu11", "-DBOLT_MOBILE_ENTRY=scene_run", "-I", ROOT/"include",
                                 ROOT/"tests/mobile_aot_host.c", obj, abi, "-lm", "-pthread", "-o", host], check=True)
                 subprocess.run([host], check=True)
+                # A constructor may fail before Main. A new entry retries that
+                # initializer and preserves statics initialized on earlier calls.
+                retry_source=work/"Retry.bolt"
+                retry_source.write_text("""import System
+public class Guard {
+public:
+    static int Attempts=0;
+    int Value;
+    Guard(){Attempts++;if(Attempts==1)throw InvalidOperationException("first call");Value=42;}
+}
+public static class Program {
+public:
+    static Guard Guarded;
+    int Main(){return Guarded.Value;}
+}
+""")
+                retry_obj=work/"retry.o"
+                subprocess.run(cmd[:2]+[str(retry_source)]+cmd[3:-1]+[str(retry_obj)], env=env, check=True)
+                image=work/"retry.so"
+                subprocess.run([cc, "-std=gnu11", "-shared", "-fPIC", "-I", ROOT/"include",
+                                retry_obj, abi, "-lm", "-pthread", "-o", image],check=True)
+                app=ctypes.CDLL(str(image))
+                app.scene_run.argtypes=[ctypes.c_int,ctypes.POINTER(ctypes.c_char_p)]
+                assert [app.scene_run(0,None) for _ in range(3)]==[1,42,42]
         return 0 if generated else 77
 
 

@@ -1581,8 +1581,7 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
         const bool executable_tls=target_triple=="x86_64-pc-windows-msvc" && link_libraries.empty() &&
             (!project_model || (project_model->main.kind=="executable" && project_model->dependencies.empty()));
         if(require_runtime_free&&!no_compile){
-            if(!portable_object || (portable->architecture!="X86" && portable->architecture!="ARM32"))
-                preprocessing.defines["BoltStandaloneCore"]=true;
+            preprocessing.defines["BoltStandaloneCore"]=true;
             if(jit_run)preprocessing.defines["BoltStandaloneJit"]=true;
             else if(executable_tls)preprocessing.defines["BoltExecutableTls"]=true;
             if(backend=="auto")backend="llvm";
@@ -1690,8 +1689,7 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
         // Select a viable source implementation before a hosted ABI requirement
         // can reject it or send the executable through the C++ backend.
         if(portable_object) {
-            const bool source_core=portable->architecture!="X86" && portable->architecture!="ARM32";
-            standalone=bolt::ir::lower_direct_program(program,{.optimize_loops=optimize,.try_runtime_free_entry=true,.source_core=source_core});
+            standalone=bolt::ir::lower_direct_program(program,{.optimize_loops=optimize,.try_runtime_free_entry=true,.source_core=true});
             if(!standalone->runtime_free_entry)
                 throw std::runtime_error("direct "+std::string(portable->alias)+" object requires a runtime-free Main ("+standalone->runtime_requirement+")");
             const auto symbol=mobile_entry?(mobile_symbol.empty()?"bolt_mobile_run":mobile_symbol):"main";

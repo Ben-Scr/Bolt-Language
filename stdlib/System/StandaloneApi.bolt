@@ -6,8 +6,6 @@ extern "C" int CloseDescriptor(int fd);
 extern "C" byte* Allocate(ulong bytes);
 [Header("stdlib.h"), Native("free")]
 extern "C" void Release(byte* value);
-[Header("stdlib.h"), Native("calloc")]
-extern "C" byte* AllocateZeroed(ulong count, ulong bytes);
 [Header("unistd.h"), Native("getcwd")]
 extern "C" byte* WorkingDirectory(byte* buffer, ulong capacity);
 [Header("unistd.h"), Native("chdir")]
@@ -19,8 +17,16 @@ extern "C" int Access(byte* path, int mode);
 [Header("unistd.h"), Native("lseek")]
 extern "C" long Seek(int descriptor, long offset, int origin);
 // A const reference passes the address of the first array byte to the C ABI.
+#if Android && (ARM32 || X86)
+[Header("unistd.h"), Native("write")]
+extern "C" int WriteDescriptor(int descriptor, const byte& first, uint count);
+long WriteBytes(int descriptor, const byte& first, ulong count) {
+    return (long)WriteDescriptor(descriptor,first,(uint)(count>2147483647ul ? 2147483647ul : count));
+}
+#else
 [Header("unistd.h"), Native("write")]
 extern "C" long WriteBytes(int descriptor, const byte& first, ulong count);
+#endif
 #ifdef MacOS
 [Header("fcntl.h"), Native("filesec_init")]
 extern "C" void* NewFileSecurity();

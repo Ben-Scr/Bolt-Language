@@ -76,7 +76,7 @@ def main():
     parser.add_argument("--ndk", type=Path, default=os.environ.get("ANDROID_NDK_HOME"))
     parser.add_argument("--bolt", default="bolt", help="Bolt 0.16 desktop compiler")
     parser.add_argument("--backend", choices=("llvm", "cpp"), default="llvm",
-                        help="Direct LLVM AOT (32-bit supports scalar methods), or the compatibility emitter")
+                        help="Direct LLVM AOT, or the C++ compatibility emitter")
     parser.add_argument("--symbol", default="bolt_mobile_run", help="C entry point, unique per linked script module")
     parser.add_argument("-o", "--output", type=Path, required=True)
     args = parser.parse_args()

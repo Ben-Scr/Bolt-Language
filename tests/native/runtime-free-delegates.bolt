@@ -26,6 +26,14 @@ public:
     }
 }
 
+struct LargeKey : IKey {
+public:
+    long A,B,C,D,E;
+    string Name;
+    int Read() { return Name.Length; }
+}
+class KeySlot { public: IKey Value=Key(0); }
+
 static class Program {
 private:
     int Twice(int n) { return n*2; }
@@ -77,6 +85,13 @@ public:
         int drops=Tracked.EmptyDrops;
         IKey boxed=tracked;
         if(boxed.Read()!=42 || Tracked.EmptyDrops!=drops)return 11;
+        Arena region=Arena.Fixed(8192);
+        KeySlot* slot=new(region) KeySlot();
+        LargeKey large; large.Name="saved";
+        slot->Value=large;
+        large.Name="changed";
+        IKey escaped=slot->Value; region.Reset();
+        if(escaped.Read()!=5)return 14;
         return 0;
     }
 }

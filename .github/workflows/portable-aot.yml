@@ -26,8 +26,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: android
+          - platform: android-x64
             runner: ubuntu-24.04
+            android_api: 35
+            android_arch: x86_64
+          - platform: android-x86
+            runner: ubuntu-24.04
+            android_api: 29
+            android_arch: x86
           - platform: ios
             runner: macos-15
     runs-on: ${{ matrix.runner }}
@@ -58,8 +64,8 @@ jobs:
         if: runner.os == 'Linux'
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
-          arch: x86_64
+          api-level: ${{ matrix.android_api }}
+          arch: ${{ matrix.android_arch }}
           target: google_apis
           script: python3 tests/portable_device_aot.py android --bolt build/bin/bolt
 

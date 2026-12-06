@@ -23,16 +23,17 @@ def android(bolt, work):
     ndk = Path(os.environ["ANDROID_NDK_HOME"])
     run("adb", "wait-for-device", timeout=120)
     abi = subprocess.check_output(["adb", "shell", "getprop", "ro.product.cpu.abi"], text=True).strip()
-    targets = {"arm64-v8a": "aarch64", "x86_64": "x86_64"}
+    targets = {"arm64-v8a": "aarch64-linux-android", "x86_64": "x86_64-linux-android",
+               "armeabi-v7a": "armv7a-linux-androideabi", "x86": "i686-linux-android"}
     if abi not in targets:
-        raise ValueError(f"The managed mobile fixture requires a 64-bit Android device, found {abi}")
+        raise ValueError(f"Unrecognized Android device ABI {abi}")
     archive = work / "libScript.a"
     run(sys.executable, ROOT / "tools/bolt-android-aot.py", SOURCE, "--bolt", bolt,
         "--abi", abi, "--sdk", ROOT, "--ndk", ndk, "-o", archive)
     family = {"Linux": "linux", "Darwin": "darwin"}[platform.system()]
     clang, = (ndk / "toolchains/llvm/prebuilt").glob(f"{family}-*/bin/clang")
     exe = work / "check"
-    run(clang, "--target=" + targets[abi] + "-linux-android29", "-I", ROOT / "include",
+    run(clang, "--target=" + targets[abi] + "29", "-I", ROOT / "include",
         HOST, archive, "-o", exe)
     remote = "/data/local/tmp/bolt-aot-" + uuid.uuid4().hex
     try:

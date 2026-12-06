@@ -37,14 +37,16 @@ public:
 // still reuse holes in earlier blocks. None of the control records consume the
 // user-visible arena budget.
 static class ArenaBlocks {
+public:
     static ulong Prefix() {
 #if !BoltStandaloneCore && (Android || IOS || Web)
         // Preserve the backing allocator's alignment on 32-bit ABIs too.
         return ((ulong)sizeof(RegionBlock)+15ul)&~15ul;
 #else
-        return (ulong)sizeof(RegionBlock);
+        return ((ulong)sizeof(RegionBlock)+7ul)&~7ul;
 #endif
     }
+private:
     static RegionBlock* NewBlock(Region* state,ulong capacity) {
         ulong prefix=Prefix();
 #if !BoltStandaloneCore && (Android || IOS || Web)
@@ -86,7 +88,7 @@ public:
 #if !BoltStandaloneCore && (Android || IOS || Web)
         ulong address=PortableArena.Address(position);
 #else
-        ulong address=*((ulong*)&position);
+        ulong address=MemoryOps.Address(position);
 #endif
         ulong mask=alignment-1ul;
         ulong padding=(alignment-(address&mask))&mask;

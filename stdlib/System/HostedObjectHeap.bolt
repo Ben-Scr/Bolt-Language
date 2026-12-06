@@ -60,9 +60,10 @@ private:
 #endif
     void Lock(ObjectHeap* heap) { while (AtomicOps.Cas(heap->gate, 0ul, 1ul) != 0ul) {} }
     void Unlock(ObjectHeap* heap) { AtomicOps.Exchange(heap->gate, 0ul); }
-    byte* Payload(HeapEntry* entry) { return &((byte*)entry)[sizeof(HeapEntry)]; }
+    ulong Prefix() { return ((ulong)sizeof(HeapEntry)+7ul)&~7ul; }
+    byte* Payload(HeapEntry* entry) { return &((byte*)entry)[Prefix()]; }
     ulong Bucket(byte* address, ulong capacity) {
-        ulong key = *(ulong*)&address;
+        ulong key = MemoryOps.Address(address);
         key >>= 3;
         return (key ^ (key >> 17)) & (capacity - 1ul);
     }
@@ -141,8 +142,8 @@ public:
         return (byte*)view;
     }
     byte* Create(byte* site, byte* type, ulong bytes) {
-        if (bytes > ulong.MaxValue - (ulong)sizeof(HeapEntry)) { Report(site, 0); return null; }
-        HeapEntry* entry = (HeapEntry*)ResourceStorage.Allocate((ulong)sizeof(HeapEntry) + bytes);
+        if (bytes > ulong.MaxValue - Prefix()) { Report(site, 0); return null; }
+        HeapEntry* entry = (HeapEntry*)ResourceStorage.Allocate(Prefix() + bytes);
         if (entry == null) { Report(site, 0); return null; }
         ObjectHeap* heap = Registry();
         Lock(heap);
