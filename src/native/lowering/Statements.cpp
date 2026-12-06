@@ -217,6 +217,7 @@ void Builder::statement(const Stmt& s){
     at=s.token.at;using S=Stmt::Kind;
     const auto added_views = s.kind == S::For ? prepare_text_views(s) : std::vector<std::size_t>{};
     const auto array_views = s.kind == S::For || s.kind == S::While ? loop_array_views(s) : std::vector<std::size_t>{};
+    const auto join_caches = s.kind == S::For || s.kind == S::While ? prepare_join_caches(s) : std::vector<const Expr*>{};
     const auto outer_utf8_cache = utf8_edit_cache;
     const bool cache_utf8 = (s.kind == S::For || s.kind == S::While) && needs_utf8_edit_cache(s);
     if (cache_utf8) {
@@ -456,6 +457,10 @@ void Builder::statement(const Stmt& s){
     if (cache_utf8) {
         if (!ended()) clear_value("string", utf8_edit_cache.text, "br_drop");
         utf8_edit_cache = outer_utf8_cache;
+    }
+    for (const auto* borrow : join_caches) {
+        if (!ended()) clear_value("string",join_cache_slots.at(borrow),"br_drop");
+        join_cache_slots.erase(borrow);
     }
     for (const auto id : added_views) text_views.erase(id);
     for (const auto id : array_views) private_arrays.erase(id);

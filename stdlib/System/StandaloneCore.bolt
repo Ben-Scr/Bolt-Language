@@ -31,6 +31,15 @@ public:
         return (byte*)Bolt.Runtime.StandalonePosix.Allocate(bytes);
 #endif
     }
+    byte* ResizeBufferStorage(byte* data, ulong bytes) {
+#ifdef Windows
+        return (byte*)Bolt.Runtime.Windows.HeapReAlloc(Bolt.Runtime.Windows.GetProcessHeap(),0u,data,bytes);
+#elif ARM32 || X86
+        return Bolt.Runtime.StandalonePosix.Resize(data,(uint)bytes);
+#else
+        return Bolt.Runtime.StandalonePosix.Resize(data,bytes);
+#endif
+    }
     void Free(byte* p) {
         if(p==null)return;
 #ifdef Windows
@@ -451,12 +460,22 @@ public:
         }
         WordSet(h,16ul,9223372036854775809ul);*length=Word(h,8ul);return Ptr(h,0ul);
     }
+private:
+    // The freshly allocated or privately borrowed destination cannot alias its string inputs.
+    void CopyJoinedPayload(byte* destination, byte* source, ulong length) {
+        Bytes(destination,source,length);
+    }
+public:
     // Concatenate borrowed UTF-8 ranges in one allocation. Literal headers
     // carry only the data and size, so never retain or mutate a source header.
     void ConcatParts(byte* ctx,byte* site,byte* dest,byte** parts,ulong count) {
         JoinTextParts(ctx,site,dest,parts,count,null,0ul);
     }
     byte* JoinTextParts(byte* ctx,byte* site,byte* dest,byte** parts,ulong count,byte* scratch,ulong capacity) {
+        return JoinCachedTextParts(ctx,site,dest,parts,count,scratch,capacity,null);
+    }
+private:
+    byte* JoinCachedTextParts(byte* ctx,byte* site,byte* dest,byte** parts,ulong count,byte* scratch,ulong capacity,byte* cache) {
         ulong size=0ul;
         for(ulong i=0ul;i<count;i++){
             byte* part=parts[i];
@@ -472,6 +491,17 @@ public:
             // retain, mutate or release this frame-backed byte view.
             Put(result,0ul,&scratch[16ul]);WordSet(result,8ul,size);
             scratch[16ul+size]=0;
+        }elif(cache!=null && size>capacity && size<=65536ul){
+            // Only the loop owns this allocation. Its size is capacity; the
+            // separate borrowed header records the length of the current join.
+            byte* owner=Ptr(cache,0ul);
+            if(owner==null || size>Word(owner,8ul)){
+                byte* fresh=AllocateText(size,null,true);
+                if(fresh==null){OutOfMemory(ctx,site);return null;}
+                ReleaseText(owner);Put(cache,0ul,fresh);owner=fresh;
+            }
+            byte* bytes=Ptr(owner,0ul);
+            result=scratch;Put(result,0ul,bytes);WordSet(result,8ul,size);bytes[size]=0;
         }else{
             // The copy loop fills every payload byte before this header becomes visible.
             result=AllocateText(size,RegionOf(ctx,dest),true);
@@ -484,13 +514,17 @@ public:
                 byte* part=parts[i];
                 if(part==null)continue;
                 ulong length=Word(part,8ul);
-                Bytes(&output[at],Ptr(part,0ul),length);
+                // A direct caller can supply overlapping scratch. Its original
+                // forward-copy semantics apply unless the compiler owns the scratch.
+                if(result==scratch && cache==null)Bytes(&output[at],Ptr(part,0ul),length);
+                else CopyJoinedPayload(&output[at],Ptr(part,0ul),length);
                 at+=length;
             }
         }
         if(result!=scratch || scratch==null){Mutated(ctx,dest);ReleaseText(Ptr(dest,0ul));Put(dest,0ul,result);}
         return result;
     }
+public:
     void br_concat(byte* ctx,byte* site,byte* dest,byte* a,byte* b) {
         ulong n=0ul,m=0ul;byte* x=br_string_data(a,&n),y=br_string_data(b,&m);
         if(n==0ul){Mutated(ctx,dest);AssignText(ctx,site,dest,Ptr(b,0ul));return;}
@@ -1053,7 +1087,19 @@ public:
             // Buffer storage has the one-dimensional sequence header followed by capacity elements.
             ulong prefix=32ul,maximum=sizeof(byte*)==4 ? 4294967295ul : 9223372036854775807ul;
             if(stride==0ul || required>(maximum-prefix)/stride){Error(ctx,site,Ptr(ctx,72ul),null);return null;}
-            replacement=AllocateUninitialized(prefix+required*stride);
+            ulong bytes=prefix+required*stride;
+            // At least half the capacity must contain live data. Resizing a sparse
+            // allocation could copy many unused bytes if the allocator moves it.
+            if(count*stride>=1024ul && count>=capacity-count && RegionOf(ctx,h)==null){
+                ulong base=MemoryOps.Address(h),address=MemoryOps.Address(suffix);
+                bool internal=appended!=0ul && address>=base && address-base<prefix+capacity*stride;
+                replacement=ResizeBufferStorage(h,bytes);
+                if(replacement!=null){
+                    // realloc may move an element or range appended from this same buffer.
+                    if(internal)suffix=&replacement[address-base];
+                    h=null; // The allocator preserved the prefix and consumed the old block.
+                }
+            }else replacement=AllocateUninitialized(bytes);
             if(replacement==null){OutOfMemory(ctx,site);return null;}
             Put(replacement,0ul,&replacement[prefix]);
             WordSet(replacement,16ul,required);WordSet(replacement,24ul,required);
@@ -1062,9 +1108,7 @@ public:
             if(replacement==null)return null;
         }
         byte* data=Ptr(replacement,0ul);
-        if(count!=0ul)Bytes(data,Ptr(h,0ul),count*stride);
-        // On a growing plain append, suffix can point into the old allocation.
-        // Copy it into its final slot while that allocation and all aliases are live.
+        if(h!=null && count!=0ul)Bytes(data,Ptr(h,0ul),count*stride);
         if(appended!=0ul)Bytes(&data[count*stride],suffix,appended*stride);
         WordSet(replacement,8ul,count+appended);
         Mutated(ctx,slot);Put(slot,0ul,replacement);FreeStorage(h);return replacement;

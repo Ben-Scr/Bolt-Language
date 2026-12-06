@@ -162,7 +162,17 @@ Reg Builder::frame_byte_join(Reg headers,std::size_t count,Reg result,Reg scratc
     return load(Type::Ptr,selected);
 }
 
-Value Builder::join_strings(const std::vector<const Expr*>& parts,const Location& location,bool local_bytes) {
+bool Builder::inline_byte_join(const std::vector<const Expr*>& parts) {
+    const auto short_part = [&](const Expr* part) {
+        if (part->kind == K::Literal) return literal_value(*part).as_string().size() <= 8;
+        const auto* array = private_array(*part);
+        return array && array->short_text_literals;
+    };
+    return !lower.core() ||
+        (parts.size() <= 8 && std::all_of(parts.begin(),parts.end(),short_part));
+}
+
+Value Builder::join_strings(const std::vector<const Expr*>& parts,const Location& location,const Expr* borrow) {
     const auto headers = alloc(parts.size() * lower.layout("null").size,false);
     for (std::size_t i = 0; i < parts.size(); ++i) {
         const auto& part = *parts[i];
@@ -174,25 +184,23 @@ Value Builder::join_strings(const std::vector<const Expr*>& parts,const Location
     const auto result = temp("string");
     at = location;
     const auto count = integer(Type::I64,parts.size());
-    if (local_bytes) {
+    if (borrow) {
         // The owning result tracks only the heap fallback. A stack header
         // never enters normal string copy, assignment or destruction.
         // Inline short fragments from literals or private, read-only literal tables.
         // Keep the shared copy loop for standalone joins with unknown fragment sizes.
-        const auto short_part = [&](const Expr* part) {
-            if (part->kind == K::Literal) return literal_value(*part).as_string().size() <= 8;
-            const auto* array = private_array(*part);
-            return array && array->short_text_literals;
-        };
-        const bool inline_join = !lower.core() ||
-            (parts.size() <= 8 && std::all_of(parts.begin(),parts.end(),short_part));
+        const bool inline_join = inline_byte_join(parts);
         // The inline path holds up to eight 8-byte fragments. Variable-sized
         // standalone joins have up to 256 payload bytes in each of eight frame slots.
         const std::size_t capacity = inline_join ? 64 : 256;
         const auto scratch = alloc(sizeof(BrTextHeader) + capacity + 1,false);
-        const auto header = !inline_join ? lower.core_call(*this,"JoinTextParts",Type::Ptr,
-            {context,site(),result,headers,count,scratch,integer(Type::I64,capacity)},true) :
-            frame_byte_join(headers,parts.size(),result,scratch,capacity);
+        Reg header;
+        if (inline_join) header = frame_byte_join(headers,parts.size(),result,scratch,capacity);
+        else if (const auto cache = join_cache_slots.find(borrow); cache != join_cache_slots.end())
+            header = lower.core_call(*this,"JoinCachedTextParts",Type::Ptr,
+                {context,site(),result,headers,count,scratch,integer(Type::I64,capacity),cache->second},true);
+        else header = lower.core_call(*this,"JoinTextParts",Type::Ptr,
+            {context,site(),result,headers,count,scratch,integer(Type::I64,capacity)},true);
         const auto borrowed = alloc(lower.layout("null").size,false);
         store(borrowed,header);
         return {"string",borrowed};
@@ -204,16 +212,14 @@ Value Builder::join_strings(const std::vector<const Expr*>& parts,const Location
 
 // The value of a newly declared local is unobservable between consecutive
 // appends whose operands only read other values. Evaluate those reads in order.
-std::size_t Builder::join_local_appends(const Stmt& scope,std::size_t start) {
+static std::size_t join_inputs(const Stmt& scope,std::size_t start,std::vector<const Expr*>& parts) {
     using S = Stmt::Kind;
     const auto& decl = *scope.statements[start];
     if (decl.kind != S::Variable || decl.type != "string" || !decl.expression ||
-        start + 1 == scope.statements.size() || !lower.options.optimize_loops ||
-        lower.module.instrument_budget || !(lower.core() || lower.options.standalone_executable)) return 0;
+        start + 1 == scope.statements.size()) return 0;
     const auto& init = *decl.expression;
     if (init.kind != K::Binary || init.binding != B::None || init.text != "+") return 0;
 
-    std::vector<const Expr*> parts;
     if (!independent_of(init,decl.local_id) || !collect_concat_parts(init,parts)) return 0;
     std::size_t next = start + 1;
     for (; next < scope.statements.size(); ++next) {
@@ -225,12 +231,43 @@ std::size_t Builder::join_local_appends(const Stmt& scope,std::size_t start) {
         const auto prior = parts.size();
         if (!collect_concat_parts(*suffix,parts)) { parts.resize(prior); break; }
     }
+    return next;
+}
+
+// Keep a separate, normally owned string outside each loop-local borrow.
+// The input and escape proofs are the same as for the bounded stack view.
+std::vector<const Expr*> Builder::prepare_join_caches(const Stmt& loop) {
+    std::vector<const Expr*> borrows;
+    if (!lower.core() || !lower.options.optimize_loops || lower.module.instrument_budget ||
+        !loop.body || loop.body->kind != Stmt::Kind::Block) return borrows;
+    const auto& scope = *loop.body;
+    for (std::size_t i = 0; i < scope.statements.size() && joined_byte_borrows.size() + borrows.size() < 8; ++i) {
+        std::vector<const Expr*> parts;
+        const auto next = join_inputs(scope,i,parts);
+        if (!next) continue;
+        const auto* borrow = inline_byte_join(parts) ? nullptr : local_byte_borrow(scope,next,scope.statements[i]->local_id);
+        if (borrow) {
+            join_cache_slots[borrow] = temp("string");
+            borrows.push_back(borrow);
+        }
+        i = next - 1;
+    }
+    return borrows;
+}
+
+std::size_t Builder::join_local_appends(const Stmt& scope,std::size_t start) {
+    if (!lower.options.optimize_loops || lower.module.instrument_budget ||
+        !(lower.core() || lower.options.standalone_executable)) return 0;
+    const auto& decl = *scope.statements[start];
+    std::vector<const Expr*> parts;
+    const auto next = join_inputs(scope,start,parts);
+    if (!next) return 0;
     // Bound frame storage per method. Hosted joins use the inline copies for up to eight parts.
     const bool bounded = (lower.core() || parts.size() <= 8) && joined_byte_borrows.size() < 8;
     const auto* borrow = bounded ? local_byte_borrow(scope,next,decl.local_id) : nullptr;
     if (next == start + 1 && !borrow) return 0;
     if (borrow) joined_byte_borrows.insert(borrow);
-    locals[decl.local_id] = join_strings(parts,scope.statements[next - 1]->expression->token.at,borrow != nullptr).value;
+    locals[decl.local_id] = join_strings(parts,scope.statements[next - 1]->expression->token.at,borrow).value;
     return next - start;
 }
 

@@ -80,6 +80,54 @@ public:
         return true;
     }
 
+    int Observe(string[] fragments, int[] lengths, int dropAt) {
+        int seen = 0;
+        for (int round = 0; round < 100; round++) {
+            int a = (round * 7) % 10;
+            int b = (round * 3 + 2) % 10;
+            string first = fragments[a] + "";
+            ulong n = 0ul;
+            byte* left = NativeString.Bytes(first,n);
+            string second = fragments[b] + "!";
+            ulong m = 0ul;
+            byte* right = NativeString.Bytes(second,m);
+            if (n != (ulong)lengths[a] || m != (ulong)(1 + lengths[b])) return 1;
+            if (n != 0ul) {
+                byte head = left[0];
+                byte last = left[n - 1ul];
+                byte zero = left[n];
+                if (head != (byte)(a + 1) || zero != 0 || last != (byte)(((lengths[a]-1)*11+a+1)&127)) return 2;
+            }
+            byte end = right[m-1ul];
+            byte terminator = right[m];
+            if (end != (byte)'!' || terminator != 0) return 3;
+            if (lengths[b] > 1) {
+                byte sample = right[1];
+                if (sample != (byte)((11+b+1)&127)) return 4;
+            }
+            seen++;
+            if (round == dropAt) return 0;
+            if (round == 33) break;
+            if ((round & 7) == 2) continue;
+        }
+        return seen == 34 ? 0 : 5;
+    }
+
+    bool CheckLoopJoinCache() {
+        int[] lengths = [0,255,256,257,4095,65535,65536,65537,1023,511];
+        string[] fragments = new string[lengths.Length];
+        for (int i=0;i<lengths.Length;i++) {
+            byte[] raw=new byte[lengths[i]];
+            for(int j=0;j<raw.Length;j++) raw[j]=(byte)((j*11+i+1)&127);
+            fragments[i]=string.FromUtf8(raw);
+        }
+        for(int i=0;i<4;i++){
+            int code=Observe(fragments,lengths,i==3 ? -1 : i*9);
+            if(code!=0)return false;
+        }
+        return true;
+    }
+
     int Main() {
         for (int n = 0; n <= 70; n++) {
             byte[] data = new byte[n];
@@ -100,6 +148,7 @@ public:
         for (int i = 0; i < large.Length; i++) large[i] = (byte)((i * 31) & 127);
         if (!CheckReplacedElement(string.FromUtf8(large), 1, large)) return 6;
         if (!CheckJoinBoundaries()) return 7;
+        if (!CheckLoopJoinCache()) return 8;
         return 0;
     }
 }

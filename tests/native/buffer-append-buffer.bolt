@@ -67,6 +67,26 @@ static class Program {
         return dest[3].X == 12 && source[2].X == 12;
     }
 
+    bool GrowFullAndSparse() {
+        Buffer<int> values;
+        values.Reserve(4096);
+        for (int i = 0; i < 4096; i++) values.Add(i * 13);
+        // Take a non-zero source offset into the same payload across growth.
+        values.AppendBuffer(4090, 6, values);
+        if (values.Length != 4102 || values[4096] != 4090 * 13 || values[4101] != 4095 * 13) return false;
+        values[4090] = -1;
+        if (values[4096] != 4090 * 13) return false;
+        int caught = 0;
+        try { for (int item : values) { values.Reserve(16384); } }
+        catch (InvalidOperationException& error) { caught++; }
+        if (caught != 1 || values[4090] != -1 || values[4101] != 4095 * 13) return false;
+        // A large capacity can have a short live prefix after truncation.
+        values.Truncate(3);
+        values.Reserve(32768);
+        values.Add(values[1]);
+        return values.Length == 4 && values[0] == 0 && values[2] == 26 && values[3] == 13;
+    }
+
     bool ArenaGrowth() {
         Arena region = Arena.Fixed(8192);
         ArenaIntegers* owner = new(region) ArenaIntegers();
@@ -108,6 +128,7 @@ public:
         if (!CopyRecords()) return 7;
         if (!GrowPlainRecords()) return 8;
         if (!ArenaGrowth()) return 9;
+        if (!GrowFullAndSparse()) return 10;
         Print("append buffer OK"); return 0;
     }
 }

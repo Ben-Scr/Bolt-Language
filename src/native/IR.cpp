@@ -548,7 +548,7 @@ done:
         }
         if (f.codec_blocks != Function::CodecBlocks::None && release && !debug && !m.instrument_budget &&
             (triple.starts_with("x86_64-") || triple.starts_with("aarch64-") || triple.starts_with("arm64-"))) {
-            emit_codec_blocks(o, f.codec_blocks);
+            emit_codec_blocks(o, f.codec_blocks, triple.starts_with("x86_64-"));
             continue;
         }
         auto typed=[&](Reg v){return std::string(name(f.registers.at(v)))+" "+r(v);};

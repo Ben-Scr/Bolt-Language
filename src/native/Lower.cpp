@@ -385,6 +385,9 @@ void Lower::methods(){
 void Lower::method(const Class& c,const Method& m) {
     if(m.is_async){async_method(c,m);return;}
     Builder b(*this,method_symbol(c,m),result_type(m),parameters(m),m.token.at);b.fn.display_name=c.name+"."+m.name;b.return_type=m.type;b.owner=c.name;if(m.is_constructor)b.completes_type=c.name;
+    if (&c == core() && m.id == "CopyJoinedPayload(byte*,byte*,ulong,)" && m.type == "void" &&
+        m.is_static && !m.is_public && !m.is_protected)
+        b.fn.byte_transfer = Function::ByteTransfer::Copy;
     if (!module.instrument_budget && c.name == "Bolt.Runtime.MemoryOps" &&
         c.token.at.file == "<bolt-stdlib>/System/PlatformMemoryOps.bolt" &&
         m.is_static && !m.is_public && !m.is_protected && m.type == "void") {
@@ -395,10 +398,14 @@ void Lower::method(const Class& c,const Method& m) {
         if (m.id == "FillPayload(byte*,byte,ulong,)") b.fn.byte_transfer = Function::ByteTransfer::Fill;
     }
     if (!module.instrument_budget && c.token.at.file == "<bolt-stdlib>/System/Text/Encoding.bolt" &&
-        m.id == "EncodeBlocks(const byte&,byte&,ulong,bool,)" && m.type == "ulong" &&
+        m.type == "ulong" &&
         m.is_static && !m.is_public && !m.is_protected) {
-        if (c.name == "System.Text.Base64Encoder") b.fn.codec_blocks = Function::CodecBlocks::Base64;
-        if (c.name == "System.Text.HexEncoding") b.fn.codec_blocks = Function::CodecBlocks::Hex;
+        if (m.id == "EncodeBlocks(const byte&,byte&,ulong,bool,)") {
+            if (c.name == "System.Text.Base64Encoder") b.fn.codec_blocks = Function::CodecBlocks::Base64;
+            if (c.name == "System.Text.HexEncoding") b.fn.codec_blocks = Function::CodecBlocks::Hex;
+        } else if (c.name == "System.Text.Base64Decoder" && m.id == "DecodeBlocks(const byte&,byte&,ulong,bool,)") {
+            b.fn.codec_blocks = Function::CodecBlocks::Base64Decode;
+        }
     }
     if(c.name=="Bolt.Runtime.ArenaBlocks" && c.token.at.file=="<bolt-stdlib>/System/NativeArena.bolt") {
         b.kernel_body=true;b.frames=false;b.unmetered=true;

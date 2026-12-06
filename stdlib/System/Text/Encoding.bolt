@@ -700,6 +700,8 @@ private:
         255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
         255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255
     };
+    // Scalar backends handle all quartets. Native backends may consume a prefix.
+    ulong DecodeBlocks(const byte& source, byte& dest, ulong blocks, bool url) { return 0ul; }
 public:
     // Decode contiguous ASCII. The caller handles whitespace and reports any errors.
     byte[] TryDecode(const string& text, bool url)
@@ -733,8 +735,9 @@ public:
         byte[]& output = result;
         const byte[]& table = Sextets;
 #endif
+        int first = groups >= 4 ? (int)(DecodeBlocks(input[0], output[0], (ulong)(groups / 4), url) * 4ul) : 0;
         int invalidMask = url ? 128 : 192;
-        for (int group = 0; group < groups; group++) {
+        for (int group = first; group < groups; group++) {
             int from = group * 4, to = group * 3;
             int a = table[input[from]], b = table[input[from + 1]];
             int c = table[input[from + 2]], d = table[input[from + 3]];

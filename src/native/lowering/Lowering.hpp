@@ -141,9 +141,12 @@ public:
     Reg checked_float_to_integer(Reg value, const Layout& src, const Layout& dst);
     Reg check_finite(Reg value);
     std::unordered_set<const Expr*> joined_byte_borrows;
+    std::unordered_map<const Expr*,Reg> join_cache_slots;
     void copy_frame_part(Reg to,Reg from,Reg size);
     Reg frame_byte_join(Reg headers,std::size_t count,Reg result,Reg scratch,std::size_t capacity);
-    Value join_strings(const std::vector<const Expr*>& parts,const Location& location,bool local_bytes = false);
+    Value join_strings(const std::vector<const Expr*>& parts,const Location& location,const Expr* borrow = nullptr);
+    bool inline_byte_join(const std::vector<const Expr*>& parts);
+    std::vector<const Expr*> prepare_join_caches(const Stmt& loop);
     std::size_t join_local_appends(const Stmt& scope,std::size_t start);
     Value snapshot(Value);
     Value concat_operand(const Expr&);

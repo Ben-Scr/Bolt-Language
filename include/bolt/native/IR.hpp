@@ -45,7 +45,7 @@ struct Block {
 struct Function {
     enum class ByteTransfer { None, Copy, Move, Fill };
     ByteTransfer byte_transfer = ByteTransfer::None;
-    enum class CodecBlocks { None, Hex, Base64 };
+    enum class CodecBlocks { None, Hex, Base64, Base64Decode };
     CodecBlocks codec_blocks = CodecBlocks::None;
     std::string name, display_name;
     Type result = Type::Void;

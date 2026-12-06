@@ -1,0 +1,25 @@
+import Bolt.Runtime
+static class Program {
+public:
+    void Main() {
+        const int count = 524288;
+        Buffer<int> source;
+        source.Reserve(count + 32);
+        for (int i = 0; i < count + 32; i++) source.Add((i * 19 + 7) & 65535);
+        ulong checksum = 0ul;
+        for (int pass = 0; pass < 8192; pass++) {
+            int retained = count + (pass & 31);
+            int copied = 32 + (pass & 15);
+            int offset = (pass * 73) % (count - 64);
+            int changed = (pass * 839) & (count - 1);
+            source[changed] = pass + 65536;
+            Buffer<int> dest;
+            dest.Reserve(retained);
+            dest.AppendBuffer(0, retained, source);
+            dest.AppendBuffer(offset, copied, dest);
+            checksum += (ulong)dest[changed] + (ulong)dest[retained] + (ulong)dest[dest.Length - 1];
+            for (int i = pass & 127; i < dest.Length; i += 193) checksum += (ulong)dest[i];
+        }
+        Print(checksum);
+    }
+}

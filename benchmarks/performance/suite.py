@@ -68,6 +68,8 @@ CASES = {
 }
 # Explicitly tuned C sources use the identical Bolt program and oracle.
 TUNED_REFERENCES = {
+    "base64-decode-ssse3": "base64-decode",
+    "base64-decode-ssse3-owned": "base64-decode",
     "pointers-mask": "pointers",
     "buffer-fused": "buffer",
     "buffer-long-fused": "buffer-long",
@@ -95,8 +97,11 @@ APPEND_BUFFER_CONTROLS = {
     "buffer-append-self-long": "11175423191026",
     "buffer-grow-sibling-long": "85788045883396",
     "buffer-grow-self-long": "16355002679296",
+    "buffer-grow-self-large": "736581280840",
 }
 CASES.update(APPEND_BUFFER_CONTROLS)
+# Full records of changing strings, including UTF-8 NULs and overlapping input selections.
+CASES["string-join-record"] = "3094497263"
 DEFAULT_CASES = ("arithmetic", "pointers", "memory", "buffer")
 
 # The short controls expose process startup. The same sources with more
@@ -133,6 +138,8 @@ SUSTAINED_BOUNDS = {
 }
 SUSTAINED_CASES = {
     "base64-decode": "411122998",
+    "base64-decode-ssse3": "411122998",
+    "base64-decode-ssse3-owned": "411122998",
     "string-concat": "3195341731",
     "array-equality": "1000000",
     "string-affixes": "300000000",
@@ -207,8 +214,10 @@ def build(case, profile, cc, bolt, directory, args, *, collect_codegen=True):
         # Pass --cflag=-mavx2 (MSVC: --cflag=/arch:AVX2) on capable hosts.
         # The same C fixture also has a portable scalar path.
         fixture = "list-search-avx2"
-    if case in APPEND_BUFFER_CONTROLS:
-        fixture = "buffer-grow" if case.startswith("buffer-grow-") else "buffer-append"
+    if case in {"buffer-append-sibling-long", "buffer-append-self-long"}:
+        fixture = "buffer-append"
+    if case in {"buffer-grow-sibling-long", "buffer-grow-self-long"}:
+        fixture = "buffer-grow"
     source = ROOT / "cases" / (fixture + extension)
     src = local / (case + extension)
     body = source.read_bytes()
@@ -249,6 +258,8 @@ def build(case, profile, cc, bolt, directory, args, *, collect_codegen=True):
         body = body.replace(original, long_bound)
     if profile == "c":
         controls = {
+            "base64-decode-ssse3": b"BENCH_BASE64_SSSE3",
+            "base64-decode-ssse3-owned": b"BENCH_BASE64_SSSE3",
             "list-search-simd": b"BENCH_VECTOR_SEARCH",
             "list-search-simd-unroll4": b"BENCH_VECTOR_SEARCH",
             "utf8-roundtrip-simd": b"BENCH_UTF8_SIMD",
@@ -262,6 +273,8 @@ def build(case, profile, cc, bolt, directory, args, *, collect_codegen=True):
             "dictionary-string-cached": b"BENCH_CACHED_HASH",
             "queue-worklist-ring": b"BENCH_RING_QUEUE",
         }
+        if case == "base64-decode-ssse3-owned":
+            body = b"#define BENCH_BASE64_OWNED 1\n" + body
         if case in controls:
             body = b"#define " + controls[case] + b" 1\n" + body
         if case in {"list-search-simd-unroll4", "list-search-long-simd-unroll4"}:

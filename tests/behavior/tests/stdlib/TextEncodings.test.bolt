@@ -85,6 +85,17 @@ private:
         Assert.Equal(decoded + "ABC", string.FromUtf8(Base64Encoding.Decode(prefix + "    QUJD")));
         ExpectFormatError(() => { Base64Encoding.Decode("AA=A" + prefix); }, "Accepted internal padding");
         ExpectFormatError(() => { Base64Encoding.Decode(prefix + "A!AA"); }, "Accepted an invalid quartet");
+        // Exercise every byte lane of a complete block following a valid prefix.
+        string block = "QUJDQUJDQUJDQUJD";
+        for (int lane = 0; lane < 16; lane++) {
+            string left = block + block.Substring(0, lane);
+            string right = block.Substring(lane + 1, 15 - lane);
+            ExpectFormatError(() => { Base64Encoding.Decode(left + "!" + right); }, "Accepted an invalid Base64 byte");
+            ExpectFormatError(() => { Base64Encoding.Decode(left + "_" + right); }, "Accepted a URL-only Base64 byte");
+            string standard = left + "/" + right;
+            Assert.Equal(HexEncoding.Encode(Base64Encoding.Decode(standard)),
+                         HexEncoding.Encode(Base64UrlEncoding.Decode(left + "_" + right)));
+        }
     }
 
     void CharacterText() {

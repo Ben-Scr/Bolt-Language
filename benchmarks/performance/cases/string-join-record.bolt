@@ -1,0 +1,38 @@
+import Bolt.Runtime
+static class Program {
+public:
+    void Main() {
+        string[] fragments = new string[64];
+        uint state = 164973721u;
+        for (int i = 0; i < 64; i++) {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            int n = 1 + (int)(state % 6144u);
+            byte[] raw = new byte[n];
+            for (int j = 0; j < n; j++)
+                raw[j] = (j & 31) == 0 ? (byte)0 : (byte)(32 + ((j * 11 + i * 7) & 63));
+            fragments[i] = string.FromUtf8(raw);
+        }
+        uint hash = 79317u;
+        for (int i = 0; i < 1000000; i++) {
+            string record = fragments[(int)(hash & 63u)] + fragments[(i * 7) & 63];
+            record += fragments[(i * 11 + 3) & 63];
+            ulong n = 0ul;
+            byte* bytes = NativeString.Bytes(record,n);
+            if ((i & 127) == 0) {
+                for (ulong j = 0ul; j < n; j++) {
+                    uint x = bytes[j];
+                    hash = (hash << 5) ^ (hash >> 2) ^ x;
+                }
+            } else {
+                for (int j = 0; j < 7; j++) {
+                    uint x = bytes[(ulong)hash % n];
+                    hash = (hash << 5) ^ (hash >> 2) ^ x;
+                }
+            }
+            hash ^= (uint)n;
+        }
+        Print(hash);
+    }
+}
