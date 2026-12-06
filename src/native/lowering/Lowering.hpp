@@ -69,6 +69,9 @@ public:
     struct ElementTag { std::string storage,type; };
     std::unordered_map<Reg,ElementTag> element_tags;
     std::pair<const Expr*, Reg> loop_edit_ranges{};
+    struct Utf8EditCache { const Stmt* scope=nullptr; Reg text=0,count=0; };
+    Utf8EditCache utf8_edit_cache;
+    bool needs_utf8_edit_cache(const Stmt& loop) const;
     std::unordered_map<const Expr*,Reg> forwarded_utf8_reads;
     bool single_utf8_edit(const Stmt& scope,std::size_t start,std::size_t finish,const Expr& source);
     std::size_t lower_utf8_edits(const Stmt& scope, std::size_t start);
@@ -148,7 +151,7 @@ public:
     void initialize_array_elements(const std::string& array,Reg slot);
     Reg text_header(Reg object);
     Reg string_equal(Reg lhs,Reg rhs);
-    Reg bytes_equal(Reg lhs,Reg rhs,Reg size);
+    Reg bytes_equal(Reg lhs,Reg rhs,Reg size,bool rhs_zero = false);
     Reg literal_affix(Reg slot,const std::string& pattern,bool suffix);
     Value byte_length(Reg slot);
     Reg memory(Value);

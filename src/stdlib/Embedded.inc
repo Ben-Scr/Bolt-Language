@@ -18782,9 +18782,14 @@ R"BOLT_LIB(ReadScalar(data,Word(h,8ul),i);
         else {Put(ctx,40ul,Ptr(dest,0ul));*((int*)ctx)=1;}
         Put(dest,0ul,null);
     }
+    void CheckedFailureBytes(byte* ctx, byte* site, byte* type, byte* message, ulong size) {
+        byte* text = null;
+        br_string(ctx, site, (byte*)&text, message, size);
+        Error(ctx, site, type, text);
+        ReleaseText(text);
+    }
     void CheckedFailure(byte* ctx,byte* site,byte* type,byte* message) {
-        byte* h=null;br_string(ctx,site,(byte*)&h,message,CLength(message));
-        Error(ctx,site,type,h);ReleaseText(h);
+        CheckedFailureBytes(ctx, site, type, message, CLength(message));
     }
     ulong SiteNumber(byte* site,ulong* offset) {
         ulong n=0ul;
@@ -18812,12 +18817,12 @@ R"BOLT_LIB(ReadScalar(data,Word(h,8ul),i);
         ulong file=0ul,length=0ul,line=0ul,extra=0ul;
         if(site!=null){
             SiteNumber(site,&file);line=file-1ul;
-            SiteNumber(site,&file);SiteNumber(site,&file);length=SiteNumber(site,&file);
+            SiteNumber(site,&file);)BOLT_LIB"
+R"BOLT_LIB(SiteNumber(site,&file);length=SiteNumber(site,&file);
             extra=5ul+length+line;
         }
         byte* h=NewText(previous+n+6ul+extra,RegionOf(ctx,stack));if(h==null)return;
-        byte* d)BOLT_LIB"
-R"BOLT_LIB(ata=Ptr(h,0ul);Bytes(data,text,previous);
+        byte* data=Ptr(h,0ul);Bytes(data,text,previous);
         data[previous]=32;data[previous+1ul]=32;data[previous+2ul]=97;data[previous+3ul]=116;data[previous+4ul]=32;
         Bytes(&data[previous+5ul],method,n);ulong at=previous+5ul+n;
         if(site!=null){
@@ -19644,6 +19649,31 @@ R"BOLT_LIB(t(data,length,true);
         bytes[index] = value;
         text = FromUtf8(bytes);
     }
+#ifdef BoltStandaloneCore
+private:
+    // Used only when lowering can prove the snapshot has one byte edit and
+    // cannot escape. The enclosing loop owns the previous result. Holding that
+    // value prevents address reuse and forces writable native borrows to detach.
+    int EditUtf8Byte(string& text, int index, byte value, string& previous, int& previousCount) {
+        ulong length = 0ul;
+        byte* data = ReadBytes(text, length);
+        if (index < 0 || (ulong)index >= length) throw System.IndexOutOfRangeException("index out of range");
+        byte* header = StandaloneCore.Ptr((byte*)&text, 0ul);
+        bool same = header == StandaloneCore.Ptr((byte*)&previous, 0ul);
+        bool keepCount = same && (data[index] | value) < 128;
+
+        string replacement = NativeString.FromUtf8(data, length);
+        byte* copy = StandaloneCore.br_string_data((byte*)&replacement, &length);
+        copy[index] = value;
+        int count = keepCount ? previousCount : (int)ScalarCount(copy, length, true);
+        // No alias can observe the private copy until it has passed validation.
+        text = replacement;
+        previous = replacement;
+        previousCount = count;
+        return count;
+    }
+public:
+#endif
     byte[] ToUtf8(const string& value) { return value.ToUtf8(); }
 
     string Pad(const string& text,int width,char padding,bool left) {
@@ -19696,7 +19726,8 @@ R"BOLT_LIB(t(data,length,true);
         byte[] bytes;
         for(int pass=0;pass<2;pass++){
             byte* output=null;
-            if(pass==1){bytes=new byte[(int)n];output=&bytes[0];}
+   )BOLT_LIB"
+R"BOLT_LIB(         if(pass==1){bytes=new byte[(int)n];output=&bytes[0];}
             n=0ul;ulong cursor=0ul;bool changed=false;
             while(cursor<length){
                 uint scalar=Decode(data,length,cursor);byte* record=CaseRecord(scalar,table,count);

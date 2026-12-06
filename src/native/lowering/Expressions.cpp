@@ -265,8 +265,8 @@ Value Builder::expression(const Expr& e){
         if (auto it = projected_calls.find(&e); it != projected_calls.end())
             return projected_call(e,projected_lists.at(it->second));
     }
-    if (e.kind == K::Index && !forwarded_utf8_reads.empty()) {
-        if (auto it=forwarded_utf8_reads.find(&e); it!=forwarded_utf8_reads.end()) return {"byte",it->second};
+    if (!forwarded_utf8_reads.empty()) {
+        if (auto it=forwarded_utf8_reads.find(&e); it!=forwarded_utf8_reads.end()) return {e.type,it->second};
     }
     if (&e == rotating_index.expression) {
         const auto previous = load(Type::I32,rotating_index.cursor);
@@ -620,8 +620,14 @@ Value Builder::expression(const Expr& e){
                     current = compare;
                     const auto size = integer(Type::I64,lower.layout(element_type(a.type)).size);
                     const auto bytes = instruction(Op::Mul,Type::I64,{x->second.length,size});
+                    // Fresh integer storage starts at zero. A confined array whose
+                    // largest possible element is still zero needs no payload reads.
+                    const bool left_zero = x->second.confined_elements && x->second.maximum == 0;
+                    const bool right_zero = y->second.confined_elements && y->second.maximum == 0;
                     const auto left = x->second.data, right = y->second.data;
-                    store(result,bytes_equal(left,right,bytes));
+                    const auto equal_bytes = left_zero && right_zero ? integer(Type::I8,1) :
+                        left_zero ? bytes_equal(right,left,bytes,true) : bytes_equal(left,right,bytes,right_zero);
+                    store(result,equal_bytes);
                     jump(done);
                     current = done;
                     const auto equal = load(Type::I8,result);

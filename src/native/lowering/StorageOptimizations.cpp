@@ -457,6 +457,27 @@ static bool utf8_store_index(const Expr& e) {
         e.args.size() == 1 && integer_local(*e.args[0]));
 }
 
+// Reserve the proof inside the loop's lifetime. The detailed use and escape
+// checks run on the actual snapshot before any rewrite is emitted.
+bool Builder::needs_utf8_edit_cache(const Stmt& loop) const {
+    using S = Stmt::Kind;
+    if (!lower.core() || !lower.options.optimize_loops || lower.module.instrument_budget ||
+        !loop.body || loop.body->kind != S::Block) return false;
+    bool snapshot = false;
+    for (const auto& stmt : loop.body->statements) {
+        const auto* e = stmt->expression.get();
+        if (!e) continue;
+        if (stmt->kind == S::Variable && stmt->type == "byte[]" && e->kind == K::Call &&
+            e->binding == B::Builtin && e->owner == "String" && e->text == "ToUtf8") snapshot = true;
+        if (snapshot && e->kind == K::Assign && e->args.size() == 2) {
+            const auto& rhs = *e->args[1];
+            if (rhs.kind == K::Call && rhs.binding == B::Builtin && rhs.owner == "String" &&
+                rhs.text == "FromUtf8") return true;
+        }
+    }
+    return false;
+}
+
 // Scalar-replace a non-escaping byte snapshot when its sole write is read
 // back only at the same unchanged index. Everything after conversion up to
 // the end of this lexical scope must be a side-effect-free scalar operand
@@ -475,11 +496,14 @@ bool Builder::single_utf8_edit(const Stmt& scope,std::size_t start,std::size_t f
     if (dest.kind!=K::Index || dest.args.size()!=2 || !local_name(*dest.args[0],id)) return false;
     const auto& pos=*dest.args[1];
     if (pos.type!="int" || (!integer_local(pos) && pos.kind!=K::Literal)) return false;
-    std::vector<const Expr*> forwarded;
+    std::vector<const Expr*> forwarded, lengths;
     auto scalar = [&](auto&& visit,const Expr& e,bool allow_reads) -> bool {
         if (integer_local(e) || (e.kind==K::Literal && is_integer(e.type))) return true;
         if (allow_reads && e.kind==K::Member && e.binding==B::Property && e.text=="Length" &&
-            e.args.size()==1 && local_name(*e.args[0],source.local_id)) return true;
+            e.args.size()==1 && local_name(*e.args[0],source.local_id)) {
+            lengths.push_back(&e);
+            return true;
+        }
         if (allow_reads && e.kind==K::Index && e.binding==B::None && e.args.size()==2 && local_name(*e.args[0],id)) {
             const auto& key=*e.args[1];
             if (!(pos.kind==K::Literal ? key.kind==K::Literal && key.type==pos.type && key.text==pos.text :
@@ -506,6 +530,13 @@ bool Builder::single_utf8_edit(const Stmt& scope,std::size_t start,std::size_t f
             !integer_local(*update.args[0]) || (pos.kind==K::Name && local_name(*update.args[0],pos.local_id)) ||
             !scalar(scalar,*update.args[1],true)) return false;
     }
+    const auto* strings = lower.program.find_class("Bolt.Runtime.StandaloneStrings");
+    if (!strings) return false;
+    const auto arity = lower.core() ? 5u : 3u;
+    const auto edit = std::find_if(strings->methods.begin(),strings->methods.end(),[&](const Method& m) {
+        return m.name == "EditUtf8Byte" && m.parameters.size() == arity;
+    });
+    if (edit == strings->methods.end()) return false;
     const auto text_slot=locals.at(source.local_id);
     const auto length=byte_length(text_slot).value;
     for (auto i=start+1;i+1<finish;++i) statement(*statements[i]);
@@ -514,12 +545,17 @@ bool Builder::single_utf8_edit(const Stmt& scope,std::size_t start,std::size_t f
     guard(cmp("uge",index,length),"index out of range");
     const auto value=converted(expression(*write.args[1]),"byte").value;
     at=statements[finish]->expression->args[1]->token.at;
-    const auto* strings = lower.program.find_class("Bolt.Runtime.StandaloneStrings");
-    const auto* edit = find_method(*strings,"EditUtf8Byte");
-    call(method_symbol(*strings,*edit),Type::Void,{context,text_slot,index,value},true,false);
+    std::vector<Reg> args{context,text_slot,index,value};
+    if (lower.core()) {
+        args.push_back(utf8_edit_cache.text);
+        args.push_back(utf8_edit_cache.count);
+    }
+    const auto count = call(method_symbol(*strings,*edit),lower.core()?Type::I32:Type::Void,std::move(args),true,false);
+    if (lower.core()) for (const auto* read : lengths) forwarded_utf8_reads.emplace(read,count);
     for (const auto* read : forwarded) forwarded_utf8_reads.emplace(read,value);
     for (auto i=finish+1;i<statements.size();++i) statement(*statements[i]);
     for (const auto* read : forwarded) forwarded_utf8_reads.erase(read);
+    for (const auto* read : lengths) forwarded_utf8_reads.erase(read);
     return true;
 }
 
@@ -528,7 +564,8 @@ std::size_t Builder::lower_utf8_edits(const Stmt& scope, std::size_t start) {
     using S = Stmt::Kind;
     const auto& statements = scope.statements;
     const auto& snapshot = *statements[start];
-    if (!lower.options.optimize_loops || lower.core() || lower.module.instrument_budget ||
+    if (!lower.options.optimize_loops || lower.module.instrument_budget ||
+        (lower.core() && utf8_edit_cache.scope != &scope) ||
         snapshot.kind != S::Variable || snapshot.type != "byte[]" || !snapshot.expression)
         return 0;
     const auto& encode = *snapshot.expression;

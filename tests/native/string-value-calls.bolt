@@ -6,6 +6,7 @@ public:
     static string Shared = "original";
     void ChangeShared() { Shared = "changed"; }
     bool ReadAfterCallback(string value) {
+        if (value == "") Failure.Argument("value must be nonempty");
         ChangeShared();
         return Values.Equal<string>(value, "original");
     }
@@ -25,6 +26,10 @@ public:
         for (int i = 0; i < 55; i++) values.Add($"tag={i}", i);
         string key = "tag=39";
         ok = ok && values[key] == 39 && values.Remove("tag=21") && values[key] == 39;
+        bool missing = false;
+        try { int ignored = values["missing"]; }
+        catch (System.KeyNotFoundException& error) { missing = error.Message == "dictionary key not found."; }
+        ok = ok && missing && values[key] == 39;
         string pointerKey = "persistent text used for hashing";
         ulong before = Values.Hash<string>(pointerKey);
         ulong size = 0ul;

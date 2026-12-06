@@ -1213,9 +1213,14 @@ public:
         else {Put(ctx,40ul,Ptr(dest,0ul));*((int*)ctx)=1;}
         Put(dest,0ul,null);
     }
+    void CheckedFailureBytes(byte* ctx, byte* site, byte* type, byte* message, ulong size) {
+        byte* text = null;
+        br_string(ctx, site, (byte*)&text, message, size);
+        Error(ctx, site, type, text);
+        ReleaseText(text);
+    }
     void CheckedFailure(byte* ctx,byte* site,byte* type,byte* message) {
-        byte* h=null;br_string(ctx,site,(byte*)&h,message,CLength(message));
-        Error(ctx,site,type,h);ReleaseText(h);
+        CheckedFailureBytes(ctx, site, type, message, CLength(message));
     }
     ulong SiteNumber(byte* site,ulong* offset) {
         ulong n=0ul;

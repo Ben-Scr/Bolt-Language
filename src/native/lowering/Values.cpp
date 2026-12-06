@@ -285,7 +285,7 @@ Reg Builder::literal_affix(Reg slot,const std::string& pattern,bool suffix) {
 
 // Both byte ranges have the same valid extent. Compare whole blocks, then
 // cover a short remainder with two in-bounds loads that may overlap.
-Reg Builder::bytes_equal(Reg lhs,Reg rhs,Reg size) {
+Reg Builder::bytes_equal(Reg lhs,Reg rhs,Reg size,bool rhs_zero) {
     const auto position = alloc(8,false), result = alloc(1,false);
     store(position,integer(Type::I64,0));
     const auto check = block(), bulk = block(), advance = block(), tail = block();
@@ -301,10 +301,14 @@ Reg Builder::bytes_equal(Reg lhs,Reg rhs,Reg size) {
     auto difference = [&](Reg a,Reg b,unsigned bytes) {
         const auto word = bytes >= 8 ? Type::I64 : bytes == 4 ? Type::I32 :
                           bytes == 2 ? Type::I16 : Type::I8;
-        auto bits = instruction(Op::Xor,word,{load(word,a),load(word,b)});
+        auto difference_at = [&](unsigned offset_bytes) {
+            const auto value = load(word,offset(a,offset_bytes));
+            if (rhs_zero) return value;
+            return instruction(Op::Xor,word,{value,load(word,offset(b,offset_bytes))});
+        };
+        auto bits = difference_at(0);
         for (unsigned i=8; i<bytes; i+=8) {
-            const auto part = instruction(Op::Xor,word,{load(word,offset(a,i)),load(word,offset(b,i))});
-            bits = instruction(Op::Or,word,{bits,part});
+            bits = instruction(Op::Or,word,{bits,difference_at(i)});
         }
         return bits;
     };
@@ -332,7 +336,7 @@ Reg Builder::bytes_equal(Reg lhs,Reg rhs,Reg size) {
     const auto one = block();
     branch(cmp("eq",remaining,integer(Type::I64,0)),equal,one);
     current = one;
-    branch(cmp("eq",load(Type::I8,x),load(Type::I8,y)),equal,different);
+    branch(cmp("eq",load(Type::I8,x),rhs_zero ? integer(Type::I8,0) : load(Type::I8,y)),equal,different);
     current = equal;
     store(result,integer(Type::I8,1));
     jump(done);

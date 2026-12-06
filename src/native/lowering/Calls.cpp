@@ -48,11 +48,37 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
     if(const auto* raised=source_failure(c,m)) {
         const auto* cls=lower.program.find_class(raised->type);
         const auto origin=at;
+        const auto outer_failure=failure;
+        const auto first_temp=cleanup.size();
+        const bool literal_message=!prepared && start<arguments.size() &&
+            arguments[start]->kind==K::Literal && arguments[start]->type=="string";
+        // The standalone core owns the layout of builtin exceptions. Its common
+        // failure path builds the same typed record at the throwing call site.
+        if (literal_message && lower.core() && cls->is_native &&
+            cls->token.at.file=="<bolt-stdlib>/System/Exceptions.bolt") {
+            const auto text=literal_value(*arguments[start]).as_string();
+            lower.core_call(*this,"CheckedFailureBytes",Type::Void,
+                {context,site(),type(cls->name),string(text),integer(Type::I64,text.size())},false);
+            jump(failure);
+            current=block();
+            return {"void",0};
+        }
+        // A literal failure call never returns to the normal path. Its message
+        // and exception belong only to this edge, including partial construction.
+        if (literal_message) failure=block();
         auto value=temp(cls->name);
         invoke(*cls,*method_by_id(*cls,raised->resolved),value,arguments,start,false,prepared);
         at=origin;
         call("br_raise",Type::Void,{context,site(),type(cls->name),value},false);
-        jump(failure);current=block();
+        jump(failure);
+        if (literal_message) {
+            current=failure;
+            failure=outer_failure;
+            drop_since(first_temp);
+            cleanup.resize(first_temp);
+            jump(outer_failure);
+        }
+        current=block();
         return {"void",0};
     }
     // Interface default bodies are cloned onto concrete types. When such a

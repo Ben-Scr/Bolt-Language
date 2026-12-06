@@ -20,6 +20,60 @@ public:
                Values.Hash<string>(value) == Values.Hash<string>("aZäcd");
     }
 
+    bool LoopEditProof() {
+        string text = "AéZ", saved = "", exposed = text;
+        ulong size = 0ul;
+        byte* borrowed = NativeString.Bytes(exposed, size);
+        text = exposed;
+        int observed = 0;
+        for (int i = 0; i < 4; i++) {
+            if (i == 1) {
+                saved = text;
+                // The pointer predates the retained value and belongs to a separate snapshot.
+                borrowed[0] = 255;
+                text = "ABé😀";
+            }
+            if (i == 2) {
+                // A later writable borrow turns one scalar into two valid ASCII bytes.
+                byte* raw = NativeString.Bytes(text, size);
+                raw[2] = 117; raw[3] = 118;
+            }
+            byte[] edit = text.ToUtf8();
+            int at = 0;
+            edit[at] = 122;
+            text = string.FromUtf8(edit);
+            observed += text.Length;
+        }
+        if (observed != 17 || text != "zBuv😀" || saved != "zéZ") return false;
+        try {
+            for (int i = 0; i < 3; i++) {
+                byte[] edit = text.ToUtf8();
+                int position = i * 2;
+                edit[position] = (byte)81;
+                text = string.FromUtf8(edit);
+                observed += text.Length;
+            }
+            return false;
+        } catch (FormatException& e) {}
+        if (text != "QBQv😀" || text.Length != 5) return false;
+        // Both the inner loop and the suspended outer loop own independent state.
+        for (int outer = 0; outer < 2; outer++) {
+            for (int inner = 0; inner < 2; inner++) {
+                byte[] edit = text.ToUtf8();
+                int position = 0;
+                edit[position] = (byte)65;
+                text = string.FromUtf8(edit);
+                observed += text.Length;
+            }
+            byte[] edit = text.ToUtf8();
+            int position = 1;
+            edit[position] = (byte)66;
+            text = string.FromUtf8(edit);
+            observed += text.Length;
+        }
+        return observed == 57 && text == "ABQv😀" && saved == "zéZ";
+    }
+
     bool TrackedEdits() {
         byte[] initial = new byte[4097];
         string value = string.FromUtf8(initial);
@@ -162,7 +216,7 @@ public:
         byte[] empty = new byte[0];
         value = string.FromUtf8(empty);
         Print(ok && value.Length == 0 && value.ByteLength == 0 &&
-              LargeReplacement(4095) && LargeReplacement(4096) && LargeReplacement(4097) && TrackedEdits() &&
+              LargeReplacement(4095) && LargeReplacement(4096) && LargeReplacement(4097) && TrackedEdits() && LoopEditProof() &&
               SingleEdit(1, (byte)90) && SingleEdit(3, (byte)255) && SingleEdit(-1, (byte)90));
     }
 }

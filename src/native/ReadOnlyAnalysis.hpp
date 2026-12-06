@@ -1,4 +1,5 @@
 #pragma once
+#include "../SourceFailure.hpp"
 #include <bolt/Ast.hpp>
 #include <bolt/Types.hpp>
 #include <bolt/native/Library.hpp>
@@ -35,6 +36,16 @@ class ReadOnlyAnalysis {
             const auto& type = method->parameters[i].type;
             if (!is_reference(type) && !scalar(type) && type != "string") return false;
             if (!expression(*e.args[i + 1])) return false;
+        }
+        // A built-in typed failure copies a literal message and unwinds. It can
+        // occur in a read-only lookup without giving user code access to its key.
+        if (e.args.size() == 2 && e.args[1]->kind == K::Literal && e.args[1]->type == "string") {
+            if (const auto* raised = source_failure(*cls, *method)) {
+                const auto* exception = program_.find_class(raised->type);
+                if (exception && exception->is_native &&
+                    exception->token.at.file == "<bolt-stdlib>/System/Exceptions.bolt")
+                    return true;
+            }
         }
         if (cls->is_native) {
             if (cls->native_cpp == "bolt::platform::Failure")

@@ -556,6 +556,31 @@ public:
         bytes[index] = value;
         text = FromUtf8(bytes);
     }
+#ifdef BoltStandaloneCore
+private:
+    // Used only when lowering can prove the snapshot has one byte edit and
+    // cannot escape. The enclosing loop owns the previous result. Holding that
+    // value prevents address reuse and forces writable native borrows to detach.
+    int EditUtf8Byte(string& text, int index, byte value, string& previous, int& previousCount) {
+        ulong length = 0ul;
+        byte* data = ReadBytes(text, length);
+        if (index < 0 || (ulong)index >= length) throw System.IndexOutOfRangeException("index out of range");
+        byte* header = StandaloneCore.Ptr((byte*)&text, 0ul);
+        bool same = header == StandaloneCore.Ptr((byte*)&previous, 0ul);
+        bool keepCount = same && (data[index] | value) < 128;
+
+        string replacement = NativeString.FromUtf8(data, length);
+        byte* copy = StandaloneCore.br_string_data((byte*)&replacement, &length);
+        copy[index] = value;
+        int count = keepCount ? previousCount : (int)ScalarCount(copy, length, true);
+        // No alias can observe the private copy until it has passed validation.
+        text = replacement;
+        previous = replacement;
+        previousCount = count;
+        return count;
+    }
+public:
+#endif
     byte[] ToUtf8(const string& value) { return value.ToUtf8(); }
 
     string Pad(const string& text,int width,char padding,bool left) {

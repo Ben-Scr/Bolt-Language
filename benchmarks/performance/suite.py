@@ -77,6 +77,7 @@ TUNED_REFERENCES = {
     "list-search-simd-unroll4": "list-search",
     "utf8-roundtrip-simd": "utf8-roundtrip",
     "utf8-roundtrip-long-simd": "utf8-roundtrip-long",
+    "utf8-roundtrip-long-known-edit": "utf8-roundtrip-long",
     "list-search-long-simd-unroll4": "list-search-long",
     "list-search-long-avx2": "list-search-long",
     "dictionary-string-long-cached": "dictionary-string-long",
@@ -105,6 +106,7 @@ LONG_FIXTURES = {
 # Longer inputs for short operations and strongly optimized C references.
 # The regular --all suite uses the original bounds and fixed answers.
 SUSTAINED_BOUNDS = {
+    "array-equality": (b"i < 20000;", b"i < 2000000;"),
     "string-affixes": (b"i < 2000000;", b"i < 200000000;"),
     "struct-copy-wide": (b"pass < 2048;", b"pass < 262147;"),
     "queue-worklist": (b"turn < 8000000;", b"turn < 240000000;"),
@@ -116,6 +118,7 @@ SUSTAINED_BOUNDS = {
     "struct-zero": (b"frame < 256;", b"frame < 4096;"),
 }
 SUSTAINED_CASES = {
+    "array-equality": "1000000",
     "string-affixes": "300000000",
     "struct-copy-wide": "1696767",
     "queue-worklist": "7864123242860",
@@ -215,6 +218,7 @@ def build(case, profile, cc, bolt, directory, args, *, collect_codegen=True):
             "list-search-simd-unroll4": b"BENCH_VECTOR_SEARCH",
             "utf8-roundtrip-simd": b"BENCH_UTF8_SIMD",
             "utf8-roundtrip-long-simd": b"BENCH_UTF8_SIMD",
+            "utf8-roundtrip-long-known-edit": b"BENCH_UTF8_KNOWN_EDIT",
             "list-search-long-simd-unroll4": b"BENCH_VECTOR_SEARCH",
             "dictionary-string-long-cached": b"BENCH_CACHED_HASH",
             "queue-worklist-long-ring": b"BENCH_RING_QUEUE",

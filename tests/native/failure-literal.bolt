@@ -2,6 +2,11 @@ import System
 import Bolt.Runtime
 
 static class Program {
+private:
+    bool RangeCheck(int value) {
+        if (value < 0) Failure.Range("negative\0value");
+        return true;
+    }
 public:
     void Main() {
         bool first = false, second = false, third = false;
@@ -12,6 +17,19 @@ public:
         string dynamic = "not a literal argument";
         try { Failure.InvalidOperation(dynamic); }
         catch (InvalidOperationException& e) { third = e.Message == dynamic; }
-        Print(first && second && third);
+        // Alternate normal returns and caught failures. The caught message must
+        // survive the exception's scope, including the bytes after the NUL.
+        string saved = "";
+        int caught = 0, finished = 0;
+        for (int i = 0; i < 32; i++) {
+            try {
+                if (!RangeCheck((i & 1) == 0 ? i : -1)) return;
+            } catch (ArgumentOutOfRangeException& e) {
+                saved = e.Message;
+                if (e.SourceLine <= 0 || e.SourceColumn <= 0 || !e.StackTrace.Contains("RangeCheck")) return;
+                caught++;
+            } finally { finished++; }
+        }
+        Print(first && second && third && caught == 16 && finished == 32 && saved == "negative\0value");
     }
 }

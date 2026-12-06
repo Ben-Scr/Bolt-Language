@@ -1,5 +1,7 @@
 static class Program {
 public:
+    void Set(int& value, int next) { value = next; }
+
     void Main() {
         bool ok = true;
         for (int n = 0; n <= 65; n++) {
@@ -11,6 +13,27 @@ public:
                 right[i] = (byte)0;
             }
         }
+        for (int n = 0; n <= 70; n++) {
+            int[] zero = new int[n], same = new int[n], edited = new int[n];
+            ok = ok && zero == same && zero == edited && edited == zero;
+            for (int i = 0; i < n; i++) {
+                edited[i] = -1;
+                ok = ok && zero != edited && edited != zero;
+                edited[i] = 0;
+            }
+            ok = ok && edited == zero;
+        }
+        int[] exposed = new int[32], observed = new int[32];
+        Set(exposed[25], 12);
+        ok = ok && observed != exposed;
+        observed[25] = 12;
+        ok = ok && observed == exposed;
+        uint[] raw = new uint[33], pristine = new uint[33];
+        uint* alias = &raw[32];
+        *alias = 1u;
+        ok = ok && raw != pristine && pristine != raw;
+        *alias = 0u;
+        ok = ok && raw == pristine;
         double[] a = new double[1], b = new double[1];
         b[0] = -0.0;
         ok = ok && a == b;
