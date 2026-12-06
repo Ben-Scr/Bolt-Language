@@ -12,6 +12,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -117,6 +118,50 @@ int main(){
                     check(op.text!="br_library" && op.text!="br_collection" && op.text!="br_count" && op.text!="br_string_at" && op.text!="br_compare",
                           "string operation escaped to the hosted runtime: "+op.text);
                 }
+            }
+        }
+    });
+    test("hosted-stream-and-filesystem-operations-use-bolt",[]{
+        const auto program=compile_source(R"(
+            import System.IO
+            static class Program { public: int Main(string[] args) {
+                FileStream file=File.Create(args[0]);
+                MemoryStream copy;
+                BinaryWriter writer=BinaryWriter(file,true);
+                writer.Write<int>(42); writer.Close(); file.Seek(0); file.CopyTo(copy);
+                copy.Seek(0); BinaryReader reader=BinaryReader(copy,true);
+                int result=reader.ReadInt(); reader.Close(); file.Close();
+                StreamWriter lines=StreamWriter(args[0]); lines.WriteLine("ok"); lines.Close();
+                StreamReader text=StreamReader(args[0]); string line=text.ReadLine(); text.Close();
+                File.Move(args[0],args[1]); File.Delete(args[1]);
+                return result+line.Length+Directory.GetFiles(".").Length;
+            } })","stream-file-methods.bolt",true,{"Linux","X64","Debug",{}});
+        for(const auto* name:{"System.IO.Stream","System.IO.FileStream","System.IO.MemoryStream",
+            "System.IO.BinaryReader","System.IO.BinaryWriter","System.IO.StreamReader","System.IO.StreamWriter",
+            "Bolt.Runtime.IO.WriterLease","Bolt.Runtime.IO.FileOps","Bolt.Runtime.IO.DirectoryOps","Bolt.Runtime.IO.DirectoryEntry"}) {
+            const auto* cls=program.find_class(name);
+            check(cls && cls->reachable && !cls->is_native,std::string("expected source implementation for ")+name);
+        }
+        // Inspect callees too. A Bolt wrapper could still dispatch one operation
+        // through an old ABI slot. Exceptions legitimately use the same dispatcher.
+        static constexpr std::string_view manifest[] = {
+#define BOLT_LIBRARY_ENTRY(id, signature) signature,
+#include "../src/native/LibraryManifest.inc"
+#undef BOLT_LIBRARY_ENTRY
+        };
+        const auto module=ir::lower(program);
+        for(const auto& fn:module.functions) {
+            std::unordered_map<ir::Reg,std::size_t> constants;
+            for(const auto& block:fn.blocks) for(const auto& op:block.code)
+                if(op.op==ir::Op::Constant) constants.emplace(op.result,op.immediate);
+            for(const auto& block:fn.blocks) for(const auto& op:block.code) {
+                if(op.op!=ir::Op::Call || op.text!="br_library") continue;
+                const auto id=constants.at(op.args.at(2));
+                check(id<std::size(manifest),"unknown runtime operation");
+                for(const auto prefix:{"bolt::library::Stream::","bolt::library::FileStream::","bolt::library::MemoryStream::",
+                    "bolt::library::BinaryReader::","bolt::library::BinaryWriter::","bolt::library::StreamReader::",
+                    "bolt::platform::FileOps::","bolt::platform::DirectoryEntry::","bolt::platform::DirectoryOps::","bolt::platform::WriterLease::"})
+                    check(!manifest[id].starts_with(prefix),"I/O still uses "+std::string(manifest[id]));
             }
         }
     });

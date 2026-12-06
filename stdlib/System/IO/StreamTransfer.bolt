@@ -1,0 +1,13 @@
+namespace Bolt.Runtime.IO;
+
+// Stream buffers have already been bounds checked. Keep these transfers inside
+// the stream operation so an I/O block has the same instruction cost at any size.
+static class StreamTransfer {
+public:
+    void Copy(byte* dest, const byte* source, ulong count) {
+        for (ulong i = 0ul; i < count; i++) dest[i] = source[i];
+    }
+    void Fill(byte* dest, byte value, ulong count) {
+        for (ulong i = 0ul; i < count; i++) dest[i] = value;
+    }
+}

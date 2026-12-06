@@ -308,6 +308,53 @@ int main() {
         check(runtime.run()==0&&out.str()=="7,8,9\n","var re-resolved a canonical initializer type in the caller's namespace");
     });
     output("utf8-and-escape", "Console.WriteLine(\"Bolt: \\t\\\"hi\\\"\\n\");", "Bolt: \t\"hi\"\n\n");
+    test("portable-filesystem-uses-target-libc", [] {
+        const auto source = R"(
+            import System.IO
+            static class Program { public: int Main() {
+                File.WriteAllText("input","hello"); File.AppendAllText("input","!");
+                Directory.Create("dir"); File.Copy("input","dir/copy"); File.Move("dir/copy","dir/moved");
+                int n=Directory.GetFiles("dir").Length; Directory.Delete("dir",true);
+                return n+File.ReadAllBytes("input").Length+(int)File.GetLength("input");
+            } })";
+        for (const auto& [platform, arch] : std::vector<std::pair<std::string,std::string>>{
+                {"Android","ARM32"}, {"IOS","ARM64"}, {"Web","WASM64"}}) {
+            const auto program = bolt::compile_source(source,"portable-filesystem.bolt",true,
+                {platform,arch,"Release",{{"BoltCppCompatibility",true}}});
+            const auto code = bolt::emit_cpp(program);
+            for (const auto* symbol : {"::bolt_posix_file_open","::bolt_posix_file_stat","::bolt_posix_file_read","::bolt_posix_file_write",
+                                       "::bolt_posix_file_stat_at","::bolt_posix_open_directory_at","::readdir","BOLT_FS_NAME_OFFSET","::unlinkat","::close"})
+                check(code.find(symbol) != code.npos, platform + " missing file operation " + symbol);
+            for (const auto* bridge : {"bolt::library::FileStream","bolt::platform::WriterLease","bolt::platform::DirectoryOps",
+                                       "bolt::platform::FileOps","bolt::platform::DirectoryEntry"})
+                check(code.find(bridge) == code.npos, platform + " filesystem still uses " + bridge);
+            if (platform=="Web")
+                check(code.find("BOLT_FS_RESERVE_FILE")!=code.npos && code.find("::linkat")==code.npos,
+                      "Web file moves require hard-link support");
+        }
+    });
+    test("portable-streams-use-target-file-offsets-without-workers", [] {
+        const auto source = R"(
+            import System.IO
+            static class Program { public: int Main() {
+                FileStream file = File.OpenRead("input");
+                MemoryStream out;
+                file.CopyTo(out);
+                out.SetLength(file.Length);
+                file.Seek(0);
+                return out.ToArray().Length;
+            } })";
+        for (const auto& [platform, arch] : std::vector<std::pair<std::string,std::string>>{
+                {"Android","ARM32"}, {"IOS","ARM64"}, {"Web","WASM64"}}) {
+            const auto program=bolt::compile_source(source,"mobile-stream.bolt",true,
+                {platform,arch,"Release",{{"BoltCppCompatibility",true}}});
+            const auto code=bolt::emit_cpp(program);
+            for (const auto* symbol : {"::bolt_posix_stream_seek", "::bolt_posix_stream_resize", "::bolt_posix_file_stat"})
+                check(code.find(symbol)!=code.npos,std::string("missing target file ABI operation ")+symbol);
+            for (const auto* old : {"bolt::library::FileStream", "bolt::library::MemoryStream", "#define BOLT_GENERATED_USES_THREADS"})
+                check(code.find(old)==code.npos,std::string("stream-only build contains ")+old);
+        }
+    });
     test("cpp-export-uses-bolt-string-methods", [] {
         const auto program = bolt::compile_source(wrap(R"(
             string value = "a\0ß";
@@ -324,6 +371,29 @@ int main() {
         check(code.find("<bolt-stdlib>/System/PortableStrings.bolt") != code.npos, "missing Bolt string implementation");
         for (const auto* helper : {"bolt::library::Strings::", "bolt::platform::NativeString::", "bolt::unicode::at(", "bolt::unicode::length("})
             check(code.find(helper) == code.npos, std::string("export still calls ") + helper);
+    });
+    test("cpp-export-uses-bolt-streams-and-filesystem", [] {
+        bolt::PreprocessorOptions target{"Linux","X64","Debug",{{"BoltCppCompatibility",true}}};
+        const auto program=bolt::compile_source(R"(
+            import System.IO
+            static class Program { public: int Main(string[] args) {
+                Directory.Create(args[0]);
+                string path=Path.Combine(args[0],"data");
+                FileStream file=File.Create(path);
+                BinaryWriter writer=BinaryWriter(file,true);
+                writer.Write<int>(42); writer.Close(); file.Seek(0);
+                BinaryReader reader=BinaryReader(file,true);
+                MemoryStream memory; file.CopyTo(memory);
+                file.Seek(0); int value=reader.ReadInt(); file.Close();
+                return value+Directory.GetFiles(args[0]).Length;
+            } })","cpp-io.bolt",true,target);
+        const auto code=bolt::emit_cpp(program);
+        for (const auto* target : {"::openat","::read","::write","::readdir","::closedir"})
+            check(code.find(target)!=code.npos,std::string("missing platform call ")+target);
+        for (const auto* old : {"bolt::library::Stream","bolt::library::FileStream","bolt::library::MemoryStream",
+                                "bolt::library::BinaryReader","bolt::library::BinaryWriter","bolt::platform::FileOps",
+                                "bolt::platform::DirectoryOps","bolt::platform::WriterLease"})
+            check(code.find(old)==code.npos,std::string("export still uses ")+old);
     });
     test("interpreted-source-strings", [] {
         const auto source = wrap(R"(

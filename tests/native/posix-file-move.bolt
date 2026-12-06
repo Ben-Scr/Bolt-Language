@@ -11,11 +11,13 @@ public:
         File.Move("link","moved-link");
         try { File.Move("adir","bad"); return 4; } catch (FileNotFoundException& error) {}
         try { File.Move("missing","where"); return 5; } catch (FileNotFoundException& error) {}
-#if !FreeBSD || !BoltStandaloneCore
         try { Directory.Move("adir","targetdir"); return 6; } catch (IOException& error) {}
         try { Directory.Move("missing","new"); return 7; } catch (DirectoryNotFoundException& error) {}
+        try { Directory.Move("adir","dangling"); return 9; } catch (IOException& error) {}
+        try { Directory.Move("adir","adir/inside"); return 10; } catch (IOException& error) {}
+        if (Directory.Exists("adir/inside")) return 11;
+        Directory.Move("linked-dir","moved-dir-link");
         Directory.Move("adir","moved-dir");
-#endif
         return File.Exists("moved-link") && !File.Exists("src") && !File.Exists("moved") && File.Exists("existing") ? 0 : 8;
     }
 }

@@ -44,14 +44,16 @@ def prepare_file_move(work):
     (work/'adir').mkdir()
     (work/'adir'/'marker').touch()
     (work/'targetdir').mkdir()
+    (work/'linked-dir').symlink_to('targetdir', target_is_directory=True)
 
 
-def check_file_move(work, moved_directory):
+def check_file_move(work):
     assert (work/'existing').read_text() == 'src'
     assert (work/'moved-link').is_symlink() and (work/'moved-link').read_text() == 'target'
     assert (work/'dangling').is_symlink() and not (work/'link').is_symlink()
-    if moved_directory:
-        assert (work/'moved-dir'/'marker').is_file()
+    assert (work/'moved-dir'/'marker').is_file()
+    assert (work/'moved-dir-link').is_symlink() and (work/'moved-dir-link').is_dir()
+    assert not (work/'linked-dir').is_symlink() and (work/'targetdir').is_dir()
 
 
 def prepare_directory_entries(work):
@@ -206,7 +208,7 @@ def main():
                 hosted = subprocess.run([bolt, 'run', ROOT/'tests/native/posix-file-move.bolt',
                                          '--jit', '--backend', backend], cwd=moving, capture_output=True, timeout=90)
                 assert hosted.returncode == 0, (hosted.returncode, hosted.stdout, hosted.stderr)
-                check_file_move(moving, True)
+                check_file_move(moving)
                 passed('Hosted POSIX moves preserve links and refuse existing destinations')
             cases={'native/path-components':'','native/scalar-math':'','native/runtime-free-numeric-parsing':'','native/runtime-free-collection-values':'','native/runtime-free-values':'','native/runtime-free-systems':'',
                    'native/gcm-authentication':'',
@@ -285,7 +287,7 @@ def main():
                     assert execution.returncode==0 and execution.stdout==expected, (
                         f'{fixture} {profile} returned {execution.returncode}\n'+execution.stdout+execution.stderr)
                     if fixture == 'native/posix-file-move':
-                        check_file_move(work, platform.system() != 'FreeBSD')
+                        check_file_move(work)
                     if fixture == 'native/posix-file-copy':
                         check_file_copy(work)
                     if fixture=='systems14/Diagnostics':

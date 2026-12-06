@@ -1,10 +1,23 @@
 import System
 namespace System.IO;
-[Native("bolt::library::FileMode")] public enum FileMode : int {CreateNew=1, Create=2, Open=3, OpenOrCreate=4, Truncate=5, Append=6}
-[Native("bolt::library::FileAccess")] public enum FileAccess : int {Read=1, Write=2, ReadWrite=3}
-[Native("bolt::library::SeekOrigin")] public enum SeekOrigin : int {Begin=0, Current=1, End=2}
+#if (BoltStandaloneCore && (Windows || MacOS || FreeBSD)) || ((Windows || MacOS || FreeBSD || Linux) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
+#define BoltSourceStreams
+#endif
 
-#if !(BoltStandaloneCore && (Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64))))
+#ifndef BoltSourceStreams
+[Native("bolt::library::FileMode")]
+#endif
+public enum FileMode : int {CreateNew=1, Create=2, Open=3, OpenOrCreate=4, Truncate=5, Append=6}
+#ifndef BoltSourceStreams
+[Native("bolt::library::FileAccess")]
+#endif
+public enum FileAccess : int {Read=1, Write=2, ReadWrite=3}
+#ifndef BoltSourceStreams
+[Native("bolt::library::SeekOrigin")]
+#endif
+public enum SeekOrigin : int {Begin=0, Current=1, End=2}
+
+#ifndef BoltSourceStreams
 [Native("bolt::library::Stream")]
 public abstract class Stream
 {

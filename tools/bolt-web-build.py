@@ -139,8 +139,12 @@ def build(args):
         generated = stage / "program.cpp"
         subprocess.run([args.bolt, "emit", str(entry), "--target", "web",
                         "--debug" if args.debug else "--release", "-o", str(generated)], check=True)
-        # The emitter adds this include only when the program uses the Bolt thread kernel.
-        threaded = '#include <bolt/detail/HostedIntrinsics.hpp>' in generated.read_text(encoding="utf-8")
+        # Atomics and resource locks also use hosted intrinsics. Only programs
+        # with the worker runtime need preloaded Web Workers.
+        thread_markers = {"#define BOLT_GENERATED_USES_THREADS 1",
+                          "inline void* bolt_thread_entry(void* argument) {"}  # Older compilers.
+        with generated.open(encoding="utf-8") as emitted:
+            threaded = any(line.strip() in thread_markers for line in emitted)
         thread_flags = []
         runtime_inputs = [str(archive)] if archive.is_file() else []
         if threaded:

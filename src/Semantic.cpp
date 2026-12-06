@@ -141,6 +141,13 @@ void Analyzer::analyze_reachable_classes() {
             if(fields_done.insert(c.name).second) {
                 if(c.token.at.file=="<bolt-stdlib>/System/Ownership.bolt" && generic_base(c.name)=="System.Memory.Owner")
                     for(auto& method:c.methods)if(method.name=="CopyValue" || method.name=="CopyFrom")method.referenced=true;
+                if(c.name=="Bolt.Runtime.IO.StreamHandle" && c.token.at.file=="<bolt-stdlib>/System/IO/StreamHandle.bolt") {
+                    if(auto* lifetime=find_class("Bolt.Runtime.IO.StreamLifetime");
+                       lifetime && lifetime->token.at.file==c.token.at.file) {
+                        mark_type(lifetime->name);
+                        for(auto& method:lifetime->methods) if(method.name=="Retain" || method.name=="Release") method.referenced=true;
+                    }
+                }
                 if(c.name=="Bolt.Runtime.ThreadHandle")mark_type("Bolt.Runtime.ThreadKernel");
                 if(c.name=="Bolt.Runtime.ThreadKernel")for(auto& method:c.methods)method.referenced=true;
                 analyze_field_initializers(c);

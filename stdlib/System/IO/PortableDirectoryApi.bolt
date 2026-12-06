@@ -1,0 +1,23 @@
+#if Android || IOS || Web
+import Bolt.Runtime.PortableFileApi
+namespace Bolt.Runtime.PortableDirectoryApi;
+
+[Header("bolt/detail/PosixDirectory.h"), Native("bolt_posix_directory_constants")]
+enum DirectoryConstants : int {
+    BOLT_FS_NAME_OFFSET, BOLT_FS_CWD, BOLT_FS_NOFOLLOW, BOLT_FS_REMOVE_DIR, BOLT_FS_OPEN_DIR, BOLT_FS_RESERVE_FILE,
+    BOLT_FS_COPY_SOURCE, BOLT_FS_COPY_DEST, BOLT_FS_EXCL, BOLT_FS_TYPE,
+    BOLT_FS_REGULAR, BOLT_FS_DIR, BOLT_FS_LINK, BOLT_FS_EXIST, BOLT_FS_NOT_DIR, BOLT_FS_LOOP,
+#ifdef Android
+    BOLT_FS_UNAVAILABLE, BOLT_FS_UNSUPPORTED, BOLT_FS_INVALID, BOLT_FS_RENAME_CALL, BOLT_FS_RENAME_EXCL
+#elif IOS
+    BOLT_FS_RENAME_EXCL
+#endif
+}
+
+[Header("bolt/detail/PosixDirectory.h"), Native("bolt_posix_file_stat_at")]
+extern "C" int InspectAt(int parent, byte* path, Status* status, int flags);
+#if Android
+[Header("unistd.h"), Native("syscall")]
+extern "C" long RenameWithoutReplacement(long syscallNumber, int fromFd, byte* from, int toFd, byte* to, uint flags);
+#endif
+#endif

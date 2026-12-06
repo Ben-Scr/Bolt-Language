@@ -1,4 +1,4 @@
-#if (MacOS || FreeBSD) && (BoltStandaloneCore || (!BoltCppCompatibility && (X64 || ARM64 || RISCV64)))
+#if (MacOS || FreeBSD) && (BoltStandaloneCore || (X64 || ARM64 || RISCV64))
 import System
 import System.IO
 namespace Bolt.Runtime.IO;
@@ -46,7 +46,6 @@ public:
 #endif
         return fd;
     }
-#ifdef BoltStandaloneCore
     int Open(const string& path, FileMode mode, FileAccess access)
     {
         if (path == "" || path.Contains('\0')) throw ArgumentException("Invalid file path.");
@@ -66,6 +65,5 @@ public:
         if (mode == FileMode.Append) flags |= 8; // O_APPEND
         return OpenDescriptor(path, &name[0], flags, 438u); // 0666, subject to umask
     }
-#endif
 }
 #endif

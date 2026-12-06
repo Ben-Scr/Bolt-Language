@@ -1,0 +1,13 @@
+#if Android || IOS || Web
+namespace Bolt.Runtime.PortableStreamApi;
+
+[Header("bolt/detail/PosixStream.h"), Native("bolt_posix_stream_constants")]
+enum Constants : int {
+    BOLT_STREAM_READ, BOLT_STREAM_WRITE, BOLT_STREAM_READ_WRITE, BOLT_STREAM_CREATE,
+    BOLT_STREAM_EXCLUSIVE, BOLT_STREAM_TRUNCATE, BOLT_STREAM_APPEND
+}
+[Header("bolt/detail/PosixStream.h"), Native("bolt_posix_stream_seek")]
+extern "C" long Seek(int descriptor, long offset, int origin);
+[Header("bolt/detail/PosixStream.h"), Native("bolt_posix_stream_resize")]
+extern "C" int Resize(int descriptor, long length);
+#endif

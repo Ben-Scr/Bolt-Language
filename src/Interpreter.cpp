@@ -1434,7 +1434,6 @@ namespace bolt {
                 // The interpreter executes the pointer-free PortableStrings overloads.
                 if(c.name=="Bolt.Runtime.NativeStringMethods" && c.token.at.file=="<bolt-stdlib>/System/NativeString.bolt")return;
                 if(c.name=="Bolt.Runtime.HostedTextStorage" && c.token.at.file=="<bolt-stdlib>/System/HostedTextStorage.bolt")return;
-                if(c.name=="Bolt.Runtime.IO.HostedBinaryReader" && c.token.at.file=="<bolt-stdlib>/System/IO/HostedBinaryReader.bolt")return;
                 if(platform_console(c)||platform_datetime(c)||desktop_clock_or_thread_ops(c)||windows_counter_frequency(c)||random_word(c))return;
                 // The standard library is embedded as one program. Imports on
                 // unused platform types do not belong to the interpreted code.
@@ -1463,6 +1462,10 @@ namespace bolt {
             if(compiled_strings && used_types.contains(compiled_strings->name))inspect_class(*compiled_strings);
             if(comparison && used_types.contains(comparison->name))inspect_class(*comparison);
         }
+        if(const auto* stream=program.find_class("System.IO.Stream");stream && stream->reachable &&
+           (stream->token.at.file=="<bolt-stdlib>/System/IO/StandaloneStreams.bolt" ||
+            stream->token.at.file=="<bolt-stdlib>/System/IO.bolt") && used_types.contains(stream->name))
+            return "stream I/O";
         if(needs_raw_pointer)return "raw pointer indexing or reinterpretation";
         if(used_types.contains("Bolt.Runtime.NativeString"))return "raw string storage";
         for(const auto& feature:program.cpp_features)if(!supported.contains(feature)) {

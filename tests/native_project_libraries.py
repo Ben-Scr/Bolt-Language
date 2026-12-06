@@ -55,9 +55,12 @@ public:
 }
 """)
     source = """
+import System.IO
 public static class Scores {
 public:
     int Value(Shape& shape) { return 10 + Counter.Next() + Counter.Evaluate(shape); }
+    MemoryStream Append(MemoryStream value) { value.WriteByte(42); return value; }
+    int NextByte(Stream& stream) { return stream.ReadByte(); }
 }
 """
     shared = project(root, "Scores", "shared-library", source, ["Base"])
@@ -65,10 +68,17 @@ public:
 public static class Bridge { public: int Value(Shape& shape) { return Scores.Value(shape); } }
 """, ["Scores"])
     app = project(root, "Game", "executable", """
+import System.IO
 public class Derived : Shape { public: override int Score() { return 20; } }
 public static class Program {
 public:
     void Main() {
+        MemoryStream original;
+        MemoryStream copy=Scores.Append(original);
+        if(original.Length!=1 || copy.Seek(0)!=0 || Scores.NextByte(original)!=42 || copy.Position!=1)
+            throw Exception("Lost the shared stream state across a project library");
+        copy.Dispose();
+        if(original.CanRead) throw Exception("Copied stream did not close the shared state");
         Derived shape;
         Print(Bridge.Value(shape));
         Print(Counter.Echo<int>(Counter.Next()));

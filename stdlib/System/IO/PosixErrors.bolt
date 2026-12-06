@@ -1,0 +1,26 @@
+#if ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
+#if Android || IOS || Web
+import Bolt.Runtime.PortableFileApi
+import Bolt.Runtime.PortableDirectoryApi
+#endif
+namespace Bolt.Runtime.IO;
+
+// Emscripten uses WASI error numbers. Read those and the mobile targets'
+// values from their actual C headers when exporting these operations.
+static class PosixErrors {
+public:
+#if Android || IOS || Web
+    bool Missing(int error) { return error == (int)Constants.BOLT_FILE_ENOENT; }
+    bool Denied(int error) { return error == (int)Constants.BOLT_FILE_EPERM || error == (int)Constants.BOLT_FILE_EACCES; }
+    bool Interrupted(int error) { return error == (int)Constants.BOLT_FILE_EINTR; }
+    bool Exists(int error) { return error == (int)DirectoryConstants.BOLT_FS_EXIST; }
+    bool NotDirectory(int error) { return error == (int)DirectoryConstants.BOLT_FS_NOT_DIR; }
+#else
+    bool Missing(int error) { return error == 2; }
+    bool Denied(int error) { return error == 1 || error == 13; }
+    bool Interrupted(int error) { return error == 4; }
+    bool Exists(int error) { return error == 17; }
+    bool NotDirectory(int error) { return error == 20; }
+#endif
+}
+#endif

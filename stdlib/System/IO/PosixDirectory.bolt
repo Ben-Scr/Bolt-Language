@@ -1,10 +1,16 @@
-#if (Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64) && (BoltStandaloneCore || !BoltCppCompatibility)
+#if ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
+#if Android || IOS || Web
+#define BoltPortableDirectory
+import Bolt.Runtime.PortableFileApi
+import Bolt.Runtime.PortableDirectoryApi
+#endif
 import System
 import System.IO
 import System.Collections.Generic
 import Bolt.Runtime
 namespace Bolt.Runtime.IO;
 
+#ifndef BoltPortableDirectory
 // readdir owns this record until the next call on the same directory stream.
 struct PosixDirectoryRecord
 {
@@ -35,6 +41,8 @@ public:
     }
 }
 
+#endif
+
 static class PosixDirectory
 {
 private:
@@ -63,7 +71,9 @@ private:
         return prefix.EndsWith("/") ? prefix : prefix + "/";
     }
     int Next(void* stream, byte*& name, ulong& length) {
-#ifdef Linux
+#ifdef BoltPortableDirectory
+        int* error = Bolt.Runtime.Threading.Errno();
+#elif Linux
         int* error = Bolt.Runtime.Linux.ErrnoLocation();
 #else
         int* error = Bolt.Runtime.MacOS.ErrnoLocation();
@@ -71,14 +81,25 @@ private:
         name = null;
         while (true) {
             *error = 0;
+#ifdef BoltPortableDirectory
+            byte* record = (byte*)Bolt.Runtime.PosixDirectoryApi.NextEntry(stream);
+#else
             PosixDirectoryRecord* record = (PosixDirectoryRecord*)Bolt.Runtime.PosixDirectoryApi.NextEntry(stream);
+#endif
             if (record == null) {
                 int code = *error;
-                if (code == 4) continue;
+                if (PosixErrors.Interrupted(code)) continue;
                 return code;
             }
+#ifdef BoltPortableDirectory
+            // d_name is a NUL-terminated array inside the SDK's dirent.
+            byte* bytes = &record[(int)DirectoryConstants.BOLT_FS_NAME_OFFSET];
+            length = 0ul;
+            while (bytes[length] != 0) length++;
+#else
             byte* bytes = &record->FirstNameByte;
             length = record->Length();
+#endif
             if (bytes[0] == 46 && (length == 1ul || (length == 2ul && bytes[1] == 46))) continue;
             name = bytes;
             break;
@@ -88,7 +109,9 @@ private:
     // fdopendir takes ownership of the descriptor on success. Keep the
     // stream open until the parent has verified and removed this entry.
     int OpenAt(int parent, byte* name, int& fd, void*& stream) {
-#ifdef Linux
+#ifdef BoltPortableDirectory
+        fd = Bolt.Runtime.PosixDirectoryApi.OpenDirectoryAt(parent, name, (int)DirectoryConstants.BOLT_FS_OPEN_DIR);
+#elif Linux
 #ifdef ARM64
         int flags = 524288 | 16384 | 32768;
 #else
@@ -113,7 +136,9 @@ private:
         int error = PosixFileStatus.ReadAt(parent, name, false, current);
         if (error != 0) Fail(path, "Inspect directory", error);
         if (!opened.SameFile(current)) throw IOException("Directory entry changed during recursive deletion: " + path);
-#ifdef Linux
+#ifdef BoltPortableDirectory
+        int removeDirectory = (int)DirectoryConstants.BOLT_FS_REMOVE_DIR;
+#elif Linux
         int removeDirectory = 512; // AT_REMOVEDIR
 #elif MacOS
         int removeDirectory = 128;
@@ -164,7 +189,9 @@ public:
         void* stream = null;
         int error = OpenAt(parent, &name[0], fd, stream);
         if (error != 0) {
-#ifdef Linux
+#ifdef BoltPortableDirectory
+            bool refusedLink = error == (int)DirectoryConstants.BOLT_FS_LOOP;
+#elif Linux
             bool refusedLink = error == 40; // ELOOP
 #elif FreeBSD
             // openat(O_NOFOLLOW) reports EMLINK for a final symbolic link.
@@ -172,7 +199,7 @@ public:
 #else
             bool refusedLink = error == 62; // ELOOP
 #endif
-            if (refusedLink || error == 20) {
+            if (refusedLink || PosixErrors.NotDirectory(error)) {
                 if (Bolt.Runtime.PosixDirectoryApi.RemoveAt(parent, &name[0], 0) == 0) return;
                 error = SystemCalls.Error();
             }
@@ -192,7 +219,7 @@ public:
         void* directory = Bolt.Runtime.PosixDirectoryApi.OpenDirectory(&name[0]);
         if (directory == null) {
             int error = SystemCalls.Error();
-            if (error == 20) throw DirectoryNotFoundException("Not a directory: " + path);
+            if (PosixErrors.NotDirectory(error)) throw DirectoryNotFoundException("Not a directory: " + path);
             Fail(path, "List directory", error);
         }
         List<DirectoryEntry> entries;
@@ -213,7 +240,7 @@ public:
                 entry.IsLink = status.Kind == 40960u;
                 if (entry.IsLink) {
                     code = PosixFileStatus.ReadAt(fd, filename, true, status);
-                    if (code != 0 && code != 2 && code != 20) Fail(entry.Path, "Inspect link", code);
+                    if (code != 0 && !PosixErrors.Missing(code) && !PosixErrors.NotDirectory(code)) Fail(entry.Path, "Inspect link", code);
                 }
                 entry.IsDirectory = code == 0 && status.Kind == 16384u;
                 entry.IsFile = code == 0 && status.Kind == 32768u;

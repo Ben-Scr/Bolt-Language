@@ -107,7 +107,7 @@ public:
     Attribute() {}
 }
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/BsdStreamApi.bolt", R"BOLT_LIB(#if (MacOS || FreeBSD) && (BoltStandaloneCore || (!BoltCppCompatibility && (X64 || ARM64 || RISCV64)))
+{"<bolt-stdlib>/System/BsdStreamApi.bolt", R"BOLT_LIB(#if ((MacOS || FreeBSD) && (BoltStandaloneCore || X64 || ARM64 || RISCV64)) || Android || IOS || Web
 namespace Bolt.Runtime.BsdStreamApi;
 #if FreeBSD || BoltStandaloneCore
 [Header("fcntl.h"), Native("open")]
@@ -125,10 +125,13 @@ extern "C" int SetPermissions(int fd, ushort mode);
 extern "C" int StatusAt(int directory, byte* path, void* status, int flags);
 [Header("stdio.h"), Native("rename")]
 extern "C" int Rename(byte* source, byte* destination);
-#ifdef MacOS
+#if MacOS || IOS
 [Header("stdio.h"), Native("renamex_np")]
 extern "C" int MoveExclusive(byte* source, byte* destination, uint flags);
-#else
+#elif FreeBSD
+// syscall(2) is available in older libc versions that do not export renameat2.
+[Header("unistd.h"), Native("syscall")]
+extern "C" int RenameAt2(int number, int fromDirectory, byte* source, int toDirectory, byte* destination, int flags);
 [Header("unistd.h"), Native("linkat")]
 extern "C" int LinkAt(int fromDirectory, byte* source, int toDirectory, byte* destination, int flags);
 #endif
@@ -3492,21 +3495,15 @@ public:
 }
 #endif
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/IO/BsdFileOps.bolt", R"BOLT_LIB(#if (MacOS || FreeBSD) && (X64 || ARM64 || RISCV64) && (BoltStandaloneCore || !BoltCppCompatibility)
+{"<bolt-stdlib>/System/IO/BsdFileOps.bolt", R"BOLT_LIB(#if ((MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
+#if Android || IOS || Web
+import Bolt.Runtime.PortableFileApi
+import Bolt.Runtime.PortableDirectoryApi
+#endif
 import System
 import System.IO
 import System.Collections.Generic
 namespace Bolt.Runtime.IO;
-
-#ifdef FreeBSD
-// Older supported FreeBSD kernels have no exclusive directory rename.
-[Native("bolt::platform::DirectoryOps")]
-private static class BsdNativeDirectoryOps
-{
-public:
-    void Move(string source, string destination);
-}
-#endif
 
 static class BsdPath
 {
@@ -3517,12 +3514,12 @@ public:
         if (path.Contains('\0')) throw ArgumentException("The path contains a NUL character.");
         return (path + "\0").ToUtf8();
     }
-    int Error() { return *Bolt.Runtime.MacOS.ErrnoLocation(); }
+    int Error() { return Bolt.Runtime.SystemCalls.Error(); }
     void Fail(const string& path, const string& operation, int error)
     {
         string message = operation + " '" + path + "': OS error " + (string)error;
-        if (error == 2) throw FileNotFoundException(message);
-        if (error == 13 || error == 1) throw UnauthorizedAccessException(message);
+        if (PosixErrors.Missing(error)) throw FileNotFoundException(message);
+        if (PosixErrors.Denied(error)) throw UnauthorizedAccessException(message);
         throw IOException(message);
     }
     uint Kind(byte* name, bool follow, int& error)
@@ -3538,6 +3535,98 @@ public:
         int error = 0;
         return Kind(&name[0], true, error) == kind;
     }
+#ifdef FreeBSD
+    bool HasExclusiveRename()
+    {
+        // SYS_renameat2 is present in 15.1-RELEASE and later, and in 16-CURRENT
+        // after 1600012. Older kernels may signal SIGSYS for an unknown syscall.
+        int[] mib = { 1, 24 }; // CTL_KERN, KERN_OSRELDATE
+        int release = 0;
+        ulong size = 4ul;
+        if (Bolt.Runtime.DiagnosticApi.Sysctl(&mib[0], 2u, &release, &size, null, 0ul) != 0) return false;
+        return (release >= 1501000 && release < 1600000) || release > 1600012;
+    }
+#endif
+    void MoveEntry(byte* from, byte* to, const string& source, const string& destination, bool directory)
+    {
+#if MacOS || IOS
+#ifdef IOS
+        uint flags = (uint)DirectoryConstants.BOLT_FS_RENAME_EXCL;
+#else
+        uint flags = 4u; // RENAME_EXCL
+#endif
+        if (Bolt.Runtime.BsdStreamApi.MoveExclusive(from, to, flags) != 0) Fail(source, "Move", Error());
+#else
+        int parent = PosixFileStatus.CurrentDirectoryFd();
+#ifdef Android
+        if (Bolt.Runtime.PortableDirectoryApi.RenameWithoutReplacement((long)DirectoryConstants.BOLT_FS_RENAME_CALL,
+            parent, from, parent, to, (uint)DirectoryConstants.BOLT_FS_RENAME_EXCL) == 0) return;
+        int error = Error();
+        if (error != (int)DirectoryConstants.BOLT_FS_UNAVAILABLE && error != (int)DirectoryConstants.BOLT_FS_UNSUPPORTED &&
+            error != (int)DirectoryConstants.BOLT_FS_INVALID) Fail(source, "Move", error);
+#elif FreeBSD
+        if (HasExclusiveRename()) {
+            if (Bolt.Runtime.BsdStreamApi.RenameAt2(602, parent, from, parent, to, 1) == 0) return;
+            int error = Error();
+            // Filesystems that lack AT_RENAME_NOREPLACE can still reserve a name.
+            if (error != 45 && error != 78) Fail(source, "Move", error); // EOPNOTSUPP, ENOSYS
+        }
+#endif
+        PosixFileStatus original;
+        int code = PosixFileStatus.ReadAt(parent, from, false, original);
+        if (code != 0) Fail(source, "Move", code);
+        if (original.Kind == 16384u) {
+            if (!directory) throw FileNotFoundException("The source file is no longer a regular file.");
+            // Reserve the destination with mkdir so concurrent moves cannot claim it too.
+            if (Bolt.Runtime.BsdStreamApi.MakeDirectory(to, (ushort)448) != 0)
+                Fail(destination, "Reserve destination", Error());
+            PosixFileStatus reserved;
+            code = PosixFileStatus.ReadAt(parent, to, false, reserved);
+            if (code != 0) Fail(destination, "Inspect reserved directory", code);
+            if (Bolt.Runtime.BsdStreamApi.Rename(from, to) == 0) return;
+            code = Error();
+           )BOLT_LIB"
+R"BOLT_LIB( PosixFileStatus current;
+            if (PosixFileStatus.ReadAt(parent, to, false, current) == 0 && reserved.SameFile(current))
+#if Android || Web
+                Bolt.Runtime.PosixDirectoryApi.RemoveAt(parent, to, (int)DirectoryConstants.BOLT_FS_REMOVE_DIR);
+#else
+                Bolt.Runtime.PosixDirectoryApi.RemoveAt(parent, to, 2048); // AT_REMOVEDIR
+#endif
+            Fail(source, "Move directory", code);
+        }
+        if (directory && original.Kind != 40960u) throw DirectoryNotFoundException("Source directory not found.");
+#if Android || Web
+        // MEMFS, WasmFS and some mobile mounts cannot create hard links.
+        // Claim the name exclusively before renaming over our empty file.
+        int flags = (int)DirectoryConstants.BOLT_FS_RESERVE_FILE;
+        int fd = Bolt.Runtime.PortableFileApi.Open(to, flags, 384u);
+        if (fd < 0) Fail(destination, "Reserve destination", Error());
+        try {
+            PosixFileStatus reserved;
+            code = PosixFileStatus.Read(fd, reserved);
+            if (code != 0) Fail(destination, "Inspect reserved file", code);
+            if (Bolt.Runtime.BsdStreamApi.Rename(from, to) == 0) return;
+            code = Error();
+            PosixFileStatus current;
+            if (PosixFileStatus.ReadAt(parent, to, false, current) == 0 && reserved.SameFile(current))
+                Bolt.Runtime.BsdStreamApi.Unlink(to);
+            Fail(source, "Move", code);
+        } finally { Bolt.Runtime.StandalonePosix.CloseDescriptor(fd); }
+#else
+        // linkat claims the destination atomically and preserves a symbolic link
+        // itself, including a link whose target is a directory.
+        if (Bolt.Runtime.BsdStreamApi.LinkAt(parent, from, parent, to, 0) != 0)
+            Fail(source, "Move", Error());
+        if (Bolt.Runtime.BsdStreamApi.Unlink(from) == 0) return;
+        code = Error();
+        PosixFileStatus linked;
+        if (PosixFileStatus.ReadAt(parent, to, false, linked) == 0 && original.SameFile(linked))
+            Bolt.Runtime.BsdStreamApi.Unlink(to);
+        Fail(source, "Remove moved source", code);
+#endif
+#endif
+    }
 }
 
 public static class FileOps
@@ -3552,7 +3641,7 @@ public:
             throw IOException("Use Directory.Delete for a directory.");
         if (Bolt.Runtime.BsdStreamApi.Unlink(&name[0]) == 0) return;
         error = BsdPath.Error();
-        if (error != 2) BsdPath.Fail(path, "Delete", error);
+        if (!PosixErrors.Missing(error)) BsdPath.Fail(path, "Delete", error);
     }
     void Copy(string source, string destination, bool overwrite) { PosixFileCopy.Copy(source, destination, overwrite); }
     void Move(string source, string destination, bool overwrite)
@@ -3567,24 +3656,7 @@ public:
             if (Bolt.Runtime.BsdStreamApi.Rename(&from[0], &to[0]) != 0) BsdPath.Fail(source, "Move", BsdPath.Error());
             return;
         }
-#ifdef MacOS
-        if (Bolt.Runtime.BsdStreamApi.MoveExclusive(&from[0], &to[0], 4u) != 0) // RENAME_EXCL
-            BsdPath.Fail(source, "Move", BsdPath.Error());
-#else
-        // linkat refuses an existing destination atomically and leaves symlink
-        // entries intact. As in the hosted POSIX fallback, unlink completes the move.
-        PosixFileStatus original;
-        code = PosixFileStatus.ReadAt(parent, &from[0], false, original);
-        if (code != 0) BsdPath.Fail(source, "Move", code);
-        if (Bolt.Runtime.BsdStreamApi.LinkAt(parent, &from[0], parent, &to[0], 0) != 0)
-            BsdPath.Fail(source, "Move", BsdPath.Error());
-        if (Bolt.Runtime.BsdStreamApi.Unlink(&from[0]) == 0) return;
-        code = BsdPath.Error();
-        PosixFileStatus linked;
-        if (PosixFileStatus.ReadAt(parent, &to[0], false, linked) == 0 && original.SameFile(linked))
-            Bolt.Runtime.BsdStreamApi.Unlink(&to[0]);
-        BsdPath.Fail(source, "Remove moved source", code);
-#endif
+        BsdPath.MoveEntry(&from[0], &to[0], source, destination, false);
     }
 }
 
@@ -3595,8 +3667,7 @@ public:
     bool IsLink(string path)
     {
         byte[] name = BsdPath.Name(path);
-  )BOLT_LIB"
-R"BOLT_LIB(      int error = 0;
+        int error = 0;
         uint kind = BsdPath.Kind(&name[0], false, error);
         if (error != 0) BsdPath.Fail(path, "Inspect entry", error);
         return kind == 40960u;
@@ -3605,8 +3676,9 @@ R"BOLT_LIB(      int error = 0;
     {
         byte[] name = BsdPath.Name(path);
         if (Bolt.Runtime.BsdStreamApi.MakeDirectory(&name[0], (ushort)511) == 0) return;
-        int error = BsdPath.Error();
-        if (error == 17 && IsDirectory(path)) return;
+        int error = BsdPath.Er)BOLT_LIB"
+R"BOLT_LIB(ror();
+        if (PosixErrors.Exists(error) && IsDirectory(path)) return;
         BsdPath.Fail(path, "Create directory", error);
     }
     void RemoveOne(string path)
@@ -3623,20 +3695,15 @@ R"BOLT_LIB(      int error = 0;
     void RemoveTree(string path) { PosixDirectory.RemoveTree(path); }
     void Move(string source, string destination)
     {
-#ifdef MacOS
         if (!IsDirectory(source)) throw DirectoryNotFoundException("Source directory not found.");
         byte[] from = BsdPath.Name(source), to = BsdPath.Name(destination);
-        if (Bolt.Runtime.BsdStreamApi.MoveExclusive(&from[0], &to[0], 4u) != 0) // RENAME_EXCL
-            BsdPath.Fail(source, "Move directory", BsdPath.Error());
-#else
-        BsdNativeDirectoryOps.Move(source, destination);
-#endif
+        BsdPath.MoveEntry(&from[0], &to[0], source, destination, true);
     }
     DirectoryEntry[] Entries(string path) { return PosixDirectory.Entries(path); }
 }
 #endif
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/IO/BsdStreamFile.bolt", R"BOLT_LIB(#if (MacOS || FreeBSD) && (BoltStandaloneCore || (!BoltCppCompatibility && (X64 || ARM64 || RISCV64)))
+{"<bolt-stdlib>/System/IO/BsdStreamFile.bolt", R"BOLT_LIB(#if (MacOS || FreeBSD) && (BoltStandaloneCore || (X64 || ARM64 || RISCV64))
 import System
 import System.IO
 namespace Bolt.Runtime.IO;
@@ -3684,7 +3751,6 @@ public:
 #endif
         return fd;
     }
-#ifdef BoltStandaloneCore
     int Open(const string& path, FileMode mode, FileAccess access)
     {
         if (path == "" || path.Contains('\0')) throw ArgumentException("Invalid file path.");
@@ -3704,7 +3770,6 @@ public:
         if (mode == FileMode.Append) flags |= 8; // O_APPEND
         return OpenDescriptor(path, &name[0], flags, 438u); // 0666, subject to umask
     }
-#endif
 }
 #endif
 )BOLT_LIB"},
@@ -3886,7 +3951,7 @@ private:
 #else
                     const byte* data = Bolt.Runtime.NativeString.Bytes(lines[first], length);
 #endif
-                    if (length != 0ul) Bolt.Runtime.MemoryOps.Copy(&batch[offset], data, length);
+                    if (length != 0ul) StreamTransfer.Copy(&batch[offset], data, length);
                     offset += (int)length;
                     batch[offset++] = 10;
                     first++;
@@ -3906,7 +3971,7 @@ public:
     void Move(string source, string destination, bool overwrite = false) { Bolt.Runtime.IO.FileOps.Move(source, destination, overwrite); }
     long GetLength(string path)
     {
-#if (BoltStandaloneCore || !BoltCppCompatibility) && ((Windows && (BoltStandaloneCore || X64 || ARM64)) || ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)))
+#if Android || IOS || Web || (Windows && (BoltStandaloneCore || X64 || ARM64)) || ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
         FileHandle reader;
         reader.Open(path, FileMode.Open);
         try { return reader.Length(path); }
@@ -3919,9 +3984,9 @@ public:
     }
     byte[] ReadAllBytes(string path)
     {
-#ifdef B)BOLT_LIB"
-R"BOLT_LIB(oltStandaloneCore
-        byte[] bytes;
+#ifdef BoltStandaloneCore
+        byte[] b)BOLT_LIB"
+R"BOLT_LIB(ytes;
         ReadBytes(path, bytes);
         return bytes;
 #else
@@ -3975,39 +4040,6 @@ R"BOLT_LIB(oltStandaloneCore
     async Task<void> AppendAllTextAsync(string path, string text) { AppendAllText(path, text); }
     async Task<void> WriteAllBytesAsync(string path, byte[] bytes) { WriteAllBytes(path, bytes); }
 }
-)BOLT_LIB"},
-{"<bolt-stdlib>/System/IO/HostedBinaryReader.bolt", R"BOLT_LIB(#if !BoltStandaloneCore && !BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)
-import System
-import System.IO
-namespace Bolt.Runtime.IO;
-
-private static class HostedBinaryReader
-{
-private:
-    void AllocateBytes(byte[]& output, int count) { output = new byte[count]; }
-public:
-    void ReadBytes(BinaryReader& reader, int count, byte[]& output) {
-        AllocateBytes(output, count);
-        // The supported desktop targets are little endian. The existing reader
-        // primitives fill each word exactly, including across short stream reads.
-        byte* dest = &output[0];
-        int at = 0;
-        while (count - at >= 8) {
-            *((ulong*)&dest[at]) = reader.ReadUInt64();
-            at += 8;
-        }
-        if (count - at >= 4) {
-            *((uint*)&dest[at]) = reader.ReadUInt32();
-            at += 4;
-        }
-        if (count - at >= 2) {
-            *((ushort*)&dest[at]) = reader.ReadUInt16();
-            at += 2;
-        }
-        if (at < count) dest[at] = reader.ReadUInt8();
-    }
-}
-#endif
 )BOLT_LIB"},
 {"<bolt-stdlib>/System/IO/Path.bolt", R"BOLT_LIB(import System
 import System.Text
@@ -4414,13 +4446,145 @@ public:
     string ReadAllText(int maximumBytes = 16777216) { return string.FromUtf8(ReadAllBytes(maximumBytes)); }
 }
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/IO/PosixDirectory.bolt", R"BOLT_LIB(#if (Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64) && (BoltStandaloneCore || !BoltCppCompatibility)
+{"<bolt-stdlib>/System/IO/PortableDirectoryApi.bolt", R"BOLT_LIB(#if Android || IOS || Web
+import Bolt.Runtime.PortableFileApi
+namespace Bolt.Runtime.PortableDirectoryApi;
+
+[Header("bolt/detail/PosixDirectory.h"), Native("bolt_posix_directory_constants")]
+enum DirectoryConstants : int {
+    BOLT_FS_NAME_OFFSET, BOLT_FS_CWD, BOLT_FS_NOFOLLOW, BOLT_FS_REMOVE_DIR, BOLT_FS_OPEN_DIR, BOLT_FS_RESERVE_FILE,
+    BOLT_FS_COPY_SOURCE, BOLT_FS_COPY_DEST, BOLT_FS_EXCL, BOLT_FS_TYPE,
+    BOLT_FS_REGULAR, BOLT_FS_DIR, BOLT_FS_LINK, BOLT_FS_EXIST, BOLT_FS_NOT_DIR, BOLT_FS_LOOP,
+#ifdef Android
+    BOLT_FS_UNAVAILABLE, BOLT_FS_UNSUPPORTED, BOLT_FS_INVALID, BOLT_FS_RENAME_CALL, BOLT_FS_RENAME_EXCL
+#elif IOS
+    BOLT_FS_RENAME_EXCL
+#endif
+}
+
+[Header("bolt/detail/PosixDirectory.h"), Native("bolt_posix_file_stat_at")]
+extern "C" int InspectAt(int parent, byte* path, Status* status, int flags);
+#if Android
+[Header("unistd.h"), Native("syscall")]
+extern "C" long RenameWithoutReplacement(long syscallNumber, int fromFd, byte* from, int toFd, byte* to, uint flags);
+#endif
+#endif
+)BOLT_LIB"},
+{"<bolt-stdlib>/System/IO/PortableFileApi.bolt", R"BOLT_LIB(#if Android || IOS || Web
+namespace Bolt.Runtime.PortableFileApi;
+
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_constants")]
+enum Constants : int {
+    BOLT_FILE_READ, BOLT_FILE_CREATE, BOLT_FILE_APPEND, BOLT_FILE_EINTR,
+    BOLT_FILE_ENOENT, BOLT_FILE_EACCES, BOLT_FILE_EPERM
+}
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_status")]
+struct Status { public: long st_size; ulong st_dev, st_ino; uint st_mode; }
+
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_open")]
+extern "C" int Open(byte* path, int flags, uint permissions);
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_stat")]
+extern "C" int Inspect(int fd, Status* status);
+#if ARM32 || X86
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_read")]
+extern "C" int Read(int fd, byte* data, uint size);
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_write")]
+extern "C" int Write(int fd, const byte* data, uint size);
+#else
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_read")]
+extern "C" long Read(int fd, byte* data, ulong size);
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_write")]
+extern "C" long Write(int fd, const byte* data, ulong size);
+#endif
+#endif
+)BOLT_LIB"},
+{"<bolt-stdlib>/System/IO/PortableStreamApi.bolt", R"BOLT_LIB(#if Android || IOS || Web
+namespace Bolt.Runtime.PortableStreamApi;
+
+[Header("bolt/detail/PosixStream.h"), Native("bolt_posix_stream_constants")]
+enum Constants : int {
+    BOLT_STREAM_READ, BOLT_STREAM_WRITE, BOLT_STREAM_READ_WRITE, BOLT_STREAM_CREATE,
+    BOLT_STREAM_EXCLUSIVE, BOLT_STREAM_TRUNCATE, BOLT_STREAM_APPEND
+}
+[Header("bolt/detail/PosixStream.h"), Native("bolt_posix_stream_seek")]
+extern "C" long Seek(int descriptor, long offset, int origin);
+[Header("bolt/detail/PosixStream.h"), Native("bolt_posix_stream_resize")]
+extern "C" int Resize(int descriptor, long length);
+#endif
+)BOLT_LIB"},
+{"<bolt-stdlib>/System/IO/PortableStreamFile.bolt", R"BOLT_LIB(#if Android || IOS || Web
+import System
+import System.IO
+namespace Bolt.Runtime.IO;
+
+static class PortableStreamFile
+{
+    void FailOpen(const string& path, int code) {
+        string message = "Open '" + path + "': OS error " + (string)code;
+        if (code == (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_ENOENT) throw FileNotFoundException(message);
+        if (code == (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_EACCES ||
+            code == (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_EPERM) throw UnauthorizedAccessException(message);
+        throw IOException(message);
+    }
+public:
+    bool Interrupted() {
+        return Bolt.Runtime.SystemCalls.Error() == (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_EINTR;
+    }
+    int Open(const string& path, FileMode mode, FileAccess access) {
+        if (path == "" || path.Contains('\0')) throw ArgumentException("Invalid file path.");
+        byte[] name = (path + "\0").ToUtf8();
+        int flags = access == FileAccess.Read ? (int)Bolt.Runtime.PortableStreamApi.Constants.BOLT_STREAM_READ :
+                    access == FileAccess.Write ? (int)Bolt.Runtime.PortableStreamApi.Constants.BOLT_STREAM_WRITE :
+                                                 (int)Bolt.Runtime.PortableStreamApi.Constants.BOLT_STREAM_READ_WRITE;
+        if (mode == FileMode.CreateNew || mode == FileMode.Create || mode == FileMode.OpenOrCreate || mode == FileMode.Append)
+            flags |= (int)Bolt.Runtime.PortableStreamApi.Constants.BOLT_STREAM_CREATE;
+        if (mode == FileMode.CreateNew) flags |= (int)Bolt.Runtime.PortableStreamApi.Constants.BOLT_STREAM_EXCLUSIVE;
+        if (mode == FileMode.Create || mode == FileMode.Truncate) flags |= (int)Bolt.Runtime.PortableStreamApi.Constants.BOLT_STREAM_TRUNCATE;
+        if (mode == FileMode.Append) flags |= (int)Bolt.Runtime.PortableStreamApi.Constants.BOLT_STREAM_APPEND;
+        int fd = -1;
+        while (fd < 0) {
+            fd = Bolt.Runtime.PortableFileApi.Open(&name[0], flags, 438u);
+            if (fd < 0) {
+                int error = Bolt.Runtime.SystemCalls.Error();
+                if (error != (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_EINTR) FailOpen(path, error);
+            }
+        }
+        return fd;
+    }
+    long Length(int descriptor) {
+        Bolt.Runtime.PortableFileApi.Status status;
+        while (Bolt.Runtime.PortableFileApi.Inspect(descriptor, &status) != 0)
+            if (!Interrupted()) throw IOException("Cannot read file length.");
+        return status.st_size;
+    }
+    long Seek(int descriptor, long offset, int origin) {
+        long result = -1l;
+        while (result < 0l) {
+            result = Bolt.Runtime.PortableStreamApi.Seek(descriptor, offset, origin);
+            if (result < 0l && !Interrupted()) throw IOException("Cannot seek file stream.");
+        }
+        return result;
+    }
+    void Resize(int descriptor, long length) {
+        while (Bolt.Runtime.PortableStreamApi.Resize(descriptor, length) != 0)
+            if (!Interrupted()) throw IOException("Cannot resize file.");
+    }
+}
+#endif
+)BOLT_LIB"},
+{"<bolt-stdlib>/System/IO/PosixDirectory.bolt", R"BOLT_LIB(#if ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
+#if Android || IOS || Web
+#define BoltPortableDirectory
+import Bolt.Runtime.PortableFileApi
+import Bolt.Runtime.PortableDirectoryApi
+#endif
 import System
 import System.IO
 import System.Collections.Generic
 import Bolt.Runtime
 namespace Bolt.Runtime.IO;
 
+#ifndef BoltPortableDirectory
 // readdir owns this record until the next call on the same directory stream.
 struct PosixDirectoryRecord
 {
@@ -4451,6 +4615,8 @@ public:
     }
 }
 
+#endif
+
 static class PosixDirectory
 {
 private:
@@ -4479,7 +4645,9 @@ private:
         return prefix.EndsWith("/") ? prefix : prefix + "/";
     }
     int Next(void* stream, byte*& name, ulong& length) {
-#ifdef Linux
+#ifdef BoltPortableDirectory
+        int* error = Bolt.Runtime.Threading.Errno();
+#elif Linux
         int* error = Bolt.Runtime.Linux.ErrnoLocation();
 #else
         int* error = Bolt.Runtime.MacOS.ErrnoLocation();
@@ -4487,14 +4655,25 @@ private:
         name = null;
         while (true) {
             *error = 0;
+#ifdef BoltPortableDirectory
+            byte* record = (byte*)Bolt.Runtime.PosixDirectoryApi.NextEntry(stream);
+#else
             PosixDirectoryRecord* record = (PosixDirectoryRecord*)Bolt.Runtime.PosixDirectoryApi.NextEntry(stream);
+#endif
             if (record == null) {
                 int code = *error;
-                if (code == 4) continue;
+                if (PosixErrors.Interrupted(code)) continue;
                 return code;
             }
+#ifdef BoltPortableDirectory
+            // d_name is a NUL-terminated array inside the SDK's dirent.
+            byte* bytes = &record[(int)DirectoryConstants.BOLT_FS_NAME_OFFSET];
+            length = 0ul;
+            while (bytes[length] != 0) length++;
+#else
             byte* bytes = &record->FirstNameByte;
             length = record->Length();
+#endif
             if (bytes[0] == 46 && (length == 1ul || (length == 2ul && bytes[1] == 46))) continue;
             name = bytes;
             break;
@@ -4504,7 +4683,9 @@ private:
     // fdopendir takes ownership of the descriptor on success. Keep the
     // stream open until the parent has verified and removed this entry.
     int OpenAt(int parent, byte* name, int& fd, void*& stream) {
-#ifdef Linux
+#ifdef BoltPortableDirectory
+        fd = Bolt.Runtime.PosixDirectoryApi.OpenDirectoryAt(parent, name, (int)DirectoryConstants.BOLT_FS_OPEN_DIR);
+#elif Linux
 #ifdef ARM64
         int flags = 524288 | 16384 | 32768;
 #else
@@ -4519,7 +4700,8 @@ private:
         // The flags above are O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW.
         if (fd < 0) return SystemCalls.Error();
         stream = Bolt.Runtime.PosixDirectoryApi.FromDescriptor(fd);
-        if (stream != null) return 0;
+        if (stream != null) retu)BOLT_LIB"
+R"BOLT_LIB(rn 0;
         int error = SystemCalls.Error();
         Bolt.Runtime.StandalonePosix.CloseDescriptor(fd);
         return error;
@@ -4529,15 +4711,16 @@ private:
         int error = PosixFileStatus.ReadAt(parent, name, false, current);
         if (error != 0) Fail(path, "Inspect directory", error);
         if (!opened.SameFile(current)) throw IOException("Directory entry changed during recursive deletion: " + path);
-#ifdef Linux
+#ifdef BoltPortableDirectory
+        int removeDirectory = (int)DirectoryConstants.BOLT_FS_REMOVE_DIR;
+#elif Linux
         int removeDirectory = 512; // AT_REMOVEDIR
 #elif MacOS
         int removeDirectory = 128;
 #else
         int removeDirectory = 2048;
 #endif
-        if (Bolt.Runtime.PosixDirectoryApi.RemoveAt(parent, name, removeDirectory) != 0) Fail(path, "Remove direct)BOLT_LIB"
-R"BOLT_LIB(ory", SystemCalls.Error());
+        if (Bolt.Runtime.PosixDirectoryApi.RemoveAt(parent, name, removeDirectory) != 0) Fail(path, "Remove directory", SystemCalls.Error());
     }
     void RemoveContents(int fd, void* directory, const string& path) {
         string prefix = Prefix(path);
@@ -4581,7 +4764,9 @@ public:
         void* stream = null;
         int error = OpenAt(parent, &name[0], fd, stream);
         if (error != 0) {
-#ifdef Linux
+#ifdef BoltPortableDirectory
+            bool refusedLink = error == (int)DirectoryConstants.BOLT_FS_LOOP;
+#elif Linux
             bool refusedLink = error == 40; // ELOOP
 #elif FreeBSD
             // openat(O_NOFOLLOW) reports EMLINK for a final symbolic link.
@@ -4589,7 +4774,7 @@ public:
 #else
             bool refusedLink = error == 62; // ELOOP
 #endif
-            if (refusedLink || error == 20) {
+            if (refusedLink || PosixErrors.NotDirectory(error)) {
                 if (Bolt.Runtime.PosixDirectoryApi.RemoveAt(parent, &name[0], 0) == 0) return;
                 error = SystemCalls.Error();
             }
@@ -4604,12 +4789,13 @@ public:
         } finally { Bolt.Runtime.PosixDirectoryApi.CloseDirectory(stream); }
     }
     DirectoryEntry[] Entries(string path) {
-        byte[] name = Name(path);
+        byte[] name = Name(pa)BOLT_LIB"
+R"BOLT_LIB(th);
         string prefix = Prefix(path);
         void* directory = Bolt.Runtime.PosixDirectoryApi.OpenDirectory(&name[0]);
         if (directory == null) {
             int error = SystemCalls.Error();
-            if (error == 20) throw DirectoryNotFoundException("Not a directory: " + path);
+            if (PosixErrors.NotDirectory(error)) throw DirectoryNotFoundException("Not a directory: " + path);
             Fail(path, "List directory", error);
         }
         List<DirectoryEntry> entries;
@@ -4625,13 +4811,12 @@ public:
                 DirectoryEntry entry;
                 entry.Path = prefix + NativeString.FromUtf8(filename, length);
                 PosixFileStatus status;
-                code = PosixF)BOLT_LIB"
-R"BOLT_LIB(ileStatus.ReadAt(fd, filename, false, status);
+                code = PosixFileStatus.ReadAt(fd, filename, false, status);
                 if (code != 0) Fail(entry.Path, "Inspect entry", code);
                 entry.IsLink = status.Kind == 40960u;
                 if (entry.IsLink) {
                     code = PosixFileStatus.ReadAt(fd, filename, true, status);
-                    if (code != 0 && code != 2 && code != 20) Fail(entry.Path, "Inspect link", code);
+                    if (code != 0 && !PosixErrors.Missing(code) && !PosixErrors.NotDirectory(code)) Fail(entry.Path, "Inspect link", code);
                 }
                 entry.IsDirectory = code == 0 && status.Kind == 16384u;
                 entry.IsFile = code == 0 && status.Kind == 32768u;
@@ -4643,7 +4828,7 @@ R"BOLT_LIB(ileStatus.ReadAt(fd, filename, false, status);
 }
 #endif
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/IO/PosixDirectoryApi.bolt", R"BOLT_LIB(#if (Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64) && (BoltStandaloneCore || !BoltCppCompatibility)
+{"<bolt-stdlib>/System/IO/PosixDirectoryApi.bolt", R"BOLT_LIB(#if ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
 namespace Bolt.Runtime.PosixDirectoryApi;
 #if MacOS && X64
 [Header("dirent.h"), Native("opendir$INODE64")]
@@ -4656,7 +4841,7 @@ extern "C" void* OpenDirectory(byte* path);
 #else
 [Header("dirent.h"), Native("readdir")]
 #endif
-extern "C" byte* NextEntry(void* directory);
+extern "C" void* NextEntry(void* directory);
 [Header("dirent.h"), Native("closedir")]
 extern "C" int CloseDirectory(void* directory);
 [Header("dirent.h"), Native("dirfd")]
@@ -4669,14 +4854,50 @@ extern "C" int DirectoryDescriptor(void* directory);
 extern "C" void* FromDescriptor(int fd);
 #ifndef Linux
 // No creation flags are passed. The openat mode variadic argument is absent.
+#if Android || IOS || Web
+[Header("bolt/detail/PosixDirectory.h"), Native("bolt_posix_open_directory_at")]
+#else
 [Header("fcntl.h"), Native("openat")]
+#endif
 extern "C" int OpenDirectoryAt(int fd, byte* name, int flags);
 #endif
 [Header("unistd.h"), Native("unlinkat")]
 extern "C" int RemoveAt(int fd, byte* name, int flags);
 #endif
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/IO/PosixFileCopy.bolt", R"BOLT_LIB(#if (Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64) && (BoltStandaloneCore || !BoltCppCompatibility)
+{"<bolt-stdlib>/System/IO/PosixErrors.bolt", R"BOLT_LIB(#if ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
+#if Android || IOS || Web
+import Bolt.Runtime.PortableFileApi
+import Bolt.Runtime.PortableDirectoryApi
+#endif
+namespace Bolt.Runtime.IO;
+
+// Emscripten uses WASI error numbers. Read those and the mobile targets'
+// values from their actual C headers when exporting these operations.
+static class PosixErrors {
+public:
+#if Android || IOS || Web
+    bool Missing(int error) { return error == (int)Constants.BOLT_FILE_ENOENT; }
+    bool Denied(int error) { return error == (int)Constants.BOLT_FILE_EPERM || error == (int)Constants.BOLT_FILE_EACCES; }
+    bool Interrupted(int error) { return error == (int)Constants.BOLT_FILE_EINTR; }
+    bool Exists(int error) { return error == (int)DirectoryConstants.BOLT_FS_EXIST; }
+    bool NotDirectory(int error) { return error == (int)DirectoryConstants.BOLT_FS_NOT_DIR; }
+#else
+    bool Missing(int error) { return error == 2; }
+    bool Denied(int error) { return error == 1 || error == 13; }
+    bool Interrupted(int error) { return error == 4; }
+    bool Exists(int error) { return error == 17; }
+    bool NotDirectory(int error) { return error == 20; }
+#endif
+}
+#endif
+)BOLT_LIB"},
+{"<bolt-stdlib>/System/IO/PosixFileCopy.bolt", R"BOLT_LIB(#if ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
+#if Android || IOS || Web
+#define BoltPortableCopy
+import Bolt.Runtime.PortableFileApi
+import Bolt.Runtime.PortableDirectoryApi
+#endif
 import System
 import Bolt.Runtime
 namespace Bolt.Runtime.IO;
@@ -4701,7 +4922,17 @@ private:
     int Open(const string& path, byte* name, bool destination, bool overwrite, uint mode) {
         // Do not block on a FIFO. Open a destination without O_TRUNC until
         // fstat has ruled out special files and aliases of the same inode.
-#ifdef Linux
+#ifdef BoltPortableCopy
+        int flags = destination ? (int)DirectoryConstants.BOLT_FS_COPY_DEST : (int)DirectoryConstants.BOLT_FS_COPY_SOURCE;
+        if (destination && !overwrite) flags |= (int)DirectoryConstants.BOLT_FS_EXCL;
+        while (true) {
+            int fd = Bolt.Runtime.PortableFileApi.Open(name, flags, mode);
+            if (fd >= 0) return fd;
+            int error = SystemCalls.Error();
+            if (!PosixErrors.Interrupted(error)) Fail(path, error);
+        }
+        return -1;
+#elif Linux
         int flags = 524288 | 2048; // O_CLOEXEC | O_NONBLOCK
         if (destination) {
             flags |= 1 | 64; // O_WRONLY | O_CREAT
@@ -4732,7 +4963,9 @@ private:
     void Transfer(int input, int output, const string& source, const string& destination) {
         byte[] chunk = new byte[65536];
         while (true) {
-#ifdef Linux
+#ifdef BoltPortableCopy
+            long count = Bolt.Runtime.PortableFileApi.Read(input, &chunk[0], 65536u);
+#elif Linux
             long count = Bolt.Runtime.Linux.Read(input, &chunk[0], 65536ul);
 #else
             long count = Bolt.Runtime.MacOS.Read(input, &chunk[0], 65536ul);
@@ -4740,19 +4973,21 @@ private:
             if (count == 0l) break;
             if (count < 0l) {
                 int error = SystemCalls.Error();
-                if (error == 4) continue;
+                if (PosixErrors.Interrupted(error)) continue;
                 Fail(source, error);
             }
             int offset = 0;
             while (offset < count) {
-#ifdef Linux
+#ifdef BoltPortableCopy
+                long n = Bolt.Runtime.PortableFileApi.Write(output, &chunk[offset], (uint)(count - offset));
+#elif Linux
                 long n = Bolt.Runtime.Linux.Write(output, &chunk[offset], (ulong)(count - offset));
 #else
                 long n = Bolt.Runtime.MacOS.Write(output, &chunk[offset], (ulong)(count - offset));
 #endif
                 if (n < 0l) {
                     int error = SystemCalls.Error();
-                    if (error == 4) continue;
+                    if (PosixErrors.Interrupted(error)) continue;
                     Fail(destination, error);
                 }
                 if (n == 0l) throw IOException("Write made no progress.");
@@ -4768,7 +5003,8 @@ public:
             PosixFileStatus src, dst;
             int code = PosixFileStatus.Read(input, src);
             if (code != 0) Fail(source, code);
-            if (src.Kind != 32768u) throw IOException("Source is not a regular file.");
+            if (src.Kind != 32768u) throw IOException()BOLT_LIB"
+R"BOLT_LIB("Source is not a regular file.");
             int output = Open(destination, &to[0], true, overwrite, src.Permissions & 511u);
             try {
                 code = PosixFileStatus.Read(output, dst);
@@ -4783,8 +5019,7 @@ public:
 #ifdef Linux
                 if (Bolt.Runtime.LinuxFile.Permissions(output, src.Permissions) != 0) Fail(destination, SystemCalls.Error());
 #else
-                if (Bolt.Runtime.BsdStreamApi.SetPermissions(output, (ushort)s)BOLT_LIB"
-R"BOLT_LIB(rc.Permissions) != 0)
+                if (Bolt.Runtime.BsdStreamApi.SetPermissions(output, (ushort)src.Permissions) != 0)
                     Fail(destination, SystemCalls.Error());
 #endif
             } finally {
@@ -4795,7 +5030,7 @@ R"BOLT_LIB(rc.Permissions) != 0)
 }
 #endif
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/IO/PosixFileStatus.bolt", R"BOLT_LIB(#if (BoltStandaloneCore && (MacOS || FreeBSD)) || ((BoltStandaloneCore || !BoltCppCompatibility) && (Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
+{"<bolt-stdlib>/System/IO/PosixFileStatus.bolt", R"BOLT_LIB(#if (BoltStandaloneCore && (MacOS || FreeBSD)) || ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 import System
 namespace Bolt.Runtime.IO;
 
@@ -4898,20 +5133,119 @@ public:
         return 0;
     }
 }
+#elif Android || IOS || Web
+import Bolt.Runtime.PortableFileApi
+import Bolt.Runtime.PortableDirectoryApi
+namespace Bolt.Runtime.IO;
+
+struct PosixFileStatus {
+    ulong device, inode;
+    uint mode;
+    void Assign(const Status& value) {
+        device = (ulong)value.st_dev; inode = (ulong)value.st_ino; mode = (uint)value.st_mode;
+    }
+public:
+    uint Kind { get {
+        uint kind = mode & (uint)DirectoryConstants.BOLT_FS_TYPE;
+        if (kind == (uint)DirectoryConstants.BOLT_FS_REGULAR) return 32768u;
+        if (kind == (uint)DirectoryConstants.BOLT_FS_DIR) return 16384u;
+        if (kind == (uint)DirectoryConstants.BOLT_FS_LINK) return 40960u;
+        return 0u;
+    } }
+    uint Permissions => mode & 4095u;
+    [ReadOnly] bool SameFile(const PosixFileStatus& other) { return device == other.device && inode == other.inode; }
+    static int CurrentDirectoryFd() { return (int)DirectoryConstants.BOLT_FS_CWD; }
+    static int Read(int fd, PosixFileStatus& status) {
+        Status raw;
+        while (Bolt.Runtime.PortableFileApi.Inspect(fd, &raw) != 0) {
+            int error = Bolt.Runtime.SystemCalls.Error();
+            if (error != (int)Constants.BOLT_FILE_EINTR) return error;
+        }
+        status.Assign(raw); return 0;
+    }
+    static int ReadAt(int fd, byt)BOLT_LIB"
+R"BOLT_LIB(e* name, bool follow, PosixFileStatus& status) {
+        Status raw;
+        while (Bolt.Runtime.PortableDirectoryApi.InspectAt(fd, name, &raw, follow ? 0 : (int)DirectoryConstants.BOLT_FS_NOFOLLOW) != 0) {
+            int error = Bolt.Runtime.SystemCalls.Error();
+            if (error != (int)Constants.BOLT_FILE_EINTR) return error;
+        }
+        status.Assign(raw); return 0;
+    }
+}
 #endif
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/IO/StandaloneReaders.bolt", R"BOLT_LIB(#if BoltStandaloneCore && (Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64)))
+{"<bolt-stdlib>/System/IO/StandaloneReaders.bolt", R"BOLT_LIB(#if (BoltStandaloneCore && (Windows || MacOS || FreeBSD)) || ((Windows || MacOS || FreeBSD || Linux) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
 import Type
 import System
-import System.Collections.Generic
 import System.Memory
 import Bolt.Runtime.IO
 namespace System.IO;
+
+// A hosted StreamReader exposes the bytes read from the stream; callers that
+// require validated text can use string.FromUtf8. Standalone readers validate
+// at the point of reading, as before.
+static class ReaderText {
+public:
+    string FromBytes(byte* data, ulong length) {
+        if (length == 0ul) return "";
+#ifdef BoltStandaloneCore
+        if (Bolt.Runtime.StandaloneCore.ScalarCount(data, length) == ulong.MaxValue)
+            throw FormatException("Invalid UTF-8 sequence.");
+#endif
+        return Bolt.Runtime.NativeString.FromUtf8(data, length);
+    }
+    string ReadRest(StreamView& view, byte[]& buffer, int start, int buffered) {
+        ReaderTextBuffer text;
+        try {
+            if (buffered > 0) text.Append(&buffer[start], buffered);
+            while (true) {
+                int count = view.Read(buffer);
+                if (count == 0) break;
+                text.Append(&buffer[0], count);
+            }
+            return text.Finish();
+        } finally { text.Free(); }
+    }
+}
+
+// A line or whole-file string can exceed the byte-array limit. Keep partial
+// UTF-8 scalars intact until the final native string is materialized.
+struct ReaderTextBuffer {
+    byte* data;
+    ulong length, capacity;
+public:
+    void Append(byte* source, int count) {
+        if (count == 0) return;
+        ulong maximum = sizeof(void*) == 4 ? (ulong)uint.MaxValue : ulong.MaxValue;
+        if ((ulong)count > maximum - length) throw OutOfMemoryException("Text exceeds available address space.");
+        ulong needed = length + (ulong)count;
+        if (needed > capacity) {
+            ulong next = capacity <= maximum / 2ul ? capacity * 2ul : needed;
+            if (next < needed) next = needed;
+            byte* grown = Bolt.Runtime.ResourceStorage.Allocate(next);
+            if (grown == null && next > needed) {
+                next = needed;
+                grown = Bolt.Runtime.ResourceStorage.Allocate(next);
+            }
+            if (grown == null) throw OutOfMemoryException("Cannot grow stream text buffer.");
+            StreamTransfer.Copy(grown, data, length);
+            Bolt.Runtime.ResourceStorage.Free(data);
+            data = grown;
+            capacity = next;
+        }
+        StreamTransfer.Copy(&data[length], source, (ulong)count);
+        length = needed;
+    }
+    string Finish() { return ReaderText.FromBytes(data, length); }
+    void Free() { Bolt.Runtime.ResourceStorage.Free(data); }
+}
 
 // A reader that opened its own file can read ahead. Its copies must consume
 // the same buffered bytes because they share the underlying file position.
 class FileReadBuffer
 {
+    StreamHandle gate;
     byte[] data = new byte[8192];
     int start, end;
     int ScanLine(byte* bytes) {
@@ -4921,17 +5255,16 @@ class FileReadBuffer
     }
     void ConsumeNewline(StreamView& view) {
         byte terminator = data[start++];
-        if (terminator == 13 && Available(view) && data[start] == 10) start++;
+        if (terminator == 13 && AvailableUnlocked(view) && data[start] == 10) start++;
     }
-public:
-    bool Available(StreamView& view) {
+    bool AvailableUnlocked(StreamView& view) {
         if (start < end) return true;
         end = view.Read(data);
         start = 0;
         return end != 0;
     }
-    string ReadLine(StreamView& view) {
-        if (!Available(view)) return "";
+    string LineUnlocked(StreamView& view) {
+        if (!AvailableUnlocked(view)) return "";
         byte* bytes = &data[0];
         int begin = start;
         start = ScanLine(bytes);
@@ -4940,31 +5273,39 @@ public:
             byte terminator = bytes[start++];
             if (terminator == 13 && bytes[start] == 10) start++;
             if (length == 0) return "";
-            byte* segment = &bytes[begin];
-            if (Bolt.Runtime.StandaloneCore.ScalarCount(segment, (ulong)length) == ulong.MaxValue)
-                throw FormatException("Invalid UTF-8 sequence.");
-            return Bolt.Runtime.NativeString.FromUtf8(segment, (ulong)length);
+            return ReaderText.FromBytes(&bytes[begin], (ulong)length);
         }
         // A refill can overwrite a partial line or the bytes before a trailing CR.
-        List<byte> line;
-        line.AddRange(data, begin, length);
-        while (start == end && Available(view)) {
-            start = ScanLine(&data[0]);
-            line.AddRange(data, 0, start);
-        }
-        if (start < end) ConsumeNewline(view);
-        return string.FromUtf8(line.ToArray());
+        ReaderTextBuffer line;
+        try {
+  )BOLT_LIB"
+R"BOLT_LIB(          line.Append(&bytes[begin], length);
+            while (start == end && AvailableUnlocked(view)) {
+                start = ScanLine(&data[0]);
+                line.Append(&data[0], start);
+            }
+            if (start < end) ConsumeNewline(view);
+            return line.Finish();
+        } finally { line.Free(); }
+    }
+    string RestUnlocked(StreamView& view) {
+        int begin = start;
+        start = end;
+        return ReaderText.ReadRest(view, data, begin, end - begin);
+    }
+public:
+    FileReadBuffer() { gate.Initialize(); }
+    bool Available(StreamView& view) {
+        StreamLifetime.Lock(gate.State);
+        try { return AvailableUnlocked(view); } finally { StreamLifetime.Unlock(gate.State); }
+    }
+    string ReadLine(StreamView& view) {
+        StreamLifetime.Lock(gate.State);
+        try { return LineUnlocked(view); } finally { StreamLifetime.Unlock(gate.State); }
     }
     string ReadToEnd(StreamView& view) {
-        if (start == end) return string.FromUtf8(view.ReadAllBytes());
-        byte[] tail = view.ReadAllBytes();
-        int buffered = end - start;
-        if (tail.Length > int.MaxValue - buffered) throw IOException("Stream exceeds the byte-array length limit.");
-        byte[] result = new byte[buffered + tail.Length];
-        Bolt.Runtime.MemoryOps.Copy(&result[0], &data[start], (ulong)buffered);
-        if (tail.Length != 0) Bolt.Runtime.MemoryOps.Copy(&result[buffered], &tail[0], (ulong)tail.Length);
-        start = end;
-        return string.FromUtf8(result);
+        StreamLifetime.Lock(gate.State);
+        try { return RestUnlocked(view); } finally { StreamLifetime.Unlock(gate.State); }
     }
 }
 
@@ -4996,25 +5337,28 @@ public:
     string ReadLine() {
         Check();
         if (readAhead.HasValue) return readAhead.Get().ReadLine(view);
-        List<byte> bytes;
-        while (true) {
-            int next = ReadNext();
-            if (next < 0 || next == 10) break;
-            if (next == 13) { next = ReadNext(); if (next != 10) pending = next; break; }
-            bytes.Add((byte)next);
-        }
-        return string.FromUtf8(bytes.ToArray());
+        byte[] buffer = new byte[8192];
+        int used = 0;
+        ReaderTextBuffer line;
+        try {
+            while (true) {
+                int next = ReadNext();
+                if (next < 0 || next == 10) break;
+                if (next == 13) { next = ReadNext(); if (next != 10) pending = next; break; }
+                buffer[used++] = (byte)next;
+                if (used == buffer.Length) { line.Append(&buffer[0], used); used = 0; }
+            }
+            line.Append(&buffer[0], used);
+            return line.Finish();
+        } finally { line.Free(); }
     }
     string ReadToEnd() {
         Check();
-      )BOLT_LIB"
-R"BOLT_LIB(  if (readAhead.HasValue) return readAhead.Get().ReadToEnd(view);
-        byte[] tail = view.ReadAllBytes();
-        if (pending < 0) return string.FromUtf8(tail);
-        byte[] bytes = new byte[tail.Length + 1];
-        bytes[0] = (byte)pending; pending = -1;
-        for (int i = 0; i < tail.Length; i++) bytes[i+1] = tail[i];
-        return string.FromUtf8(bytes);
+        if (readAhead.HasValue) return readAhead.Get().ReadToEnd(view);
+        byte[] buffer = new byte[8192];
+        int buffered = 0;
+        if (pending >= 0) { buffer[0] = (byte)pending; buffered = 1; pending = -1; }
+        return ReaderText.ReadRest(view, buffer, 0, buffered);
     }
     void Close() {
         if (closed) return;
@@ -5049,7 +5393,11 @@ public:
             view.WriteScalar((byte*)&value, (int)sizeof(T));
         } elif (kind == 2) {
             string text = *((string*)&value);
-            Write<uint>((uint)text.ByteLength);
+            ulong length = 0ul;
+            Bo)BOLT_LIB"
+R"BOLT_LIB(lt.Runtime.TypedMemory.TextData(text, length);
+            if (length > (ulong)uint.MaxValue) throw OverflowException("Binary string length exceeds its 32-bit prefix.");
+            Write<uint>((uint)length);
             view.WriteText(text);
         } elif (kind == 3) { view.Write(*((byte[]*)&value)); }
         else throw NotSupportedException("Unsupported binary value type.");
@@ -5090,11 +5438,20 @@ public:
                 uint scalar = *((uint*)bytes);
                 if (scalar > 1114111u || (scalar >= 55296u && scalar <= 57343u)) throw FormatException("Invalid binary Unicode scalar.");
             }
-            Bolt.Runtime.MemoryOps.Copy((byte*)&result, bytes, (ulong)sizeof(T));
+            StreamTransfer.Copy((byte*)&result, bytes, (ulong)sizeof(T));
         } elif (kind == 2) {
             uint length = Read<uint>();
             if (length > 67108864u) throw IOException("Binary string exceeds 64 MiB.");
-            *((string*)&result) = string.FromUtf8(ReadBytes((int)length));
+            byte[] bytes = ReadBytes((int)length);
+#ifdef BoltStandaloneCore
+            *((string*)&result) = string.FromUtf8(bytes);
+#else
+            string text = bytes.Length == 0 ? "" : ReaderText.FromBytes(&bytes[0], (ulong)bytes.Length);
+            // Length validates the entire native representation and reports the
+            // same decoding error as the former hosted binary reader.
+            int count = text.Length;
+            *((string*)&result) = text;
+#endif
         } else throw NotSupportedException("Unsupported binary value type.");
         return result;
     }
@@ -5110,13 +5467,15 @@ public:
     bool ReadBool() { return Read<bool>(); }
     char ReadChar() { return Read<char>(); }
     float ReadFloat() { return Read<float>(); }
-    double ReadDouble() { ret)BOLT_LIB"
-R"BOLT_LIB(urn Read<double>(); }
+    double ReadDouble() { return Read<double>(); }
     string ReadString() { return Read<string>(); }
 }
 #endif
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/IO/StandaloneStreams.bolt", R"BOLT_LIB(#if BoltStandaloneCore && (Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64)))
+{"<bolt-stdlib>/System/IO/StandaloneStreams.bolt", R"BOLT_LIB(#if (BoltStandaloneCore && (Windows || MacOS || FreeBSD)) || ((Windows || MacOS || FreeBSD || Linux) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
+#if Android || IOS || Web
+#define BoltPortableStream
+#endif
 import System
 import Bolt.Runtime
 import Bolt.Runtime.IO
@@ -5152,6 +5511,8 @@ protected:
         uint creation = m == 6 ? 4u : (uint)m;
         s->Handle = Bolt.Runtime.StandaloneWindows.OpenFile((ushort*)&name[0], rights, 3u, null, creation, 128u, null);
         if (*((long*)&s->Handle) == -1l) WindowsPath.Fail(Bolt.Runtime.Windows.GetLastError(), "Open", path);
+#elif BoltPortableStream
+        s->Descriptor = PortableStreamFile.Open(path, mode, access);
 #elif MacOS || FreeBSD
         s->Descriptor = BsdStreamFile.Open(path, mode, access);
 #else
@@ -5161,8 +5522,12 @@ protected:
         if (m == 1) flags |= 128;
         if (m == 2 || m == 5) flags |= 512;
         if (m == 6) flags |= 1024;
-        s->Descriptor = Bolt.Runtime.LinuxFile.OpenAt(-100, &name[0], flags, 438u);
-        if (s->Descriptor < 0) LinuxPath.Fail(path, LinuxPath.Error());
+        while (true) {
+            s->Descriptor = Bolt.Runtime.LinuxFile.OpenAt(-100, &name[0], flags, 438u);
+            if (s->Descriptor >= 0) break;
+            int error = LinuxPath.Error();
+            if (error != 4) LinuxPath.Fail(path, error);
+        }
 #endif
         s->File = true;
         if (s->Append) s->Cursor = FileSeek(0l, 2);
@@ -5170,9 +5535,12 @@ protected:
     byte[] Snapshot()
     {
         StreamState* s = resource.State;
-        byte[] result = new byte[(int)s->Size];
-        if (s->Size > 0l) MemoryOps.Copy(&result[0], s->Data, (ulong)s->Size);
-        return result;
+        StreamLifetime.Lock(s);
+        try {
+            byte[] result = new byte[(int)s->Size];
+            if (s->Size > 0l) StreamTransfer.Copy(&result[0], s->Data, (ulong)s->Size);
+            return result;
+        } finally { StreamLifetime.Unlock(s); }
     }
 private:
     void RequireOpen()
@@ -5186,10 +5554,10 @@ private:
         if (size > int.MaxValue) throw IOException("Memory stream exceeds the array size limit.");
         long capacity = s->Capacity * 2l;
         if (capacity < size || capacity > int.MaxValue) capacity = size;
-        byte* data = StandaloneCore.Allocate((ulong)capacity);
+        byte* data = ResourceStorage.Allocate((ulong)capacity);
         if (data == null) throw OutOfMemoryException("Cannot grow memory stream.");
-        MemoryOps.Copy(data, s->Data, (ulong)s->Size);
-        StandaloneCore.Free(s->Data);
+        StreamTransfer.Copy(data, s->Data, (ulong)s->Size);
+        ResourceStorage.Free(s->Data);
         s->Data = data;
         s->Capacity = capacity;
     }
@@ -5204,8 +5572,11 @@ private:
     {
 #ifdef Windows
         long pos = 0l;
-        if (Bolt.Runtime.StandaloneWindows.PositionFile(resource.State->Handle, offset, &pos, (uint)origin) == 0)
+        if (Bolt.Runtime.StandaloneWindows.PositionFile(resource.State->Handl)BOLT_LIB"
+R"BOLT_LIB(e, offset, &pos, (uint)origin) == 0)
             throw IOException("Cannot seek file stream.");
+#elif BoltPortableStream
+        long pos = PortableStreamFile.Seek(resource.State->Descriptor, offset, origin);
 #else
         long pos = Bolt.Runtime.StandalonePosix.Seek(resource.State->Descriptor, offset, origin);
         if (pos < 0l) throw IOException("Cannot seek file stream.");
@@ -5216,10 +5587,11 @@ private:
     {
 #ifdef Windows
         long length = 0l;
-        if (Bolt.Runtime.StandaloneWindows.FileSize(resource.State->H)BOLT_LIB"
-R"BOLT_LIB(andle, (Bolt.Runtime.Windows.LargeInteger*)&length) == 0)
+        if (Bolt.Runtime.StandaloneWindows.FileSize(resource.State->Handle, (Bolt.Runtime.Windows.LargeInteger*)&length) == 0)
             throw IOException("Cannot read file length.");
         return length;
+#elif BoltPortableStream
+        return PortableStreamFile.Length(resource.State->Descriptor);
 #else
         PosixFileStatus status;
         if (PosixFileStatus.Read(resource.State->Descriptor, status) != 0) throw IOException("Cannot read file length.");
@@ -5227,17 +5599,54 @@ R"BOLT_LIB(andle, (Bolt.Runtime.Windows.LargeInteger*)&length) == 0)
 #endif
     }
 #ifndef Windows
-    int FileError()
+    bool Interrupted()
     {
-#ifdef Linux
-        return LinuxPath.Error();
+#ifdef BoltPortableStream
+        return PortableStreamFile.Interrupted();
+#elif Linux
+        return LinuxPath.Error() == 4;
 #else
-        return *Bolt.Runtime.MacOS.ErrnoLocation();
+        return *Bolt.Runtime.MacOS.ErrnoLocation() == 4;
 #endif
     }
 #endif
 protected:
     int ReadRaw(byte* buffer, int count)
+    {
+        StreamState* state = resource.State;
+        StreamLifetime.Lock(state);
+        try { return ReadUnlocked(buffer, count); }
+        finally { StreamLifetime.Unlock(state); }
+    }
+    void WriteRaw(const byte* buffer, int count)
+    {
+        StreamState* state = resource.State;
+        StreamLifetime.Lock(state);
+        try { WriteUnlocked(buffer, count); }
+        finally { StreamLifetime.Unlock(state); }
+    }
+    void WriteTextBytes(const byte* buffer, ulong size)
+    {
+        // Keep one lock for a logical write, even if the OS needs several calls.
+        StreamState* s = resource.State;
+        StreamLifetime.Lock(s);
+        try {
+            if (size <= (ulong)int.MaxValue) {
+                WriteUnlocked(buffer, (int)size);
+                return;
+            }
+            RequireOpen();
+            if (!s->Writable) throw NotSupportedException("The stream is not writable.");
+            if (!s->File) throw IOException("Memory stream exceeds the array size limit.");
+            for (ulong at = 0ul; at < size;) {
+                int count = size - at > (ulong)int.MaxValue ? int.MaxValue : (int)(size - at);
+                WriteUnlocked(&buffer[at], count);
+                at += (ulong)count;
+            }
+        } finally { StreamLifetime.Unlock(s); }
+    }
+private:
+    int ReadUnlocked(byte* buffer, int count)
     {
         RequireOpen();
         StreamState* s = resource.State;
@@ -5246,7 +5655,7 @@ protected:
         if (!s->File) {
             if (s->Cursor >= s->Size) return 0;
             if (count > s->Size - s->Cursor) count = (int)(s->Size - s->Cursor);
-            MemoryOps.Copy(buffer, &s->Data[s->Cursor], (ulong)count);
+            StreamTransfer.Copy(buffer, &s->Data[s->Cursor], (ulong)count);
         } else {
 #ifdef Windows
             uint received = 0u;
@@ -5255,25 +5664,30 @@ protected:
             count = (int)received;
 #else
             while (true) {
+#ifdef BoltPortableStream
+                long received = Bolt.Runtime.PortableFileApi.Read(s->Descriptor, buffer, (uint)count);
+#else
                 long received = Bolt.Runtime.ProcessApi.Read(s->Descriptor, buffer, (ulong)count);
+#endif
                 if (received >= 0l) { count = (int)received; break; }
-                if (FileError() != 4) throw IOException("File read failed.");
+                if (!Interrupted()) throw IOException("File read failed.");
             }
 #endif
         }
         s->Cursor += count;
         return count;
     }
-    void WriteRaw(const byte* buffer, int count)
+    void WriteUnlocked(const byte* buffer, int count)
     {
         RequireOpen();
         StreamState* s = resource.State;
         if (!s->Writable) throw NotSupportedException("The stream is not writable.");
         if (count == 0) return;
-        if (!s->File) {
+        if (!s->F)BOLT_LIB"
+R"BOLT_LIB(ile) {
             if (s->Cursor > int.MaxValue - count) throw IOException("Memory stream exceeds the array size limit.");
             Reserve(s->Cursor + count);
-            MemoryOps.Copy(&s->Data[s->Cursor], buffer, (ulong)count);
+            StreamTransfer.Copy(&s->Data[s->Cursor], buffer, (ulong)count);
             s->Cursor += count;
             if (s->Cursor > s->Size) s->Size = s->Cursor;
             return;
@@ -5296,9 +5710,13 @@ protected:
             if (Bolt.Runtime.StandaloneWindows.WriteBytes(s->Handle, buffer[offset], (uint)(count - offset), &n, operation) == 0)
                 throw IOException("File write failed.");
 #else
+#ifdef BoltPortableStream
+            long n = Bolt.Runtime.PortableFileApi.Write(s->Descriptor, &buffer[offset], (uint)(count - offset));
+#else
             long n = Bolt.Runtime.StandalonePosix.WriteBytes(s->Descriptor, buffer[offset], (ulong)(count - offset));
+#endif
             if (n < 0l) {
-                if (FileError() == 4) continue;
+                if (Interrupted()) continue;
                 throw IOException("File write failed.");
             }
 #endif
@@ -5308,33 +5726,91 @@ protected:
         }
         if (s->Append) s->Cursor = FileSeek(0l, 1);
     }
+    long SeekUnlocked(long offset, SeekOrigin origin)
+    {
+        RequireOpen();
+        if ((int)origin < 0 || (int)origin > 2) throw ArgumentException("Invalid seek origin.");
+        StreamState* s = resource.State;
+        long end = origin == SeekOrigin.End ? (s->File ? FileLength() : s->Size) : 0l;
+        long pos = (origin == SeekOrigin.Current ? s->Cursor : end) + offset;
+        if (pos < 0l) throw ArgumentOutOfRangeException("Negative stream position.");
+        resource.State->Cursor = resource.State->File ? FileSeek(pos, 0) : pos;
+        return resource.State->Cursor;
+    }
+    void SetLengthUnlocked(long length)
+    {
+        if (length < 0l) throw ArgumentOutOfRangeException("Negative stream length.");
+        RequireOpen();
+        StreamState* s = resource.State;
+        if (!s->Writable) throw NotSupportedException("The stream is not writable.");
+        if (s->File) {
+#ifdef Windows
+            long old = s->Cursor;
+            FileSeek(length, 0);
+            if (Bolt.Runtime.StandaloneWindows.TruncateFile(s->Handle) == 0) {
+                FileSeek(old, 0); throw IOException("Cannot resize file.");
+            }
+#elif BoltPortableStream
+            PortableStreamFile.Resize(s->Descriptor, length);
+#elif MacOS || FreeBSD
+            if (Bolt.Runtime.BsdStreamApi.Truncate(s->Descriptor, length) != 0) throw IOException("Cannot resize file.");
+#else
+            if (Bolt.Runtime.LinuxFile.Truncate(s->Descriptor, length) != 0) throw IOException("Cannot resize file.");
+#endif
+            s->Cursor = FileSeek(s->Cursor < length ? s->Cursor : length, 0);
+        } else {
+            if (length > int.MaxValue) throw ArgumentOutOfRangeException("Memory stream is too large.");
+            Reserve(length);
+            if (length < s->Size) StreamTransfer.Fill(&s->Data[length], (byte)0, (ulong)(s->Size - length));
+            s->Size = length;
+            if (s->Cursor > length) s->Cursor = length;
+        }
+    }
+    bool Capability(int flag)
+    {
+        StreamState* s = resource.State;
+        if (s == null) return false;
+        StreamLifetime.Lock(s);
+        try { return !s->Closed && (flag == 0 || (flag == 1 ? s->Readable : s->Writable)); }
+        finally { StreamLifetime.Unlock(s); }
+    }
+    long Measure(bool position)
+    {
+        StreamState* s = resource.State;
+        StreamLifetime.Lock(s);
+        try { RequireOpen(); return position ? s->Cursor : (s->F)BOLT_LIB"
+R"BOLT_LIB(ile ? FileLength() : s->Size); }
+        finally { StreamLifetime.Unlock(s); }
+    }
 public:
-    bool CanRead => resource.State != null && !resource.State->Closed && resource.State->Readable;
-    bool CanWrite => resource.State != null && !resource.State->Closed && resource.State->Writable;
-    bool CanSeek => resource.State != null && !resource.State->Closed;
-    long Length { get { RequireOpen(); return resource.State->File ? FileLength() : resource.State->Size; } }
-    long Position { get { RequireOpen(); return resource.State->Cursor; } }
+    bool CanRead => Capability(1);
+    bool CanWrite => Capability(2);
+    bool CanSeek => Capability(0);
+    long Length => Measure(false);
+    long Position => Measure(true);
     int Read(byte[]& buffer, int offset = 0, int count = -1)
     {
         count = Count(buffer.Length, offset, count);
         return ReadRaw(count == 0 ? null : &buffer[offset], count);
     }
-    int ReadByte() { byte value = 0; return ReadRaw(&value, 1) == 0 ?)BOLT_LIB"
-R"BOLT_LIB( -1 : (int)value; }
+    int ReadByte() { byte value = 0; return ReadRaw(&value, 1) == 0 ? -1 : (int)value; }
     byte[] ReadAllBytes()
     {
-        RequireOpen();
         StreamState* s = resource.State;
-        if (!s->Readable) throw NotSupportedException("The stream is not readable.");
-        if (!s->File) {
-            int remaining = s->Cursor < s->Size ? (int)(s->Size - s->Cursor) : 0;
-            byte[] result = new byte[remaining];
-            if (remaining > 0) {
-                MemoryOps.Copy(&result[0], &s->Data[s->Cursor], (ulong)remaining);
-                s->Cursor = s->Size;
+        StreamLifetime.Lock(s);
+        try {
+            RequireOpen();
+            if (!s->Readable) throw NotSupportedException("The stream is not readable.");
+            if (!s->File) {
+                int remaining = s->Cursor < s->Size ? (int)(s->Size - s->Cursor) : 0;
+                byte[] result = new byte[remaining];
+                if (remaining > 0) {
+                    StreamTransfer.Copy(&result[0], &s->Data[s->Cursor], (ulong)remaining);
+                    s->Cursor = s->Size;
+                }
+                return result;
             }
-            return result;
-        }
+        } finally { StreamLifetime.Unlock(s); }
         Bolt.Runtime.Buffer<byte> data;
         byte[] chunk = new byte[8192];
         while (true) {
@@ -5353,39 +5829,17 @@ R"BOLT_LIB( -1 : (int)value; }
     void WriteByte(byte value) { WriteRaw(&value, 1); }
     long Seek(long offset, SeekOrigin origin = SeekOrigin.Begin)
     {
-        RequireOpen();
-        if ((int)origin < 0 || (int)origin > 2) throw ArgumentException("Invalid seek origin.");
-        long pos = (origin == SeekOrigin.Begin ? 0l : (origin == SeekOrigin.Current ? Position : Length)) + offset;
-        if (pos < 0l) throw ArgumentOutOfRangeException("Negative stream position.");
-        resource.State->Cursor = resource.State->File ? FileSeek(pos, 0) : pos;
-        return resource.State->Cursor;
+        StreamState* state = resource.State;
+        StreamLifetime.Lock(state);
+        try { return SeekUnlocked(offset, origin); }
+        finally { StreamLifetime.Unlock(state); }
     }
     void SetLength(long length)
     {
-        if (length < 0l) throw ArgumentOutOfRangeException("Negative stream length.");
-        RequireOpen();
-        StreamState* s = resource.State;
-        if (!s->Writable) throw NotSupportedException("The stream is not writable.");
-        if (s->File) {
-#ifdef Windows
-            long old = Position;
-            FileSeek(length, 0);
-            if (Bolt.Runtime.StandaloneWindows.TruncateFile(s->Handle) == 0) {
-                FileSeek(old, 0); throw IOException("Cannot resize file.");
-            }
-#elif MacOS || FreeBSD
-            if (Bolt.Runtime.BsdStreamApi.Truncate(s->Descriptor, length) != 0) throw IOException("Cannot resize file.");
-#else
-            if (Bolt.Runtime.LinuxFile.Truncate(s->Descriptor, length) != 0) throw IOException("Cannot resize file.");
-#endif
-            s->Cursor = FileSeek(s->Cursor < length ? s->Cursor : length, 0);
-        } else {
-            if (length > int.MaxValue) throw ArgumentOutOfRangeException("Memory stream is too large.");
-            Reserve(length);
-            if (length < s->Size) MemoryOps.Set(&s->Data[length], (byte)0, (ulong)(s->Size - length));
-            s->Size = length;
-            if (s->Cursor > length) s->Cursor = length;
-        }
+        StreamState* state = resource.State;
+        StreamLifetime.Lock(state);
+        try { SetLengthUnlocked(length); }
+        finally { StreamLifetime.Unlock(state); }
     }
     void CopyTo(Stream& destination, int bufferSize = 81920)
     {
@@ -5398,19 +5852,19 @@ R"BOLT_LIB( -1 : (int)value; }
             destination.Write(chunk, 0, n);
         }
     }
-    void Flush() { RequireOpen(); } // File writes go directly to the OS.
+    void Flush()
+    {
+        // Stream writes already reach the OS before Write returns.
+        StreamState* s = resource.State;
+        StreamLifetime.Lock(s);
+        try { RequireOpen(); } finally { StreamLifetime.Unlock(s); }
+    }
     void Close()
     {
         StreamState* s = resource.State;
-        if (s == null || s->Closed) return;
-        s->Closed = true;
-        if (s->File) {
-#ifdef Windows
-            if (Bolt.Runtime.StandaloneWindows.Close(s->Handle) == 0) throw IOException("Cannot close file.");
-#else
-            if (Bolt.Runtime.ProcessApi.Close(s->Descriptor) != 0) throw IOException("Cannot close file.");
-#endif
-        }
+        StreamLifetime.Lock(s);
+        try { if (StreamLifetime.Close(s) != 0) throw IOException("Cannot close file."); }
+        finally { StreamLifetime.Unlock(s); }
     }
     void Dispose() { Close(); }
 }
@@ -5419,8 +5873,7 @@ public sealed class MemoryStream : Stream
 {
 public:
     MemoryStream() { OpenMemory(0); }
-    Mem)BOLT_LIB"
-R"BOLT_LIB(oryStream(int capacity) { OpenMemory(capacity); }
+    MemoryStream(int capacity) { OpenMemory(capacity); }
     MemoryStream(const byte[]& bytes) { OpenMemory(bytes.Length); Write(bytes); Seek(0l); }
     byte[] ToArray() { return Snapshot(); }
 }
@@ -5437,7 +5890,8 @@ public:
         int used = 0;
         while (used < count) {
             int n = ReadRaw(&destination[used], count - used);
-            if (n == 0) throw EndOfStreamException("Not enough bytes remain.");
+            if (n == 0) throw EndOfStr)BOLT_LIB"
+R"BOLT_LIB(eamException("Not enough bytes remain.");
             used += n;
         }
     }
@@ -5448,37 +5902,41 @@ public:
         ConsoleBuffer buffer;
         if (resource.State->File && size < (ulong)sizeof(ConsoleBuffer)) {
             byte* line = (byte*)&buffer;
-            if (size != 0ul) MemoryOps.Copy(line, data, size);
+            if (size != 0ul) StreamTransfer.Copy(line, data, size);
             line[size] = 10;
             WriteRaw(line, (int)size + 1);
         } else {
-            WriteRaw(data, (int)size);
+            WriteTextBytes(data, size);
             WriteByte(10);
         }
     }
     void WriteText(const string& text) {
         ulong size = 0ul;
         const byte* data = TypedMemory.TextData(text, size);
-        WriteRaw(data, (int)size);
+        WriteTextBytes(data, size);
     }
     StreamView() {}
     StreamView(Stream& source) { Bind(source); }
     StreamView(StreamHandle& lease) {
-        if (lease.State == null || lease.State->Closed) throw ObjectDisposedException("The writer is closed.");
-        resource.State = lease.State->Parent;
-        Bolt.Runtime.AtomicOps.Add(resource.State->References,1ul);
+        StreamState* state = lease.State;
+        StreamLifetime.Lock(state);
+        try {
+            if (state == null || state->Closed) throw ObjectDisposedException("The writer is closed.");
+            resource.State = state->Parent;
+            StreamLifetime.Retain(resource.State);
+        } finally { StreamLifetime.Unlock(state); }
     }
     void BindLease(Stream& source, StreamHandle& lease, bool leaveOpen) {
         Bind(source);
         lease.Initialize();
         lease.State->Parent = resource.State;
-        if (resource.State != null) Bolt.Runtime.AtomicOps.Add(resource.State->References,1ul);
+        StreamLifetime.Retain(resource.State);
         lease.State->OwnsParent = !leaveOpen;
     }
 }
 #endif
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/IO/StandaloneWriterLease.bolt", R"BOLT_LIB(#if BoltStandaloneCore && (Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64)))
+{"<bolt-stdlib>/System/IO/StandaloneWriterLease.bolt", R"BOLT_LIB(#if (BoltStandaloneCore && (Windows || MacOS || FreeBSD)) || ((Windows || MacOS || FreeBSD || Linux) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
 import System
 import System.IO
 namespace Bolt.Runtime.IO;
@@ -5495,19 +5953,27 @@ public:
     void WriteLine(const string& text) { StreamView view=StreamView(lease); view.WriteLine(text); }
     void Flush() { StreamView view=StreamView(lease); view.Flush(); }
     void Close() {
-        if (lease.State == null || lease.State->Closed) return;
-        StreamView view=StreamView(lease);
-        view.Flush();
-        if (lease.State->OwnsParent) view.Close();
-        lease.State->Closed = true;
-        lease.State->OwnsParent = false;
-        Bolt.Runtime.StandaloneCore.ReleaseStream(lease.State->Parent);
-        lease.State->Parent = null;
+        StreamState* state = lease.State;
+        if (state == null) return;
+        StreamLifetime.Lock(state);
+        try {
+            if (state->Closed) return;
+            StreamState* parent = state->Parent;
+            StreamLifetime.Lock(parent);
+            try {
+                if (parent == null || parent->Closed) throw ObjectDisposedException("The stream is closed.");
+                if (state->OwnsParent && StreamLifetime.Close(parent) != 0) throw IOException("Cannot close file.");
+            } finally { StreamLifetime.Unlock(parent); }
+            state->Closed = true;
+            state->OwnsParent = false;
+            state->Parent = null;
+            StreamLifetime.Release(parent);
+        } finally { StreamLifetime.Unlock(state); }
     }
 }
 #endif
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/IO/StreamHandle.bolt", R"BOLT_LIB(#if BoltStandaloneCore && (Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64)))
+{"<bolt-stdlib>/System/IO/StreamHandle.bolt", R"BOLT_LIB(#if (BoltStandaloneCore && (Windows || MacOS || FreeBSD)) || ((Windows || MacOS || FreeBSD || Linux) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
 import System
 namespace Bolt.Runtime.IO;
 
@@ -5522,19 +5988,82 @@ public:
     long Size, Capacity, Cursor;
     void* Handle;
     int Descriptor;
+    Bolt.Runtime.LockStorage Gate;
 }
-class StreamHandle {
+static class StreamLifetime {
+public:
+    void Retain(StreamState* state) {
+        if (state != null) Bolt.Runtime.AtomicOps.Add(state->References, 1ul);
+    }
+    void Lock(StreamState* state) {
+        if (state != null) Bolt.Runtime.Threading.MutexLock((void*)&state->Gate);
+    }
+    void Unlock(StreamState* state) {
+        if (state != null) Bolt.Runtime.Threading.MutexUnlock((void*)&state->Gate);
+    }
+    int Close(StreamState* state) {
+        if (state == null || state->Closed) return 0;
+        state->Closed = true;
+        if (!state->File) return 0;
+#ifdef Windows
+        return Bolt.Runtime.StandaloneWindows.Close(state->Handle) == 0 ? -1 : 0;
+#else
+        return Bolt.Runtime.ProcessApi.Close(state->Descriptor);
+#endif
+    }
+    void Release(StreamState* state) {
+        if (state == null || Bolt.Runtime.AtomicOps.Add(state->References, ulong.MaxValue) != 1ul) return;
+        if (state->Parent != null) {
+            if (state->OwnsParent) {
+                Lock(state->Parent);
+                Close(state->Parent);
+                Unlock(state->Parent);
+            }
+            Release(state->Parent);
+        }
+        Close(state);
+#ifndef Windows
+        Bolt.Runtime.Threading.MutexDestroy((void*)&state->Gate);
+#endif
+        Bolt.Runtime.ResourceStorage.Free(state->Data);
+        Bolt.Runtime.ResourceStorage.Free((byte*)state);
+    }
+}
+#ifdef BoltStandaloneCore
+class StreamHandle
+#else
+struct StreamHandle
+#endif
+{
 public:
     StreamState* State;
     void Initialize() {
-        StreamState* fresh=(StreamState*)Bolt.Runtime.StandaloneCore.Allocate((ulong)sizeof(StreamState));
-        if(fresh==null)throw OutOfMemoryException("Cannot allocate stream state.");
-        Bolt.Runtime.StandaloneCore.ReleaseStream(State);
-        State=fresh;
-        State->References=1ul;
+        StreamState* fresh = (StreamState*)Bolt.Runtime.ResourceStorage.Allocate((ulong)sizeof(StreamState));
+        if (fresh == null) throw OutOfMemoryException("Cannot allocate stream state.");
+        if (!Bolt.Runtime.ResourceStorage.InitGate((void*)&fresh->Gate)) {
+            Bolt.Runtime.ResourceStorage.Free((byte*)fresh);
+            throw IOException("Cannot initialize stream lock.");
+        }
+        fresh->References = 1ul;
+        StreamLifetime.Release(State);
+        State = fresh;
     }
 }
 #endif
+)BOLT_LIB"},
+{"<bolt-stdlib>/System/IO/StreamTransfer.bolt", R"BOLT_LIB(namespace Bolt.Runtime.IO;
+
+// Stream buffers have already been bounds checked. Keep these transfers inside
+// the stream operation so an I/O block has the same instruction cost at any size.
+static class StreamTransfer {
+public:
+    void Copy(byte* dest, const byte* source, ulong count) {
+        for (ulong i = 0ul; i < count; i++) dest[i] = source[i];
+    }
+    void Fill(byte* dest, byte value, ulong count) {
+        for (ulong i = 0ul; i < count; i++) dest[i] = value;
+    }
+}
 )BOLT_LIB"},
 {"<bolt-stdlib>/System/IO/StreamWriter.bolt", R"BOLT_LIB(import System
 import Bolt.Runtime.IO
@@ -5556,7 +6085,7 @@ public:
     void Write<T>(const T& value) : IStringable<T> { lease.WriteText((string)value); }
     void WriteLine() { lease.WriteText("\n"); }
     void WriteLine<T>(const T& value) : IStringable<T> {
-#if BoltStandaloneCore && (Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64)))
+#if (BoltStandaloneCore && (Windows || MacOS || FreeBSD)) || ((Windows || MacOS || FreeBSD || Linux) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
         lease.WriteLine((string)value);
 #else
         Write<T>(value); WriteLine();
@@ -5569,11 +6098,24 @@ public:
 )BOLT_LIB"},
 {"<bolt-stdlib>/System/IO.bolt", R"BOLT_LIB(import System
 namespace System.IO;
-[Native("bolt::library::FileMode")] public enum FileMode : int {CreateNew=1, Create=2, Open=3, OpenOrCreate=4, Truncate=5, Append=6}
-[Native("bolt::library::FileAccess")] public enum FileAccess : int {Read=1, Write=2, ReadWrite=3}
-[Native("bolt::library::SeekOrigin")] public enum SeekOrigin : int {Begin=0, Current=1, End=2}
+#if (BoltStandaloneCore && (Windows || MacOS || FreeBSD)) || ((Windows || MacOS || FreeBSD || Linux) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
+#define BoltSourceStreams
+#endif
 
-#if !(BoltStandaloneCore && (Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64))))
+#ifndef BoltSourceStreams
+[Native("bolt::library::FileMode")]
+#endif
+public enum FileMode : int {CreateNew=1, Create=2, Open=3, OpenOrCreate=4, Truncate=5, Append=6}
+#ifndef BoltSourceStreams
+[Native("bolt::library::FileAccess")]
+#endif
+public enum FileAccess : int {Read=1, Write=2, ReadWrite=3}
+#ifndef BoltSourceStreams
+[Native("bolt::library::SeekOrigin")]
+#endif
+public enum SeekOrigin : int {Begin=0, Current=1, End=2}
+
+#ifndef BoltSourceStreams
 [Native("bolt::library::Stream")]
 public abstract class Stream
 {
@@ -6124,7 +6666,7 @@ R"BOLT_LIB(    LocalTime(result, checked);
 }
 #endif
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/LinuxFileApi.bolt", R"BOLT_LIB(#if Linux && (X64 || ARM64 || RISCV64) && (BoltStandaloneCore || !BoltCppCompatibility)
+{"<bolt-stdlib>/System/LinuxFileApi.bolt", R"BOLT_LIB(#if Linux && (X64 || ARM64 || RISCV64)
 namespace Bolt.Runtime.LinuxFile;
 [Header("sys/stat.h"), Native("fstatat")]
 extern "C" int StatusAt(int directory, byte* path, void* status, int flags);
@@ -6145,7 +6687,7 @@ extern "C" void* OpenDirectory(byte* name);
 [Header("dirent.h"), Native("fdopendir")]
 extern "C" void* OpenDirectory(int descriptor);
 [Header("dirent.h"), Native("readdir")]
-extern "C" byte* NextEntry(void* directory);
+extern "C" void* NextEntry(void* directory);
 [Header("dirent.h"), Native("closedir")]
 extern "C" int CloseDirectory(void* directory);
 [Header("fcntl.h"), Native("openat")]
@@ -6164,7 +6706,7 @@ extern "C" long RenameNoReplace(long number, int fromDirectory, byte* source, in
 
 #endif
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/LinuxFileOps.bolt", R"BOLT_LIB(#if Linux && (X64 || ARM64 || RISCV64) && (BoltStandaloneCore || !BoltCppCompatibility)
+{"<bolt-stdlib>/System/LinuxFileOps.bolt", R"BOLT_LIB(#if Linux && (X64 || ARM64 || RISCV64)
 import System
 import System.IO
 import System.Collections.Generic
@@ -6267,10 +6809,10 @@ public:
         if (result != 0) LinuxPath.Fail(path, LinuxPath.Error());
     }
     void RemoveTree(string path) { PosixDirectory.RemoveTree(path); }
-    void Move(string source, string )BOLT_LIB"
-R"BOLT_LIB(destination)
+    void Move(string source, string destination)
     {
-        if (!IsDirectory(source)) throw DirectoryNotFoundException("Source directory not found.");
+        if (!IsDirectory(sourc)BOLT_LIB"
+R"BOLT_LIB(e)) throw DirectoryNotFoundException("Source directory not found.");
         byte[] a = LinuxPath.Name(source), b = LinuxPath.Name(destination);
         LinuxPath.MoveExclusive(&a[0], &b[0], source);
     }
@@ -9314,7 +9856,10 @@ R"BOLT_LIB(s[first], length);
 {"<bolt-stdlib>/System/PlatformIO.bolt", R"BOLT_LIB(import System.IO
 import System
 namespace Bolt.Runtime.IO;
-#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
+#if Android || IOS || Web
+#define BoltPortableFile
+#endif
+#if BoltStandaloneCore || BoltPortableFile || ((Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 // The caller owns one open handle from Open through Close, including on errors.
 struct FileHandle
 {
@@ -9328,10 +9873,14 @@ private:
 #endif
     int LastError()
     {
-#ifdef Linux
-        return *Bolt.Runtime.Linux.ErrnoLocation();
+        return Bolt.Runtime.SystemCalls.Error();
+    }
+    bool Interrupted(int code)
+    {
+#ifdef BoltPortableFile
+        return code == (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_EINTR;
 #else
-        return *Bolt.Runtime.MacOS.ErrnoLocation();
+        return code == 4;
 #endif
     }
 #endif
@@ -9341,6 +9890,10 @@ private:
 #ifdef Windows
         if (code == 2 || code == 3) throw FileNotFoundException(message);
         if (code == 5 || code == 32) throw UnauthorizedAccessException(message);
+#elif BoltPortableFile
+        if (code == (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_ENOENT) throw FileNotFoundException(message);
+        if (code == (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_EACCES ||
+            code == (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_EPERM) throw UnauthorizedAccessException(message);
 #else
         if (code == 2) throw FileNotFoundException(message);
         if (code == 13 || code == 1) throw UnauthorizedAccessException(message);
@@ -9352,6 +9905,8 @@ private:
 #ifdef Windows
         long size = 0l;
         if (Bolt.Runtime.StandaloneWindows.FileSize(handle, (Bolt.Runtime.Windows.LargeInteger*)&size) != 0) return size;
+#elif BoltPortableFile
+        return Length(path);
 #else
         // Seek on the open descriptor. Pipes and some virtual files have no size.
         long size = Bolt.Runtime.StandalonePosix.Seek(descriptor, 0l, 2);
@@ -9377,12 +9932,14 @@ private:
         while (received < 0l) {
 #ifdef Linux
             received = Bolt.Runtime.Linux.Read(descriptor, data, (ulong)count);
+#elif BoltPortableFile
+            received = Bolt.Runtime.PortableFileApi.Read(descriptor, data, (uint)count);
 #else
             received = Bolt.Runtime.MacOS.Read(descriptor, data, (ulong)count);
 #endif
             if (received < 0l) {
                 int code = LastError();
-                if (code != 4) Fail(path, "Read", code); // Retry EINTR.
+                if (!Interrupted(code)) Fail(path, "Read", code);
             }
         }
         return (int)received;
@@ -9405,28 +9962,37 @@ public:
         }
 #else
         if (path == "") throw ArgumentException("The path must not be empty.");
-        if (path.Contains('\0')) throw ArgumentException("The path contains a NUL character.");
+        if (path.Contains('\0')) t)BOLT_LIB"
+R"BOLT_LIB(hrow ArgumentException("The path contains a NUL character.");
         byte[] name = (path + "\0").ToUtf8();
 #ifdef MacOS
         int flags = 16777216; // O_CLOEXEC
         if (!reading) flags |= 1 | 512 | (append ? 8 : 1024);
         descriptor = BsdStreamFile.OpenDescriptor(path, &name[0], flags, 438u);
+#elif BoltPortableFile
+        int flags = reading ? (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_READ :
+            (append ? (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_APPEND : (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_CREATE);
+        while (true) {
+            descriptor = Bolt.Runtime.PortableFileApi.Open(&name[0], flags, 438u); // 0666, subject to umask
+            if (descriptor >= 0) break;
+            int code = LastError();
+            if (!Interrupted(code)) Fail(path, "Open", code);
+        }
 #else
         // 'w' truncates and 'a' requests O_APPEND. Both create subject to umask.
         // 'e' requests close-on-exec at open time. All data I/O uses the fd.
         byte[] flags = (reading ? "rbe\0" : (append ? "abe\0" : "wbe\0")).ToUtf8();
         while (true) {
             file = Bolt.Runtime.StandalonePosix.OpenFile(&name[0], &flags[0]);
-            i)BOLT_LIB"
-R"BOLT_LIB(f (file != null) break;
+            if (file != null) break;
             int code = LastError();
-            if (code != 4) Fail(path, "Open", code);
+            if (!Interrupted(code)) Fail(path, "Open", code);
         }
         descriptor = Bolt.Runtime.StandalonePosix.Descriptor(file);
 #endif
 #endif
     }
-#if Windows || ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
+#if Windows || BoltPortableFile || ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
     long Length(const string& path)
     {
 #ifdef Windows
@@ -9434,6 +10000,13 @@ R"BOLT_LIB(f (file != null) break;
         if (Bolt.Runtime.StandaloneWindows.FileSize(handle, (Bolt.Runtime.Windows.LargeInteger*)&size) == 0)
             Fail(path, "Read length", (int)Bolt.Runtime.Windows.GetLastError());
         return size;
+#elif BoltPortableFile
+        Bolt.Runtime.PortableFileApi.Status status;
+        while (Bolt.Runtime.PortableFileApi.Inspect(descriptor, &status) != 0) {
+            int code = LastError();
+            if (!Interrupted(code)) Fail(path, "Read length", code);
+        }
+        return status.st_size;
 #else
         PosixFileStatus status;
         int error = PosixFileStatus.Read(descriptor, status);
@@ -9486,15 +10059,20 @@ private:
             int remaining = count - offset;
 #ifdef Windows
             uint written = 0u;
-            if (Bolt.Runtime.StandaloneWindows.WriteBytes(handle, data[offset], (uint)remaining, &written, null) == 0) {
+            if (Bolt.Runtime.StandaloneWindows.WriteBytes(handle, data[offset], (uint)remai)BOLT_LIB"
+R"BOLT_LIB(ning, &written, null) == 0) {
                 int code = (int)Bolt.Runtime.Windows.GetLastError();
                 Fail(path, "Write", code);
             }
 #else
+#ifdef BoltPortableFile
+            long written = Bolt.Runtime.PortableFileApi.Write(descriptor, &data[offset], (uint)remaining);
+#else
             long written = Bolt.Runtime.StandalonePosix.WriteBytes(descriptor, data[offset], (ulong)remaining);
+#endif
             if (written < 0l) {
                 int code = LastError();
-                if (code == 4) continue; // EINTR
+                if (Interrupted(code)) continue;
                 Fail(path, "Write", code);
             }
 #endif
@@ -9511,7 +10089,13 @@ public:
     {
         ulong length = 0ul;
         const byte* data = Bolt.Runtime.TypedMemory.TextData(text, length);
-        WriteBuffer(path, data, (int)length);
+        ulong offset = 0ul;
+        while (offset < length) {
+            ulong remaining = length - offset;
+            int chunk = remaining > (ulong)int.MaxValue ? int.MaxValue : (int)remaining;
+            WriteBuffer(path, &data[offset], chunk);
+            offset += (ulong)chunk;
+        }
     }
     void Close(const string& path)
     {
@@ -9522,6 +10106,8 @@ public:
         }
 #elif MacOS
         if (Bolt.Runtime.StandalonePosix.Close(descriptor) != 0) Fail(path, "Close", LastError());
+#elif BoltPortableFile
+        if (Bolt.Runtime.StandalonePosix.CloseDescriptor(descriptor) != 0) Fail(path, "Close", LastError());
 #else
         if (Bolt.Runtime.StandalonePosix.Close(file) != 0) Fail(path, "Close", LastError());
 #endif
@@ -9533,8 +10119,7 @@ struct FileHandle
 private:
     FileStream stream;
 public:
-  )BOLT_LIB"
-R"BOLT_LIB(  void Open(const string& path, FileMode mode)
+    void Open(const string& path, FileMode mode)
     {
         stream = FileStream(path, mode, mode == FileMode.Open ? FileAccess.Read : FileAccess.Write);
     }
@@ -9553,7 +10138,7 @@ R"BOLT_LIB(  void Open(const string& path, FileMode mode)
     void Close(const string& path) { stream.Close(); }
 }
 #endif
-#if ((Windows || ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))) && BoltStandaloneCore) || (!BoltCppCompatibility && ((Windows && (X64 || ARM64)) || ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))))
+#if Android || IOS || Web || ((Windows || ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))) && BoltStandaloneCore) || ((Windows && (X64 || ARM64)) || ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)))
 public struct DirectoryEntry
 {
 public:
@@ -9597,7 +10182,8 @@ public:
     DirectoryEntry[] Entries(string path);
 }
 #endif
-#if !(BoltStandaloneCore && (Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64))))
+#if !((BoltStandaloneCore && (Windows || MacOS || FreeBS)BOLT_LIB"
+R"BOLT_LIB(D)) || ((Windows || MacOS || FreeBSD || Linux) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web)
 [Native("bolt::platform::WriterLease")]
 public class WriterLease
 {
@@ -12457,6 +13043,36 @@ public:
     V Get<O,V>(const O& value, string field) { throw ReflectionException(); }
     void Set<O,V>(O& value, string field, const V& data) { throw ReflectionException(); }
     R Invoke<R,O,T...>(O& value, string method, T... args) { throw ReflectionException(); }
+}
+)BOLT_LIB"},
+{"<bolt-stdlib>/System/ResourceStorage.bolt", R"BOLT_LIB(namespace Bolt.Runtime;
+
+// Raw zeroed storage and a native mutex can be used by shared resources
+// without initializing the worker registry or starting a thread.
+static class ResourceStorage {
+public:
+    byte* Allocate(ulong bytes) {
+#ifdef Windows
+        return (byte*)Bolt.Runtime.Windows.HeapAlloc(Bolt.Runtime.Windows.GetProcessHeap(),8u,bytes);
+#else
+        return Bolt.Runtime.Threading.Calloc(1ul,bytes);
+#endif
+    }
+    void Free(byte* data) {
+        if(data==null)return;
+#ifdef Windows
+        Bolt.Runtime.Windows.HeapFree(Bolt.Runtime.Windows.GetProcessHeap(),0u,data);
+#else
+        Bolt.Runtime.Threading.Free(data);
+#endif
+    }
+    bool InitGate(void* gate) {
+#ifdef Windows
+        Bolt.Runtime.Threading.MutexInit(gate); return true;
+#else
+        return Bolt.Runtime.Threading.MutexInit(gate,null)==0;
+#endif
+    }
 }
 )BOLT_LIB"},
 {"<bolt-stdlib>/System/ScalarMath.bolt", R"BOLT_LIB(import Type
@@ -15480,30 +16096,6 @@ R"BOLT_LIB(7ul+n);pointer/=16ul;
         Put(dest,0ul,type);AssignText(ctx,site,&dest[8ul],Ptr(source,8ul));
         Put(dest,16ul,Ptr(source,16ul));AssignText(ctx,site,&dest[24ul],Ptr(source,24ul));
     }
-#if Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64))
-    void CloseStream(Bolt.Runtime.IO.StreamState* state) {
-        if(state==null || state->Closed)return;
-        state->Closed=true;
-        if(state->File){
-#ifdef Windows
-            Bolt.Runtime.StandaloneWindows.Close(state->Handle);
-#else
-            Bolt.Runtime.ProcessApi.Close(state->Descriptor);
-#endif
-        }
-    }
-    void ReleaseStream(Bolt.Runtime.IO.StreamState* state) {
-        if(state==null)return;
-        if(AtomicOps.Add(state->References,ulong.MaxValue)!=1ul)return;
-        if(state->Parent!=null){
-            if(state->OwnsParent)CloseStream(state->Parent);
-            ReleaseStream(state->Parent);
-        }
-        CloseStream(state);
-        Free(state->Data);
-        Free((byte*)state);
-    }
-#endif
     // Capture cells share their mutable payload. Ordinary delegate boxes copy
     // the closure value, which in turn retains each captured cell.
     void ReleaseBox(byte* box) {
@@ -15531,8 +16123,7 @@ R"BOLT_LIB(7ul+n);pointer/=16ul;
             if(view==null){
                 view=Allocate(24ul);
                 if(view!=null){
-                    Put(view,0ul,type);Put(view,8ul,value);Put(view,16ul,Ptr(table,bucket));Put(table)BOLT_LIB"
-R"BOLT_LIB(,bucket,view);
+                    Put(view,0ul,type);Put(view,8ul,value);Put(view,16ul,Ptr(table,bucket));Put(table,bucket,view);
                 }
             }
         }
@@ -15553,7 +16144,8 @@ R"BOLT_LIB(,bucket,view);
         byte* box=null;
         // An interface borrow can address a class directly, including a derived
         // class viewed through its base. Preserve that concrete value on a copy.
-        if((Word(source,0ul)==7ul || Word(source,0ul)==13ul || Word(source,0ul)==15ul) && Ptr(value,0ul)!=null){
+        if(()BOLT_LIB"
+R"BOLT_LIB(Word(source,0ul)==7ul || Word(source,0ul)==13ul || Word(source,0ul)==15ul) && Ptr(value,0ul)!=null){
             source=Ptr(value,0ul);
             if(Word(source,0ul)==19ul)value=Ptr(value,8ul);
         }
@@ -15625,8 +16217,7 @@ public:
         else br_drop(type,slot);
     }
     void DropRecord(byte* type,byte* slot,byte* ready) {
-        ulong fields=Word)BOLT_LIB"
-R"BOLT_LIB((type,40ul),tail=48ul+16ul*fields;
+        ulong fields=Word(type,40ul),tail=48ul+16ul*fields;
         byte* base=Ptr(type,24ul);
         if(Word(type,0ul)==19ul)RunDestructor(Ptr(type,tail+8ul),slot);
         else {
@@ -15643,7 +16234,8 @@ R"BOLT_LIB((type,40ul),tail=48ul+16ul*fields;
         if(cell!=null && AtomicOps.Add(*((ulong*)cell),ulong.MaxValue)==1ul)
             br_delete(ExecutionMemory.Context(),null,cell);
     }
-    // Struct descriptors carry the compiler's proof that scalar fields cover
+    // Struct descriptors carry the compiler's proof that scalar fields cove)BOLT_LIB"
+R"BOLT_LIB(r
     // every byte and no destructor runs. Padded records require field-wise copies.
     bool BitwiseElement(byte* type) {
         ulong kind=Word(type,0ul);
@@ -15652,7 +16244,7 @@ R"BOLT_LIB((type,40ul),tail=48ul+16ul*fields;
     void br_drop(byte* type,byte* slot) {
         ulong k=Word(type,0ul),size=Word(type,8ul);
 #if Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64))
-        if(k==20ul) ReleaseStream((Bolt.Runtime.IO.StreamState*)Ptr(slot,8ul));
+        if(k==20ul) Bolt.Runtime.IO.StreamLifetime.Release((Bolt.Runtime.IO.StreamState*)Ptr(slot,8ul));
 #endif
 #if Windows || Linux || MacOS || FreeBSD
         if(k==22ul)SystemLifetime.Release((SystemState*)Ptr(slot,8ul));
@@ -15710,8 +16302,7 @@ R"BOLT_LIB((type,40ul),tail=48ul+16ul*fields;
         ArrayInto(ctx,site,type,dest,dims,rank,RegionOf(ctx,dest));
     }
     void ArrayInto(byte* ctx,byte* site,byte* type,byte* dest,ulong* dims,ulong rank,Region* region,bool snapshot=false,bool reservePlain=false) {
-        byte* element=Ptr(type,16ul);ulong stride=Word(el)BOLT_LIB"
-R"BOLT_LIB(ement,8ul),count=1ul;
+        byte* element=Ptr(type,16ul);ulong stride=Word(element,8ul),count=1ul;
         for(ulong i=0ul;i<rank;i++)if(dims[i]==0ul)count=0ul;
         if(count!=0ul)for(ulong i=0ul;i<rank;i++){
             if(count>9223372036854775807ul/dims[i]){Error(ctx,site,Ptr(ctx,72ul),null);return;}
@@ -15726,7 +16317,8 @@ R"BOLT_LIB(ement,8ul),count=1ul;
             if(h!=null && Word(h,32ul)!=bytes){Free(h);h=null;}
             prefix+=8ul;
             if(h==null)h=AllocateUninitialized(prefix+bytes);
-            if(h!=null)WordSet(h,32ul,bytes);
+            if(h!=null)Wor)BOLT_LIB"
+R"BOLT_LIB(dSet(h,32ul,bytes);
         }else if(region==null && (snapshot || reservePlain)){
             // Snapshots overwrite all elements before publication. A reservation
             // exposes only the copied prefix until Add initializes another slot.
@@ -15771,7 +16363,7 @@ R"BOLT_LIB(ement,8ul),count=1ul;
         if(k==20ul){
             Bolt.Runtime.IO.StreamState* state=(Bolt.Runtime.IO.StreamState*)Ptr(source,8ul);
             if(state!=null)AtomicOps.Add(state->References,1ul);
-            ReleaseStream((Bolt.Runtime.IO.StreamState*)Ptr(dest,8ul));
+            Bolt.Runtime.IO.StreamLifetime.Release((Bolt.Runtime.IO.StreamState*)Ptr(dest,8ul));
             Bytes(dest,source,Word(type,8ul));return;
         }
 #endif
@@ -15790,8 +16382,7 @@ R"BOLT_LIB(ement,8ul),count=1ul;
         if(k==13ul){BoxInto(ctx,site,type,dest,type,source,region);return;}
         if(k==23ul){
             ThreadResource* p=(ThreadResource*)Ptr(source,0ul);
-            ThreadKern)BOLT_LIB"
-R"BOLT_LIB(el.Retain(p);ThreadKernel.Release((ThreadResource*)Ptr(dest,0ul));
+            ThreadKernel.Retain(p);ThreadKernel.Release((ThreadResource*)Ptr(dest,0ul));
             Put(dest,0ul,(byte*)p);return;
         }
         if(k==15ul){CopyException(ctx,site,type,dest,source);return;}
@@ -15809,7 +16400,8 @@ R"BOLT_LIB(el.Retain(p);ThreadKernel.Release((ThreadResource*)Ptr(dest,0ul));
             ulong size=Word(type,8ul);
             byte* temporary=Allocate(size);
             if(temporary==null){OutOfMemory(ctx,site);return;}
-            if(k==7ul){
+        )BOLT_LIB"
+R"BOLT_LIB(    if(k==7ul){
                 Put(temporary,0ul,type);
                 if(HasExceptionBase(type))CopyException(ctx,site,type,temporary,source);
             }
@@ -15877,8 +16469,7 @@ R"BOLT_LIB(el.Retain(p);ThreadKernel.Release((ThreadResource*)Ptr(dest,0ul));
         if(count==0ul)return;
         ulong stride=Word(Ptr(type,16ul),8ul);byte* data=Ptr(h,0ul);
         // Standalone pointer loads are emitted with byte alignment.
-        if(s)BOLT_LIB"
-R"BOLT_LIB(tride==1ul){*((int*)output)=FindIntegerWidth<byte>(data,count,key);return;}
+        if(stride==1ul){*((int*)output)=FindIntegerWidth<byte>(data,count,key);return;}
         if(stride==2ul){*((int*)output)=FindIntegerWidth<ushort>(data,count,key);return;}
         if(stride==4ul){*((int*)output)=FindIntegerWidth<uint>(data,count,key);return;}
         if(stride==8ul){*((int*)output)=FindIntegerWidth<ulong>(data,count,key);return;}
@@ -15891,7 +16482,8 @@ R"BOLT_LIB(tride==1ul){*((int*)output)=FindIntegerWidth<byte>(data,count,key);re
     bool EqualValue(byte* type,byte* a,byte* b) {
         byte* ctx=ExecutionMemory.Context();
         if(*(int*)ctx!=0)return false;
-        ulong kind=Word(type,0ul),size=Word(type,8ul);
+        ulong kind=Word(type,0ul),s)BOLT_LIB"
+R"BOLT_LIB(ize=Word(type,8ul);
         if(kind==13ul){
             byte* left=br_unbox(ctx,null,a),right=br_unbox(ctx,null,b);
             if(left==null || right==null)return false;
@@ -15956,8 +16548,7 @@ R"BOLT_LIB(tride==1ul){*((int*)output)=FindIntegerWidth<byte>(data,count,key);re
             byte* name=Ptr(actual,32ul);
             ulong length=CLength(name),start=0ul;
             for(ulong i=0ul;i<length;i++)if(name[i]==46)start=i+1ul;
-            ulong prefix=HashBytes(14695981039346656037ul,&name[start],len)BOLT_LIB"
-R"BOLT_LIB(gth-start);
+            ulong prefix=HashBytes(14695981039346656037ul,&name[start],length-start);
             ulong count=0ul;byte* message=br_string_data(&value[8ul],&count);
             return HashBytes(prefix,message,count);
         }
@@ -15970,7 +16561,8 @@ R"BOLT_LIB(gth-start);
                 ulong field=48ul+i*16ul;
                 hash=Mix(hash,ValueHash(Ptr(type,field+8ul),&value[Word(type,field)]));
             }
-            return hash;
+    )BOLT_LIB"
+R"BOLT_LIB(        return hash;
         }
         if(kind==8ul || kind==9ul){
             byte* h=Ptr(value,0ul),element=Ptr(type,16ul);
@@ -16031,8 +16623,7 @@ R"BOLT_LIB(gth-start);
         byte* data=Ptr(h,0ul);
         for(ulong i=count;i>at;i--)Bytes(&data[(i-1ul+length)*stride],&data[(i-1ul)*stride],stride);
         Bytes(&data[at*stride],values,length*stride);
-        WordSet(h,8ul,count+length))BOLT_LIB"
-R"BOLT_LIB(;Mutated(ctx,slot);Free(staged);
+        WordSet(h,8ul,count+length);Mutated(ctx,slot);Free(staged);
     }
     void br_buffer_append(byte* ctx,byte* site,byte* type,byte* slot,byte* source,int offset,int length) {
         byte* h=Ptr(source,0ul);ulong count=Count(h);
@@ -16043,7 +16634,8 @@ R"BOLT_LIB(;Mutated(ctx,slot);Free(staged);
     }
     // Opcodes follow the table in Builder::call. ToArray has the same element
     // descriptor and one-dimensional header as a buffer, with an exact capacity.
-    void BufferAction(byte* ctx,byte* site,byte* type,byte* slot,int operation,byte* output,byte* a,byte* b) {
+    void BufferAction(byte* ctx,byte* site,byte* type,byte* slot,int o)BOLT_LIB"
+R"BOLT_LIB(peration,byte* output,byte* a,byte* b) {
         byte* h=Ptr(slot,0ul),element=Ptr(type,16ul);
         ulong count=Count(h),stride=Word(element,8ul);
         if(operation==6){
@@ -16107,8 +16699,7 @@ R"BOLT_LIB(;Mutated(ctx,slot);Free(staged);
         if(r==null){OutOfMemory(ctx,site);return;}
         EndRange(Ptr(output,0ul));
         byte* head=Ptr(ctx,160ul);
-        )BOLT_LIB"
-R"BOLT_LIB(Put(r,8ul,head);if(head!=null)Put(head,0ul,r);Put(ctx,160ul,r);
+        Put(r,8ul,head);if(head!=null)Put(head,0ul,r);Put(ctx,160ul,r);
         Put(r,16ul,ctx);Put(r,24ul,source);Put(r,32ul,Ptr(source,0ul));Put(r,56ul,type);
         WordSet(ctx,32ul,Word(ctx,32ul)+1ul);Put(output,0ul,r);
     }
@@ -16123,7 +16714,8 @@ R"BOLT_LIB(Put(r,8ul,head);if(head!=null)Put(head,0ul,r);Put(ctx,160ul,r);
         if(Word(type,0ul)!=5ul){
             WordSet(r,48ul,i+1ul);return &data[i*Word(Ptr(type,16ul),8ul)];
         }
-        uint scalar=ReadScalar(data,Word(h,8ul),i);
+        uint scalar=ReadScal)BOLT_LIB"
+R"BOLT_LIB(ar(data,Word(h,8ul),i);
         if(scalar==uint.MaxValue){
             byte* ex=Ptr(ctx,168ul);CheckedFailure(ctx,site,ex,Ptr(ex,48ul));return null;
         }
@@ -16194,8 +16786,7 @@ R"BOLT_LIB(Put(r,8ul,head);if(head!=null)Put(head,0ul,r);Put(ctx,160ul,r);
     }
     void br_frame(byte* ctx,byte* site,byte* method) {
         byte* e=Ptr(ctx,40ul);if(*((int*)ctx)==0 || e==null)return;
-        byte* stack=&E)BOLT_LIB"
-R"BOLT_LIB(rrorValue(e)[24ul];
+        byte* stack=&ErrorValue(e)[24ul];
         ulong previous=0ul,n=CLength(method);byte* text=br_string_data(stack,&previous);
         ulong file=0ul,length=0ul,line=0ul,extra=0ul;
         if(site!=null){
@@ -16208,7 +16799,8 @@ R"BOLT_LIB(rrorValue(e)[24ul];
         data[previous]=32;data[previous+1ul]=32;data[previous+2ul]=97;data[previous+3ul]=116;data[previous+4ul]=32;
         Bytes(&data[previous+5ul],method,n);ulong at=previous+5ul+n;
         if(site!=null){
-            data[at++]=32;data[at++]=97;data[at++]=116;data[at++]=32;
+            data[at++]=32;data[at++]=)BOLT_LIB"
+R"BOLT_LIB(97;data[at++]=116;data[at++]=32;
             Bytes(&data[at],&site[file],length);at+=length;
             data[at++]=58;Bytes(&data[at],site,line);at+=line;
         }
@@ -19191,29 +19783,10 @@ public:
 // including when the caller is unwinding an exception.
 static class ThreadKernel {
 public:
-    byte* Allocate(ulong bytes) {
-#ifdef Windows
-        return (byte*)Bolt.Runtime.Windows.HeapAlloc(Bolt.Runtime.Windows.GetProcessHeap(),8u,bytes);
-#else
-        return Bolt.Runtime.Threading.Calloc(1ul,bytes);
-#endif
-    }
-    void Free(byte* data) {
-        if(data==null)return;
-#ifdef Windows
-        Bolt.Runtime.Windows.HeapFree(Bolt.Runtime.Windows.GetProcessHeap(),0u,data);
-#else
-        Bolt.Runtime.Threading.Free(data);
-#endif
-    }
+    byte* Allocate(ulong bytes) { return ResourceStorage.Allocate(bytes); }
+    void Free(byte* data) { ResourceStorage.Free(data); }
     ulong Identity() { return (ulong)Bolt.Runtime.Threading.Self(); }
-    bool InitGate(void* gate) {
-#ifdef Windows
-        Bolt.Runtime.Threading.MutexInit(gate); return true;
-#else
-        return Bolt.Runtime.Threading.MutexInit(gate,null)==0;
-#endif
-    }
+    bool InitGate(void* gate) { return ResourceStorage.InitGate(gate); }
     bool InitCondition(void* changed) {
 #ifdef Windows
         Bolt.Runtime.Threading.ConditionInit(changed); return true;
@@ -19242,8 +19815,7 @@ public:
         ThreadResource* p=(ThreadResource*)Allocate(header+count*pairBytes);
         if(p==null)return null;
         p->References=1ul; p->Kind=kind;
-        // The captur)BOLT_LIB"
-R"BOLT_LIB(e and descriptor tables have the same lifetime as the
+        // The capture and descriptor tables have the same lifetime as the
         // completion. Place both after the header in its zeroed allocation.
         if(count!=0ul){
             p->Arguments=(byte**)&p[1];
@@ -19251,7 +19823,8 @@ R"BOLT_LIB(e and descriptor tables have the same lifetime as the
             p->Count=count;
         }
         if((kind==ThreadResourceKind.Mutex || kind==ThreadResourceKind.Completion) && !InitGate((void*)&p->Gate)){Free((byte*)p);return null;}
-        if((kind==ThreadResourceKind.Condition || kind==ThreadResourceKind.Completion) && !InitCondition((void*)&p->Changed)){
+        if(()BOLT_LIB"
+R"BOLT_LIB(kind==ThreadResourceKind.Condition || kind==ThreadResourceKind.Completion) && !InitCondition((void*)&p->Changed)){
 #ifndef Windows
             if(kind==ThreadResourceKind.Completion)Bolt.Runtime.Threading.MutexDestroy((void*)&p->Gate);
 #endif
@@ -19337,8 +19910,7 @@ R"BOLT_LIB(e and descriptor tables have the same lifetime as the
 #else
             Bolt.Runtime.Tls.Release((uint)p->NativeId);
 #endif
-)BOLT_LIB"
-R"BOLT_LIB(        }
+        }
         while(p->FirstCallback!=null){
             ThreadResource* callback=p->FirstCallback;
             p->FirstCallback=callback->Next;
@@ -19348,7 +19920,8 @@ R"BOLT_LIB(        }
             if(p->Word!=Identity())Fatal();
             AtomicOps.Cas(p->Target->Word,p->Word,0ul); Unlock(p->Target);
         }
-        if(p->Kind==ThreadResourceKind.JoinLease && p->Target!=null && (AtomicOps.Load(p->Target->Published)!=0ul || p->Target->NativeId!=Identity())){
+        if(p->Kind==ThreadReso)BOLT_LIB"
+R"BOLT_LIB(urceKind.JoinLease && p->Target!=null && (AtomicOps.Load(p->Target->Published)!=0ul || p->Target->NativeId!=Identity())){
             Join(p->Target);
         }
         if(p->Target!=null)Release(p->Target);
@@ -19427,8 +20000,7 @@ R"BOLT_LIB(        }
             callbacks=next;
         }
     }
-    void Finish(ThreadResource* p) )BOLT_LIB"
-R"BOLT_LIB({
+    void Finish(ThreadResource* p) {
         DropArguments(p);
         if(p->CallbackEntry!=null){Release(p->Target);p->Target=null;}
         p->HasResult=p->Result!=null;
@@ -19438,7 +20010,8 @@ R"BOLT_LIB({
     ThreadResource* Capture(byte* type,byte* value,void* body) {
         ThreadResource* p=Create(ThreadResourceKind.Completion,1ul);
         if(p==null)throw OutOfMemoryException("Cannot allocate a worker.");
-        p->Body=body;p->Context=ExecutionMemory.Context();
+        )BOLT_LIB"
+R"BOLT_LIB(p->Body=body;p->Context=ExecutionMemory.Context();
         try {
             p->Types[0]=type;
             p->Arguments[0]=CopyValue(ExecutionMemory.Context(),type,value);
@@ -19899,7 +20472,7 @@ R"BOLT_LIB(conds > 59) Bolt.Runtime.Failure.Format("Invalid timezone offset.");
     static DateTime FromJsonValue(string value) { return Parse(value); }
 }
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/TypedMemory.bolt", R"BOLT_LIB(#if BoltStandaloneCore || !BoltCppCompatibility
+{"<bolt-stdlib>/System/TypedMemory.bolt", R"BOLT_LIB(#if BoltStandaloneCore || !BoltCppCompatibility || Android || IOS || Web || ((Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 namespace Bolt.Runtime;
 
 static class TypedMemory {
@@ -19923,6 +20496,7 @@ public:
         return StandaloneCore.ValidText(StandaloneCore.Ptr(Address<string>(value), 0ul));
     }
 #endif
+#ifndef BoltCppCompatibility
     void InvalidDelete() { throw System.InvalidOperationException("delete requires a live allocation created with new; an arena allocation is released by Reset or Dispose."); }
     T* Copy<T>(const T& value) {
         byte* ctx=ExecutionMemory.Context(), descriptor=ExecutionMemory.Descriptor<T>();
@@ -19937,6 +20511,7 @@ public:
 #endif
         return (T*)result;
     }
+#endif
 }
 #endif
 )BOLT_LIB"},
@@ -20525,7 +21100,7 @@ R"BOLT_LIB(s.SystemTimeToFileTime(
 }
 #endif
 )BOLT_LIB"},
-{"<bolt-stdlib>/System/WindowsFileOps.bolt", R"BOLT_LIB(#if Windows && (BoltStandaloneCore || (!BoltCppCompatibility && (X64 || ARM64)))
+{"<bolt-stdlib>/System/WindowsFileOps.bolt", R"BOLT_LIB(#if Windows && (BoltStandaloneCore || (X64 || ARM64))
 import System
 import System.IO
 import System.Collections.Generic
@@ -20613,8 +21188,8 @@ public:
         uint code = Bolt.Runtime.Windows.GetLastError();
         if (code != 2u && code != 3u) WindowsPath.Fail(code, "Delete", path);
     }
-    )BOLT_LIB"
-R"BOLT_LIB(void Copy(string source, string destination, bool overwrite)
+    void Copy(string source, st)BOLT_LIB"
+R"BOLT_LIB(ring destination, bool overwrite)
     {
         byte[] from = WindowsPath.Wide(source), to = WindowsPath.Wide(destination);
         if (Bolt.Runtime.StandaloneWindows.CopyFile((ushort*)&from[0], (ushort*)&to[0], overwrite ? 0 : 1) == 0)
@@ -20687,9 +21262,9 @@ private:
                 bool dot = units == 1 && name[0] == 46; bool dotdot = units == 2 && name[0] == 46 && name[1] == 46;
                 if (!dot && !dotdot) {
                     string childPath = Path.Combine(path, Bolt.Runtime.SystemCalls.FromWide(name, units));
-                    void* child = OpenRelative(directory, name, (ushort))BOLT_LIB"
-R"BOLT_LIB(bytes, childPath);
-                    try {
+                    void* child = OpenRelative(directory, name, (ushort)bytes, childPath);
+        )BOLT_LIB"
+R"BOLT_LIB(            try {
                         uint attributes = Attributes(child, childPath);
                         if ((attributes & 16u) != 0u && (attributes & 1024u) == 0u) RemoveContents(child, childPath);
                         DeleteHandle(child, childPath); removed = true;
@@ -20773,8 +21348,8 @@ private:
         byte[] wideRoot = WindowsPath.Wide(path);
         ushort* root = (ushort*)&wideRoot[0];
         uint attributes = Bolt.Runtime.StandaloneWindows.Attributes(root);
-        if (attributes == uint.M)BOLT_LIB"
-R"BOLT_LIB(axValue) WindowsPath.Fail(Bolt.Runtime.Windows.GetLastError(), "List directory", path);
+        if (attributes == uint.MaxValue) WindowsPath.Fail(B)BOLT_LIB"
+R"BOLT_LIB(olt.Runtime.Windows.GetLastError(), "List directory", path);
         uint targetError = 0u;
         attributes = WindowsPath.TargetAttributes(root, attributes, targetError);
         if (targetError != 0u) WindowsPath.Fail(targetError, "List directory", path);

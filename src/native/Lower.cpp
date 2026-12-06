@@ -347,7 +347,9 @@ void Lower::project_functions(){
         auto symbol=symbols.find(fn.name);
         if(symbol==symbols.end())continue;
         const bool imported=symbol->second;
-        const auto exported="bolt_lib_"+fn.name;
+        // Hosted libraries share public value layouts with their executable. A
+        // library built with C++ stream objects must not bind to Bolt stream slots.
+        const auto exported="bolt_lib_v2_"+fn.name;
         const auto callee=imported?exported:fn.name;
         Function thunk;
         thunk.name=imported?fn.name:exported;thunk.at=fn.at;thunk.result=fn.result;
@@ -394,7 +396,11 @@ void Lower::method(const Class& c,const Method& m) {
         if (c.name == "System.Text.Base64Encoder") b.fn.codec_blocks = Function::CodecBlocks::Base64;
         if (c.name == "System.Text.HexEncoding") b.fn.codec_blocks = Function::CodecBlocks::Hex;
     }
-    if (&c==core() || c.name=="Bolt.Runtime.ThreadKernel" || c.name=="Bolt.Runtime.SystemLifetime") { b.kernel_body=true; b.frames=false; }
+    const bool stream_lifetime = c.name=="Bolt.Runtime.IO.StreamLifetime" &&
+                                 c.token.at.file=="<bolt-stdlib>/System/IO/StreamHandle.bolt";
+    const bool resource_storage = c.name=="Bolt.Runtime.ResourceStorage" &&
+                                  c.token.at.file=="<bolt-stdlib>/System/ResourceStorage.bolt";
+    if (&c==core() || c.name=="Bolt.Runtime.ThreadKernel" || c.name=="Bolt.Runtime.SystemLifetime" || stream_lifetime || resource_storage) { b.kernel_body=true; b.frames=false; }
     // These source-runtime routines construct an exception or append an error
     // frame. Keep them out of the normal path even when a caller is inlined.
     if (&c==core())
@@ -448,16 +454,24 @@ void Lower::method(const Class& c,const Method& m) {
     // perform one bulk transfer. They have the same call-depth and step cost
     // as the native operations they lower to.
     const bool string_methods=c.name=="Bolt.Runtime.NativeStringMethods" && c.token.at.file=="<bolt-stdlib>/System/NativeString.bolt";
-    const bool binary_reader=c.name=="Bolt.Runtime.IO.HostedBinaryReader" && c.token.at.file=="<bolt-stdlib>/System/IO/HostedBinaryReader.bolt";
     // These methods replace atomic hosted library calls. UTF-8 input length
     // and the number of matches must not consume the application's JIT budget.
     const bool shared_strings = c.name=="Bolt.Runtime.StandaloneStrings" &&
                                 c.token.at.file=="<bolt-stdlib>/System/StandaloneStrings.bolt";
     if (!core() && (shared_strings || (string_methods && (m.name=="MapCase" || m.name=="FindCaseMapping"))))
         b.unmetered=true;
-    // A hosted binary block read is also a single budgeted operation.
-    if(binary_reader)b.unmetered=true;
-    if((string_methods || binary_reader) && m.name=="AllocateBytes"){
+    if (c.name=="Bolt.Runtime.IO.StreamTransfer" && c.token.at.file=="<bolt-stdlib>/System/IO/StreamTransfer.bolt") {
+        if (!core()) b.unmetered=true;
+        if (m.name=="Copy") b.fn.byte_transfer=Function::ByteTransfer::Copy;
+        if (m.name=="Fill") b.fn.byte_transfer=Function::ByteTransfer::Fill;
+    }
+    // Hosted stream primitives used to be single runtime calls. Internal work
+    // such as filling a binary block must not consume the caller's step budget.
+    if (!core() && (c.token.at.file=="<bolt-stdlib>/System/IO/StandaloneStreams.bolt" ||
+                    c.token.at.file=="<bolt-stdlib>/System/IO/StandaloneReaders.bolt" ||
+                    c.token.at.file=="<bolt-stdlib>/System/IO/StandaloneWriterLease.bolt" ||
+                    c.token.at.file=="<bolt-stdlib>/System/IO/StreamHandle.bolt")) b.unmetered=true;
+    if(string_methods && m.name=="AllocateBytes"){
         b.call("br_array",Type::Void,{b.context,b.site(),b.type("byte[]"),2,
             b.cast(3,Type::I64,"zext"),b.integer(Type::I32,core()?0:BR_ARRAY_OVERWRITE_BYTES)});
         b.finish();return;
@@ -873,7 +887,8 @@ void Lower::entry(){
     for(auto [c,f]:statics){auto slot=init.address(static_name(c->name,f->name));init.instruction(Op::Zero,Type::Void,{slot},layout(f->type).size);init.store(init.address(static_name(c->name,f->name)+"_state"),init.integer(Type::I32,0));}
     for(const auto& [name,l]:layouts){auto t=init.call("br_type",Type::Ptr,{init.context,init.string(name),init.integer(Type::I32,static_cast<std::uint64_t>(l.kind)),init.integer(Type::I64,l.size)});init.store(init.address(l.symbol),t);}
     for(const auto& [name,l]:layouts){auto t=init.type(name);if(l.kind==native_abi::SharedResource){
-        const auto* kernel=program.find_class("Bolt.Runtime.ThreadKernel");
+        const auto* kernel=program.find_class(name=="Bolt.Runtime.IO.StreamHandle"
+            ? "Bolt.Runtime.IO.StreamLifetime" : "Bolt.Runtime.ThreadKernel");
         init.call("br_shared_hooks",Type::Void,{init.context,t,init.address(method_symbol(*kernel,*find_method(*kernel,"Retain"))),
             init.address(method_symbol(*kernel,*find_method(*kernel,"Release")))});
     }

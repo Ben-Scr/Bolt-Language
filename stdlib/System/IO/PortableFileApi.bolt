@@ -1,0 +1,27 @@
+#if Android || IOS || Web
+namespace Bolt.Runtime.PortableFileApi;
+
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_constants")]
+enum Constants : int {
+    BOLT_FILE_READ, BOLT_FILE_CREATE, BOLT_FILE_APPEND, BOLT_FILE_EINTR,
+    BOLT_FILE_ENOENT, BOLT_FILE_EACCES, BOLT_FILE_EPERM
+}
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_status")]
+struct Status { public: long st_size; ulong st_dev, st_ino; uint st_mode; }
+
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_open")]
+extern "C" int Open(byte* path, int flags, uint permissions);
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_stat")]
+extern "C" int Inspect(int fd, Status* status);
+#if ARM32 || X86
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_read")]
+extern "C" int Read(int fd, byte* data, uint size);
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_write")]
+extern "C" int Write(int fd, const byte* data, uint size);
+#else
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_read")]
+extern "C" long Read(int fd, byte* data, ulong size);
+[Header("bolt/detail/PosixFile.h"), Native("bolt_posix_file_write")]
+extern "C" long Write(int fd, const byte* data, ulong size);
+#endif
+#endif

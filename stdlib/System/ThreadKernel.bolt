@@ -60,29 +60,10 @@ public:
 // including when the caller is unwinding an exception.
 static class ThreadKernel {
 public:
-    byte* Allocate(ulong bytes) {
-#ifdef Windows
-        return (byte*)Bolt.Runtime.Windows.HeapAlloc(Bolt.Runtime.Windows.GetProcessHeap(),8u,bytes);
-#else
-        return Bolt.Runtime.Threading.Calloc(1ul,bytes);
-#endif
-    }
-    void Free(byte* data) {
-        if(data==null)return;
-#ifdef Windows
-        Bolt.Runtime.Windows.HeapFree(Bolt.Runtime.Windows.GetProcessHeap(),0u,data);
-#else
-        Bolt.Runtime.Threading.Free(data);
-#endif
-    }
+    byte* Allocate(ulong bytes) { return ResourceStorage.Allocate(bytes); }
+    void Free(byte* data) { ResourceStorage.Free(data); }
     ulong Identity() { return (ulong)Bolt.Runtime.Threading.Self(); }
-    bool InitGate(void* gate) {
-#ifdef Windows
-        Bolt.Runtime.Threading.MutexInit(gate); return true;
-#else
-        return Bolt.Runtime.Threading.MutexInit(gate,null)==0;
-#endif
-    }
+    bool InitGate(void* gate) { return ResourceStorage.InitGate(gate); }
     bool InitCondition(void* changed) {
 #ifdef Windows
         Bolt.Runtime.Threading.ConditionInit(changed); return true;

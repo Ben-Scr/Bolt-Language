@@ -1,4 +1,4 @@
-#if Linux && (X64 || ARM64 || RISCV64) && (BoltStandaloneCore || !BoltCppCompatibility)
+#if Linux && (X64 || ARM64 || RISCV64)
 namespace Bolt.Runtime.LinuxFile;
 [Header("sys/stat.h"), Native("fstatat")]
 extern "C" int StatusAt(int directory, byte* path, void* status, int flags);
@@ -19,7 +19,7 @@ extern "C" void* OpenDirectory(byte* name);
 [Header("dirent.h"), Native("fdopendir")]
 extern "C" void* OpenDirectory(int descriptor);
 [Header("dirent.h"), Native("readdir")]
-extern "C" byte* NextEntry(void* directory);
+extern "C" void* NextEntry(void* directory);
 [Header("dirent.h"), Native("closedir")]
 extern "C" int CloseDirectory(void* directory);
 [Header("fcntl.h"), Native("openat")]

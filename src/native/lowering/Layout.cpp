@@ -113,12 +113,16 @@ Layout& Lower::layout_raw(std::string t) {
             auto [it,inserted]=layouts.emplace(t,std::move(l));(void)inserted;
             module.globals.push_back({it->second.symbol,std::vector<std::uint8_t>(8),true,8,{}});if(!c->base.empty())layout(c->base);return it->second;
         }
-        if(c->name=="Bolt.Runtime.ThreadHandle" && c->token.at.file=="<bolt-stdlib>/System/ThreadKernel.bolt"){
+        const bool thread_handle=c->name=="Bolt.Runtime.ThreadHandle" && c->token.at.file=="<bolt-stdlib>/System/ThreadKernel.bolt";
+        const bool stream_handle=!options.source_core && c->name=="Bolt.Runtime.IO.StreamHandle" &&
+                                 c->token.at.file=="<bolt-stdlib>/System/IO/StreamHandle.bolt";
+        if(thread_handle || stream_handle){
+            const auto& state=c->fields.front();
             l.kind=SharedResource;l.ir=Type::Ptr;l.aggregate=true;l.size=8;l.alignment=8;
-            l.fields.push_back({c->name,"Pointer","Bolt.Runtime.ThreadResource*",0});
+            l.fields.push_back({c->name,state.name,state.type,0});
             auto [it,inserted]=layouts.emplace(t,std::move(l));(void)inserted;
             module.globals.push_back({it->second.symbol,std::vector<std::uint8_t>(8),true,8,{}});
-            layout("Bolt.Runtime.ThreadResource*");return it->second;
+            layout(state.type);return it->second;
         }
         if(c->is_interface){l.kind=native_abi::Interface;l.ir=Type::Ptr;l.aggregate=true;l.size=16;l.alignment=8;auto [it,inserted]=layouts.emplace(t,std::move(l));(void)inserted;module.globals.push_back({it->second.symbol,std::vector<std::uint8_t>(8),true,8,{}});return it->second;}
         // Reserve the descriptor before discovering fields. Classes may own

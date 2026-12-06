@@ -10,12 +10,18 @@ import sys
 import tempfile
 from urllib.parse import quote, unquote
 
-SOURCE = """public static class Program {
+SOURCE = """import System.IO
+public static class Program {
 public:
     int Main() {
-        int score = 20;
-        score += 22;
-        Print(score);
+        FileStream stream = File.Create("score.bin");
+        BinaryWriter writer = BinaryWriter(stream, true);
+        writer.Write<int>(42);
+        writer.Close();
+        stream.Seek(0);
+        BinaryReader reader = BinaryReader(stream);
+        Print(reader.ReadInt());
+        reader.Close();
         return 0;
     }
 }

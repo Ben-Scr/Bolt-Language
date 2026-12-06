@@ -1,4 +1,4 @@
-#if (Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64) && (BoltStandaloneCore || !BoltCppCompatibility)
+#if ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
 namespace Bolt.Runtime.PosixDirectoryApi;
 #if MacOS && X64
 [Header("dirent.h"), Native("opendir$INODE64")]
@@ -11,7 +11,7 @@ extern "C" void* OpenDirectory(byte* path);
 #else
 [Header("dirent.h"), Native("readdir")]
 #endif
-extern "C" byte* NextEntry(void* directory);
+extern "C" void* NextEntry(void* directory);
 [Header("dirent.h"), Native("closedir")]
 extern "C" int CloseDirectory(void* directory);
 [Header("dirent.h"), Native("dirfd")]
@@ -24,7 +24,11 @@ extern "C" int DirectoryDescriptor(void* directory);
 extern "C" void* FromDescriptor(int fd);
 #ifndef Linux
 // No creation flags are passed. The openat mode variadic argument is absent.
+#if Android || IOS || Web
+[Header("bolt/detail/PosixDirectory.h"), Native("bolt_posix_open_directory_at")]
+#else
 [Header("fcntl.h"), Native("openat")]
+#endif
 extern "C" int OpenDirectoryAt(int fd, byte* name, int flags);
 #endif
 [Header("unistd.h"), Native("unlinkat")]

@@ -1,0 +1,59 @@
+#if Android || IOS || Web
+import System
+import System.IO
+namespace Bolt.Runtime.IO;
+
+static class PortableStreamFile
+{
+    void FailOpen(const string& path, int code) {
+        string message = "Open '" + path + "': OS error " + (string)code;
+        if (code == (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_ENOENT) throw FileNotFoundException(message);
+        if (code == (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_EACCES ||
+            code == (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_EPERM) throw UnauthorizedAccessException(message);
+        throw IOException(message);
+    }
+public:
+    bool Interrupted() {
+        return Bolt.Runtime.SystemCalls.Error() == (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_EINTR;
+    }
+    int Open(const string& path, FileMode mode, FileAccess access) {
+        if (path == "" || path.Contains('\0')) throw ArgumentException("Invalid file path.");
+        byte[] name = (path + "\0").ToUtf8();
+        int flags = access == FileAccess.Read ? (int)Bolt.Runtime.PortableStreamApi.Constants.BOLT_STREAM_READ :
+                    access == FileAccess.Write ? (int)Bolt.Runtime.PortableStreamApi.Constants.BOLT_STREAM_WRITE :
+                                                 (int)Bolt.Runtime.PortableStreamApi.Constants.BOLT_STREAM_READ_WRITE;
+        if (mode == FileMode.CreateNew || mode == FileMode.Create || mode == FileMode.OpenOrCreate || mode == FileMode.Append)
+            flags |= (int)Bolt.Runtime.PortableStreamApi.Constants.BOLT_STREAM_CREATE;
+        if (mode == FileMode.CreateNew) flags |= (int)Bolt.Runtime.PortableStreamApi.Constants.BOLT_STREAM_EXCLUSIVE;
+        if (mode == FileMode.Create || mode == FileMode.Truncate) flags |= (int)Bolt.Runtime.PortableStreamApi.Constants.BOLT_STREAM_TRUNCATE;
+        if (mode == FileMode.Append) flags |= (int)Bolt.Runtime.PortableStreamApi.Constants.BOLT_STREAM_APPEND;
+        int fd = -1;
+        while (fd < 0) {
+            fd = Bolt.Runtime.PortableFileApi.Open(&name[0], flags, 438u);
+            if (fd < 0) {
+                int error = Bolt.Runtime.SystemCalls.Error();
+                if (error != (int)Bolt.Runtime.PortableFileApi.Constants.BOLT_FILE_EINTR) FailOpen(path, error);
+            }
+        }
+        return fd;
+    }
+    long Length(int descriptor) {
+        Bolt.Runtime.PortableFileApi.Status status;
+        while (Bolt.Runtime.PortableFileApi.Inspect(descriptor, &status) != 0)
+            if (!Interrupted()) throw IOException("Cannot read file length.");
+        return status.st_size;
+    }
+    long Seek(int descriptor, long offset, int origin) {
+        long result = -1l;
+        while (result < 0l) {
+            result = Bolt.Runtime.PortableStreamApi.Seek(descriptor, offset, origin);
+            if (result < 0l && !Interrupted()) throw IOException("Cannot seek file stream.");
+        }
+        return result;
+    }
+    void Resize(int descriptor, long length) {
+        while (Bolt.Runtime.PortableStreamApi.Resize(descriptor, length) != 0)
+            if (!Interrupted()) throw IOException("Cannot resize file.");
+    }
+}
+#endif

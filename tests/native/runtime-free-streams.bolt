@@ -1,5 +1,6 @@
 import System
 import System.IO
+import System.Threading
 
 class Label : IStringable {
 public:
@@ -13,6 +14,43 @@ public:
 }
 enum Code : ushort { Valid=513 }
 static class Program {
+    static void WriteMarker(MemoryStream stream, byte marker, Semaphore gate) {
+        gate.Wait();
+        for (int i=0; i<512; i++) stream.WriteByte(marker);
+    }
+    static void CountLines(StreamReader reader, Atomic<int> count, Semaphore gate) {
+        gate.Wait();
+        while (true) {
+            string line=reader.ReadLine();
+            if (line=="") return;
+            if (line!="line") throw Exception("Corrupted shared reader buffer.");
+            count.Add(1);
+        }
+    }
+    static bool SharedStreamAccess() {
+        MemoryStream memory;
+        Semaphore gate(0,2);
+        Thread a=Thread.Start(WriteMarker,memory,(byte)1,gate);
+        Thread b=Thread.Start(WriteMarker,memory,(byte)2,gate);
+        gate.Release(2);
+        if (!a.Join() || !b.Join() || memory.Length!=1024l) return false;
+        byte[] bytes=memory.ToArray();
+        int ones=0,twos=0;
+        for (int i=0; i<bytes.Length; i++) {
+            if (bytes[i]==1) ones++;
+            elif (bytes[i]==2) twos++;
+        }
+        if (ones!=512 || twos!=512) return false;
+        string[] lines=new string[1700];
+        for (int i=0; i<lines.Length; i++) lines[i]="line";
+        File.WriteAllLines("shared-lines",lines);
+        StreamReader reader=StreamReader("shared-lines");
+        Atomic<int> count;
+        a=Thread.Start(CountLines,reader,count,gate);
+        b=Thread.Start(CountLines,reader,count,gate);
+        gate.Release(2);
+        return a.Join() && b.Join() && count.Load()==lines.Length;
+    }
     static void WriteLabel(StreamWriter& writer,Label& label){writer.Write<Label>(label);}
     static int Binary(Stream& stream) {
         BinaryWriter w = BinaryWriter(stream,true);
@@ -101,6 +139,7 @@ public:
         invalid=false; try{decoded.ReadString();}catch(IOException& e){invalid=true;}
         if(!invalid)return 29;
         if(decoded.ReadBytes(0).Length!=0)return 30;
+        if(!SharedStreamAccess())return 31;
         return 0;
     }
 }

@@ -69,12 +69,51 @@ with tempfile.TemporaryDirectory(prefix='bolt-project12-') as d:
  lib=root/'Math';shared=root/'Shared';app=root/'Application'
  manifest(lib,'Math','static-library');src(lib,'namespace GameMath; public static class Arithmetic {public: int Value(){return 7;} T Echo<T>(T v){return v;} }')
  write(lib/'src/Functions.bolt','namespace GameMath; public int Identity(int value) { return value; }')
- manifest(shared,'Shared','shared-library');src(shared,'namespace GameWorld; public static class World {public: int Value(){return 20;} }')
- manifest(app,'Application',extra='[dependencies]\nMath={path="../Math"}\nShared={path="../Shared"}\n');src(app,'import GameMath\nimport GameWorld\npublic static class Program {public:void Main(){Print(GameMath.Identity(Arithmetic.Value())+World.Value());Print(Arithmetic.Echo<int>(3));}}')
+ manifest(shared,'Shared','shared-library')
+ src(shared,'''import System.IO
+namespace GameWorld;
+public static class World {
+public:
+    MemoryStream Make() {
+        MemoryStream value;
+        value.WriteByte(20);
+        value.Seek(0);
+        return value;
+    }
+}
+''')
+ manifest(app,'Application',extra='[dependencies]\nMath={path="../Math"}\nShared={path="../Shared"}\n')
+ src(app,'''import GameMath
+import GameWorld
+import System.IO
+public static class Program {
+public:
+    void Main() {
+        MemoryStream stream = World.Make();
+        Print(GameMath.Identity(Arithmetic.Value()) + stream.ReadByte());
+        Print(Arithmetic.Echo<int>(3));
+    }
+}
+''')
  flags=['--no-pch']+(['--cxx',a.cxx] if a.cxx else [])
  r=run('run',app,*flags);check(r.stdout.endswith('27\n3\n'),'real static/shared linking and generic dependency instantiation')
  li=json.loads(run('project','info',lib,'--format','json').stdout);si=json.loads(run('project','info',shared,'--format','json').stdout)
  check(P(li['artifact']).exists() and P(si['artifact']).exists() and not li['entrypoints'],'both library artifacts exist with no Main')
+ if sys.platform.startswith('linux') and a.cxx:
+  # A pre-migration C++ caller refers to this exact generated method. Its
+  # non-template Itanium symbol omits the return type, even for a class.
+  probe=root/'legacy-stream-caller.cpp'
+  write(probe,'''namespace bolt::library { struct MemoryStream { void* state; }; }
+namespace bolt_generated {
+    struct bC_GameWorld_x2e_World {
+        static bolt::library::MemoryStream bM_Make_x28__x29_();
+    };
+}
+int main() { bolt_generated::bC_GameWorld_x2e_World::bM_Make_x28__x29_(); }
+''')
+  old=subprocess.run([a.cxx,'-std=c++20',str(probe),si['artifact'],'-o',str(root/'old-caller')],capture_output=True,text=True,timeout=45)
+  check(old.returncode!=0 and 'bM_Make_x28__x29_' in old.stderr,
+        'an old C++ consumer cannot bind a MemoryStream factory with the new layout')
  check(run('run',lib,ok=False).returncode!=0,'library run rejected')
  src(lib,'namespace GameMath; public static class Arithmetic {public: int Value(){return 8;} T Echo<T>(T v){return v;} }')
  check(run('run',app,*flags).stdout.endswith('28\n3\n'),'dependency edits invalidate consumer binary')

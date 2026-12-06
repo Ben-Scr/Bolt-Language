@@ -1,4 +1,4 @@
-#if BoltStandaloneCore || !BoltCppCompatibility
+#if BoltStandaloneCore || !BoltCppCompatibility || Android || IOS || Web || ((Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 namespace Bolt.Runtime;
 
 static class TypedMemory {
@@ -22,6 +22,7 @@ public:
         return StandaloneCore.ValidText(StandaloneCore.Ptr(Address<string>(value), 0ul));
     }
 #endif
+#ifndef BoltCppCompatibility
     void InvalidDelete() { throw System.InvalidOperationException("delete requires a live allocation created with new; an arena allocation is released by Reset or Dispose."); }
     T* Copy<T>(const T& value) {
         byte* ctx=ExecutionMemory.Context(), descriptor=ExecutionMemory.Descriptor<T>();
@@ -36,5 +37,6 @@ public:
 #endif
         return (T*)result;
     }
+#endif
 }
 #endif

@@ -75,7 +75,11 @@ This prints `10` then `Ada`. A structural edit can invalidate an active collecti
 
 ## Files, streams and structured data
 
-`System.IO.File` reads or writes complete files as text, bytes or lines. `Directory` operates on directories. `Path` composes and inspects paths. For incremental work, use a `FileStream` or `MemoryStream` with a `StreamReader`, `StreamWriter`, `BinaryReader` or `BinaryWriter`. Express seek offsets with `SeekOrigin`. Check the `leaveOpen` parameter when a reader/writer and its caller share a stream. Close or flush a writer before consuming buffered output. [I/O types](../stdlib/System/IO.bolt) · [Stream writer](../stdlib/System/IO/StreamWriter.bolt)
+`System.IO.File` reads or writes complete files as text, bytes or lines. `Directory` operates on directories. `Path` composes and inspects paths. For incremental work, use a `FileStream` or `MemoryStream` with a `StreamReader`, `StreamWriter`, `BinaryReader` or `BinaryWriter`. Express seek offsets with `SeekOrigin`. Check the `leaveOpen` parameter when a reader/writer and its caller share a stream. Close or flush a writer before consuming buffered output. [Streams](../stdlib/System/IO/StandaloneStreams.bolt) · [Readers and binary writers](../stdlib/System/IO/StandaloneReaders.bolt) · [Stream writer](../stdlib/System/IO/StreamWriter.bolt)
+
+On supported 64-bit Windows, Linux, macOS and FreeBSD targets, hosted native builds, standalone builds and C++ exports use the Bolt implementations of streams, files and directories. The Android, iOS and Web exports also use these implementations. Android and iOS use their SDK's POSIX file API. Web programs access the filesystem provided by Emscripten. Copies of a stream share the file position and open state, so seeking or closing one affects its aliases. [Filesystem implementations](../stdlib/System/IO)
+
+The pure interpreter supports lexical path operations such as `Path.Combine`. Opening a stream or accessing the filesystem requires a native backend or a compiled export. Rebuild separately compiled hosted Bolt project libraries with the same compiler as their application when upgrading from the C++ stream layout.
 
 The following program writes a file chosen by the caller and reads it back. Run it in a scratch directory with `bolt run . -- score.json`. Use a new path since `WriteAllText` replaces its contents.
 

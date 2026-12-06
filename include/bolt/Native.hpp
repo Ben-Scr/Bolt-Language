@@ -18,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <tuple>
 #include <utility>
 
 namespace bolt::native {
@@ -91,6 +92,18 @@ template<class R,class... Parameters,class... Arguments>
 decltype(auto) ffi_call(R (*function)(Parameters...),Arguments&&... arguments) {
     static_assert(sizeof...(Parameters)==sizeof...(Arguments),"Bolt native FFI argument count mismatch");
     return function(ffi_argument<Parameters>(std::forward<Arguments>(arguments))...);
+}
+
+// Keep the C header's variadic function type: some ABIs pass the trailing
+// arguments differently. Only the fixed prefix needs the Bolt-to-C conversion.
+template<class R,class... Parameters,class... Arguments>
+decltype(auto) ffi_call(R (*function)(Parameters..., ...),Arguments&&... arguments) {
+    constexpr auto fixed=sizeof...(Parameters);
+    static_assert(sizeof...(Arguments)>=fixed,"Missing fixed C argument");
+    auto values=std::forward_as_tuple(arguments...);
+    return [&]<std::size_t... I,std::size_t... J>(std::index_sequence<I...>,std::index_sequence<J...>) {
+        return function(ffi_argument<Parameters>(std::get<I>(values))...,std::get<fixed+J>(values)...);
+    }(std::make_index_sequence<fixed>{},std::make_index_sequence<sizeof...(Arguments)-fixed>{});
 }
 
 inline std::string text(const std::string&);

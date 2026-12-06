@@ -1,18 +1,12 @@
-#if (MacOS || FreeBSD) && (X64 || ARM64 || RISCV64) && (BoltStandaloneCore || !BoltCppCompatibility)
+#if ((MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
+#if Android || IOS || Web
+import Bolt.Runtime.PortableFileApi
+import Bolt.Runtime.PortableDirectoryApi
+#endif
 import System
 import System.IO
 import System.Collections.Generic
 namespace Bolt.Runtime.IO;
-
-#ifdef FreeBSD
-// Older supported FreeBSD kernels have no exclusive directory rename.
-[Native("bolt::platform::DirectoryOps")]
-private static class BsdNativeDirectoryOps
-{
-public:
-    void Move(string source, string destination);
-}
-#endif
 
 static class BsdPath
 {
@@ -23,12 +17,12 @@ public:
         if (path.Contains('\0')) throw ArgumentException("The path contains a NUL character.");
         return (path + "\0").ToUtf8();
     }
-    int Error() { return *Bolt.Runtime.MacOS.ErrnoLocation(); }
+    int Error() { return Bolt.Runtime.SystemCalls.Error(); }
     void Fail(const string& path, const string& operation, int error)
     {
         string message = operation + " '" + path + "': OS error " + (string)error;
-        if (error == 2) throw FileNotFoundException(message);
-        if (error == 13 || error == 1) throw UnauthorizedAccessException(message);
+        if (PosixErrors.Missing(error)) throw FileNotFoundException(message);
+        if (PosixErrors.Denied(error)) throw UnauthorizedAccessException(message);
         throw IOException(message);
     }
     uint Kind(byte* name, bool follow, int& error)
@@ -44,6 +38,97 @@ public:
         int error = 0;
         return Kind(&name[0], true, error) == kind;
     }
+#ifdef FreeBSD
+    bool HasExclusiveRename()
+    {
+        // SYS_renameat2 is present in 15.1-RELEASE and later, and in 16-CURRENT
+        // after 1600012. Older kernels may signal SIGSYS for an unknown syscall.
+        int[] mib = { 1, 24 }; // CTL_KERN, KERN_OSRELDATE
+        int release = 0;
+        ulong size = 4ul;
+        if (Bolt.Runtime.DiagnosticApi.Sysctl(&mib[0], 2u, &release, &size, null, 0ul) != 0) return false;
+        return (release >= 1501000 && release < 1600000) || release > 1600012;
+    }
+#endif
+    void MoveEntry(byte* from, byte* to, const string& source, const string& destination, bool directory)
+    {
+#if MacOS || IOS
+#ifdef IOS
+        uint flags = (uint)DirectoryConstants.BOLT_FS_RENAME_EXCL;
+#else
+        uint flags = 4u; // RENAME_EXCL
+#endif
+        if (Bolt.Runtime.BsdStreamApi.MoveExclusive(from, to, flags) != 0) Fail(source, "Move", Error());
+#else
+        int parent = PosixFileStatus.CurrentDirectoryFd();
+#ifdef Android
+        if (Bolt.Runtime.PortableDirectoryApi.RenameWithoutReplacement((long)DirectoryConstants.BOLT_FS_RENAME_CALL,
+            parent, from, parent, to, (uint)DirectoryConstants.BOLT_FS_RENAME_EXCL) == 0) return;
+        int error = Error();
+        if (error != (int)DirectoryConstants.BOLT_FS_UNAVAILABLE && error != (int)DirectoryConstants.BOLT_FS_UNSUPPORTED &&
+            error != (int)DirectoryConstants.BOLT_FS_INVALID) Fail(source, "Move", error);
+#elif FreeBSD
+        if (HasExclusiveRename()) {
+            if (Bolt.Runtime.BsdStreamApi.RenameAt2(602, parent, from, parent, to, 1) == 0) return;
+            int error = Error();
+            // Filesystems that lack AT_RENAME_NOREPLACE can still reserve a name.
+            if (error != 45 && error != 78) Fail(source, "Move", error); // EOPNOTSUPP, ENOSYS
+        }
+#endif
+        PosixFileStatus original;
+        int code = PosixFileStatus.ReadAt(parent, from, false, original);
+        if (code != 0) Fail(source, "Move", code);
+        if (original.Kind == 16384u) {
+            if (!directory) throw FileNotFoundException("The source file is no longer a regular file.");
+            // Reserve the destination with mkdir so concurrent moves cannot claim it too.
+            if (Bolt.Runtime.BsdStreamApi.MakeDirectory(to, (ushort)448) != 0)
+                Fail(destination, "Reserve destination", Error());
+            PosixFileStatus reserved;
+            code = PosixFileStatus.ReadAt(parent, to, false, reserved);
+            if (code != 0) Fail(destination, "Inspect reserved directory", code);
+            if (Bolt.Runtime.BsdStreamApi.Rename(from, to) == 0) return;
+            code = Error();
+            PosixFileStatus current;
+            if (PosixFileStatus.ReadAt(parent, to, false, current) == 0 && reserved.SameFile(current))
+#if Android || Web
+                Bolt.Runtime.PosixDirectoryApi.RemoveAt(parent, to, (int)DirectoryConstants.BOLT_FS_REMOVE_DIR);
+#else
+                Bolt.Runtime.PosixDirectoryApi.RemoveAt(parent, to, 2048); // AT_REMOVEDIR
+#endif
+            Fail(source, "Move directory", code);
+        }
+        if (directory && original.Kind != 40960u) throw DirectoryNotFoundException("Source directory not found.");
+#if Android || Web
+        // MEMFS, WasmFS and some mobile mounts cannot create hard links.
+        // Claim the name exclusively before renaming over our empty file.
+        int flags = (int)DirectoryConstants.BOLT_FS_RESERVE_FILE;
+        int fd = Bolt.Runtime.PortableFileApi.Open(to, flags, 384u);
+        if (fd < 0) Fail(destination, "Reserve destination", Error());
+        try {
+            PosixFileStatus reserved;
+            code = PosixFileStatus.Read(fd, reserved);
+            if (code != 0) Fail(destination, "Inspect reserved file", code);
+            if (Bolt.Runtime.BsdStreamApi.Rename(from, to) == 0) return;
+            code = Error();
+            PosixFileStatus current;
+            if (PosixFileStatus.ReadAt(parent, to, false, current) == 0 && reserved.SameFile(current))
+                Bolt.Runtime.BsdStreamApi.Unlink(to);
+            Fail(source, "Move", code);
+        } finally { Bolt.Runtime.StandalonePosix.CloseDescriptor(fd); }
+#else
+        // linkat claims the destination atomically and preserves a symbolic link
+        // itself, including a link whose target is a directory.
+        if (Bolt.Runtime.BsdStreamApi.LinkAt(parent, from, parent, to, 0) != 0)
+            Fail(source, "Move", Error());
+        if (Bolt.Runtime.BsdStreamApi.Unlink(from) == 0) return;
+        code = Error();
+        PosixFileStatus linked;
+        if (PosixFileStatus.ReadAt(parent, to, false, linked) == 0 && original.SameFile(linked))
+            Bolt.Runtime.BsdStreamApi.Unlink(to);
+        Fail(source, "Remove moved source", code);
+#endif
+#endif
+    }
 }
 
 public static class FileOps
@@ -58,7 +143,7 @@ public:
             throw IOException("Use Directory.Delete for a directory.");
         if (Bolt.Runtime.BsdStreamApi.Unlink(&name[0]) == 0) return;
         error = BsdPath.Error();
-        if (error != 2) BsdPath.Fail(path, "Delete", error);
+        if (!PosixErrors.Missing(error)) BsdPath.Fail(path, "Delete", error);
     }
     void Copy(string source, string destination, bool overwrite) { PosixFileCopy.Copy(source, destination, overwrite); }
     void Move(string source, string destination, bool overwrite)
@@ -73,24 +158,7 @@ public:
             if (Bolt.Runtime.BsdStreamApi.Rename(&from[0], &to[0]) != 0) BsdPath.Fail(source, "Move", BsdPath.Error());
             return;
         }
-#ifdef MacOS
-        if (Bolt.Runtime.BsdStreamApi.MoveExclusive(&from[0], &to[0], 4u) != 0) // RENAME_EXCL
-            BsdPath.Fail(source, "Move", BsdPath.Error());
-#else
-        // linkat refuses an existing destination atomically and leaves symlink
-        // entries intact. As in the hosted POSIX fallback, unlink completes the move.
-        PosixFileStatus original;
-        code = PosixFileStatus.ReadAt(parent, &from[0], false, original);
-        if (code != 0) BsdPath.Fail(source, "Move", code);
-        if (Bolt.Runtime.BsdStreamApi.LinkAt(parent, &from[0], parent, &to[0], 0) != 0)
-            BsdPath.Fail(source, "Move", BsdPath.Error());
-        if (Bolt.Runtime.BsdStreamApi.Unlink(&from[0]) == 0) return;
-        code = BsdPath.Error();
-        PosixFileStatus linked;
-        if (PosixFileStatus.ReadAt(parent, &to[0], false, linked) == 0 && original.SameFile(linked))
-            Bolt.Runtime.BsdStreamApi.Unlink(&to[0]);
-        BsdPath.Fail(source, "Remove moved source", code);
-#endif
+        BsdPath.MoveEntry(&from[0], &to[0], source, destination, false);
     }
 }
 
@@ -111,7 +179,7 @@ public:
         byte[] name = BsdPath.Name(path);
         if (Bolt.Runtime.BsdStreamApi.MakeDirectory(&name[0], (ushort)511) == 0) return;
         int error = BsdPath.Error();
-        if (error == 17 && IsDirectory(path)) return;
+        if (PosixErrors.Exists(error) && IsDirectory(path)) return;
         BsdPath.Fail(path, "Create directory", error);
     }
     void RemoveOne(string path)
@@ -128,14 +196,9 @@ public:
     void RemoveTree(string path) { PosixDirectory.RemoveTree(path); }
     void Move(string source, string destination)
     {
-#ifdef MacOS
         if (!IsDirectory(source)) throw DirectoryNotFoundException("Source directory not found.");
         byte[] from = BsdPath.Name(source), to = BsdPath.Name(destination);
-        if (Bolt.Runtime.BsdStreamApi.MoveExclusive(&from[0], &to[0], 4u) != 0) // RENAME_EXCL
-            BsdPath.Fail(source, "Move directory", BsdPath.Error());
-#else
-        BsdNativeDirectoryOps.Move(source, destination);
-#endif
+        BsdPath.MoveEntry(&from[0], &to[0], source, destination, true);
     }
     DirectoryEntry[] Entries(string path) { return PosixDirectory.Entries(path); }
 }

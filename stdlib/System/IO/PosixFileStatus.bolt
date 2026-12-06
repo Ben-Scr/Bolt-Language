@@ -1,4 +1,4 @@
-#if (BoltStandaloneCore && (MacOS || FreeBSD)) || ((BoltStandaloneCore || !BoltCppCompatibility) && (Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
+#if (BoltStandaloneCore && (MacOS || FreeBSD)) || ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 import System
 namespace Bolt.Runtime.IO;
 
@@ -99,6 +99,45 @@ public:
             if (error != 4) return error;
         }
         return 0;
+    }
+}
+#elif Android || IOS || Web
+import Bolt.Runtime.PortableFileApi
+import Bolt.Runtime.PortableDirectoryApi
+namespace Bolt.Runtime.IO;
+
+struct PosixFileStatus {
+    ulong device, inode;
+    uint mode;
+    void Assign(const Status& value) {
+        device = (ulong)value.st_dev; inode = (ulong)value.st_ino; mode = (uint)value.st_mode;
+    }
+public:
+    uint Kind { get {
+        uint kind = mode & (uint)DirectoryConstants.BOLT_FS_TYPE;
+        if (kind == (uint)DirectoryConstants.BOLT_FS_REGULAR) return 32768u;
+        if (kind == (uint)DirectoryConstants.BOLT_FS_DIR) return 16384u;
+        if (kind == (uint)DirectoryConstants.BOLT_FS_LINK) return 40960u;
+        return 0u;
+    } }
+    uint Permissions => mode & 4095u;
+    [ReadOnly] bool SameFile(const PosixFileStatus& other) { return device == other.device && inode == other.inode; }
+    static int CurrentDirectoryFd() { return (int)DirectoryConstants.BOLT_FS_CWD; }
+    static int Read(int fd, PosixFileStatus& status) {
+        Status raw;
+        while (Bolt.Runtime.PortableFileApi.Inspect(fd, &raw) != 0) {
+            int error = Bolt.Runtime.SystemCalls.Error();
+            if (error != (int)Constants.BOLT_FILE_EINTR) return error;
+        }
+        status.Assign(raw); return 0;
+    }
+    static int ReadAt(int fd, byte* name, bool follow, PosixFileStatus& status) {
+        Status raw;
+        while (Bolt.Runtime.PortableDirectoryApi.InspectAt(fd, name, &raw, follow ? 0 : (int)DirectoryConstants.BOLT_FS_NOFOLLOW) != 0) {
+            int error = Bolt.Runtime.SystemCalls.Error();
+            if (error != (int)Constants.BOLT_FILE_EINTR) return error;
+        }
+        status.Assign(raw); return 0;
     }
 }
 #endif

@@ -1,15 +1,74 @@
-#if BoltStandaloneCore && (Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64)))
+#if (BoltStandaloneCore && (Windows || MacOS || FreeBSD)) || ((Windows || MacOS || FreeBSD || Linux) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
 import Type
 import System
-import System.Collections.Generic
 import System.Memory
 import Bolt.Runtime.IO
 namespace System.IO;
+
+// A hosted StreamReader exposes the bytes read from the stream; callers that
+// require validated text can use string.FromUtf8. Standalone readers validate
+// at the point of reading, as before.
+static class ReaderText {
+public:
+    string FromBytes(byte* data, ulong length) {
+        if (length == 0ul) return "";
+#ifdef BoltStandaloneCore
+        if (Bolt.Runtime.StandaloneCore.ScalarCount(data, length) == ulong.MaxValue)
+            throw FormatException("Invalid UTF-8 sequence.");
+#endif
+        return Bolt.Runtime.NativeString.FromUtf8(data, length);
+    }
+    string ReadRest(StreamView& view, byte[]& buffer, int start, int buffered) {
+        ReaderTextBuffer text;
+        try {
+            if (buffered > 0) text.Append(&buffer[start], buffered);
+            while (true) {
+                int count = view.Read(buffer);
+                if (count == 0) break;
+                text.Append(&buffer[0], count);
+            }
+            return text.Finish();
+        } finally { text.Free(); }
+    }
+}
+
+// A line or whole-file string can exceed the byte-array limit. Keep partial
+// UTF-8 scalars intact until the final native string is materialized.
+struct ReaderTextBuffer {
+    byte* data;
+    ulong length, capacity;
+public:
+    void Append(byte* source, int count) {
+        if (count == 0) return;
+        ulong maximum = sizeof(void*) == 4 ? (ulong)uint.MaxValue : ulong.MaxValue;
+        if ((ulong)count > maximum - length) throw OutOfMemoryException("Text exceeds available address space.");
+        ulong needed = length + (ulong)count;
+        if (needed > capacity) {
+            ulong next = capacity <= maximum / 2ul ? capacity * 2ul : needed;
+            if (next < needed) next = needed;
+            byte* grown = Bolt.Runtime.ResourceStorage.Allocate(next);
+            if (grown == null && next > needed) {
+                next = needed;
+                grown = Bolt.Runtime.ResourceStorage.Allocate(next);
+            }
+            if (grown == null) throw OutOfMemoryException("Cannot grow stream text buffer.");
+            StreamTransfer.Copy(grown, data, length);
+            Bolt.Runtime.ResourceStorage.Free(data);
+            data = grown;
+            capacity = next;
+        }
+        StreamTransfer.Copy(&data[length], source, (ulong)count);
+        length = needed;
+    }
+    string Finish() { return ReaderText.FromBytes(data, length); }
+    void Free() { Bolt.Runtime.ResourceStorage.Free(data); }
+}
 
 // A reader that opened its own file can read ahead. Its copies must consume
 // the same buffered bytes because they share the underlying file position.
 class FileReadBuffer
 {
+    StreamHandle gate;
     byte[] data = new byte[8192];
     int start, end;
     int ScanLine(byte* bytes) {
@@ -19,17 +78,16 @@ class FileReadBuffer
     }
     void ConsumeNewline(StreamView& view) {
         byte terminator = data[start++];
-        if (terminator == 13 && Available(view) && data[start] == 10) start++;
+        if (terminator == 13 && AvailableUnlocked(view) && data[start] == 10) start++;
     }
-public:
-    bool Available(StreamView& view) {
+    bool AvailableUnlocked(StreamView& view) {
         if (start < end) return true;
         end = view.Read(data);
         start = 0;
         return end != 0;
     }
-    string ReadLine(StreamView& view) {
-        if (!Available(view)) return "";
+    string LineUnlocked(StreamView& view) {
+        if (!AvailableUnlocked(view)) return "";
         byte* bytes = &data[0];
         int begin = start;
         start = ScanLine(bytes);
@@ -38,31 +96,38 @@ public:
             byte terminator = bytes[start++];
             if (terminator == 13 && bytes[start] == 10) start++;
             if (length == 0) return "";
-            byte* segment = &bytes[begin];
-            if (Bolt.Runtime.StandaloneCore.ScalarCount(segment, (ulong)length) == ulong.MaxValue)
-                throw FormatException("Invalid UTF-8 sequence.");
-            return Bolt.Runtime.NativeString.FromUtf8(segment, (ulong)length);
+            return ReaderText.FromBytes(&bytes[begin], (ulong)length);
         }
         // A refill can overwrite a partial line or the bytes before a trailing CR.
-        List<byte> line;
-        line.AddRange(data, begin, length);
-        while (start == end && Available(view)) {
-            start = ScanLine(&data[0]);
-            line.AddRange(data, 0, start);
-        }
-        if (start < end) ConsumeNewline(view);
-        return string.FromUtf8(line.ToArray());
+        ReaderTextBuffer line;
+        try {
+            line.Append(&bytes[begin], length);
+            while (start == end && AvailableUnlocked(view)) {
+                start = ScanLine(&data[0]);
+                line.Append(&data[0], start);
+            }
+            if (start < end) ConsumeNewline(view);
+            return line.Finish();
+        } finally { line.Free(); }
+    }
+    string RestUnlocked(StreamView& view) {
+        int begin = start;
+        start = end;
+        return ReaderText.ReadRest(view, data, begin, end - begin);
+    }
+public:
+    FileReadBuffer() { gate.Initialize(); }
+    bool Available(StreamView& view) {
+        StreamLifetime.Lock(gate.State);
+        try { return AvailableUnlocked(view); } finally { StreamLifetime.Unlock(gate.State); }
+    }
+    string ReadLine(StreamView& view) {
+        StreamLifetime.Lock(gate.State);
+        try { return LineUnlocked(view); } finally { StreamLifetime.Unlock(gate.State); }
     }
     string ReadToEnd(StreamView& view) {
-        if (start == end) return string.FromUtf8(view.ReadAllBytes());
-        byte[] tail = view.ReadAllBytes();
-        int buffered = end - start;
-        if (tail.Length > int.MaxValue - buffered) throw IOException("Stream exceeds the byte-array length limit.");
-        byte[] result = new byte[buffered + tail.Length];
-        Bolt.Runtime.MemoryOps.Copy(&result[0], &data[start], (ulong)buffered);
-        if (tail.Length != 0) Bolt.Runtime.MemoryOps.Copy(&result[buffered], &tail[0], (ulong)tail.Length);
-        start = end;
-        return string.FromUtf8(result);
+        StreamLifetime.Lock(gate.State);
+        try { return RestUnlocked(view); } finally { StreamLifetime.Unlock(gate.State); }
     }
 }
 
@@ -94,24 +159,28 @@ public:
     string ReadLine() {
         Check();
         if (readAhead.HasValue) return readAhead.Get().ReadLine(view);
-        List<byte> bytes;
-        while (true) {
-            int next = ReadNext();
-            if (next < 0 || next == 10) break;
-            if (next == 13) { next = ReadNext(); if (next != 10) pending = next; break; }
-            bytes.Add((byte)next);
-        }
-        return string.FromUtf8(bytes.ToArray());
+        byte[] buffer = new byte[8192];
+        int used = 0;
+        ReaderTextBuffer line;
+        try {
+            while (true) {
+                int next = ReadNext();
+                if (next < 0 || next == 10) break;
+                if (next == 13) { next = ReadNext(); if (next != 10) pending = next; break; }
+                buffer[used++] = (byte)next;
+                if (used == buffer.Length) { line.Append(&buffer[0], used); used = 0; }
+            }
+            line.Append(&buffer[0], used);
+            return line.Finish();
+        } finally { line.Free(); }
     }
     string ReadToEnd() {
         Check();
         if (readAhead.HasValue) return readAhead.Get().ReadToEnd(view);
-        byte[] tail = view.ReadAllBytes();
-        if (pending < 0) return string.FromUtf8(tail);
-        byte[] bytes = new byte[tail.Length + 1];
-        bytes[0] = (byte)pending; pending = -1;
-        for (int i = 0; i < tail.Length; i++) bytes[i+1] = tail[i];
-        return string.FromUtf8(bytes);
+        byte[] buffer = new byte[8192];
+        int buffered = 0;
+        if (pending >= 0) { buffer[0] = (byte)pending; buffered = 1; pending = -1; }
+        return ReaderText.ReadRest(view, buffer, 0, buffered);
     }
     void Close() {
         if (closed) return;
@@ -146,7 +215,10 @@ public:
             view.WriteScalar((byte*)&value, (int)sizeof(T));
         } elif (kind == 2) {
             string text = *((string*)&value);
-            Write<uint>((uint)text.ByteLength);
+            ulong length = 0ul;
+            Bolt.Runtime.TypedMemory.TextData(text, length);
+            if (length > (ulong)uint.MaxValue) throw OverflowException("Binary string length exceeds its 32-bit prefix.");
+            Write<uint>((uint)length);
             view.WriteText(text);
         } elif (kind == 3) { view.Write(*((byte[]*)&value)); }
         else throw NotSupportedException("Unsupported binary value type.");
@@ -187,11 +259,20 @@ public:
                 uint scalar = *((uint*)bytes);
                 if (scalar > 1114111u || (scalar >= 55296u && scalar <= 57343u)) throw FormatException("Invalid binary Unicode scalar.");
             }
-            Bolt.Runtime.MemoryOps.Copy((byte*)&result, bytes, (ulong)sizeof(T));
+            StreamTransfer.Copy((byte*)&result, bytes, (ulong)sizeof(T));
         } elif (kind == 2) {
             uint length = Read<uint>();
             if (length > 67108864u) throw IOException("Binary string exceeds 64 MiB.");
-            *((string*)&result) = string.FromUtf8(ReadBytes((int)length));
+            byte[] bytes = ReadBytes((int)length);
+#ifdef BoltStandaloneCore
+            *((string*)&result) = string.FromUtf8(bytes);
+#else
+            string text = bytes.Length == 0 ? "" : ReaderText.FromBytes(&bytes[0], (ulong)bytes.Length);
+            // Length validates the entire native representation and reports the
+            // same decoding error as the former hosted binary reader.
+            int count = text.Length;
+            *((string*)&result) = text;
+#endif
         } else throw NotSupportedException("Unsupported binary value type.");
         return result;
     }

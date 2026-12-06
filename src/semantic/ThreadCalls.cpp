@@ -18,6 +18,7 @@ bool Analyzer::owns_thread_capture(const std::string& root) {
         // These library handles retain their backing allocation on copy.
         if(library_class(*c)) {
             if(type=="Bolt.Runtime.ThreadHandle")return true;
+            if(type=="Bolt.Runtime.IO.StreamHandle" && c->token.at.file=="<bolt-stdlib>/System/IO/StreamHandle.bolt")return true;
             if(capture_cell_type(type)||is_collection(type)||generic_base(type)=="System.Memory.Shared")
                 return owned(generic_args(type).front());
         }

@@ -564,30 +564,6 @@ public:
         Put(dest,0ul,type);AssignText(ctx,site,&dest[8ul],Ptr(source,8ul));
         Put(dest,16ul,Ptr(source,16ul));AssignText(ctx,site,&dest[24ul],Ptr(source,24ul));
     }
-#if Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64))
-    void CloseStream(Bolt.Runtime.IO.StreamState* state) {
-        if(state==null || state->Closed)return;
-        state->Closed=true;
-        if(state->File){
-#ifdef Windows
-            Bolt.Runtime.StandaloneWindows.Close(state->Handle);
-#else
-            Bolt.Runtime.ProcessApi.Close(state->Descriptor);
-#endif
-        }
-    }
-    void ReleaseStream(Bolt.Runtime.IO.StreamState* state) {
-        if(state==null)return;
-        if(AtomicOps.Add(state->References,ulong.MaxValue)!=1ul)return;
-        if(state->Parent!=null){
-            if(state->OwnsParent)CloseStream(state->Parent);
-            ReleaseStream(state->Parent);
-        }
-        CloseStream(state);
-        Free(state->Data);
-        Free((byte*)state);
-    }
-#endif
     // Capture cells share their mutable payload. Ordinary delegate boxes copy
     // the closure value, which in turn retains each captured cell.
     void ReleaseBox(byte* box) {
@@ -734,7 +710,7 @@ public:
     void br_drop(byte* type,byte* slot) {
         ulong k=Word(type,0ul),size=Word(type,8ul);
 #if Windows || MacOS || FreeBSD || (Linux && (X64 || ARM64 || RISCV64))
-        if(k==20ul) ReleaseStream((Bolt.Runtime.IO.StreamState*)Ptr(slot,8ul));
+        if(k==20ul) Bolt.Runtime.IO.StreamLifetime.Release((Bolt.Runtime.IO.StreamState*)Ptr(slot,8ul));
 #endif
 #if Windows || Linux || MacOS || FreeBSD
         if(k==22ul)SystemLifetime.Release((SystemState*)Ptr(slot,8ul));
@@ -852,7 +828,7 @@ public:
         if(k==20ul){
             Bolt.Runtime.IO.StreamState* state=(Bolt.Runtime.IO.StreamState*)Ptr(source,8ul);
             if(state!=null)AtomicOps.Add(state->References,1ul);
-            ReleaseStream((Bolt.Runtime.IO.StreamState*)Ptr(dest,8ul));
+            Bolt.Runtime.IO.StreamLifetime.Release((Bolt.Runtime.IO.StreamState*)Ptr(dest,8ul));
             Bytes(dest,source,Word(type,8ul));return;
         }
 #endif

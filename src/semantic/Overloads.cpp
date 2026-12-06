@@ -252,14 +252,6 @@ std::pair<Class*,Method*> Analyzer::select(std::vector<std::pair<Class*,Method*>
                 mark_native_string_method("Hash");
         } else if (best.m->name=="Equal") mark_portable_string_helper("Equals");
     }
-    if(best.c->name=="System.IO.BinaryReader" && best.c->is_native && best.m->name=="ReadBytes" &&
-       best.c->token.at.file=="<bolt-stdlib>/System/IO.bolt"){
-        if(auto* source=find_class("Bolt.Runtime.IO.HostedBinaryReader");
-           source && source->token.at.file=="<bolt-stdlib>/System/IO/HostedBinaryReader.bolt"){
-            mark_type(source->name);
-            for(auto& method:source->methods)if(method.name=="ReadBytes")method.referenced=true;
-        }
-    }
     return {best.c,best.m};
 }
 

@@ -1,4 +1,9 @@
-#if (Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64) && (BoltStandaloneCore || !BoltCppCompatibility)
+#if ((Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
+#if Android || IOS || Web
+#define BoltPortableCopy
+import Bolt.Runtime.PortableFileApi
+import Bolt.Runtime.PortableDirectoryApi
+#endif
 import System
 import Bolt.Runtime
 namespace Bolt.Runtime.IO;
@@ -23,7 +28,17 @@ private:
     int Open(const string& path, byte* name, bool destination, bool overwrite, uint mode) {
         // Do not block on a FIFO. Open a destination without O_TRUNC until
         // fstat has ruled out special files and aliases of the same inode.
-#ifdef Linux
+#ifdef BoltPortableCopy
+        int flags = destination ? (int)DirectoryConstants.BOLT_FS_COPY_DEST : (int)DirectoryConstants.BOLT_FS_COPY_SOURCE;
+        if (destination && !overwrite) flags |= (int)DirectoryConstants.BOLT_FS_EXCL;
+        while (true) {
+            int fd = Bolt.Runtime.PortableFileApi.Open(name, flags, mode);
+            if (fd >= 0) return fd;
+            int error = SystemCalls.Error();
+            if (!PosixErrors.Interrupted(error)) Fail(path, error);
+        }
+        return -1;
+#elif Linux
         int flags = 524288 | 2048; // O_CLOEXEC | O_NONBLOCK
         if (destination) {
             flags |= 1 | 64; // O_WRONLY | O_CREAT
@@ -54,7 +69,9 @@ private:
     void Transfer(int input, int output, const string& source, const string& destination) {
         byte[] chunk = new byte[65536];
         while (true) {
-#ifdef Linux
+#ifdef BoltPortableCopy
+            long count = Bolt.Runtime.PortableFileApi.Read(input, &chunk[0], 65536u);
+#elif Linux
             long count = Bolt.Runtime.Linux.Read(input, &chunk[0], 65536ul);
 #else
             long count = Bolt.Runtime.MacOS.Read(input, &chunk[0], 65536ul);
@@ -62,19 +79,21 @@ private:
             if (count == 0l) break;
             if (count < 0l) {
                 int error = SystemCalls.Error();
-                if (error == 4) continue;
+                if (PosixErrors.Interrupted(error)) continue;
                 Fail(source, error);
             }
             int offset = 0;
             while (offset < count) {
-#ifdef Linux
+#ifdef BoltPortableCopy
+                long n = Bolt.Runtime.PortableFileApi.Write(output, &chunk[offset], (uint)(count - offset));
+#elif Linux
                 long n = Bolt.Runtime.Linux.Write(output, &chunk[offset], (ulong)(count - offset));
 #else
                 long n = Bolt.Runtime.MacOS.Write(output, &chunk[offset], (ulong)(count - offset));
 #endif
                 if (n < 0l) {
                     int error = SystemCalls.Error();
-                    if (error == 4) continue;
+                    if (PosixErrors.Interrupted(error)) continue;
                     Fail(destination, error);
                 }
                 if (n == 0l) throw IOException("Write made no progress.");

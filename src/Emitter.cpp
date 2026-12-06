@@ -233,27 +233,33 @@ namespace bolt {
                 if(!method)throw std::runtime_error("missing Bolt thread operation: "+name);
                 return class_type(kernel->name)+"::"+method_name(*method);
             }
+            void handle_lifetime(const Class& owner,const Class& lifetime,const std::string& field) {
+                const auto handle=class_type(owner.name), ptr=field_name(field);
+                const auto operation=[&](const char* name) {
+                    const auto* method=find_method(lifetime,name);
+                    if (!method || !method->analyzed) throw std::runtime_error("missing Bolt lifetime operation: "+lifetime.name+"."+name);
+                    return class_type(lifetime.name)+"::"+method_name(*method);
+                };
+                const auto retain=operation("Retain"), release=operation("Release");
+                line("inline "+handle+"::"+handle+"(const "+handle+"& other) : "+ptr+"(other."+ptr+") { "+retain+"("+ptr+"); }");
+                line("inline "+handle+"& "+handle+"::operator=(const "+handle+"& other) {");
+                line("    auto* next=other."+ptr+"; "+retain+"(next); auto* old=std::exchange("+ptr+",next); "+release+"(old); return *this;");
+                line("}");
+                line("inline "+handle+"::~"+handle+"() { "+release+"("+ptr+"); }");
+            }
             void thread_adapters() {
-                const auto handle=class_type("Bolt.Runtime.ThreadHandle"), state=class_type("Bolt.Runtime.ThreadResource");
-                const auto ptr=field_name("Pointer");
+                const auto state=class_type("Bolt.Runtime.ThreadResource");
                 const auto storage=class_type("Bolt.Runtime.LockStorage");
                 line("static_assert(offsetof("+state+","+field_name("References")+") % 8 == 0 && offsetof("+state+","+field_name("Published")+") % 8 == 0);");
                 line("#ifdef _WIN32");
-                line("static_assert(sizeof("+storage+") >= sizeof(SRWLOCK) && alignof("+storage+") >= alignof(SRWLOCK));");
                 line("static_assert(sizeof("+storage+") >= sizeof(CONDITION_VARIABLE) && alignof("+storage+") >= alignof(CONDITION_VARIABLE));");
                 line("#else");
-                line("static_assert(sizeof("+storage+") >= sizeof(pthread_mutex_t) && alignof("+storage+") >= alignof(pthread_mutex_t));");
                 line("static_assert(sizeof("+storage+") >= sizeof(pthread_cond_t) && alignof("+storage+") >= alignof(pthread_cond_t));");
                 const auto clock=class_type("Bolt.Runtime.Threading.TimeSample");
                 line("static_assert(sizeof("+clock+") == sizeof(timespec) && offsetof("+clock+","+field_name("Nanoseconds")+") == offsetof(timespec,tv_nsec));");
                 line("#endif");
-                if(const auto* owner=program.find_class("Bolt.Runtime.ThreadHandle");owner && emitted_class(*owner)) {
-                    line("inline "+handle+"::"+handle+"(const "+handle+"& other) : "+ptr+"(other."+ptr+") { "+kernel_method("Retain")+"("+ptr+"); }");
-                    line("inline "+handle+"& "+handle+"::operator=(const "+handle+"& other) {");
-                    line("    auto* next=other."+ptr+"; "+kernel_method("Retain")+"(next); auto* old=std::exchange("+ptr+",next); "+kernel_method("Release")+"(old); return *this;");
-                    line("}");
-                    line("inline "+handle+"::~"+handle+"() { "+kernel_method("Release")+"("+ptr+"); }");
-                }
+                if(const auto* owner=program.find_class("Bolt.Runtime.ThreadHandle");owner && emitted_class(*owner))
+                    handle_lifetime(*owner,*program.find_class("Bolt.Runtime.ThreadKernel"),"Pointer");
                 line("#ifdef _WIN32");
                 line("inline DWORD WINAPI bolt_thread_entry(void* argument) {");
                 line("#else");
@@ -275,7 +281,7 @@ namespace bolt {
                 line("}");
                 line("template<class S,class F> inline S bolt_schedule(F body) {");
                 line("    auto* state=bolt_capture(std::move(body)); "+kernel_method("Schedule")+"(state);");
-                line("    S result; result."+field_name("Handle")+"."+ptr+"=state; return result;");
+                line("    S result; result."+field_name("Handle")+"."+field_name("Pointer")+"=state; return result;");
                 line("}");
             }
             struct ExpressionCode {
@@ -434,10 +440,13 @@ namespace bolt {
                         else if(is_reference(p.type))args+="&"+v;
                         else args+=v;
                     }
-                    // fcntl's third argument is variadic (stack-passed on Darwin ARM64).
-                    // The platform binding supplies the integer form of that argument.
-                    if(callee=="::fcntl" && m.token.at.file=="<bolt-stdlib>/System/ProcessApi.bolt")
-                        return block_expression(cpp_type(m.type),body+"return "+callee+"("+args+");");
+                    // Darwin's headers bind the public spelling to the target's inode ABI.
+                    if (m.token.at.file.starts_with("<bolt-stdlib>/") && callee.ends_with("$INODE64"))
+                        callee.erase(callee.size()-8);
+                    if (callee=="::SetFilePointerEx" && m.token.at.file=="<bolt-stdlib>/System/StandaloneApi.bolt")
+                        return block_expression(cpp_type(m.type),body+"LARGE_INTEGER b_offset{}, b_position{}; b_offset.QuadPart=b_arg1; "
+                            "auto b_ok=::SetFilePointerEx(b_arg0,b_offset,b_arg2 ? &b_position : nullptr,b_arg3); "
+                            "if(b_ok && b_arg2) *b_arg2=b_position.QuadPart; return b_ok;");
 #if defined(BOLT_LINUX_MUSL)
                     // Alpine's fortified C declarations can be overload sets. Keep the
                     // ABI conversions for ordinary functions. For a fortified overload,
@@ -454,6 +463,14 @@ namespace bolt {
                     if(is_reference(m.type))return block_expression(cpp_type(m.type), body+"auto* b_result="+call+"; if(!b_result) throw std::runtime_error(\"native function returned null for a Bolt reference\"); return *b_result;");
                     return block_expression(cpp_type(m.type), body+"return bolt::native::ffi_result<"+cpp_type(m.type)+">("+call+");");
                 }
+                if (e.owner=="System.IO.BinaryCodec" && m.name=="Kind" && m.specialization_types.size()==1 &&
+                    m.token.at.file=="<bolt-stdlib>/System/IO/StandaloneReaders.bolt") {
+                    const auto& t=m.specialization_types.front();
+                    const bool scalar=is_numeric(t)||t=="bool"||t=="char"||program.find_enum(t);
+                    return std::to_string(scalar ? 1 : t=="string" ? 2 : t=="byte[]" ? 3 : 0);
+                }
+                if (e.owner=="Bolt.Runtime.TypedMemory" && m.name=="Address" && m.token.at.file=="<bolt-stdlib>/System/TypedMemory.bolt")
+                    return block_expression(cpp_type(m.type),body+"return static_cast<std::uint8_t*>(const_cast<void*>(static_cast<const void*>(&b_arg0)));");
                 if(e.owner=="Bolt.Runtime.Values" && m.token.at.file=="<bolt-stdlib>/System/Platform.bolt" &&
                    !m.parameters.empty() && referred(m.parameters.front().type)=="string") {
                     if(m.name=="Hash")return block_expression(cpp_type(m.type),body+"return "+string_method("Hash", {"string"})+"("+args+");");
@@ -924,7 +941,7 @@ namespace bolt {
                         --indent;line("};");
                     }
                 }
-                if(opened){--indent;line("} // namespace bolt::library::json_detail");line("namespace bolt_generated {");++indent;}
+                if(opened){--indent;line("} // namespace bolt::library::json_detail");line(generated_namespace());++indent;}
             }
             void reflection_metadata() {
                 bool any=false;for(const auto& c:program.classes)any|=c.is_reflected&&!c.is_native&&(c.generic_parameters.empty()&&c.pack_parameter.empty());if(!any)return;
@@ -975,7 +992,7 @@ namespace bolt {
                     methods+="}";line("static auto Methods(){return "+methods+";}");
                     --indent;line("};");
                 }
-                --indent;line("} // namespace bolt::library");line("namespace bolt_generated {");++indent;
+                --indent;line("} // namespace bolt::library");line(generated_namespace());++indent;
             }
             std::string parameters(const Method& m,bool defaults=false) {
                 std::string result;
@@ -1077,7 +1094,7 @@ namespace bolt {
                 line("ObjectPointer BoltClone(memory::Arena* destination=nullptr) const override { return ObjectPointer(owned_new<PrimitiveInterfaceAdapter>(destination,*this)); }");
                 line("bool BoltObjectEquals(const ObjectRoot& other) const override { auto p=dynamic_cast<const PrimitiveInterfaceAdapter*>(&other); return p && value_equal(value,p->value); }");
                 line("std::size_t BoltObjectHash() const override { return Hasher<T>{}(value); }");
-                --indent;line("};");--indent;line("} // namespace bolt::native");line("namespace bolt_generated {");++indent;
+                --indent;line("};");--indent;line("} // namespace bolt::native");line(generated_namespace());++indent;
             }
             void struct_interface_adapters() {
                 bool any=false;for(const auto& c:program.classes)any|=c.is_struct&&!c.interfaces.empty()&&!c.is_native;
@@ -1109,7 +1126,14 @@ namespace bolt {
                         --indent;line("};");
                     }
                 }
-                --indent;line("} // namespace bolt::native");line("namespace bolt_generated {");++indent;
+                --indent;line("} // namespace bolt::native");line(generated_namespace());++indent;
+            }
+            const char* generated_namespace() const {
+                // The Itanium C++ ABI omits ordinary return types from symbol names.
+                // Reject older library layouts even for a factory with no parameters.
+                if(program.library_mode || !program.external_sources.empty())
+                    return "namespace bolt_generated::inline abi_v2 {";
+                return "namespace bolt_generated {";
             }
             bool dependency_class(const Class& c) const {
                 return std::find(program.external_sources.begin(),program.external_sources.end(),c.token.at.file)!=program.external_sources.end();
@@ -1188,6 +1212,7 @@ namespace bolt {
                 line("// Generated by Bolt " BOLT_VERSION_STRING ". This is the portable C++20 backend, not LLVM IR.");
                 const auto* kernel=program.find_class("Bolt.Runtime.ThreadKernel");
                 const bool threads=kernel && emitted_class(*kernel);
+                if (threads) line("#define BOLT_GENERATED_USES_THREADS 1");
                 const auto* atomics=program.find_class("Bolt.Runtime.AtomicOps");
                 if(threads || (atomics && emitted_class(*atomics)))line("#include <bolt/detail/HostedIntrinsics.hpp>");
                 if (const auto* strings=program.find_class("Bolt.Runtime.PortableStrings"); strings && emitted_class(*strings))
@@ -1215,7 +1240,7 @@ namespace bolt {
                 line("#if defined(_WIN32) && defined(BOLT_SHARED_LIBRARY)");
                 line("#define BOLT_PROJECT_EXPORT __declspec(dllexport)");
                 line("#else");line("#define BOLT_PROJECT_EXPORT");line("#endif");
-                line("namespace bolt_generated {");
+                line(generated_namespace());
                 ++indent;
                 line("template<class T> inline bolt::native::String primitive_text(const T& value) { return bolt::native::text(value); }");
                 primitive_text_overloads(false);
@@ -1273,7 +1298,8 @@ namespace bolt {
                     for(const auto& adapter:program.classes)if(adapter.delegate_owner==c.name)line("friend class "+class_type(adapter.name)+";");
                     bool has_ctor=false,has_dtor=false;
                     for(const auto& m:c.methods){has_ctor|=m.is_constructor;has_dtor|=m.is_destructor;}
-                    if(c.name=="Bolt.Runtime.ThreadHandle") {
+                    if(c.name=="Bolt.Runtime.ThreadHandle" || (c.name=="Bolt.Runtime.IO.StreamHandle" &&
+                       c.token.at.file=="<bolt-stdlib>/System/IO/StreamHandle.bolt")) {
                         const auto t=class_type(c.name);
                         line(t+"() = default;");
                         line(t+"(const "+t+"&);");
@@ -1288,7 +1314,7 @@ namespace bolt {
                         if(!has_dtor)line(std::string(polymorphic?"virtual ~":"~")+class_type(c.name)+"() = default;");
                     }
                     for(const auto& f:c.fields) {
-                        line(c.is_struct||f.is_public?"public:":"private:");
+                        line(c.is_struct||f.is_public?"public:":f.is_protected?"protected:":"private:");
                         field_initializer=true;
                         auto init=f.initializer?cast_to(f.type,expression(*f.initializer)):default_value(f.type);
                         source(f.token);
@@ -1298,7 +1324,7 @@ namespace bolt {
                         field_initializer=false;
                     }
                     for(const auto& m:c.methods)if(concrete(m)&&!m.is_extern) {
-                        line(m.is_public?"public:":"private:");
+                        line(m.is_public || m.is_destructor?"public:":m.is_protected?"protected:":"private:");
                         source(m.token);
                         if(m.is_destructor)line("~"+class_type(c.name)+"() noexcept;");
                         else if(m.is_constructor)line(class_type(c.name)+"("+parameters(m,true)+");");
@@ -1332,7 +1358,18 @@ namespace bolt {
                     if(c.name=="System.IStringable")primitive_adapter(c);
                 }
                 primitive_text_overloads(true);
+                if (const auto* lock=program.find_class("Bolt.Runtime.LockStorage"); lock && emitted_class(*lock)) {
+                    const auto storage=class_type(lock->name);
+                    line("#ifdef _WIN32");
+                    line("static_assert(sizeof("+storage+") >= sizeof(SRWLOCK) && alignof("+storage+") >= alignof(SRWLOCK));");
+                    line("#else");
+                    line("static_assert(sizeof("+storage+") >= sizeof(pthread_mutex_t) && alignof("+storage+") >= alignof(pthread_mutex_t));");
+                    line("#endif");
+                }
                 if(threads)thread_adapters();
+                if (const auto* handle=program.find_class("Bolt.Runtime.IO.StreamHandle"); handle && emitted_class(*handle) &&
+                    handle->token.at.file=="<bolt-stdlib>/System/IO/StreamHandle.bolt")
+                    handle_lifetime(*handle,*program.find_class("Bolt.Runtime.IO.StreamLifetime"),"State");
                 struct_interface_adapters();
                 for(const auto& c:program.classes)if(emitted_class(c)&&(c.generic_parameters.empty()&&c.pack_parameter.empty())&&!c.is_native&&c.is_interface)interface_bodies(c);
                 reflection_metadata();

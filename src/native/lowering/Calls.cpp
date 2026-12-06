@@ -77,7 +77,7 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
         call(method_symbol(*strings,*find_method(*strings,"DescribeException")),Type::Void,{context,output,object},true,false);
         jump(done);current=done;return {"string",output};
     }
-    if(lower.core() && c.name=="System.IO.BinaryCodec" && m.name=="Kind" &&
+    if(c.name=="System.IO.BinaryCodec" && m.name=="Kind" &&
        c.token.at.file=="<bolt-stdlib>/System/IO/StandaloneReaders.bolt" && m.specialization_types.size()==1){
         const auto& t=m.specialization_types.front();
         const bool scalar=is_numeric(t)||t=="bool"||t=="char"||lower.program.find_enum(t);
@@ -313,25 +313,6 @@ Value Builder::invoke(const Class& c,const Method& m,Reg object,const std::vecto
             std::vector<Reg> passed{fnptr,context};if(out)passed.push_back(out);passed.push_back(object);
             for(std::size_t i=0;i<args.size();++i)passed.push_back(is_reference(m.parameters[i].type)||lower.layout(args[i].first).aggregate?args[i].second:load(lower.layout(args[i].first).ir,args[i].second));
             auto result=instruction(Op::CallIndirect,lower.result_type(m),std::move(passed));check();return {m.type,out?out:result};
-        }
-        if(c.name=="System.IO.BinaryReader" && m.id=="ReadBytes(int,)" &&
-           c.token.at.file=="<bolt-stdlib>/System/IO.bolt"){
-            const auto* source=lower.program.find_class("Bolt.Runtime.IO.HostedBinaryReader");
-            if(source && source->token.at.file=="<bolt-stdlib>/System/IO/HostedBinaryReader.bolt"){
-                const auto count=load(Type::I32,args.front().second);
-                const auto output=temp("byte[]");
-                // Below a full word, a single bridge call costs less than
-                // dispatching separate 4-, 2- and 1-byte stream operations.
-                const auto small=block(),words=block(),done=block();
-                branch(cmp("slt",count,integer(Type::I32,8)),small,words);
-                current=small;
-                library_call(native_abi::library_method_key(c,m),m.type,object,args,output);
-                jump(done);current=words;
-                const auto* read=find_method(*source,"ReadBytes");
-                call(method_symbol(*source,*read),Type::Void,{context,object,count,output},true,false);
-                jump(done);current=done;
-                return {"byte[]",output};
-            }
         }
         return library_call(native_abi::library_method_key(lower.program,c,m),m.is_constructor?c.name:m.type,object,args,m.is_constructor?object:0);
     }
