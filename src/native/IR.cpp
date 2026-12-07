@@ -546,6 +546,106 @@ done:
             o << "  call void " << intrinsic << "(ptr %r2, " << second << " %r3, i64 %r4, i1 false)\n  ret void\n}\n";
             continue;
         }
+        if (f.byte_transfer != Function::ByteTransfer::None && release && !debug && !m.instrument_budget && windows_x64_probe) {
+            // A freestanding Windows image has no C library memcpy. Large
+            // disjoint transfers use the CPU's fast string instructions. Fast
+            // strings fall back to single bytes for a nearby overlap, and their
+            // startup cost dominates short ranges, so those use 32-byte blocks.
+            // Every block is loaded before its store. Traversing away from the
+            // destination keeps the unread source bytes intact.
+            const bool fill = f.byte_transfer == Function::ByteTransfer::Fill;
+            const bool move = f.byte_transfer == Function::ByteTransfer::Move;
+            if (fill) {
+                o << "  %fill.one = insertelement <32 x i8> poison, i8 %r3, i64 0\n"
+                  << "  %fill.all = shufflevector <32 x i8> %fill.one, <32 x i8> poison, <32 x i32> zeroinitializer\n";
+            }
+            if (fill) {
+                o << "  %short = icmp ult i64 %r4, 128\n  br i1 %short, label %up, label %fast\n";
+            } else {
+                // Fast strings can slow down by more than an order of magnitude
+                // when the destination is 1 to 31 bytes ahead of the source
+                // modulo a 4 KiB page (measured on Zen 4).
+                o << R"(  %dst.addr = ptrtoint ptr %r2 to i64
+  %src.addr = ptrtoint ptr %r3 to i64
+  %above = sub i64 %dst.addr, %src.addr
+  %phase.shifted = add i64 %above, 4095
+  %phase = and i64 %phase.shifted, 4095
+  %aliased = icmp ult i64 %phase, 31
+  %short = icmp ult i64 %r4, 128
+  %blocked = or i1 %aliased, %short
+)";
+                if (move)
+                    o << R"(  %below = sub i64 %src.addr, %dst.addr
+  %descending = icmp ult i64 %above, %r4
+  br i1 %descending, label %down, label %check
+check:
+  %overlap = icmp ult i64 %below, %r4
+  %ascending = or i1 %overlap, %blocked
+  br i1 %ascending, label %up, label %fast
+)";
+                else o << "  br i1 %blocked, label %up, label %fast\n";
+            }
+            constexpr const char* clobbers = ",~{memory},~{dirflag},~{fpsr},~{flags}";
+            o << "fast:\n";
+            if (fill)
+                o << "  %rep = call { ptr, i64 } asm sideeffect \"rep stosb\", \"={di},={cx},0,1,{ax}"
+                  << clobbers << "\"(ptr %r2, i64 %r4, i8 %r3)\n  ret void\n";
+            else
+                o << "  %rep = call { ptr, ptr, i64 } asm sideeffect \"rep movsb\", \"={di},={si},={cx},0,1,2"
+                  << clobbers << "\"(ptr %r2, ptr %r3, i64 %r4)\n  ret void\n";
+            const std::string block_value = fill ? "" :
+                "  %up.from = getelementptr i8, ptr %r3, i64 %up.i\n"
+                "  %up.v = load <32 x i8>, ptr %up.from, align 1\n";
+            const std::string byte_value = fill ? "" :
+                "  %up.from.byte = getelementptr i8, ptr %r3, i64 %up.j\n"
+                "  %up.b = load i8, ptr %up.from.byte, align 1\n";
+            o << "up:\n  br label %up.blocks\nup.blocks:\n"
+              << "  %up.i = phi i64 [ 0, %up ], [ %up.next, %up.block ]\n"
+              << "  %up.rest = sub i64 %r4, %up.i\n"
+              << "  %up.large = icmp uge i64 %up.rest, 32\n"
+              << "  br i1 %up.large, label %up.block, label %up.bytes\n"
+              << "up.block:\n" << block_value
+              << "  %up.to = getelementptr i8, ptr %r2, i64 %up.i\n"
+              << "  store <32 x i8> " << (fill ? "%fill.all" : "%up.v") << ", ptr %up.to, align 1\n"
+              << "  %up.next = add i64 %up.i, 32\n  br label %up.blocks\n"
+              << "up.bytes:\n"
+              << "  %up.j = phi i64 [ %up.i, %up.blocks ], [ %up.after, %up.byte ]\n"
+              << "  %up.more = icmp ult i64 %up.j, %r4\n"
+              << "  br i1 %up.more, label %up.byte, label %done\n"
+              << "up.byte:\n" << byte_value
+              << "  %up.to.byte = getelementptr i8, ptr %r2, i64 %up.j\n"
+              << "  store i8 " << (fill ? "%r3" : "%up.b") << ", ptr %up.to.byte, align 1\n"
+              << "  %up.after = add i64 %up.j, 1\n  br label %up.bytes\n";
+            if (move) {
+                o << R"(down:
+  br label %down.blocks
+down.blocks:
+  %down.i = phi i64 [ %r4, %down ], [ %down.next, %down.block ]
+  %down.large = icmp uge i64 %down.i, 32
+  br i1 %down.large, label %down.block, label %down.bytes
+down.block:
+  %down.next = sub i64 %down.i, 32
+  %down.from = getelementptr i8, ptr %r3, i64 %down.next
+  %down.to = getelementptr i8, ptr %r2, i64 %down.next
+  %down.v = load <32 x i8>, ptr %down.from, align 1
+  store <32 x i8> %down.v, ptr %down.to, align 1
+  br label %down.blocks
+down.bytes:
+  %down.j = phi i64 [ %down.i, %down.blocks ], [ %down.prior, %down.byte ]
+  %down.more = icmp ne i64 %down.j, 0
+  br i1 %down.more, label %down.byte, label %done
+down.byte:
+  %down.prior = sub i64 %down.j, 1
+  %down.from.byte = getelementptr i8, ptr %r3, i64 %down.prior
+  %down.to.byte = getelementptr i8, ptr %r2, i64 %down.prior
+  %down.b = load i8, ptr %down.from.byte, align 1
+  store i8 %down.b, ptr %down.to.byte, align 1
+  br label %down.bytes
+)";
+            }
+            o << "done:\n  ret void\n}\n";
+            continue;
+        }
         if (f.codec_blocks != Function::CodecBlocks::None && release && !debug && !m.instrument_budget &&
             (triple.starts_with("x86_64-") || triple.starts_with("aarch64-") || triple.starts_with("arm64-"))) {
             emit_codec_blocks(o, f.codec_blocks, triple.starts_with("x86_64-"));
