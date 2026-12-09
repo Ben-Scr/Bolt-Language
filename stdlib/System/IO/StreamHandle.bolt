@@ -15,8 +15,43 @@ public:
     int Descriptor;
     Bolt.Runtime.LockStorage Gate;
 }
+#ifdef Windows
+// OVERLAPPED: two status words, the 64-bit file offset and an event handle.
+struct PendingWriteOperation {
+public:
+    ulong Internal, InternalHigh, Offset;
+    void* Event;
+}
+#endif
 static class StreamLifetime {
 public:
+    // A writer that is dropped without Flush or Close still delivers the bytes
+    // it buffered. Final release can run while another error unwinds, so this
+    // write neither allocates nor raises: an OS error ends it early.
+    void WritePending(StreamState* target, byte* data, long size) {
+        if (target == null || target->Closed || !target->File || size <= 0l) return;
+        long offset = 0l;
+        while (offset < size) {
+            long remaining = size - offset;
+            int count = remaining > (long)int.MaxValue ? int.MaxValue : (int)remaining;
+#ifdef Windows
+            uint n = 0u;
+            PendingWriteOperation operation;
+            void* overlapped = null;
+            if (target->Append) { operation.Offset = ulong.MaxValue; overlapped = (void*)&operation; }
+            if (Bolt.Runtime.StandaloneWindows.WriteBytes(target->Handle, data[offset], (uint)count, &n, overlapped) == 0 || n == 0u) break;
+            long written = (long)n;
+#elif Android || IOS || Web
+            long written = Bolt.Runtime.PortableFileApi.Write(target->Descriptor, &data[offset], (uint)count);
+            if (written <= 0l) break;
+#else
+            long written = Bolt.Runtime.StandalonePosix.WriteBytes(target->Descriptor, data[offset], (ulong)count);
+            if (written <= 0l) break;
+#endif
+            offset += written;
+            target->Cursor += written;
+        }
+    }
     void Retain(StreamState* state) {
         if (state != null) Bolt.Runtime.AtomicOps.Add(state->References, 1ul);
     }
@@ -38,6 +73,12 @@ public:
     }
     void Release(StreamState* state) {
         if (state == null || Bolt.Runtime.AtomicOps.Add(state->References, ulong.MaxValue) != 1ul) return;
+        if (state->Parent != null && state->Size > 0l) {
+            Lock(state->Parent);
+            WritePending(state->Parent, state->Data, state->Size);
+            Unlock(state->Parent);
+            state->Size = 0l;
+        }
         if (state->Parent != null) {
             if (state->OwnsParent) {
                 Lock(state->Parent);

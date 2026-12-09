@@ -1,0 +1,81 @@
+import System
+import System.IO
+namespace BoltTests;
+
+// A thrown value and its temporaries live only on the throwing edge. Normal
+// iterations and returns must not observe them, and the raised exception must
+// keep its message, including one built from several temporaries.
+public class ThrowTemporaryError : Exception {
+public:
+    string Detail;
+    int[] Codes;
+    ThrowTemporaryError(string message, string detail) : Exception(message) {
+        Detail = detail;
+        Codes = new int[2];
+        Codes[1] = detail.Length;
+    }
+}
+
+public static class ThrowTemporaries {
+    int FirstNegative(int[] values) {
+        for (int i = 0; i < values.Length; i++) {
+            if (values[i] < 0) throw IOException("negative " + (string)values[i] + " at " + (string)i);
+        }
+        return values.Length;
+    }
+    string Join(int count) {
+        string text = "";
+        for (int i = 0; i < count; i++) {
+            string part = "p" + (string)i;
+            if (part.Length > 2) throw ThrowTemporaryError("too long: " + part, part + "!");
+            text += part;
+        }
+        return text;
+    }
+    string Fail(string value) { throw FormatException("inner " + value); }
+    int Partial(int value) {
+        // The message throws before the outer exception exists.
+        if (value > 0) throw IOException("outer " + Fail((string)value));
+        return value;
+    }
+public:
+    void Run() {
+        int[] values = new int[64];
+        for (int i = 0; i < values.Length; i++) values[i] = i;
+        Assert.Equal(64, FirstNegative(values));
+        values[37] = -5;
+        string message = "";
+        try { FirstNegative(values); } catch (IOException& error) { message = error.Message; }
+        Assert.Equal("negative -5 at 37", message);
+
+        Assert.Equal("p0p1p2p3p4p5p6p7p8p9", Join(10));
+        string detail = "";
+        int code = 0;
+        try { Join(12); }
+        catch (ThrowTemporaryError& error) { message = error.Message; detail = error.Detail; code = error.Codes[1]; }
+        Assert.Equal("too long: p10", message);
+        Assert.Equal("p10!", detail);
+        Assert.Equal(4, code);
+
+        message = "";
+        try { Partial(3); }
+        catch (FormatException& error) { message = error.Message; }
+        catch (IOException& error) { message = "wrong " + error.Message; }
+        Assert.Equal("inner 3", message);
+        Assert.Equal(0, Partial(0));
+
+        int caught = 0;
+        long total = 0l;
+        for (int round = 0; round < 4000; round++) {
+            try {
+                if (round % 1000 == 7) throw ArgumentException("round " + (string)round);
+                total += round;
+            } catch (ArgumentException& error) {
+                caught++;
+                total += error.Message.Length;
+            }
+        }
+        Assert.Equal(4, caught);
+        Assert.Equal(7992009l, total);
+    }
+}

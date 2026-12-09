@@ -124,6 +124,7 @@ debug_info = true
 [profiles.Release]
 optimization = "aggressive"
 debug_info = false
+# cpu = "x86-64-v3"  # optional; see below
 
 [run]
 working_directory = "."
@@ -132,7 +133,7 @@ arguments = ["Ada", "Sam Lee"]
 
 `prelude` enables automatic imports including the console helpers. Dependencies must use the same prelude setting as the main project. `defines` adds boolean conditional-compilation symbols. Apply `[Reflect]` on the individual types whose metadata your application needs.
 
-Profiles are named `Debug` and `Release`. The profile selects source conditionals and supplies optimization and debug information settings. `incremental = false` forces a rebuild. `parallel` controls project build locking across profiles. `build.target` accepts `"host"`. Targeted exports and cross-compilation use explicit CLI options and matching toolchains.
+Profiles are named `Debug` and `Release`. The profile selects source conditionals and supplies optimization and debug information settings. `cpu` lets the LLVM backend use a newer x86-64 instruction set: `baseline` (default), `x86-64-v2`, `x86-64-v3`, `x86-64-v4` or `native` (the build machine). The executable then needs a processor of that level. Builds for other architectures ignore it, and `native` applies only to host builds. `--cpu` overrides it. `incremental = false` forces a rebuild. `parallel` controls project build locking across profiles. `build.target` accepts `"host"`. Targeted exports and cross-compilation use explicit CLI options and matching toolchains.
 
 Run arguments in `bolt.conf` apply when the command line supplies none. Arguments after `--` replace the configured list. A final `--` alone requests an empty list. Use `--working-directory PATH` with `run` to override the working directory for one invocation.
 

@@ -243,19 +243,24 @@ private:
     {
         byte[] wideRoot = WindowsPath.Wide(path);
         ushort* root = (ushort*)&wideRoot[0];
-        uint attributes = Bolt.Runtime.StandaloneWindows.Attributes(root);
-        if (attributes == uint.MaxValue) WindowsPath.Fail(Bolt.Runtime.Windows.GetLastError(), "List directory", path);
-        uint targetError = 0u;
-        attributes = WindowsPath.TargetAttributes(root, attributes, targetError);
-        if (targetError != 0u) WindowsPath.Fail(targetError, "List directory", path);
-        if ((attributes & 16u) == 0u) throw DirectoryNotFoundException("Not a directory: " + path);
+        uint attributes = 0u;
         string prefix = Path.Combine(path, "");
         byte[] pattern = WindowsPath.Wide(prefix + "*");
         // WIN32_FIND_DATAW is 592 bytes; cFileName starts at byte 44.
         uint[] data = new uint[148];
-        void* search = Bolt.Runtime.StandaloneWindows.FindFirst((ushort*)&pattern[0], &data[0]);
+        // Basic information omits the short 8.3 names, and a large fetch
+        // returns more entries per system call.
+        void* search = Bolt.Runtime.StandaloneWindows.FindFirstEx((ushort*)&pattern[0], 1, &data[0], 0, null, 2u);
         if (*((long*)&search) == -1l) {
             uint code = Bolt.Runtime.Windows.GetLastError();
+            // Only a failed search needs to ask what the path is. A missing
+            // path or one that is not a directory reports that first.
+            attributes = Bolt.Runtime.StandaloneWindows.Attributes(root);
+            if (attributes == uint.MaxValue) WindowsPath.Fail(Bolt.Runtime.Windows.GetLastError(), "List directory", path);
+            uint targetError = 0u;
+            attributes = WindowsPath.TargetAttributes(root, attributes, targetError);
+            if (targetError != 0u) WindowsPath.Fail(targetError, "List directory", path);
+            if ((attributes & 16u) == 0u) throw DirectoryNotFoundException("Not a directory: " + path);
             if (code == 2u) return;
             WindowsPath.Fail(code, "List directory", path);
         }

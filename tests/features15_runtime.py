@@ -18,7 +18,7 @@ if not A.cpp_only:
  modes=[('interpreter',['--runtime'])]+native+modes
 
 def run(source,mode):
- p=subprocess.run([str(B),'run',str(source),*mode,'--no-timings'],capture_output=True,text=True,timeout=150)
+ p=subprocess.run([str(B),'run',str(source),*mode,'--no-timings'],capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=150)
  return p
 for name,options in modes:
  p=run(R/'features15/Full.bolt',options)

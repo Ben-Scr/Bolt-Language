@@ -13,6 +13,9 @@ public:
 }
 
 [Native("bolt_executable_random_slot")] extern "C" RandomThreadState* RandomSlot();
+// The small-block cache of ResourceStorage: the PE loader gives every thread
+// a zeroed copy of 64 list heads followed by 64 one-byte counts.
+[Native("bolt_executable_block_slot")] extern "C" byte* BlockSlot();
 
 static class RandomState
 {

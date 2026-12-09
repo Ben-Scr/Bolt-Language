@@ -23,7 +23,9 @@ public:
         return ResourceStorage.Allocate(bytes);
     }
     byte* AllocateUninitialized(ulong bytes) {
-#ifdef Windows
+#if BoltExecutableTls && Windows && X64
+        return ResourceStorage.TakeBlock(bytes,false);
+#elif Windows
         return (byte*)Bolt.Runtime.Windows.HeapAlloc(Bolt.Runtime.Windows.GetProcessHeap(),0u,bytes);
 #elif Linux
         return (byte*)Bolt.Runtime.Linux.Allocate(bytes);
@@ -40,9 +42,17 @@ public:
         return Bolt.Runtime.StandalonePosix.Resize(data,bytes);
 #endif
     }
+    // Called as a thread ends, after its last release.
+    void ReleaseThreadBlocks(byte* ctx) {
+#if BoltExecutableTls && Windows && X64
+        ResourceStorage.ReleaseBlocks();
+#endif
+    }
     void Free(byte* p) {
         if(p==null)return;
-#ifdef Windows
+#if BoltExecutableTls && Windows && X64
+        ResourceStorage.GiveBlock(p);
+#elif Windows
         Bolt.Runtime.Windows.HeapFree(Bolt.Runtime.Windows.GetProcessHeap(),0u,p);
 #elif Linux
         Bolt.Runtime.Linux.Free(p);
@@ -246,10 +256,13 @@ public:
                 byte continuation = (value & 192) == 128 ? (byte)1 : (byte)0;
                 byte expected = (one >= 192 ? (byte)1 : (byte)0) |
                     (data[at - 2ul] >= 224 ? (byte)1 : (byte)0) | (data[at - 3ul] >= 240 ? (byte)1 : (byte)0);
+                // Bitwise terms instead of && and || keep the block free of
+                // branches, so the whole loop can be vectorized.
+                byte below160 = value < 160 ? (byte)1 : (byte)0, below144 = value < 144 ? (byte)1 : (byte)0;
                 errors |= continuation ^ expected;
-                errors |= ((value & 254) == 192 || value > 244) ? (byte)1 : (byte)0;
-                errors |= (one == 224 && value < 160) || (one == 237 && value >= 160) ||
-                          (one == 240 && value < 144) || (one == 244 && value >= 144) ? (byte)1 : (byte)0;
+                errors |= ((value & 254) == 192 ? (byte)1 : (byte)0) | (value > 244 ? (byte)1 : (byte)0);
+                errors |= ((one == 224 ? (byte)1 : (byte)0) & below160) | ((one == 237 ? (byte)1 : (byte)0) & (below160 ^ 1)) |
+                          ((one == 240 ? (byte)1 : (byte)0) & below144) | ((one == 244 ? (byte)1 : (byte)0) & (below144 ^ 1));
                 tails += continuation;
             }
             if (errors != 0u) return ulong.MaxValue;
@@ -424,7 +437,8 @@ public:
         if(size!=0ul && data==null){
             byte* type=Ptr(ctx,88ul);CheckedFailure(ctx,site,type,Ptr(type,48ul));return;
         }
-        byte* h=NewText(size,region);
+        // The copy below overwrites the whole payload.
+        byte* h=AllocateText(size,region,true);
         if(size!=0ul && h==null) { OutOfMemory(ctx,site);return; }
         if(h!=null)Bytes(Ptr(h,0ul),data,size);
         Mutated(ctx,dest);ReleaseText(Ptr(dest,0ul));Put(dest,0ul,h);
@@ -632,10 +646,12 @@ public:
         }
         ulong count=(ulong)DecimalDigits.Count(magnitude);
         if(negative)count++;
-        byte* h=NewText(count,RegionOf(ctx,dest));
+        // Every payload byte is written below, and decimal text is ASCII.
+        byte* h=AllocateText(count,RegionOf(ctx,dest),true);
         if(h==null){OutOfMemory(ctx,site);return;}
         byte* data=Ptr(h,0ul);
         DecimalDigits.Write(data,count,magnitude,negative);
+        WordSet(h,24ul,ValidUtf8Marker());
         ReleaseText(Ptr(dest,0ul));Put(dest,0ul,h);
     }
     int br_count(byte* ctx,byte* site,byte* type,byte* slot) {

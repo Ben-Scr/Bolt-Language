@@ -420,7 +420,26 @@ void Builder::statement(const Stmt& s){
     }
     case S::Try:try_statement(s);break;
     case S::Catch:throw Error(s.token.at,"internal catch outside a try","BLT4001");
-    case S::Throw:{if(s.expression){auto value=expression(*s.expression);at=s.token.at;call("br_raise",Type::Void,{context,site(),type(value.type),memory(value)},false);}else call("br_rethrow",Type::Void,{context,site()},false);jump(failure);break;}
+    case S::Throw:{
+        if(!s.expression){call("br_rethrow",Type::Void,{context,site()},false);jump(failure);break;}
+        // The thrown value and its temporaries exist only on this edge, including
+        // a partially constructed value. Release them here instead of at every
+        // later block end and normal return: a throw inside a loop would
+        // otherwise drop its empty exception slot on each iteration.
+        const auto outer_failure=failure;
+        const auto first_temp=cleanup.size();
+        failure=block();
+        const auto unwind=failure;
+        auto value=expression(*s.expression);at=s.token.at;
+        call("br_raise",Type::Void,{context,site(),type(value.type),memory(value)},false);
+        jump(unwind);
+        current=unwind;
+        failure=outer_failure;
+        drop_since(first_temp);
+        cleanup.resize(first_temp);
+        jump(outer_failure);
+        break;
+    }
     case S::Return: {
         if (s.expression) {
             if (return_type == "void") expression(*s.expression);

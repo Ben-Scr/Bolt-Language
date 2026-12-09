@@ -98,6 +98,27 @@ bool Builder::widening_sequence_sum(const Stmt& loop, const Expr& limit) {
         require(cmp("sge",initial,low));
         require(cmp("sle",initial,high));
     }
+    // Long ranges first try the runtime-selected kernel. It either adds every
+    // element of each source or consumes nothing, leaving the scan below.
+    const auto* runtime = lower.program.find_class("Bolt.Runtime.SequenceSearch");
+    const auto* kernel = runtime ? find_method(*runtime,"SumInt32") : nullptr;
+    if (kernel && kernel->analyzed) {
+        const auto wide = block(), narrow = block();
+        branch(cmp("uge",length,integer(Type::I64,64)),wide,narrow);
+        current = wide;
+        const auto offset_bytes = instruction(Op::Mul,Type::I64,{start,integer(Type::I64,4)});
+        Reg consumed = 0;
+        for (const auto& sum : sums) {
+            const auto total = alloc(8,false);
+            store(total,integer(Type::I64,0));
+            const auto from = instruction(Op::Offset,Type::Ptr,{sum.data,offset_bytes});
+            consumed = call(method_symbol(*runtime,*kernel),Type::I64,{context,from,length,total},false,false);
+            store(sum.result,instruction(Op::Add,Type::I64,
+                {load(Type::I64,sum.result),load(Type::I64,total)},0,"nsw"));
+        }
+        branch(cmp("eq",consumed,length),done,narrow);
+        current = narrow;
+    }
     const auto cursor = alloc(8), scan = block();
     store(cursor,start);
     jump(scan);

@@ -956,6 +956,13 @@ public:
             LinkedListEntry<T>* data = &nodes[0];
             for (; i <= count - 16; i += 16)
             {
+                // Value is the first field of each entry.
+                if (Type.IsInteger<T>() && sizeof(T) >= 4) {
+                    T wanted = value;
+                    i = (int)Bolt.Runtime.RecordSearch.SkipStrided((byte*)data, (ulong)i, (ulong)count,
+                        (byte*)&wanted, (ulong)sizeof(T), (ulong)sizeof(LinkedListEntry<T>));
+                    if (i > count - 16) break;
+                }
                 uint matches = 0u;
                 for (int lane = 0; lane < 16; lane++)
                     matches |= Bolt.Runtime.Values.Equal<T>(data[i + lane].Value, value) ? 1u : 0u;
@@ -966,7 +973,8 @@ public:
                 if (Bolt.Runtime.Values.Equal<T>(nodes[i].Value, value)) return true;
             return false;
         }
-        return Find(value) >= 0;
+        return Find(value) >)BOLT_LIB"
+R"BOLT_LIB(= 0;
     }
     bool Remove(const T& value)
     {
@@ -981,8 +989,7 @@ public:
     T[] ToArray()
     {
         T[] result = new T[Count];
-   )BOLT_LIB"
-R"BOLT_LIB(     int i = 0;
+        int i = 0;
         for (int node = first; node >= 0; node = nodes[node].Next) result[i++] = nodes[node].Value;
         return result;
     }
@@ -5653,6 +5660,65 @@ R"BOLT_LIB(slices end at validated UTF-8 boundaries. Windows path separators
         return false;
     }
 #endif
+#if Windows && BoltStandaloneCore
+    // A drive-absolute path made of ordinary components needs no system call:
+    // Windows resolves it from its text alone. Everything Windows treats
+    // specially goes to GetFullPathNameW instead: other roots, control
+    // characters, a colon after the drive, components ending in a dot or a
+    // space, possible DOS device names and a final "." or "..".
+    bool TryLexicalFullPath(const string& path, string& result)
+    {
+        if (!Bolt.Runtime.TypedMemory.ValidText(path)) return false;
+        ulong size = 0ul;
+        const byte* data = Bolt.Runtime.TypedMemory.TextData(path, size);
+        if (size < 3ul || size > 32000ul) return false;
+        byte drive = data[0] | 32;
+        if (drive < 97 || drive > 122 || data[1] != 58 || (data[2] != 47 && data[2] != 92)) return false;
+        // One pass copies each component and checks it. The output is the root
+        // followed by components that each end in '/'.
+        byte[] scratch = new byte[(int)size + 1];
+        byte* output = &scratch[0];
+        output[0] = data[0]; output[1] = 58; output[2] = 47;
+        ulong used = 3ul, at = 3ul;
+        while (at < size) {
+            byte value = data[at];
+            if (value == 47 || value == 92) { at++; continue; }
+            ulong start = used;
+            while (at < size) {
+                value = )BOLT_LIB"
+R"BOLT_LIB(data[at];
+                if (value == 47 || value == 92) break;
+                if (value < 32 || value == 58) return false;
+                output[used++] = value;
+                at++;
+            }
+            ulong n = used - start;
+            if (output[start] == 46 && (n == 1ul || (n == 2ul && output[start + 1ul] == 46))) {
+                if (at == size) return false;
+                used = start;
+                if (n == 2ul && used > 3ul) {
+                    used--;
+                    while (output[used - 1ul] != 47) used--;
+                }
+                continue;
+            }
+            byte last = output[used - 1ul];
+            if (last == 46 || last == 32) return false;
+            if (n >= 3ul) {
+                byte a = output[start] | 32, b = output[start + 1ul] | 32, c = output[start + 2ul] | 32;
+                // CON, PRN, AUX, NUL, COM and LPT prefixes.
+                if ((a == 99 && b == 111 && (c == 110 || c == 109)) || (a == 112 && b == 114 && c == 110) ||
+                    (a == 97 && b == 117 && c == 120) || (a == 110 && b == 117 && c == 108) ||
+                    (a == 108 && b == 112 && c == 116)) return false;
+            }
+            output[used++] = 47;
+        }
+        byte end = data[size - 1ul];
+        if (used > 3ul && end != 47 && end != 92) used--;
+        result = Bolt.Runtime.NativeString.FromUtf8(output, used);
+        return true;
+    }
+#endif
     string NormalizeAbsolute(const string& path)
     {
         int length = Units(path);
@@ -5684,8 +5750,7 @@ R"BOLT_LIB(slices end at validated UTF-8 boundaries. Windows path separators
         if (usedBytes > 1 && data[usedBytes - 1] == 47) usedBytes--;
         for (int i = 0; i < usedBytes; i++) output[i] = data[i];
         bool trailingSlash = data[length - 1] == 47;
-       )BOLT_LIB"
-R"BOLT_LIB( while (at < length) {
+        while (at < length) {
             if (data[at] == 47) { at++; continue; }
             int dots = 0;
             if (data[at] == 46) {
@@ -5714,7 +5779,8 @@ R"BOLT_LIB( while (at < length) {
         string[] parts = Slice(path, length, root, length).Split('/');
         int used = 0;
         bool directory = false;
-        for (int i = 0; i < parts.Length; i++)
+        for (int i = 0; i < parts.Lengt)BOLT_LIB"
+R"BOLT_LIB(h; i++)
         {
             string part = parts[i];
             directory = part == "" || part == "." || part == "..";
@@ -5729,7 +5795,7 @@ R"BOLT_LIB( while (at < length) {
     }
 
 public:
-    bool IsPathRooted(string path)
+    bool IsPathRooted(const string& path)
     {
 #ifdef Windows
         int length = Units(path);
@@ -5738,7 +5804,7 @@ public:
         return path.StartsWith("/");
 #endif
     }
-    string Combine(string left, string right)
+    string Combine(const string& left, const string& right)
     {
         int leftSize = Units(left), rightSize = Units(right);
         int leftRoot = RootNameEnd(left, leftSize), rightRoot = RootNameEnd(right, rightSize);
@@ -5758,32 +5824,31 @@ public:
         return Generic(Separators(prefix + Slice(right, rightSize, rightRoot, rightSize)));
 #endif
     }
-    string GetFileName(string path)
+    string GetFileName(const string& path)
     {
         int length = Units(path);
         return Slice(path, length, FilenameStart(path, length), length);
     }
-    string GetFileNameWithoutExtension(string path)
+    string GetFileNameWithoutExtension(const string& path)
     {
         int length = Units(path);
         int start = FilenameStart(path, length), end = length;
         int ext = ExtensionStart(path, start, end);
         return Slice(path, length, start, ext);
     }
-    string GetExtension(string path)
+    string GetExtension(const string& path)
     {
         int length = Units(path);
         int start = FilenameStart(path, length), end = length;
         int ext = ExtensionStart(path, start, end);
         return Slice(path, length, ext, end);
     }
-    string ChangeExtension(string path, string extension)
+    string ChangeExtension(const string& path, const string& extension)
     {
         int length = Units(path);
         int start = FilenameStart(path, length), end = length;
         int ext = ExtensionStart(path, start, end);
-#if Windows && Bo)BOLT_LIB"
-R"BOLT_LIB(ltStandaloneCore
+#if Windows && BoltStandaloneCore
         int suffixLength = Units(extension);
         byte dot = suffixLength > 0 && At(extension, 0) != (int)'.' ? (byte)46 : (byte)0;
         return JoinParts(path, ext, dot, extension, 0, suffixLength);
@@ -5794,7 +5859,7 @@ R"BOLT_LIB(ltStandaloneCore
         return Generic(prefix + (suffix.StartsWith(".") ? suffix : "." + suffix));
 #endif
     }
-    string GetDirectoryName(string path)
+    string GetDirectoryName(const string& path)
     {
         int length = Units(path);
         int end = FilenameStart(path, length);
@@ -5812,10 +5877,13 @@ R"BOLT_LIB(ltStandaloneCore
         return Generic(Separators(Slice(path, length, 0, end)));
 #endif
     }
-    string GetTempPath() { return Environment.TemporaryDirectory; }
+    string GetTempPath() { return Environment.)BOLT_LIB"
+R"BOLT_LIB(TemporaryDirectory; }
     string GetFullPath(string path)
     {
 #if Windows && BoltStandaloneCore
+        string lexical;
+        if (TryLexicalFullPath(path, lexical)) return lexical;
         byte[] name = Bolt.Runtime.IO.WindowsPath.Wide(path);
 #else
         if (path == "") throw ArgumentException("The path must not be empty.");
@@ -5829,7 +5897,10 @@ R"BOLT_LIB(ltStandaloneCore
 #endif
 #endif
 #ifdef Windows
-        uint capacity = 260u;
+        // name holds the UTF-16 units and a terminator. Sizing the buffer for a
+        // result of the same length avoids a second call for a long absolute path.
+        uint capacity = (uint)(name.Length / 2);
+        if (capacity < 260u) capacity = 260u;
         ushort[] wide;
         uint count = capacity;
         while (count >= capacity)
@@ -7465,6 +7536,10 @@ R"BOLT_LIB(amException("Not enough bytes remain.");
     void WriteLine(const string& text) {
         ulong size = 0ul;
         const byte* data = TypedMemory.TextData(text, size);
+        WriteLine(data, size);
+    }
+    void WriteBytes(const byte* data, ulong size) { WriteTextBytes(data, size); }
+    void WriteLine(const byte* data, ulong size) {
         ConsoleBuffer buffer;
         if (resource.State->File && size < (ulong)sizeof(ConsoleBuffer)) {
             byte* line = (byte*)&buffer;
@@ -7483,6 +7558,12 @@ R"BOLT_LIB(amException("Not enough bytes remain.");
     }
     StreamView() {}
     StreamView(Stream& source) { Bind(source); }
+    // The caller holds a lease lock and passes the stream state it refers to.
+    void Attach(StreamState* state) {
+        StreamLifetime.Retain(state);
+        StreamLifetime.Release(resource.State);
+        resource.State = state;
+    }
     StreamView(StreamHandle& lease) {
         StreamState* state = lease.State;
         StreamLifetime.Lock(state);
@@ -7505,9 +7586,55 @@ R"BOLT_LIB(amException("Not enough bytes remain.");
 {"<bolt-stdlib>/System/IO/StandaloneWriterLease.bolt", R"BOLT_LIB(#if (BoltStandaloneCore && (Windows || MacOS || FreeBSD)) || ((Windows || MacOS || FreeBSD || Linux) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
 import System
 import System.IO
+import Bolt.Runtime
 namespace Bolt.Runtime.IO;
 class WriterLease {
     StreamHandle lease;
+    // Text for a file stream collects in the lease state's Data, Size and
+    // Capacity, which copies of the writer share. It reaches the stream on
+    // Flush, Close, a full buffer or final release of the writer. Each write
+    // otherwise costs an OS call. Memory streams receive every write directly.
+    void Append(const byte* data, ulong size, bool newline) {
+        StreamState* state = lease.State;
+        StreamLifetime.Lock(state);
+        try {
+            if (state == null || state->Closed) throw ObjectDisposedException("The writer is closed.");
+            StreamState* parent = state->Parent;
+            if (parent == null || parent->Closed) throw ObjectDisposedException("The stream is closed.");
+            ulong total = size + (newline ? 1ul : 0ul);
+            if (parent->File && total < 4096ul) {
+                if (state->Data == null) {
+                    state->Data = ResourceStorage.Allocate(4096ul);
+                    if (state->Data != null) state->Capacity = 4096l;
+                }
+                if (state->Data != null) {
+                    if ((ulong)(state->Capacity - state->Size) < total) {
+                        StreamView view;
+                        view.Attach(parent);
+                        FlushLocked(state, view);
+                    }
+                    byte* end = &state->Data[state->Size];
+                    if (size != 0ul) StreamTransfer.Copy(end, data, size);
+                    if (newline) end[size] = 10;
+                    state->Size += (long)total;
+                    return;
+                }
+            }
+            StreamView view;
+            view.Attach(parent);
+            FlushLocked(state, view);
+            if (newline) view.WriteLine(data, size);
+            else view.WriteBytes(data, size);
+        } finally { StreamLifetime.Unlock(state); }
+    }
+    // Pending bytes leave the buffer before the write, so a failure cannot
+    // repeat them in a later flush.
+    void FlushLocked(StreamState* state, StreamView& view) {
+        long pending = state->Size;
+        if (pending == 0l) return;
+        state->Size = 0l;
+        view.WriteBytes(state->Data, (ulong)pending);
+    }
 public:
     WriterLease() {}
     WriterLease(Stream& stream, bool leaveOpen) {
@@ -7515,9 +7642,27 @@ public:
         StreamView view;
         view.BindLease(stream, lease, leaveOpen);
     }
-    void WriteText(const string& text) { StreamView view=StreamView(lease); view.WriteText(text); }
-    void WriteLine(const string& text) { StreamView view=StreamView(lease); view.WriteLine(text); }
-    void Flush() { StreamView view=StreamView(lease); view.Flush(); }
+    void WriteText(const string& text) {
+        ulong size = 0ul;
+        const byte* data = TypedMemory.TextData(text, size);
+        Append(data, size, false);
+    }
+    void WriteLine(const string& text) {
+        ulong size = 0ul;
+        const byte* data = TypedMemory.TextData(text, size);
+        Append(data, size, true);
+    }
+    void Flush() {
+        StreamState* state = lease.State;
+        StreamLifetime.Lock(state);
+        try {
+            if (state == null || state->Closed) throw ObjectDisposedException("The writer is closed.");
+            StreamView view;
+            view.Attach(state->Parent);
+            FlushLocked(state, view);
+            view.Flush();
+        } finally { StreamLifetime.Unlock(state); }
+    }
     void Close() {
         StreamState* state = lease.State;
         if (state == null) return;
@@ -7525,10 +7670,16 @@ public:
         try {
             if (state->Closed) return;
             StreamState* parent = state->Parent;
+            if (state->Size > 0l) {
+                StreamView view;
+                view.Attach(parent);
+                FlushLocked(state, view);
+            }
             StreamLifetime.Lock(parent);
             try {
                 if (parent == null || parent->Closed) throw ObjectDisposedException("The stream is closed.");
-                if (state->OwnsParent && StreamLifetime.Close(parent) != 0) throw IOException("Cannot close file.");
+                if (state->OwnsParent && StreamLifetime.Close(parent) != 0) thr)BOLT_LIB"
+R"BOLT_LIB(ow IOException("Cannot close file.");
             } finally { StreamLifetime.Unlock(parent); }
             state->Closed = true;
             state->OwnsParent = false;
@@ -7556,8 +7707,43 @@ public:
     int Descriptor;
     Bolt.Runtime.LockStorage Gate;
 }
+#ifdef Windows
+// OVERLAPPED: two status words, the 64-bit file offset and an event handle.
+struct PendingWriteOperation {
+public:
+    ulong Internal, InternalHigh, Offset;
+    void* Event;
+}
+#endif
 static class StreamLifetime {
 public:
+    // A writer that is dropped without Flush or Close still delivers the bytes
+    // it buffered. Final release can run while another error unwinds, so this
+    // write neither allocates nor raises: an OS error ends it early.
+    void WritePending(StreamState* target, byte* data, long size) {
+        if (target == null || target->Closed || !target->File || size <= 0l) return;
+        long offset = 0l;
+        while (offset < size) {
+            long remaining = size - offset;
+            int count = remaining > (long)int.MaxValue ? int.MaxValue : (int)remaining;
+#ifdef Windows
+            uint n = 0u;
+            PendingWriteOperation operation;
+            void* overlapped = null;
+            if (target->Append) { operation.Offset = ulong.MaxValue; overlapped = (void*)&operation; }
+            if (Bolt.Runtime.StandaloneWindows.WriteBytes(target->Handle, data[offset], (uint)count, &n, overlapped) == 0 || n == 0u) break;
+            long written = (long)n;
+#elif Android || IOS || Web
+            long written = Bolt.Runtime.PortableFileApi.Write(target->Descriptor, &data[offset], (uint)count);
+            if (written <= 0l) break;
+#else
+            long written = Bolt.Runtime.StandalonePosix.WriteBytes(target->Descriptor, data[offset], (ulong)count);
+            if (written <= 0l) break;
+#endif
+            offset += written;
+            target->Cursor += written;
+        }
+    }
     void Retain(StreamState* state) {
         if (state != null) Bolt.Runtime.AtomicOps.Add(state->References, 1ul);
     }
@@ -7579,6 +7765,12 @@ public:
     }
     void Release(StreamState* state) {
         if (state == null || Bolt.Runtime.AtomicOps.Add(state->References, ulong.MaxValue) != 1ul) return;
+        if (state->Parent != null && state->Size > 0l) {
+            Lock(state->Parent);
+            WritePending(state->Parent, state->Data, state->Size);
+            Unlock(state->Parent);
+            state->Size = 0l;
+        }
         if (state->Parent != null) {
             if (state->OwnsParent) {
                 Lock(state->Parent);
@@ -7605,7 +7797,8 @@ public:
     StreamState* State;
     void Initialize() {
         StreamState* fresh = (StreamState*)Bolt.Runtime.ResourceStorage.Allocate((ulong)sizeof(StreamState));
-        if (fresh == null) throw OutOfMemoryException("Cannot allocate stream state.");
+        if (fresh)BOLT_LIB"
+R"BOLT_LIB( == null) throw OutOfMemoryException("Cannot allocate stream state.");
         if (!Bolt.Runtime.ResourceStorage.InitGate((void*)&fresh->Gate)) {
             Bolt.Runtime.ResourceStorage.Free((byte*)fresh);
             throw IOException("Cannot initialize stream lock.");
@@ -14753,6 +14946,9 @@ public:
 }
 
 [Native("bolt_executable_random_slot")] extern "C" RandomThreadState* RandomSlot();
+// The small-block cache of ResourceStorage: the PE loader gives every thread
+// a zeroed copy of 64 list heads followed by 64 one-byte counts.
+[Native("bolt_executable_block_slot")] extern "C" byte* BlockSlot();
 
 static class RandomState
 {
@@ -14869,7 +15065,8 @@ private:
         return seed;
     }
 public:
-    T Next<T>(T min, T max) : Number<T>
+    T Next)BOLT_LIB"
+R"BOLT_LIB(<T>(T min, T max) : Number<T>
     {
 #if X86 || ARM32
         System.Random random = System.Random(Get());
@@ -14877,8 +15074,7 @@ public:
         Set(random.State);
         return result;
 #else
-      )BOLT_LIB"
-R"BOLT_LIB(  return low.Draw<T>(min, max);
+        return low.Draw<T>(min, max);
 #endif
     }
     ulong Get()
@@ -15014,11 +15210,72 @@ public:
 // without initializing the worker registry or starting a thread.
 static class ResourceStorage {
 public:
+#if BoltExecutableTls && BoltStandaloneCore && Windows && X64
+    // Each thread keeps a few freed blocks of up to 1024 bytes, in classes of
+    // 16 bytes, and reuses them without entering the process heap. Every block
+    // is an ordinary heap block of exactly its class size, so any thread may
+    // free it, cache it or hand it to HeapReAlloc. HeapSize recovers the class.
+    byte* TakeBlock(ulong bytes, bool zero) {
+        void* heap=Bolt.Runtime.Windows.GetProcessHeap();
+        // A zero-byte request wraps and takes the heap path like a large one.
+        if(bytes-1ul>=1024ul)return (byte*)Bolt.Runtime.Windows.HeapAlloc(heap,zero ? 8u : 0u,bytes);
+        ulong index=(bytes-1ul)>>4,size=(index+1ul)<<4;
+        byte* slot=BlockSlot();
+        byte** head=(byte**)&slot[index*8ul];
+        byte* block=*head;
+        if(block==null)return (byte*)Bolt.Runtime.Windows.HeapAlloc(heap,zero ? 8u : 0u,size);
+        *head=*((byte**)block);
+        slot[512ul+index]=(byte)(slot[512ul+index]-1);
+        if(zero){
+            ulong* words=(ulong*)block;
+            for(ulong i=0ul;i<size/8ul;i++)words[i]=0ul;
+        }
+        return block;
+    }
+    void GiveBlock(byte* block) {
+        void* heap=Bolt.Runtime.Windows.GetProcessHeap();
+        ulong size=Bolt.Runtime.Windows.HeapSize(heap,0u,block);
+        if(size-1ul<1024ul && (size&15ul)==0ul){
+            ulong index=(size-1ul)>>4;
+            byte* slot=BlockSlot();
+            byte count=slot[512ul+index];
+            // Smaller blocks are reused more often and cost less to keep.
+            byte limit=size<=128ul ? (byte)32 : (size<=256ul ? (byte)16 : (byte)8);
+            if(count<limit){
+                byte** head=(byte**)&slot[index*8ul];
+                *((byte**)block)=*head;
+                *head=block;
+                slot[512ul+index]=(byte)(count+1);
+                return;
+            }
+        }
+        Bolt.Runtime.Windows.HeapFree(heap,0u,block);
+    }
+    // Returns the calling thread's cached blocks to the heap. A thread runs
+    // this before it ends. The cache stays usable afterwards.
+    void ReleaseBlocks() {
+        void* heap=Bolt.Runtime.Windows.GetProcessHeap();
+        byte* slot=BlockSlot();
+        for(ulong index=0ul;index<64ul;index++){
+            byte** head=(byte**)&slot[index*8ul];
+            byte* block=*head;
+            *head=null;
+            slot[512ul+index]=0;
+            while(block!=null){
+                byte* next=*((byte**)block);
+                Bolt.Runtime.Windows.HeapFree(heap,0u,block);
+                block=next;
+            }
+        }
+    }
+#endif
     byte* Allocate(ulong bytes) {
 #if Android && (ARM32 || X86)
         if(bytes>uint.MaxValue)return null;
 #endif
-#ifdef Windows
+#if BoltExecutableTls && BoltStandaloneCore && Windows && X64
+        return TakeBlock(bytes,true);
+#elif Windows
         return (byte*)Bolt.Runtime.Windows.HeapAlloc(Bolt.Runtime.Windows.GetProcessHeap(),8u,bytes);
 #else
 #if Android && (ARM32 || X86)
@@ -15030,7 +15287,9 @@ public:
     }
     void Free(byte* data) {
         if(data==null)return;
-#ifdef Windows
+#if BoltExecutableTls && BoltStandaloneCore && Windows && X64
+        GiveBlock(data);
+#elif Windows
         Bolt.Runtime.Windows.HeapFree(Bolt.Runtime.Windows.GetProcessHeap(),0u,data);
 #else
         Bolt.Runtime.Threading.Free(data);
@@ -15610,6 +15869,12 @@ R"BOLT_LIB(ant = (4 - quadrant) % 4; return Negate(r); }
                       - (double)n * 6.07710050630396597660e-11)
                       - (double)n * 2.02226624879595063154e-21;
         }
+        return ReduceLarge(x, quadrant);
+    }
+    // Kept out of line: its buffers and loops would otherwise burden every
+    // ordinary call with a large stack frame and saved registers.
+    double ReduceLarge(double x, int& quadrant)
+    {
         ulong[] digits = TwoOverPi();
         ulong[] product = new ulong[67];
         ulong bits = Reinterpret<ulong>(x);
@@ -15667,10 +15932,10 @@ R"BOLT_LIB(ant = (4 - quadrant) % 4; return Negate(r); }
             15080200ul, 9527646ul, 1944035ul, 10155062ul, 13614112ul, 7056368ul, 4652155ul, 5636912ul,
             9264392ul, 6271263ul, 15363067ul, 9065106ul, 473591ul, 15825725ul, 13102053ul, 7677882ul,
             6285869ul, 4155038ul, 12013382ul, 2607881ul, 3571407ul, 7151469ul, 9132554ul, 15675153ul,
-            366607ul, 9961438ul, 3874808ul, 12450088ul, 8675211ul, 3798172ul, 3769171ul, 3772886ul,
+            366607ul, 9961438ul, 387)BOLT_LIB"
+R"BOLT_LIB(4808ul, 12450088ul, 8675211ul, 3798172ul, 3769171ul, 3772886ul,
             6258241ul, 7349940ul, 8710556ul, 3062596ul, 8533493ul, 10960616ul, 1880361ul, 16653803ul,
-            13734428ul, 3074569ul, 14681673ul, 4345298ul, 2387514ul, 12935607u)BOLT_LIB"
-R"BOLT_LIB(l, 11263675ul, 16666979ul,
+            13734428ul, 3074569ul, 14681673ul, 4345298ul, 2387514ul, 12935607ul, 11263675ul, 16666979ul,
             4427841ul, 9804092ul, 12639074ul, 16069853ul, 2578385ul, 1387004ul, 7228996ul, 10680707ul
         };
     }
@@ -17091,16 +17356,35 @@ public:
 {"<bolt-stdlib>/System/SequenceSearch.bolt", R"BOLT_LIB(#if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 namespace Bolt.Runtime;
 
+// For collections whose records begin with an integer key.
+public static class RecordSearch {
+public:
+    // Returns start, or a later multiple of 16 where a group of 16 records may
+    // hold the key. An x86-64 release kernel skips groups in which no aligned
+    // word equals the key. The caller compares the keys of the returned group.
+    ulong SkipStrided(byte* data, ulong start, ulong count, byte* key, ulong width, ulong stride) { return start; }
+}
+
 // The compiler recognizes a side-effect-free integer search on a rank-one
 // array or buffer. Both native storage layouts expose the same data/count prefix.
 private static class SequenceSearch {
+    // x86-64 release code replaces this body with an AVX2 kernel selected at
+    // run time. It returns the first index of a 128-byte group that may contain
+    // the key, or the start of the remaining partial group. Other backends scan
+    // every element below.
+    ulong SkipUnmatched(byte* data, ulong count, byte* key, ulong width) { return 0ul; }
+    // The compiler's widening int-to-long sum calls this after proving that no
+    // partial sum overflows. An x86-64 release kernel adds all count elements,
+    // stores the result in total and returns count. Returning zero leaves the
+    // whole reduction to the caller's baseline loop.
+    ulong SumInt32(byte* data, ulong count, long* total) { return 0ul; }
     int FindIntegerWidth<T>(byte* data, ulong count, byte* key) {
         // A key borrowed from a packed record can be unaligned.
         T wanted;
         byte* copy = (byte*)&wanted;
         for (ulong b = 0ul; b < (ulong)sizeof(T); b++) copy[b] = key[b];
         T* values=(T*)data;
-        ulong i=0ul;
+        ulong i = count >= 256ul / (ulong)sizeof(T) ? SkipUnmatched(data, count, copy, (ulong)sizeof(T)) : 0ul;
         // Combine independent lane comparisons before resolving the first match.
         while(count-i>=16ul){
             T* group=&values[i];
@@ -17552,6 +17836,8 @@ extern "C" int MakeDirectory(ushort* path, void* security);
 extern "C" int RemoveDirectory(ushort* path);
 [Header("windows.h"), Native("FindFirstFileW")]
 extern "C" void* FindFirst(ushort* pattern, void* data);
+[Header("windows.h"), Native("FindFirstFileExW")]
+extern "C" void* FindFirstEx(ushort* pattern, int level, void* data, int operation, void* filter, uint flags);
 [Header("windows.h"), Native("FindNextFileW")]
 extern "C" int FindNext(void* search, void* data);
 [Header("windows.h"), Native("FindClose")]
@@ -17607,7 +17893,9 @@ public:
         return ResourceStorage.Allocate(bytes);
     }
     byte* AllocateUninitialized(ulong bytes) {
-#ifdef Windows
+#if BoltExecutableTls && Windows && X64
+        return ResourceStorage.TakeBlock(bytes,false);
+#elif Windows
         return (byte*)Bolt.Runtime.Windows.HeapAlloc(Bolt.Runtime.Windows.GetProcessHeap(),0u,bytes);
 #elif Linux
         return (byte*)Bolt.Runtime.Linux.Allocate(bytes);
@@ -17624,9 +17912,17 @@ public:
         return Bolt.Runtime.StandalonePosix.Resize(data,bytes);
 #endif
     }
+    // Called as a thread ends, after its last release.
+    void ReleaseThreadBlocks(byte* ctx) {
+#if BoltExecutableTls && Windows && X64
+        ResourceStorage.ReleaseBlocks();
+#endif
+    }
     void Free(byte* p) {
         if(p==null)return;
-#ifdef Windows
+#if BoltExecutableTls && Windows && X64
+        ResourceStorage.GiveBlock(p);
+#elif Windows
         Bolt.Runtime.Windows.HeapFree(Bolt.Runtime.Windows.GetProcessHeap(),0u,p);
 #elif Linux
         Bolt.Runtime.Linux.Free(p);
@@ -17671,15 +17967,15 @@ public:
         return null;
     }
     byte* Storage(Region* region,ulong size) {
-        if(region==null)return Allocate(size);
+        if(reg)BOLT_LIB"
+R"BOLT_LIB(ion==null)return Allocate(size);
         return NativeArena.Reserve(region,size);
     }
     void FreeStorage(byte* storage) {
         if(storage!=null && RegionOf(ExecutionMemory.Context(),storage)==null)Free(storage);
     }
     // One dead snapshot allocation may be retained by an execution and its
-    // workers. The extra header word records its payload size)BOLT_LIB"
-R"BOLT_LIB(. Live arrays
+    // workers. The extra header word records its payload size. Live arrays
     // retain exclusive ownership of their allocation.
     byte* ExchangeSnapshot(byte* ctx,byte* replacement) {
         byte* root=HeapRoot(ctx);
@@ -17762,12 +18058,12 @@ R"BOLT_LIB(. Live arrays
     byte* Ptr(byte* p, ulong at) { return *((byte**)&p[at]); }
     void Put(byte* p, ulong at, byte* v) { *((byte**)&p[at])=v; }
     ulong Word(byte* p, ulong at) { return *((ulong*)&p[at]); }
-    void WordSet(byte* p, ulong at, ulong v) { *((ulong*)&p[at])=v; }
+    void)BOLT_LIB"
+R"BOLT_LIB( WordSet(byte* p, ulong at, ulong v) { *((ulong*)&p[at])=v; }
     void Bytes(byte* to, byte* from, ulong n) { for(ulong i=0ul;i<n;i++)to[i]=from[i]; }
     void Zero(byte* to, ulong n) { for(ulong i=0ul;i<n;i++)to[i]=0; }
     ulong CLength(byte* p) { ulong n=0ul; if(p!=null)while(p[n]!=0)n++;return n; }
-    // Only read whole words inside the range. The decoder )BOLT_LIB"
-R"BOLT_LIB(still validates
+    // Only read whole words inside the range. The decoder still validates
     // every non-ASCII scalar and stops at the first malformed sequence.
     ulong AsciiEnd(byte* data, ulong at, ulong limit) {
         while (limit - at >= 32ul) {
@@ -17832,10 +18128,14 @@ R"BOLT_LIB(still validates
                 byte continuation = (value & 192) == 128 ? (byte)1 : (byte)0;
                 byte expected = (one >= 192 ? (byte)1 : (byte)0) |
                     (data[at - 2ul] >= 224 ? (byte)1 : (byte)0) | (data[at - 3ul] >= 240 ? (byte)1 : (byte)0);
+                // Bitwise terms instead of && and || keep the block free of
+                // branches, so the whole loop can be vectorized.
+                byte below160 = value < 160 ? (byte)1 : (byte)0, below144 = value < 144 ? (byte)1 : (byte)0;
                 errors |= continuation ^ expected;
-                errors |= ((value & 254) == 192 || value > 244) ? (byte)1 : (byte)0;
-                errors |= (one == 224 && value < 160) || (one == 237 && value >= 160) ||
-                          (one == 240 && value < 144) || (one == 244 && value >= 144) ? (byte)1 : (byte)0;
+                errors |= ((value & 254) == 192 ? (byte)1 : (byte)0) | (value > 244 ? (byte)1 : (byte)0);
+       )BOLT_LIB"
+R"BOLT_LIB(         errors |= ((one == 224 ? (byte)1 : (byte)0) & below160) | ((one == 237 ? (byte)1 : (byte)0) & (below160 ^ 1)) |
+                          ((one == 240 ? (byte)1 : (byte)0) & below144) | ((one == 244 ? (byte)1 : (byte)0) & (below144 ^ 1));
                 tails += continuation;
             }
             if (errors != 0u) return ulong.MaxValue;
@@ -17847,8 +18147,7 @@ R"BOLT_LIB(still validates
         return count;
     }
     ulong ScalarCount(byte* data, ulong length) {
-  )BOLT_LIB"
-R"BOLT_LIB(      ulong at = 0ul, count = 0ul;
+        ulong at = 0ul, count = 0ul;
         if (length >= 64ul) {
             at = AsciiEnd(data, 0ul, length);
             count = at;
@@ -17923,7 +18222,8 @@ R"BOLT_LIB(      ulong at = 0ul, count = 0ul;
         if(cached>0ul && cached<ValidUtf8Marker())return cached;
         byte* data=Ptr(header,0ul);
         ulong hash=HashBytes(14695981039346656037ul,data,Word(header,8ul));
-        if((cached==0ul || cached==ValidUtf8Marker()) && hash<ValidUtf8Marker())
+        if((cached==0ul || cached==ValidUtf8M)BOLT_LIB"
+R"BOLT_LIB(arker()) && hash<ValidUtf8Marker())
             AtomicOps.Cas(cache,cached,hash);
         return hash;
     }
@@ -17941,8 +18241,7 @@ R"BOLT_LIB(      ulong at = 0ul, count = 0ul;
 
     // Execution-state offsets 40 and 48 are the pending record and stack of catches.
     // The compact record contains the standard exception prefix at 16. Exceptions
-    // with user fields own a full typed value a)BOLT_LIB"
-R"BOLT_LIB(t 48. Both expose the same prefix.
+    // with user fields own a full typed value at 48. Both expose the same prefix.
     void ReleaseText(byte* p) {
         if(p==null)return;
         ulong refs=AtomicOps.Add(*((ulong*)&p[16ul]),ulong.MaxValue);
@@ -18012,10 +18311,12 @@ public:
         if(size!=0ul && data==null){
             byte* type=Ptr(ctx,88ul);CheckedFailure(ctx,site,type,Ptr(type,48ul));return;
         }
-        byte* h=NewText(size,region);
+        // The copy below overwrites the whole payload.
+        byte* h=AllocateText(size,region,true);
         if(size!=0ul && h==null) { OutOfMemory(ctx,site);return; }
         if(h!=null)Bytes(Ptr(h,0ul),data,size);
-        Mutated(ctx,dest);ReleaseText(Ptr(dest,0ul));Put(dest,0ul,h);
+        Mutated(ctx,dest);ReleaseText)BOLT_LIB"
+R"BOLT_LIB((Ptr(dest,0ul));Put(dest,0ul,h);
     }
     byte* br_string_data(byte* slot,ulong* length) {
         byte* h=Ptr(slot,0ul);
@@ -18030,8 +18331,7 @@ public:
         ulong refs=AtomicOps.Load(*((ulong*)&h[16ul]));
         if(refs>1ul && (refs>>63)==0ul){
             byte* separate=NewText(Word(h,8ul),RegionOf(ctx,slot));
-            if(separate==null){OutOfMemory(ctx,site);*length=0ul;r)BOLT_LIB"
-R"BOLT_LIB(eturn null;}
+            if(separate==null){OutOfMemory(ctx,site);*length=0ul;return null;}
             Bytes(Ptr(separate,0ul),Ptr(h,0ul),Word(h,8ul));
             byte* reader=Ptr(ctx,160ul);
             while(reader!=null){
@@ -18100,7 +18400,8 @@ private:
             byte* output=Ptr(result,0ul);
             ulong at=0ul;
             for(ulong i=0ul;i<count;i++){
-                byte* part=parts[i];
+                byte* part=parts)BOLT_LIB"
+R"BOLT_LIB([i];
                 if(part==null)continue;
                 ulong length=Word(part,8ul);
                 // A direct caller can supply overlapping scratch. Its original
@@ -18115,8 +18416,7 @@ private:
     }
 public:
     void br_concat(byte* ctx,byte* site,byte* dest,byte* a,byte* b) {
-        ulong n=0ul,m=0ul;byte* x=br_string_data(a,&n),y=br_string)BOLT_LIB"
-R"BOLT_LIB(_data(b,&m);
+        ulong n=0ul,m=0ul;byte* x=br_string_data(a,&n),y=br_string_data(b,&m);
         if(n==0ul){Mutated(ctx,dest);AssignText(ctx,site,dest,Ptr(b,0ul));return;}
         if(m==0ul){Mutated(ctx,dest);AssignText(ctx,site,dest,Ptr(a,0ul));return;}
         if(m>18446744073709551615ul-n){OutOfMemory(ctx,site);return;}
@@ -18186,7 +18486,8 @@ R"BOLT_LIB(_data(b,&m);
         return yes ? 1 : 0;
     }
     ulong EncodeScalar(uint c,byte* bytes) {
-        ulong n=c<128u ? 1ul : (c<2048u ? 2ul : (c<65536u ? 3ul : 4ul));
+        ulong n=c<128u ? 1ul : (c<20)BOLT_LIB"
+R"BOLT_LIB(48u ? 2ul : (c<65536u ? 3ul : 4ul));
         if(bytes==null)return n;
         for(ulong i=n-1ul;i>0ul;i--){bytes[i]=(byte)(128u|(c&63u));c=c>>6;}
         bytes[0]=(byte)(c|(n==1ul ? 0u : (n==2ul ? 192u : (n==3ul ? 224u : 240u))));
@@ -18201,8 +18502,7 @@ R"BOLT_LIB(_data(b,&m);
     void PointerText(byte* ctx,byte* site,byte* dest,byte* value) {
         ulong pointer=MemoryOps.Address(Ptr(value,0ul)),digits=1ul;
         for(ulong n=pointer;n>=16ul;n/=16ul)digits++;
-        )BOLT_LIB"
-R"BOLT_LIB(byte* h=NewText(digits+2ul,RegionOf(ctx,dest));
+        byte* h=NewText(digits+2ul,RegionOf(ctx,dest));
         if(h==null){OutOfMemory(ctx,site);return;}
         byte* data=Ptr(h,0ul);
         data[0]=48;data[1]=120;
@@ -18223,10 +18523,12 @@ R"BOLT_LIB(byte* h=NewText(digits+2ul,RegionOf(ctx,dest));
         }
         ulong count=(ulong)DecimalDigits.Count(magnitude);
         if(negative)count++;
-        byte* h=NewText(count,RegionOf(ctx,dest));
+        // Every payload byte is written below, and decimal text is ASCII.
+        byte* h=AllocateText(count,RegionOf(ctx,dest),true);
         if(h==null){OutOfMemory(ctx,site);return;}
         byte* data=Ptr(h,0ul);
         DecimalDigits.Write(data,count,magnitude,negative);
+        WordSet(h,24ul,ValidUtf8Marker());
         ReleaseText(Ptr(dest,0ul));Put(dest,0ul,h);
     }
     int br_count(byte* ctx,byte* site,byte* type,byte* slot) {
@@ -18268,7 +18570,8 @@ R"BOLT_LIB(byte* h=NewText(digits+2ul,RegionOf(ctx,dest));
         // An interface borrow can address a class directly, including a derived
         // class viewed through its base. Preserve that concrete value on a copy.
         if((Word(source,0ul)==7ul || Word(source,0ul)==13ul || Word(source,0ul)==15ul) && Ptr(value,0ul)!=null){
-            source=Ptr(value,0ul);
+          )BOLT_LIB"
+R"BOLT_LIB(  source=Ptr(value,0ul);
             if(Word(source,0ul)==19ul)value=Ptr(value,(ulong)sizeof(byte*));
         }
         if(Word(source,0ul)==13ul){
@@ -18285,8 +18588,7 @@ R"BOLT_LIB(byte* h=NewText(digits+2ul,RegionOf(ctx,dest));
         if(box==null){OutOfMemory(ctx,site);return;}
         WordSet(box,0ul,1ul);Put(box,8ul,source);
         CopyInto(ctx,site,source,&box[16ul],value,RegionOf(ctx,box),true);
-      )BOLT_LIB"
-R"BOLT_LIB(  if(*(int*)ctx!=0){
+        if(*(int*)ctx!=0){
             // A failed record copy already unwound its constructed fields.
             ulong kind=Word(source,0ul);
             if(kind!=7ul && kind!=19ul)br_drop(source,&box[16ul]);
@@ -18356,7 +18658,8 @@ public:
     void ReleaseShared(byte* cell) {
         if(cell!=null && AtomicOps.Add(*((ulong*)cell),ulong.MaxValue)==1ul) {
             byte* ctx=ExecutionMemory.Context();
-            br_allocation_owner(ctx,null,cell,0);
+            br_allocation_owner(ctx,null,cell,0);)BOLT_LIB"
+R"BOLT_LIB(
             br_delete(ctx,null,cell);
         }
     }
@@ -18374,8 +18677,7 @@ public:
 #if Windows || Linux || MacOS || FreeBSD || Android || IOS || Web
         if(k==22ul)SystemLifetime.Release((SystemState*)Ptr(slot,(ulong)sizeof(byte*)));
 #endif
-        if(k==24ul)ReleaseShare)BOLT_LIB"
-R"BOLT_LIB(d(Ptr(slot,(ulong)sizeof(byte*)));
+        if(k==24ul)ReleaseShared(Ptr(slot,(ulong)sizeof(byte*)));
         if(k==14ul && Ptr(slot,0ul)!=null){
             byte* ctx=ExecutionMemory.Context(),saved=Ptr(ctx,40ul);int failed=*((int*)ctx);
             Put(ctx,40ul,null);*((int*)ctx)=0;
@@ -18439,7 +18741,8 @@ R"BOLT_LIB(d(Ptr(slot,(ulong)sizeof(byte*)));
     void ArrayInto(byte* ctx,byte* site,byte* type,byte* dest,ulong* dims,ulong rank,Region* region,bool snapshot=false) {
         byte* element=Ptr(type,16ul);ulong stride=Word(element,8ul),count=1ul;
         for(ulong i=0ul;i<rank;i++)if(dims[i]==0ul)count=0ul;
-        if(count!=0ul)for(ulong i=0ul;i<rank;i++){
+   )BOLT_LIB"
+R"BOLT_LIB(     if(count!=0ul)for(ulong i=0ul;i<rank;i++){
             if(count>9223372036854775807ul/dims[i]){Error(ctx,site,Ptr(ctx,72ul),null);return;}
             count*=dims[i];
         }
@@ -18456,8 +18759,7 @@ R"BOLT_LIB(d(Ptr(slot,(ulong)sizeof(byte*)));
         }else if(region==null && snapshot){
             // Snapshots overwrite all elements before publication.
             h=AllocateUninitialized(prefix+bytes);
-        })BOLT_LIB"
-R"BOLT_LIB(else h=Storage(region,prefix+bytes);
+        }else h=Storage(region,prefix+bytes);
         if(h==null){OutOfMemory(ctx,site);return;}
         Put(h,0ul,&h[prefix]);WordSet(h,8ul,count);WordSet(h,16ul,count);
         Bytes(&h[24ul],(byte*)dims,rank*8ul);
@@ -18516,7 +18818,8 @@ R"BOLT_LIB(else h=Storage(region,prefix+bytes);
         if(k==13ul){BoxInto(ctx,site,type,dest,type,source,region);return;}
         if(k==23ul){
             ThreadResource* p=(ThreadResource*)Ptr(source,0ul);
-            ThreadKernel.Retain(p);ThreadKernel.Release((ThreadResource*)Ptr(dest,0ul));
+            ThreadKernel.Retain(p);ThreadKerne)BOLT_LIB"
+R"BOLT_LIB(l.Release((ThreadResource*)Ptr(dest,0ul));
             Put(dest,0ul,(byte*)p);return;
         }
         if(k==15ul){CopyException(ctx,site,type,dest,source);return;}
@@ -18536,8 +18839,7 @@ R"BOLT_LIB(else h=Storage(region,prefix+bytes);
             if(temporary==null){OutOfMemory(ctx,site);return;}
             if(k==7ul){
                 Put(temporary,0ul,type);
-                if(HasExceptionBase(type))CopyException(ctx,site,type,tem)BOLT_LIB"
-R"BOLT_LIB(porary,source);
+                if(HasExceptionBase(type))CopyException(ctx,site,type,temporary,source);
             }
             for(ulong i=0ul;i<Word(type,40ul);i++){
                 ulong field=48ul+i*16ul,offset=Word(type,field);
@@ -18596,7 +18898,8 @@ R"BOLT_LIB(porary,source);
         if(kind==17ul)return a[0]==b[0] && (a[0]==0 || EqualValue(Ptr(type,16ul),&a[Word(type,40ul)],&b[Word(type,40ul)]));
         if(kind==8ul || kind==9ul){
             byte* x=Ptr(a,0ul),y=Ptr(b,0ul),element=Ptr(type,16ul);
-            if(Count(x)!=Count(y))return false;
+            if(Count()BOLT_LIB"
+R"BOLT_LIB(x)!=Count(y))return false;
             if(kind==8ul)for(ulong d=0ul;d<Word(type,40ul);d++){
                 ulong xn=x==null ? 0ul : Word(x,24ul+8ul*d),yn=y==null ? 0ul : Word(y,24ul+8ul*d);
                 if(xn!=yn)return false;
@@ -18611,8 +18914,7 @@ R"BOLT_LIB(porary,source);
         }
         if(kind==7ul || kind==19ul || kind==20ul || kind==22ul || kind==24ul){
             byte* equal=Ptr(type,72ul+16ul*Word(type,40ul));
-            if(equal!=nul)BOLT_LIB"
-R"BOLT_LIB(l)return InvokeEquality(equal,a,b);
+            if(equal!=null)return InvokeEquality(equal,a,b);
             for(ulong i=0ul;i<Word(type,40ul);i++){
                 ulong field=48ul+i*16ul,n=Word(type,field);
                 if(!EqualValue(Ptr(type,field+8ul),&a[n],&b[n]))return false;
@@ -18676,7 +18978,8 @@ R"BOLT_LIB(l)return InvokeEquality(equal,a,b);
         return ScalarHash(value,size);
     }
     byte* ReserveBuffer(byte* ctx,byte* site,byte* type,byte* slot,ulong required,bool grow,
-                        byte* suffix=null,ulong appended=0ul) {
+                        byte* suffix=null,ulong )BOLT_LIB"
+R"BOLT_LIB(appended=0ul) {
         byte* h=Ptr(slot,0ul);ulong capacity=h==null ? 0ul : Word(h,16ul);
         if(required<=capacity)return h;
         if(required>2147483647ul){Error(ctx,site,Ptr(ctx,72ul),null);return null;}
@@ -18691,8 +18994,7 @@ R"BOLT_LIB(l)return InvokeEquality(equal,a,b);
         if(BitwiseElement(element) && region==null){
             // Buffer storage has the one-dimensional sequence header followed by capacity elements.
             ulong prefix=32ul,maximum=sizeof(byte*)==4 ? 4294967295ul : 9223372036854775807ul;
-            if(stride==0ul || required>(maximum-prefix)/stride){Error(ctx,site,Ptr(ctx,72)BOLT_LIB"
-R"BOLT_LIB(ul),null);return null;}
+            if(stride==0ul || required>(maximum-prefix)/stride){Error(ctx,site,Ptr(ctx,72ul),null);return null;}
             ulong bytes=prefix+required*stride;
             // At least half the capacity must contain live data. Resizing a sparse
             // allocation could copy many unused bytes if the allocator moves it.
@@ -18748,7 +19050,8 @@ R"BOLT_LIB(ul),null);return null;}
         if(BitwiseElement(element))Bytes(values,input,length*stride);
         else for(ulong i=0ul;i<length;i++){
             CopyInto(ctx,site,element,&values[i*stride],&input[i*stride],RegionOf(ctx,slot));
-            if(*((int*)ctx)!=0){WordSet(staged,8ul,i);br_drop(type,(byte*)&staged);return;}
+            if(*)BOLT_LIB"
+R"BOLT_LIB(((int*)ctx)!=0){WordSet(staged,8ul,i);br_drop(type,(byte*)&staged);return;}
         }
         byte* h=ReserveBuffer(ctx,site,type,slot,count+length,true);
         if(h==null){br_drop(type,(byte*)&staged);return;}
@@ -18762,8 +19065,7 @@ R"BOLT_LIB(ul),null);return null;}
         if(offset<0 || length<0 || (ulong)offset>count || (ulong)length>count-(ulong)offset){Bounds(ctx,site);return;}
         if(length==0)return;
         ulong stride=Word(Ptr(type,16ul),8ul);byte* data=Ptr(h,0ul);
-        InsertBuffer(ctx,site,type,slo)BOLT_LIB"
-R"BOLT_LIB(t,Count(Ptr(slot,0ul)),&data[(ulong)offset*stride],(ulong)length);
+        InsertBuffer(ctx,site,type,slot,Count(Ptr(slot,0ul)),&data[(ulong)offset*stride],(ulong)length);
     }
     // Opcodes follow the table in Builder::call. ToArray has the same element
     // descriptor and one-dimensional header as a buffer, with an exact capacity.
@@ -18822,7 +19124,8 @@ R"BOLT_LIB(t,Count(Ptr(slot,0ul)),&data[(ulong)offset*stride],(ulong)length);
     void EndRange(byte* r) {
         if(r==null)return;
         byte* ctx=Ptr(r,16ul),previous=Ptr(r,0ul),next=Ptr(r,8ul);
-        if(previous==null)Put(ctx,160ul,next);else Put(previous,8ul,next);
+ )BOLT_LIB"
+R"BOLT_LIB(       if(previous==null)Put(ctx,160ul,next);else Put(previous,8ul,next);
         if(next!=null)Put(next,0ul,previous);
         WordSet(ctx,32ul,Word(ctx,32ul)-1ul);Free(r);
     }
@@ -18838,8 +19141,7 @@ R"BOLT_LIB(t,Count(Ptr(slot,0ul)),&data[(ulong)offset*stride],(ulong)length);
     byte* br_range_next(byte* ctx,byte* site,byte* slot) {
         byte* r=Ptr(slot,0ul),h=Ptr(r,32ul),type=Ptr(r,56ul);
         if(Word(r,40ul)!=0ul || h!=Ptr(Ptr(r,24ul),0ul)){
-            byte* ex=Ptr(ctx,80ul);CheckedFailure(ctx)BOLT_LIB"
-R"BOLT_LIB(,site,ex,Ptr(ex,48ul));return null;
+            byte* ex=Ptr(ctx,80ul);CheckedFailure(ctx,site,ex,Ptr(ex,48ul));return null;
         }
         ulong i=Word(r,48ul);
         if(h==null || i>=Word(h,8ul))return null;
@@ -18908,7 +19210,8 @@ R"BOLT_LIB(,site,ex,Ptr(ex,48ul));return null;
     ulong SiteNumber(byte* site,ulong* offset) {
         ulong n=0ul;
         while(site[*offset]>=48 && site[*offset]<=57){n=n*10ul+(ulong)(site[*offset]-48);*offset+=1ul;}
-        if(site[*offset]==58)*offset+=1ul;
+      )BOLT_LIB"
+R"BOLT_LIB(  if(site[*offset]==58)*offset+=1ul;
         return n;
     }
     int SourceNumber(byte* object,bool column) {
@@ -18926,8 +19229,7 @@ R"BOLT_LIB(,site,ex,Ptr(ex,48ul));return null;
     void br_frame(byte* ctx,byte* site,byte* method) {
         byte* e=Ptr(ctx,40ul);if(*((int*)ctx)==0 || e==null)return;
         StandaloneExceptionValue* object=(StandaloneExceptionValue*)ErrorValue(e);
-    )BOLT_LIB"
-R"BOLT_LIB(    byte* stack=(byte*)&object->StackTrace;
+        byte* stack=(byte*)&object->StackTrace;
         ulong previous=0ul,n=CLength(method);byte* text=br_string_data(stack,&previous);
         ulong file=0ul,length=0ul,line=0ul,extra=0ul;
         if(site!=null){
@@ -19203,6 +19505,27 @@ public:
 import System
 namespace Bolt.Runtime;
 
+// Scratch space for the first 256 match offsets of a replacement.
+struct ReplaceMatches {
+public:
+    ulong W0, W1, W2, W3, W4, W5, W6, W7;
+    ulong W8, W9, W10, W11, W12, W13, W14, W15;
+    ulong W16, W17, W18, W19, W20, W21, W22, W23;
+    ulong W24, W25, W26, W27, W28, W29, W30, W31;
+    ulong W32, W33, W34, W35, W36, W37, W38, W39;
+    ulong W40, W41, W42, W43, W44, W45, W46, W47;
+    ulong W48, W49, W50, W51, W52, W53, W54, W55;
+    ulong W56, W57, W58, W59, W60, W61, W62, W63;
+    ulong W64, W65, W66, W67, W68, W69, W70, W71;
+    ulong W72, W73, W74, W75, W76, W77, W78, W79;
+    ulong W80, W81, W82, W83, W84, W85, W86, W87;
+    ulong W88, W89, W90, W91, W92, W93, W94, W95;
+    ulong W96, W97, W98, W99, W100, W101, W102, W103;
+    ulong W104, W105, W106, W107, W108, W109, W110, W111;
+    ulong W112, W113, W114, W115, W116, W117, W118, W119;
+    ulong W120, W121, W122, W123, W124, W125, W126, W127;
+}
+
 // UTF-8 string operations use borrowed bytes and ordinary Bolt containers.
 // Offsets exposed to users count Unicode scalars, never UTF-8 bytes.
 public static class StandaloneStrings
@@ -19266,7 +19589,8 @@ public:
         ulong bytes = Word(header,8ul);
         if (bytes < 96ul || bytes > 65536ul) return;
 #ifdef BoltStandaloneCore
-        if ((AtomicOps.Load(*((ulong*)&header[16ul])) >> 63) != 0ul) return;
+        if ((AtomicOps.)BOLT_LIB"
+R"BOLT_LIB(Load(*((ulong*)&header[16ul])) >> 63) != 0ul) return;
 #else
         // The hosted representation marks exposed bytes and arena ownership.
         if ((AtomicOps.Load(*((ulong*)&header[24ul])) & 3ul) != 0ul) return;
@@ -19289,8 +19613,7 @@ private:
     // The compiler borrows the immutable payload for the duration of these calls.
     byte* ReadBytes(const string& value, ulong& length) { return null; }
 #ifndef BoltStandaloneCore
-    // Null for the )BOLT_LIB"
-R"BOLT_LIB(default empty value. Bits 0/1 indicate exposure and arena
+    // Null for the default empty value. Bits 0/1 indicate exposure and arena
     // ownership. A nonzero upper field stores a validated scalar count plus one.
     ulong* LengthState(const string& text) { return null; }
 #endif
@@ -19365,7 +19688,8 @@ public:
         while (left != 0ul) {
             if (at == length) return ulong.MaxValue;
             if (data[at] < 128) {
-                ulong limit = length - at < left ? length : at + left;
+                ulo)BOLT_LIB"
+R"BOLT_LIB(ng limit = length - at < left ? length : at + left;
                 ulong next = AsciiPrefix(data, at, limit);
                 left -= next - at;
                 at = next;
@@ -19393,8 +19717,7 @@ public:
 #endif
         }
         return at;
-)BOLT_LIB"
-R"BOLT_LIB(    }
+    }
     int ByteLength(const string& text) { ulong length = 0ul; ReadBytes(text, length); return (int)length; }
     int Length(const string& text) {
 #ifndef BoltStandaloneCore
@@ -19463,6 +19786,12 @@ private:
     }
     // A match must end with the last pattern byte. Check 32 candidate starts
     // at once and only skip them when they are also all ASCII.
+    // x86-64 release code replaces this body with an AVX2 kernel selected at
+    // run time. It advances over ASCII bytes where the end bytes of the
+    // pattern do not both match and retu)BOLT_LIB"
+R"BOLT_LIB(rns the first other position, or one
+    // at or past blockEnd. This portable body makes no progress.
+    ulong SkipSearchBlocks(byte* data, ulong cursor, ulong blockEnd, ulong tail, byte first, byte last) { return cursor; }
     bool SkipSearchBlock(byte* data, ulong start, ulong tail, ulong repeatedTail) {
         ulong ascii = Word(data, start) | Word(data, start + 8ul) |
                      Word(data, start + 16ul) | Word(data, start + 24ul);
@@ -19481,8 +19810,7 @@ public:
         if (size == 0ul) return at;
         if (size > length - at) return ulong.MaxValue;
         ulong end = length - size + 1ul;
-        ulong pattern = (ulong)token[0] * 72)BOLT_LIB"
-R"BOLT_LIB(340172838076673ul;
+        ulong pattern = (ulong)token[0] * 72340172838076673ul;
         ulong low = 9187201950435737471ul, high = ~low;
         while (at < end) {
             if (end - at >= 8ul) {
@@ -19506,8 +19834,16 @@ R"BOLT_LIB(340172838076673ul;
         ulong repeated = (ulong)token[0] * ones;
         ulong tail = size - 1ul, repeatedTail = (ulong)token[tail] * ones;
         ulong blockEnd = length >= 32ul && tail <= length - 32ul ? length - 31ul - tail : 0ul;
-        ulong cursor = at, asciiStart = cursor, blockStart = cursor;
+        ulong cursor = at, asciiStart = cursor, blockStart = cursor, kernelFrom = cursor;
         while (cursor < length) {
+            // After a short advance the small loop handles the next bytes, so
+            // dense candidates or non-ASCII text do not pay for a call each.
+            if (cursor >= kernelFrom && cursor < blockEnd) {
+                ulong next = SkipSearchBlocks(data, cursor, blockEnd, tail, token[0], token[tail]);
+                kernelFrom = next - cursor < 8ul ? next + 32ul : next + 1ul;
+                cursor = next;
+                if (cursor >= length) break;
+            }
             // Nearby matches use the small loop. A failed block filter is
             // retried only after the small loop has inspected those bytes.
             if (cursor - blockStart >= 32ul && cursor < blockEnd) {
@@ -19528,7 +19864,8 @@ R"BOLT_LIB(340172838076673ul;
                 index += (T)(cursor - asciiStart);
                 Decode(data, length, cursor);
                 index++;
-                asciiStart = cursor;
+                asciiStart =)BOLT_LIB"
+R"BOLT_LIB( cursor;
             }
         }
         index += (T)(cursor - asciiStart);
@@ -19569,8 +19906,7 @@ R"BOLT_LIB(340172838076673ul;
         return result;
     }
     int LastIndexOf(const string& text, char pattern) { return LastIndexOf(text, (string)pattern); }
- )BOLT_LIB"
-R"BOLT_LIB(   bool Contains(const string& text, const string& pattern) { return IndexOf(text, pattern) >= 0; }
+    bool Contains(const string& text, const string& pattern) { return IndexOf(text, pattern) >= 0; }
     bool Contains(const string& text, char pattern) { return IndexOf(text, pattern) >= 0; }
     bool StartsWith(const string& text, const string& pattern) { return text.StartsWith(pattern); }
     bool EndsWith(const string& text, const string& pattern) { return text.EndsWith(pattern); }
@@ -19609,7 +19945,8 @@ public:
         return left + NativeString.FromUtf8(&data[end],length-end);
     }
     string Remove(const string& text, int start) { return Remove(text, start, -1); }
-    string Insert(const string& text, int start, const string& value) {
+    string Insert(const string& text)BOLT_LIB"
+R"BOLT_LIB(, int start, const string& value) {
         ulong length = 0ul;
         byte* data = ReadBytes(text,length);
         ulong offset = Offset(data,length,start);
@@ -19637,8 +19974,13 @@ public:
             throw ArgumentException("Replace needs a non-empty old value.");
 #endif
         }
+        // Remember the first matches so the copy below need not search again.
+        ReplaceMatches recorded;
+        uint* positions = (uint*)&recorded;
+        ulong recordable = length <= (ulong)uint.MaxValue ? (ulong)sizeof(ReplaceMatches) / 4ul : 0ul;
         ulong at = 0ul, matches = 0ul, index = 0ul;
         while (NextReplacement(data, length, token, size, at, index)) {
+            if (matches < recordable) positions[matches] = (uint)at;
             matches++;
             at += size;
         }
@@ -19655,33 +19997,37 @@ public:
         if (replacementSize > (ulong.MaxValue - kept) / matches)
             throw OutOfMemoryException("Replacement text exceeds the maximum string size.");
         ulong needed = kept + matches * replacementSize;
-        )BOLT_LIB"
-R"BOLT_LIB(if (needed == 0ul) return "";
+        if (needed == 0ul) return "";
 #ifdef BoltStandaloneCore
-        byte* output = StandaloneCore.Allocate(needed);
-        if (output == null) throw OutOfMemoryException("Cannot allocate replacement text.");
-        try {
+        // Write into the result's own text storage, as FromUtf8 would copy it.
+        string result = "";
+        byte* header = StandaloneCore.NewText(needed, null);
+        if (header == null) throw OutOfMemoryException("Cannot allocate replacement text.");
+        StandaloneCore.Put((byte*)&result, 0ul, header);
+        byte* output = StandaloneCore.Ptr(header, 0ul);
 #else
         byte[] buffer = new byte[needed];
         byte* output = &buffer[0];
 #endif
-            ulong start = 0ul, written = 0ul;
-            at = 0ul;
-            index = 0ul;
-            while (NextReplacement(data, length, token, size, at, index)) {
-                CopyBytes(&output[written], &data[start], at - start);
-                written += at - start;
-                CopyBytes(&output[written], replacement, replacementSize);
-                written += replacementSize;
-                at += size;
-                start = at;
-            }
-            CopyBytes(&output[written], &data[start], length - start);
-            return NativeString.FromUtf8(output, needed);
-#ifdef BoltStandaloneCore
-        } finally {
-            StandaloneCore.Free(output);
+        ulong start = 0ul, written = 0ul;
+        at = 0ul;
+        index = 0ul;
+        for (ulong match = 0ul; match < matches; match++) {
+            // Later matches follow the previous one, as in the counting pass.
+            if (match < recordable) at = (ulong)positions[match];
+            else NextReplacement(data, length, token, size, at, index);
+            CopyBytes(&output[written], &data[start], at - start);
+            written += at - start;
+            CopyBytes(&output[written], replacement, replacementSize);
+            written += replacementSize;
+            at += size;
+            start = at;
         }
+        CopyBytes(&output[written], &data[start], length - start);
+#ifdef BoltStandaloneCore
+        return result;
+#else
+        return NativeString.FromUtf8(output, needed);
 #endif
     }
     string Replace(const string& text, char oldValue, char newValue) { return Replace(text, (string)oldValue, (string)newValue); }
@@ -19694,7 +20040,8 @@ R"BOLT_LIB(if (needed == 0ul) return "";
         return NativeString.FromUtf8(data, length);
     }
     string Trim(const string& text) { return text.Trim(); }
-    string TrimStart(const string& text) { return text.TrimStart(); }
+    string TrimStart(cons)BOLT_LIB"
+R"BOLT_LIB(t string& text) { return text.TrimStart(); }
     string TrimEnd(const string& text) { return text.TrimEnd(); }
 
     string[] Split(const string& text, const string& separator, bool removeEmpty)
@@ -19752,8 +20099,7 @@ R"BOLT_LIB(if (needed == 0ul) return "";
         if(bytes.Length==0)return "";
         byte* data=(byte*)TypedMemory.ArrayData(bytes, 0);
         ulong length=(ulong)bytes.Length;
-        ScalarCoun)BOLT_LIB"
-R"BOLT_LIB(t(data,length,true);
+        ScalarCount(data,length,true);
         return NativeString.FromUtf8(data,length);
     }
     // Construct the replacement before publishing it so a malformed edit
@@ -19784,7 +20130,8 @@ private:
             return previousCount;
         }
 
-        return CopyUtf8Edit(text, index, value, previous, previousCount, keepCount);
+        )BOLT_LIB"
+R"BOLT_LIB(return CopyUtf8Edit(text, index, value, previous, previousCount, keepCount);
     }
     // The full loop and its induction are scalar, and the local string slot
     // has never escaped. The first successful edit publishes a detached
@@ -19840,8 +20187,7 @@ public:
 #else
             ulong bytes = 0ul;
             byte* data = ReadBytes(text,bytes);
-            return )BOLT_LIB"
-R"BOLT_LIB(NativeString.FromUtf8(data,bytes);
+            return NativeString.FromUtf8(data,bytes);
 #endif
         }
         string unit=(string)padding;
@@ -19868,7 +20214,8 @@ R"BOLT_LIB(NativeString.FromUtf8(data,bytes);
             int middle=low+(high-low)/2;
             byte* record=&table[(ulong)middle*20ul];uint key=*((uint*)record);
             if(key==scalar)return record;
-            if(key<scalar)low=middle+1;else high=middle;
+            if(key<scalar)low=m)BOLT_LIB"
+R"BOLT_LIB(iddle+1;else high=middle;
         }
         return null;
     }
@@ -22930,6 +23277,8 @@ extern "C" void* GetProcessHeap();
 extern "C" void* HeapAlloc(void* heap, uint flags, ulong bytes);
 [Header("windows.h"), Native("HeapReAlloc")]
 extern "C" void* HeapReAlloc(void* heap, uint flags, void* memory, ulong bytes);
+[Header("windows.h"), Native("HeapSize")]
+extern "C" ulong HeapSize(void* heap, uint flags, void* memory);
 [Header("windows.h"), Native("HeapFree")]
 extern "C" int HeapFree(void* heap, uint flags, void* memory);
 [Header("windows.h"), Native("WriteConsoleW")]
@@ -22968,9 +23317,9 @@ public struct TimeZoneInformation {}
 extern "C" void GetSystemTimePreciseAsFileTime(FileTime* value);
 [Header("windows.h"), Native("FileTimeToSystemTime")]
 extern "C" int FileTimeToSystemTime(FileTime* fileTime, SystemTime* systemTime);
-[Header("windows.h"), Native("SystemTimeToFileTime")]
-extern "C" int SystemTimeToFileTime(SystemTime* systemTime, FileTime* )BOLT_LIB"
-R"BOLT_LIB(fileTime);
+[Header("windows.)BOLT_LIB"
+R"BOLT_LIB(h"), Native("SystemTimeToFileTime")]
+extern "C" int SystemTimeToFileTime(SystemTime* systemTime, FileTime* fileTime);
 [Header("windows.h"), Native("SystemTimeToTzSpecificLocalTime")]
 extern "C" int SystemTimeToTzSpecificLocalTime(TimeZoneInformation* zone, SystemTime* utc, SystemTime* local);
 [Header("windows.h"), Native("TzSpecificLocalTimeToSystemTime")]
@@ -23727,20 +24076,25 @@ private:
     {
         byte[] wideRoot = WindowsPath.Wide(path);
         ushort* root = (ushort*)&wideRoot[0];
-        uint attributes = Bolt.Runtime.StandaloneWindows.Attributes(root);
-        if (attributes == uint.MaxValue) WindowsPath.Fail(B)BOLT_LIB"
-R"BOLT_LIB(olt.Runtime.Windows.GetLastError(), "List directory", path);
-        uint targetError = 0u;
-        attributes = WindowsPath.TargetAttributes(root, attributes, targetError);
-        if (targetError != 0u) WindowsPath.Fail(targetError, "List directory", path);
-        if ((attributes & 16u) == 0u) throw DirectoryNotFoundException("Not a directory: " + path);
+        uint attributes = 0u;
         string prefix = Path.Combine(path, "");
-        byte[] pattern = WindowsPath.Wide(prefix + "*");
+        byte[] pattern = WindowsPath.Wide(prefix + "*");)BOLT_LIB"
+R"BOLT_LIB(
         // WIN32_FIND_DATAW is 592 bytes; cFileName starts at byte 44.
         uint[] data = new uint[148];
-        void* search = Bolt.Runtime.StandaloneWindows.FindFirst((ushort*)&pattern[0], &data[0]);
+        // Basic information omits the short 8.3 names, and a large fetch
+        // returns more entries per system call.
+        void* search = Bolt.Runtime.StandaloneWindows.FindFirstEx((ushort*)&pattern[0], 1, &data[0], 0, null, 2u);
         if (*((long*)&search) == -1l) {
             uint code = Bolt.Runtime.Windows.GetLastError();
+            // Only a failed search needs to ask what the path is. A missing
+            // path or one that is not a directory reports that first.
+            attributes = Bolt.Runtime.StandaloneWindows.Attributes(root);
+            if (attributes == uint.MaxValue) WindowsPath.Fail(Bolt.Runtime.Windows.GetLastError(), "List directory", path);
+            uint targetError = 0u;
+            attributes = WindowsPath.TargetAttributes(root, attributes, targetError);
+            if (targetError != 0u) WindowsPath.Fail(targetError, "List directory", path);
+            if ((attributes & 16u) == 0u) throw DirectoryNotFoundException("Not a directory: " + path);
             if (code == 2u) return;
             WindowsPath.Fail(code, "List directory", path);
         }

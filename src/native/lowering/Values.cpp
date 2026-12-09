@@ -464,6 +464,29 @@ Value Builder::concat_operand(const Expr& expr) {
     return {"string",formatted};
 }
 
+// Standalone programs initialize every static before Main, so a field's state
+// is almost always 2 (ready). Test it inline and call the initializing getter
+// only before then; the getter performs the same test and returns the slot.
+Reg Builder::static_field(const std::string& owner,const std::string& name){
+    const auto getter=lower.getter(owner,name);
+    if(!lower.core() || !lower.options.optimize_loops || lower.module.instrument_budget ||
+       (lower.program.library_mode && !lower.options.source_core))
+        return call(getter,Type::Ptr,{context},true,false);
+    const auto storage=lower.static_name(owner,name);
+    const auto result=alloc(8,false);
+    const auto ready=block(),initialize=block(),done=block();
+    branch(cmp("eq",load(Type::I32,address(storage+"_state")),integer(Type::I32,2)),ready,initialize);
+    current=ready;
+    store(result,address(storage));
+    jump(done);
+    current=initialize;
+    const auto slot=call(getter,Type::Ptr,{context},true,false);
+    store(result,slot);
+    jump(done);
+    current=done;
+    return load(Type::Ptr,result);
+}
+
 Reg Builder::check_finite(Reg value) {
     const bool single = fn.registers[value] == Type::F32;
     const auto word = single ? Type::I32 : Type::I64;
@@ -537,9 +560,12 @@ Value Builder::converted(Value v,const std::string& t){
     if(dst.aggregate&&src.aggregate){auto p=temp(t);copy_value(t,p,v.value);return {t,p};}
     bool si=src.kind==native_abi::Signed||src.kind==native_abi::Unsigned,di=dst.kind==native_abi::Signed||dst.kind==native_abi::Unsigned;
     if(lower.core() && t=="char" && si) {
+        // Same order and messages as the hosted path below: uint representability
+        // first (a sign-extended negative value compares above 0xffffffff).
         auto scalar=cast(v.value,Type::I64,src.kind==native_abi::Signed?"sext":"zext");
+        guard(cmp("ugt",scalar,integer(Type::I64,0xffffffffull)),"integer conversion out of range");
         auto surrogate=instruction(Op::And,Type::I32,{cmp("uge",scalar,integer(Type::I64,0xd800)),cmp("ule",scalar,integer(Type::I64,0xdfff))});
-        guard(instruction(Op::Or,Type::I32,{surrogate,cmp("ugt",scalar,integer(Type::I64,0x10ffff))}),"invalid Unicode scalar");
+        guard(instruction(Op::Or,Type::I32,{surrogate,cmp("ugt",scalar,integer(Type::I64,0x10ffff))}),"char conversion out of Unicode range");
         return {t,cast(scalar,Type::I32,"trunc")};
     }
     if (!kernel_body && t=="char" && si) {
@@ -644,7 +670,7 @@ Reg Builder::reference(const Expr& e){
     }
     if(e.binding==B::Local)return locals.at(e.local_id);
     if(e.binding==B::This)return self;
-    if(e.binding==B::Field){if(e.is_static)return call(lower.getter(e.owner,e.text),Type::Ptr,{context},true,false);auto object=e.kind==K::Member?receiver(e):self;return lower.field(*this,e.owner,e.text,object);}
+    if(e.binding==B::Field){if(e.is_static)return static_field(e.owner,e.text);auto object=e.kind==K::Member?receiver(e):self;return lower.field(*this,e.owner,e.text,object);}
     if(e.kind==K::OptionalValue){auto p=expression(*e.args[0]).value;at=e.token.at;guard(cmp("eq",load(Type::I8,p),integer(Type::I8,0)),"optional value is empty");return offset(p,lower.layout(e.args[0]->type).alignment);}
     if(e.kind==K::Unary&&e.text=="*"){auto p=expression(*e.args[0]).value;at=e.token.at;guard(cmp("eq",p,null()),"null pointer dereference");return p;}
     if(e.kind==K::Call&&is_reference(e.declared_type))return call_expr(e).value;
@@ -719,9 +745,9 @@ Value Builder::arithmetic(const std::string& op,Value a,Value b,bool known_finit
     const auto original_divisor=b.value;
     auto t=common_numeric(a.type,b.type);a=converted(std::move(a),t);b=converted(std::move(b),t);const auto& l=lower.layout(t);
     if(l.kind==native_abi::Float){
-        if(op=="/")guard(cmp("oeq",b.value,integer(l.ir,0)),"division by zero");
+        if(op=="/" && !finite_math)guard(cmp("oeq",b.value,integer(l.ir,0)),"division by zero");
         auto result=instruction(op=="+"?Op::FAdd:op=="-"?Op::FSub:op=="*"?Op::FMul:Op::FDiv,l.ir,{a.value,b.value});
-        if (known_finite) return {t,result};
+        if (known_finite || finite_math) return {t,result};
         return {t,check_finite(result)};
     }
     bool sign=l.kind==native_abi::Signed;

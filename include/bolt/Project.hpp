@@ -12,7 +12,8 @@ namespace fs=std::filesystem;
 using Overrides=std::unordered_map<std::string,std::string>;
 enum class CheckMode { Portable, Interpreter };
 std::optional<CheckMode> parse_check_mode(std::string_view name);
-struct Profile {std::string optimization="none";bool debug_info=true;};
+// cpu: LLVM x86-64 code level ("" is baseline); see native_backend::target_cpu.
+struct Profile {std::string optimization="none";bool debug_info=true;std::string cpu;};
 struct Model {
     fs::path file,root,working_directory;
     std::string name,version,kind="executable",entry,default_profile="Debug",target="host",identity;

@@ -10,10 +10,10 @@ Bolt is a statically typed language for native programs and embedded scripts. Th
 
 | Desktop SDK | Download |
 | --- | --- |
-| Windows · x64 | [Windows SDK](https://github.com/Ben-Scr/Bolt-Language/releases/latest/download/Bolt-Windows-x64.zip) |
-| Linux · x86-64, glibc 2.38+ | [Linux SDK](https://github.com/Ben-Scr/Bolt-Language/releases/latest/download/Bolt-Linux-x64.zip) |
-| macOS 13+ · Apple Silicon | [macOS SDK](https://github.com/Ben-Scr/Bolt-Language/releases/latest/download/Bolt-macOS-arm64.zip) |
-| FreeBSD 14.4 · amd64 | [FreeBSD SDK](https://github.com/Ben-Scr/Bolt-Language/releases/latest/download/Bolt-FreeBSD-x64.zip) |
+| Windows · x64 | [Windows SDK](https://github.com/Ben-Scr/Bolt/releases/latest/download/Bolt-Windows-x64.zip) |
+| Linux · x86-64, glibc 2.38+ | [Linux SDK](https://github.com/Ben-Scr/Bolt/releases/latest/download/Bolt-Linux-x64.zip) |
+| macOS 13+ · Apple Silicon | [macOS SDK](https://github.com/Ben-Scr/Bolt/releases/latest/download/Bolt-macOS-arm64.zip) |
+| FreeBSD 14.4 · amd64 | [FreeBSD SDK](https://github.com/Ben-Scr/Bolt/releases/latest/download/Bolt-FreeBSD-x64.zip) |
 
 Extract the ZIP and run `.\setup.cmd` on Windows or `sh ./setup.sh` on Linux, macOS or FreeBSD. Open a new terminal in your projects directory and run these commands.
 
@@ -23,17 +23,17 @@ bolt check Hello
 bolt run Hello
 ```
 
-You should see `Hello from Bolt!`. [First project tutorial](docs/Getting-Started.md) · [Platform requirements and release notes](https://github.com/Ben-Scr/Bolt-Language/releases/latest) · [SHA-256 checksums](https://github.com/Ben-Scr/Bolt-Language/releases/latest/download/SHA256SUMS)
+You should see `Hello from Bolt!`. [First project tutorial](docs/Getting-Started.md) · [Platform requirements and release notes](https://github.com/Ben-Scr/Bolt/releases/latest) · [SHA-256 checksums](https://github.com/Ben-Scr/Bolt/releases/latest/download/SHA256SUMS)
 
-**Embedding Bolt on mobile?** Download the NDK libraries for Android or the XCFramework for iOS. Each archive includes integration instructions. [Android SDK](https://github.com/Ben-Scr/Bolt-Language/releases/latest/download/Bolt-Android.zip) · [iOS SDK](https://github.com/Ben-Scr/Bolt-Language/releases/latest/download/Bolt-iOS.zip)
+**Embedding Bolt on mobile?** Download the NDK libraries for Android or the XCFramework for iOS. Each archive includes integration instructions. [Android SDK](https://github.com/Ben-Scr/Bolt/releases/latest/download/Bolt-Android.zip) · [iOS SDK](https://github.com/Ben-Scr/Bolt/releases/latest/download/Bolt-iOS.zip)
 
 ## Run your first program
 
 **Windows x64.** Open PowerShell in the directory where you keep projects. The checkout includes the compiler, runtime and native linker. These commands create your application alongside the checkout and add Bolt to the current terminal session.
 
 ```powershell
-git clone --depth 1 https://github.com/Ben-Scr/Bolt-Language.git
-$env:Path = (Resolve-Path .\Bolt-Language\bin).Path + ';' + $env:Path
+git clone --depth 1 https://github.com/Ben-Scr/Bolt.git
+$env:Path = (Resolve-Path .\Bolt\bin).Path + ';' + $env:Path
 bolt init Hello
 bolt check Hello
 bolt run Hello

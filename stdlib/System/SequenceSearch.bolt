@@ -1,16 +1,35 @@
 #if BoltStandaloneCore || (!BoltCppCompatibility && (Windows || Linux || MacOS || FreeBSD) && (X64 || ARM64 || RISCV64))
 namespace Bolt.Runtime;
 
+// For collections whose records begin with an integer key.
+public static class RecordSearch {
+public:
+    // Returns start, or a later multiple of 16 where a group of 16 records may
+    // hold the key. An x86-64 release kernel skips groups in which no aligned
+    // word equals the key. The caller compares the keys of the returned group.
+    ulong SkipStrided(byte* data, ulong start, ulong count, byte* key, ulong width, ulong stride) { return start; }
+}
+
 // The compiler recognizes a side-effect-free integer search on a rank-one
 // array or buffer. Both native storage layouts expose the same data/count prefix.
 private static class SequenceSearch {
+    // x86-64 release code replaces this body with an AVX2 kernel selected at
+    // run time. It returns the first index of a 128-byte group that may contain
+    // the key, or the start of the remaining partial group. Other backends scan
+    // every element below.
+    ulong SkipUnmatched(byte* data, ulong count, byte* key, ulong width) { return 0ul; }
+    // The compiler's widening int-to-long sum calls this after proving that no
+    // partial sum overflows. An x86-64 release kernel adds all count elements,
+    // stores the result in total and returns count. Returning zero leaves the
+    // whole reduction to the caller's baseline loop.
+    ulong SumInt32(byte* data, ulong count, long* total) { return 0ul; }
     int FindIntegerWidth<T>(byte* data, ulong count, byte* key) {
         // A key borrowed from a packed record can be unaligned.
         T wanted;
         byte* copy = (byte*)&wanted;
         for (ulong b = 0ul; b < (ulong)sizeof(T); b++) copy[b] = key[b];
         T* values=(T*)data;
-        ulong i=0ul;
+        ulong i = count >= 256ul / (ulong)sizeof(T) ? SkipUnmatched(data, count, copy, (ulong)sizeof(T)) : 0ul;
         // Combine independent lane comparisons before resolving the first match.
         while(count-i>=16ul){
             T* group=&values[i];

@@ -91,6 +91,8 @@ CMake regenerates the embedded library from its source inputs. Rebuild the compi
 
 Run `bolt test tests/behavior` from the checkout to exercise Bolt's own language and standard-library assertions. Add `--release` for optimized code. The [test project](../tests/behavior) groups suites under `tests/language` and `tests/stdlib`. CTest runs the native suite as `Bolt.Behavior` and the migrated interpreter cases as `Bolt.BehaviorInterpreter`.
 
+For a quick check before pushing, run `ctest --test-dir build -C Release -LE slow -j 4 --output-on-failure`. This is what [CI](../.github/workflows/ci.yml) runs on every push to `master` and every pull request on Windows, Linux and macOS. Tests that take longer than about 30 seconds or need the network or a device carry the `slow` label in `CMakeLists.txt`. They run nightly or when you start the workflow manually with **Include the slow tests**. On Windows, run the tests from a Visual Studio developer prompt, because several tests invoke `cl.exe` directly.
+
 Use `ctest --test-dir build -C Release -N` to see which tests were registered for your host and prerequisites. An individual test is useful when iterating, for example `ctest --test-dir build -C Release -R CompilerHost --output-on-failure`. For an existing Windows desktop SDK, the following commands exercise the actual binaries directly from the source directory.
 
 ```powershell

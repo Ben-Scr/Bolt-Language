@@ -103,6 +103,8 @@ extern "C" int MakeDirectory(ushort* path, void* security);
 extern "C" int RemoveDirectory(ushort* path);
 [Header("windows.h"), Native("FindFirstFileW")]
 extern "C" void* FindFirst(ushort* pattern, void* data);
+[Header("windows.h"), Native("FindFirstFileExW")]
+extern "C" void* FindFirstEx(ushort* pattern, int level, void* data, int operation, void* filter, uint flags);
 [Header("windows.h"), Native("FindNextFileW")]
 extern "C" int FindNext(void* search, void* data);
 [Header("windows.h"), Native("FindClose")]

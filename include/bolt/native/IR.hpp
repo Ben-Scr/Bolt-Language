@@ -47,6 +47,14 @@ struct Function {
     ByteTransfer byte_transfer = ByteTransfer::None;
     enum class CodecBlocks { None, Hex, Base64, Base64Decode };
     CodecBlocks codec_blocks = CodecBlocks::None;
+    // Bolt.Runtime.SequenceSearch.SkipUnmatched and SumInt32: x86-64 release
+    // code uses AVX2 kernels when the processor and OS support them.
+    bool search_skip = false;
+    bool sum_int32 = false;
+    // Bolt.Runtime.StandaloneStrings.SkipSearchBlocks, the same way.
+    bool text_skip = false;
+    // Bolt.Runtime.SequenceSearch.SkipStrided, the same way.
+    bool strided_skip = false;
     std::string name, display_name;
     Type result = Type::Void;
     std::vector<Type> parameters;
@@ -124,6 +132,14 @@ struct Options {
     bool debug_symbols = true;
     std::string llvm_library;
     std::string target; // Empty means host. Linux AOT also supports the other 64-bit GNU/Linux target.
+    // LLVM AOT CPU level for x86-64 targets: empty (baseline x86-64), "native",
+    // "x86-64-v2", "x86-64-v3" or "x86-64-v4". Normalize it with target_cpu().
+    std::string cpu;
+    // Opt-in for faster repeated release builds: large runtime functions go into a
+    // separately cached object. Calls across that boundary are not inlined.
+    bool split_runtime = false;
+    // Objects produced alongside the result. The caller must link them with it.
+    std::vector<std::string>* extra_objects = nullptr;
 };
 struct Symbol { const char* name; void* address; };
 struct JitImage {
@@ -135,6 +151,12 @@ std::string macos_deployment_target();
 std::string host_target();
 std::string aot_target(const std::string& requested);
 std::string llvm_version(const Options& = {});
+// Validates a requested CPU level for an AOT target triple and returns the normalized
+// Options::cpu value. Baseline requests ("", "x86-64", "baseline") return "".
+std::string target_cpu(const std::string& requested, const std::string& triple);
+// Identifies the code that the selected CPU level produces, for build caches.
+// "native" includes the host CPU name and features reported by LLVM.
+std::string cpu_identity(const Options&);
 std::vector<std::uint8_t> llvm_object(const ir::Module&, const Options& = {});
 std::unique_ptr<JitImage> llvm_jit(const ir::Module&, const std::vector<Symbol>&, const Options& = {});
 std::vector<std::uint8_t> fast_object(const ir::Module&, const Options& = {});

@@ -107,6 +107,9 @@ if(WIN32)
             # AOT executables link only the runtime's import library.
             target_link_options(BoltRuntime PRIVATE /EXPORT:__chkstk)
         endif()
+        # Bolt-hosted code compiled into a program lowers transfers to these
+        # CRT functions. The program links only the runtime's import library.
+        target_link_options(BoltRuntime PRIVATE /EXPORT:memcpy /EXPORT:memmove /EXPORT:memset /EXPORT:memcmp)
     endif()
     set_target_properties(BoltRuntime PROPERTIES PREFIX "")
 elseif(APPLE)
@@ -654,4 +657,20 @@ endif()
 if(APPLE AND BOLT_BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     add_executable(BoltMacReloadProbe tests/macos_hot_reload.cpp)
     target_link_libraries(BoltMacReloadProbe PRIVATE BoltCore)
+endif()
+
+# Push CI runs `ctest -LE slow`; the nightly run includes these. Label a test
+# slow when it takes more than about 30 s or needs the network or a device.
+if(BOLT_BUILD_TESTS)
+    set(BOLT_SLOW_TESTS
+        Bolt.DirectParity Bolt.NativeCLI Bolt.NativeUnit Bolt.NativeParity
+        Bolt.IterationExtensions Bolt.Systems14 Bolt.CppCacheInputs
+        Bolt.SourceLibrary09 Bolt.Migration11 Bolt.LibraryRuntime Bolt.Optional13
+        Bolt.NativeProjectLibraries Bolt.Projects12 Bolt.GitDependencies
+        Bolt.DirectMobileAot)
+    foreach(slow_test IN LISTS BOLT_SLOW_TESTS)
+        if(TEST ${slow_test})
+            set_property(TEST ${slow_test} APPEND PROPERTY LABELS slow)
+        endif()
+    endforeach()
 endif()

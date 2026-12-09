@@ -1,0 +1,71 @@
+import System
+import System.Collections.Generic
+namespace BoltTests;
+
+// Release x86-64 code may search integer lists and add int ranges with AVX2
+// kernels. Compare them with plain loops for every element width, match
+// positions around 128-byte groups, tails, missing keys and extreme values.
+public static class IntegerScans {
+    int ReferenceIndex<T>(const List<T>& values, T key) {
+        int j = 0;
+        while (j < values.Count) {
+            if (values.ItemAt(j) == key) return j;
+            j++;
+        }
+        return -1;
+    }
+    void CheckSearch<T>(T missing, int mask) {
+        for (int n = 0; n < 600; n += n < 300 ? 1 : 41) {
+            List<T> values(n);
+            for (int i = 0; i < n; i++) values.Add((T)((i * 7919 + n) & mask));
+            for (int probe = 0; probe < n; probe += n > 200 ? 7 : 1) {
+                T key = values[probe];
+                Assert.Equal(ReferenceIndex<T>(values, key), values.IndexOf(key));
+            }
+            Assert.Equal(-1, values.IndexOf(missing));
+            if (n > 0) {
+                values[n - 1] = missing;
+                Assert.Equal(n - 1, values.IndexOf(missing));
+            }
+        }
+    }
+public:
+    void Run() {
+        CheckSearch<byte>((byte)251, 127);
+        CheckSearch<short>((short)-3, 4095);
+        CheckSearch<ushort>((ushort)65000, 4095);
+        CheckSearch<int>(-7, 4095);
+        CheckSearch<uint>(4000000000u, 4095);
+        CheckSearch<long>(-9000000000l, 4095);
+        CheckSearch<ulong>(18000000000000000000ul, 4095);
+
+        int[] data = new int[2048];
+        for (int k = 0; k < data.Length; k++) data[k] = (k * 7919 % 4001) * 536000 - 1073741824;
+        data[5] = int.MaxValue;
+        data[6] = int.MinValue;
+        data[2047] = int.MinValue;
+        List<int> list;
+        for (int k = 0; k < 1500; k++) list.Add(data[k] ^ (k * 31));
+        for (int start = 0; start < 70; start += 3) {
+            for (int stop = start; stop < data.Length; stop += 89) {
+                long sum = (long)start * 1000003l, reference = sum;
+                for (int i = start; i < stop; i++) sum += (long)data[i];
+                int j = start;
+                while (j < stop) { reference += (long)data[j]; j++; }
+                Assert.Equal(reference, sum);
+
+                int limit = stop < list.Count ? stop : list.Count;
+                long listSum = -5l, listReference = -5l;
+                for (int i = start; i < limit; i++) listSum += (long)list[i];
+                j = start;
+                while (j < limit) { listReference += (long)list[j]; j++; }
+                Assert.Equal(listReference, listSum);
+            }
+        }
+        bool overflowed = false;
+        long near = long.MaxValue - 5000l;
+        try { for (int i = 0; i < data.Length; i++) near += (long)int.MaxValue; }
+        catch (OverflowException& error) { overflowed = true; }
+        Assert.That(overflowed, "A sum without headroom still reports overflow");
+    }
+}

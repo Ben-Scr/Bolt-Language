@@ -1,9 +1,55 @@
 #if (BoltStandaloneCore && (Windows || MacOS || FreeBSD)) || ((Windows || MacOS || FreeBSD || Linux) && (X64 || ARM64 || RISCV64)) || Android || IOS || Web
 import System
 import System.IO
+import Bolt.Runtime
 namespace Bolt.Runtime.IO;
 class WriterLease {
     StreamHandle lease;
+    // Text for a file stream collects in the lease state's Data, Size and
+    // Capacity, which copies of the writer share. It reaches the stream on
+    // Flush, Close, a full buffer or final release of the writer. Each write
+    // otherwise costs an OS call. Memory streams receive every write directly.
+    void Append(const byte* data, ulong size, bool newline) {
+        StreamState* state = lease.State;
+        StreamLifetime.Lock(state);
+        try {
+            if (state == null || state->Closed) throw ObjectDisposedException("The writer is closed.");
+            StreamState* parent = state->Parent;
+            if (parent == null || parent->Closed) throw ObjectDisposedException("The stream is closed.");
+            ulong total = size + (newline ? 1ul : 0ul);
+            if (parent->File && total < 4096ul) {
+                if (state->Data == null) {
+                    state->Data = ResourceStorage.Allocate(4096ul);
+                    if (state->Data != null) state->Capacity = 4096l;
+                }
+                if (state->Data != null) {
+                    if ((ulong)(state->Capacity - state->Size) < total) {
+                        StreamView view;
+                        view.Attach(parent);
+                        FlushLocked(state, view);
+                    }
+                    byte* end = &state->Data[state->Size];
+                    if (size != 0ul) StreamTransfer.Copy(end, data, size);
+                    if (newline) end[size] = 10;
+                    state->Size += (long)total;
+                    return;
+                }
+            }
+            StreamView view;
+            view.Attach(parent);
+            FlushLocked(state, view);
+            if (newline) view.WriteLine(data, size);
+            else view.WriteBytes(data, size);
+        } finally { StreamLifetime.Unlock(state); }
+    }
+    // Pending bytes leave the buffer before the write, so a failure cannot
+    // repeat them in a later flush.
+    void FlushLocked(StreamState* state, StreamView& view) {
+        long pending = state->Size;
+        if (pending == 0l) return;
+        state->Size = 0l;
+        view.WriteBytes(state->Data, (ulong)pending);
+    }
 public:
     WriterLease() {}
     WriterLease(Stream& stream, bool leaveOpen) {
@@ -11,9 +57,27 @@ public:
         StreamView view;
         view.BindLease(stream, lease, leaveOpen);
     }
-    void WriteText(const string& text) { StreamView view=StreamView(lease); view.WriteText(text); }
-    void WriteLine(const string& text) { StreamView view=StreamView(lease); view.WriteLine(text); }
-    void Flush() { StreamView view=StreamView(lease); view.Flush(); }
+    void WriteText(const string& text) {
+        ulong size = 0ul;
+        const byte* data = TypedMemory.TextData(text, size);
+        Append(data, size, false);
+    }
+    void WriteLine(const string& text) {
+        ulong size = 0ul;
+        const byte* data = TypedMemory.TextData(text, size);
+        Append(data, size, true);
+    }
+    void Flush() {
+        StreamState* state = lease.State;
+        StreamLifetime.Lock(state);
+        try {
+            if (state == null || state->Closed) throw ObjectDisposedException("The writer is closed.");
+            StreamView view;
+            view.Attach(state->Parent);
+            FlushLocked(state, view);
+            view.Flush();
+        } finally { StreamLifetime.Unlock(state); }
+    }
     void Close() {
         StreamState* state = lease.State;
         if (state == null) return;
@@ -21,6 +85,11 @@ public:
         try {
             if (state->Closed) return;
             StreamState* parent = state->Parent;
+            if (state->Size > 0l) {
+                StreamView view;
+                view.Attach(parent);
+                FlushLocked(state, view);
+            }
             StreamLifetime.Lock(parent);
             try {
                 if (parent == null || parent->Closed) throw ObjectDisposedException("The stream is closed.");

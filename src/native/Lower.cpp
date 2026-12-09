@@ -278,6 +278,9 @@ std::string Lower::thread_entry(){
     // context. Restore the parent before freeing the worker and that context.
     activate(previous);
     thread_call(b,"Release",Type::Void,{1});
+    // The thread's cached free blocks go back to the heap with it.
+    if(core() && find_method(*core(),"ReleaseThreadBlocks"))
+        core_call(b,"ReleaseThreadBlocks",Type::Void,{previous},false);
     b.finish();return name;
 }
 
@@ -486,7 +489,19 @@ void Lower::method(const Class& c,const Method& m) {
         b.finish();return;
     }
     if (c.name=="Bolt.Runtime.ScalarValueHash" && c.token.at.file=="<bolt-stdlib>/System/ScalarValueHash.bolt") { b.unmetered=true; b.frames=false; }
-    if (c.name=="Bolt.Runtime.SequenceSearch" && c.token.at.file=="<bolt-stdlib>/System/SequenceSearch.bolt") { b.unmetered=true; b.frames=false; }
+    if (!module.instrument_budget && c.name=="Bolt.Runtime.StandaloneStrings" &&
+        c.token.at.file=="<bolt-stdlib>/System/StandaloneStrings.bolt" &&
+        m.id=="SkipSearchBlocks(byte*,ulong,ulong,ulong,byte,byte,)") b.fn.text_skip=true;
+    if (!module.instrument_budget && c.name=="Bolt.Runtime.RecordSearch" &&
+        c.token.at.file=="<bolt-stdlib>/System/SequenceSearch.bolt" &&
+        m.id=="SkipStrided(byte*,ulong,ulong,byte*,ulong,ulong,)") {
+        b.unmetered=true; b.frames=false; b.fn.strided_skip=true;
+    }
+    if (c.name=="Bolt.Runtime.SequenceSearch" && c.token.at.file=="<bolt-stdlib>/System/SequenceSearch.bolt") {
+        b.unmetered=true; b.frames=false;
+        if (!module.instrument_budget && m.id=="SkipUnmatched(byte*,ulong,byte*,ulong,)") b.fn.search_skip=true;
+        if (!module.instrument_budget && m.id=="SumInt32(byte*,ulong,long*,)") b.fn.sum_int32=true;
+    }
     if (c.name=="Bolt.Runtime.HostedBufferStorage" && c.token.at.file=="<bolt-stdlib>/System/HostedBufferStorage.bolt") {
         b.frames=false; b.unmetered=true;
         if (m.name=="CopyBytes") b.fn.byte_transfer=Function::ByteTransfer::Copy;
@@ -715,6 +730,16 @@ void Lower::method(const Class& c,const Method& m) {
         if (m.name=="PositiveRoot") {
             b.store(b.return_slot,b.instruction(Op::FSqrt,Type::F64,{2}));b.finish();return;
         }
+        // These private helpers check non-finite and out-of-range inputs before
+        // any arithmetic (or receive already reduced, finite operands), and all
+        // of their divisors are bounded away from zero. Scale, Power and the
+        // public entry points keep their checks, so overflow is still reported.
+        static const std::set<std::string_view> finite_kernels{
+            "SineKernel","CosineKernel","OddSeriesTail","ProductError","Multiply","Normalize",
+            "LogMantissa","LogFraction","NaturalLog","LogAtExponent","Logarithm","Exponential",
+            "Trigonometric","ReducedAngle","Reduce","ReduceLarge","ArcTangent","Angle","IntegerPower"};
+        if (!m.is_public && finite_kernels.contains(m.name)) b.finite_math=true;
+        if (m.name=="ReduceLarge") b.fn.cold=true;
         if (m.name=="Sqrt" && m.type=="double" && m.parameters.size()==1 && m.parameters[0].type=="double") {
             auto root=b.instruction(Op::FSqrt,Type::F64,{2});
             b.store(b.return_slot,b.check_finite(root));b.finish();return;

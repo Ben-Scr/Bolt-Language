@@ -2,6 +2,27 @@
 import System
 namespace Bolt.Runtime;
 
+// Scratch space for the first 256 match offsets of a replacement.
+struct ReplaceMatches {
+public:
+    ulong W0, W1, W2, W3, W4, W5, W6, W7;
+    ulong W8, W9, W10, W11, W12, W13, W14, W15;
+    ulong W16, W17, W18, W19, W20, W21, W22, W23;
+    ulong W24, W25, W26, W27, W28, W29, W30, W31;
+    ulong W32, W33, W34, W35, W36, W37, W38, W39;
+    ulong W40, W41, W42, W43, W44, W45, W46, W47;
+    ulong W48, W49, W50, W51, W52, W53, W54, W55;
+    ulong W56, W57, W58, W59, W60, W61, W62, W63;
+    ulong W64, W65, W66, W67, W68, W69, W70, W71;
+    ulong W72, W73, W74, W75, W76, W77, W78, W79;
+    ulong W80, W81, W82, W83, W84, W85, W86, W87;
+    ulong W88, W89, W90, W91, W92, W93, W94, W95;
+    ulong W96, W97, W98, W99, W100, W101, W102, W103;
+    ulong W104, W105, W106, W107, W108, W109, W110, W111;
+    ulong W112, W113, W114, W115, W116, W117, W118, W119;
+    ulong W120, W121, W122, W123, W124, W125, W126, W127;
+}
+
 // UTF-8 string operations use borrowed bytes and ordinary Bolt containers.
 // Offsets exposed to users count Unicode scalars, never UTF-8 bytes.
 public static class StandaloneStrings
@@ -260,6 +281,11 @@ private:
     }
     // A match must end with the last pattern byte. Check 32 candidate starts
     // at once and only skip them when they are also all ASCII.
+    // x86-64 release code replaces this body with an AVX2 kernel selected at
+    // run time. It advances over ASCII bytes where the end bytes of the
+    // pattern do not both match and returns the first other position, or one
+    // at or past blockEnd. This portable body makes no progress.
+    ulong SkipSearchBlocks(byte* data, ulong cursor, ulong blockEnd, ulong tail, byte first, byte last) { return cursor; }
     bool SkipSearchBlock(byte* data, ulong start, ulong tail, ulong repeatedTail) {
         ulong ascii = Word(data, start) | Word(data, start + 8ul) |
                      Word(data, start + 16ul) | Word(data, start + 24ul);
@@ -302,8 +328,16 @@ public:
         ulong repeated = (ulong)token[0] * ones;
         ulong tail = size - 1ul, repeatedTail = (ulong)token[tail] * ones;
         ulong blockEnd = length >= 32ul && tail <= length - 32ul ? length - 31ul - tail : 0ul;
-        ulong cursor = at, asciiStart = cursor, blockStart = cursor;
+        ulong cursor = at, asciiStart = cursor, blockStart = cursor, kernelFrom = cursor;
         while (cursor < length) {
+            // After a short advance the small loop handles the next bytes, so
+            // dense candidates or non-ASCII text do not pay for a call each.
+            if (cursor >= kernelFrom && cursor < blockEnd) {
+                ulong next = SkipSearchBlocks(data, cursor, blockEnd, tail, token[0], token[tail]);
+                kernelFrom = next - cursor < 8ul ? next + 32ul : next + 1ul;
+                cursor = next;
+                if (cursor >= length) break;
+            }
             // Nearby matches use the small loop. A failed block filter is
             // retried only after the small loop has inspected those bytes.
             if (cursor - blockStart >= 32ul && cursor < blockEnd) {
@@ -432,8 +466,13 @@ public:
             throw ArgumentException("Replace needs a non-empty old value.");
 #endif
         }
+        // Remember the first matches so the copy below need not search again.
+        ReplaceMatches recorded;
+        uint* positions = (uint*)&recorded;
+        ulong recordable = length <= (ulong)uint.MaxValue ? (ulong)sizeof(ReplaceMatches) / 4ul : 0ul;
         ulong at = 0ul, matches = 0ul, index = 0ul;
         while (NextReplacement(data, length, token, size, at, index)) {
+            if (matches < recordable) positions[matches] = (uint)at;
             matches++;
             at += size;
         }
@@ -452,30 +491,35 @@ public:
         ulong needed = kept + matches * replacementSize;
         if (needed == 0ul) return "";
 #ifdef BoltStandaloneCore
-        byte* output = StandaloneCore.Allocate(needed);
-        if (output == null) throw OutOfMemoryException("Cannot allocate replacement text.");
-        try {
+        // Write into the result's own text storage, as FromUtf8 would copy it.
+        string result = "";
+        byte* header = StandaloneCore.NewText(needed, null);
+        if (header == null) throw OutOfMemoryException("Cannot allocate replacement text.");
+        StandaloneCore.Put((byte*)&result, 0ul, header);
+        byte* output = StandaloneCore.Ptr(header, 0ul);
 #else
         byte[] buffer = new byte[needed];
         byte* output = &buffer[0];
 #endif
-            ulong start = 0ul, written = 0ul;
-            at = 0ul;
-            index = 0ul;
-            while (NextReplacement(data, length, token, size, at, index)) {
-                CopyBytes(&output[written], &data[start], at - start);
-                written += at - start;
-                CopyBytes(&output[written], replacement, replacementSize);
-                written += replacementSize;
-                at += size;
-                start = at;
-            }
-            CopyBytes(&output[written], &data[start], length - start);
-            return NativeString.FromUtf8(output, needed);
-#ifdef BoltStandaloneCore
-        } finally {
-            StandaloneCore.Free(output);
+        ulong start = 0ul, written = 0ul;
+        at = 0ul;
+        index = 0ul;
+        for (ulong match = 0ul; match < matches; match++) {
+            // Later matches follow the previous one, as in the counting pass.
+            if (match < recordable) at = (ulong)positions[match];
+            else NextReplacement(data, length, token, size, at, index);
+            CopyBytes(&output[written], &data[start], at - start);
+            written += at - start;
+            CopyBytes(&output[written], replacement, replacementSize);
+            written += replacementSize;
+            at += size;
+            start = at;
         }
+        CopyBytes(&output[written], &data[start], length - start);
+#ifdef BoltStandaloneCore
+        return result;
+#else
+        return NativeString.FromUtf8(output, needed);
 #endif
     }
     string Replace(const string& text, char oldValue, char newValue) { return Replace(text, (string)oldValue, (string)newValue); }

@@ -557,6 +557,12 @@ private:
                       - (double)n * 6.07710050630396597660e-11)
                       - (double)n * 2.02226624879595063154e-21;
         }
+        return ReduceLarge(x, quadrant);
+    }
+    // Kept out of line: its buffers and loops would otherwise burden every
+    // ordinary call with a large stack frame and saved registers.
+    double ReduceLarge(double x, int& quadrant)
+    {
         ulong[] digits = TwoOverPi();
         ulong[] product = new ulong[67];
         ulong bits = Reinterpret<ulong>(x);

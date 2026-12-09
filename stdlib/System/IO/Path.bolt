@@ -198,6 +198,64 @@ private:
         return false;
     }
 #endif
+#if Windows && BoltStandaloneCore
+    // A drive-absolute path made of ordinary components needs no system call:
+    // Windows resolves it from its text alone. Everything Windows treats
+    // specially goes to GetFullPathNameW instead: other roots, control
+    // characters, a colon after the drive, components ending in a dot or a
+    // space, possible DOS device names and a final "." or "..".
+    bool TryLexicalFullPath(const string& path, string& result)
+    {
+        if (!Bolt.Runtime.TypedMemory.ValidText(path)) return false;
+        ulong size = 0ul;
+        const byte* data = Bolt.Runtime.TypedMemory.TextData(path, size);
+        if (size < 3ul || size > 32000ul) return false;
+        byte drive = data[0] | 32;
+        if (drive < 97 || drive > 122 || data[1] != 58 || (data[2] != 47 && data[2] != 92)) return false;
+        // One pass copies each component and checks it. The output is the root
+        // followed by components that each end in '/'.
+        byte[] scratch = new byte[(int)size + 1];
+        byte* output = &scratch[0];
+        output[0] = data[0]; output[1] = 58; output[2] = 47;
+        ulong used = 3ul, at = 3ul;
+        while (at < size) {
+            byte value = data[at];
+            if (value == 47 || value == 92) { at++; continue; }
+            ulong start = used;
+            while (at < size) {
+                value = data[at];
+                if (value == 47 || value == 92) break;
+                if (value < 32 || value == 58) return false;
+                output[used++] = value;
+                at++;
+            }
+            ulong n = used - start;
+            if (output[start] == 46 && (n == 1ul || (n == 2ul && output[start + 1ul] == 46))) {
+                if (at == size) return false;
+                used = start;
+                if (n == 2ul && used > 3ul) {
+                    used--;
+                    while (output[used - 1ul] != 47) used--;
+                }
+                continue;
+            }
+            byte last = output[used - 1ul];
+            if (last == 46 || last == 32) return false;
+            if (n >= 3ul) {
+                byte a = output[start] | 32, b = output[start + 1ul] | 32, c = output[start + 2ul] | 32;
+                // CON, PRN, AUX, NUL, COM and LPT prefixes.
+                if ((a == 99 && b == 111 && (c == 110 || c == 109)) || (a == 112 && b == 114 && c == 110) ||
+                    (a == 97 && b == 117 && c == 120) || (a == 110 && b == 117 && c == 108) ||
+                    (a == 108 && b == 112 && c == 116)) return false;
+            }
+            output[used++] = 47;
+        }
+        byte end = data[size - 1ul];
+        if (used > 3ul && end != 47 && end != 92) used--;
+        result = Bolt.Runtime.NativeString.FromUtf8(output, used);
+        return true;
+    }
+#endif
     string NormalizeAbsolute(const string& path)
     {
         int length = Units(path);
@@ -273,7 +331,7 @@ private:
     }
 
 public:
-    bool IsPathRooted(string path)
+    bool IsPathRooted(const string& path)
     {
 #ifdef Windows
         int length = Units(path);
@@ -282,7 +340,7 @@ public:
         return path.StartsWith("/");
 #endif
     }
-    string Combine(string left, string right)
+    string Combine(const string& left, const string& right)
     {
         int leftSize = Units(left), rightSize = Units(right);
         int leftRoot = RootNameEnd(left, leftSize), rightRoot = RootNameEnd(right, rightSize);
@@ -302,26 +360,26 @@ public:
         return Generic(Separators(prefix + Slice(right, rightSize, rightRoot, rightSize)));
 #endif
     }
-    string GetFileName(string path)
+    string GetFileName(const string& path)
     {
         int length = Units(path);
         return Slice(path, length, FilenameStart(path, length), length);
     }
-    string GetFileNameWithoutExtension(string path)
+    string GetFileNameWithoutExtension(const string& path)
     {
         int length = Units(path);
         int start = FilenameStart(path, length), end = length;
         int ext = ExtensionStart(path, start, end);
         return Slice(path, length, start, ext);
     }
-    string GetExtension(string path)
+    string GetExtension(const string& path)
     {
         int length = Units(path);
         int start = FilenameStart(path, length), end = length;
         int ext = ExtensionStart(path, start, end);
         return Slice(path, length, ext, end);
     }
-    string ChangeExtension(string path, string extension)
+    string ChangeExtension(const string& path, const string& extension)
     {
         int length = Units(path);
         int start = FilenameStart(path, length), end = length;
@@ -337,7 +395,7 @@ public:
         return Generic(prefix + (suffix.StartsWith(".") ? suffix : "." + suffix));
 #endif
     }
-    string GetDirectoryName(string path)
+    string GetDirectoryName(const string& path)
     {
         int length = Units(path);
         int end = FilenameStart(path, length);
@@ -359,6 +417,8 @@ public:
     string GetFullPath(string path)
     {
 #if Windows && BoltStandaloneCore
+        string lexical;
+        if (TryLexicalFullPath(path, lexical)) return lexical;
         byte[] name = Bolt.Runtime.IO.WindowsPath.Wide(path);
 #else
         if (path == "") throw ArgumentException("The path must not be empty.");
@@ -372,7 +432,10 @@ public:
 #endif
 #endif
 #ifdef Windows
-        uint capacity = 260u;
+        // name holds the UTF-16 units and a terminator. Sizing the buffer for a
+        // result of the same length avoids a second call for a long absolute path.
+        uint capacity = (uint)(name.Length / 2);
+        if (capacity < 260u) capacity = 260u;
         ushort[] wide;
         uint count = capacity;
         while (count >= capacity)

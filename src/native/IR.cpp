@@ -105,6 +105,7 @@ std::string sym(const std::string& s){return "@"+s;}
 std::string signature(Type result,const std::vector<Type>& args){std::string s=name(result);s+=" (";for(std::size_t j=0;j<args.size();++j){if(j)s+=", ";s+=name(args[j]);}return s+")";}
 #include "StorageShift.inc"
 #include "ChaCha20IR.inc"
+#include "SearchX86.inc"
 // In a short in-place shift the source and destination usually overlap. Two
 // loads from the ends cover the interval, as long as both precede either store.
 // The largest case uses four baseline x86-64 vector registers per half.
@@ -342,25 +343,30 @@ std::string llvm_text(const Module& m,const std::string& triple,bool debug,bool 
                e.parameters==std::vector<Type>{Type::Ptr,Type::I32,Type::I32};
     };
     const External* posix_open=nullptr;
+    bool tls_directory=false;
     for(const auto& e:m.externals){
+        // Per-thread slots of a freestanding Win64 executable: the random state
+        // (two words) and the small-block cache (64 list heads and 64 counts).
+        const bool random_slot=e.name=="bolt_executable_random_slot";
         if(windows_x64_probe && m.runtime_free_entry && e.foreign &&
-           e.name=="bolt_executable_random_slot" && e.result==Type::Ptr && e.parameters.empty()) {
+           (random_slot || e.name=="bolt_executable_block_slot") && e.result==Type::Ptr && e.parameters.empty()) {
             // The freestanding entry has no CRT startup object. Supply the PE
             // TLS directory and its zero-initialized template. LLVM lowers the
             // slot address with the target's normal thread-local relocation.
-            o << R"ir(
+            if(!tls_directory) o << R"ir(
 @_tls_index = global i32 0, align 4
 @bolt.tls.start = internal global i8 0, section ".tls", align 16
-@bolt.random.slot = internal thread_local global [2 x i64] zeroinitializer, section ".tls$B", align 8
 @bolt.tls.end = internal global i8 0, section ".tls$ZZZ", align 1
 @_tls_used = constant { ptr, ptr, ptr, ptr, i32, i32 } { ptr @bolt.tls.start, ptr @bolt.tls.end, ptr @_tls_index, ptr null, i32 0, i32 0 }, section ".rdata$T", align 8
 @llvm.used = appending global [1 x ptr] [ptr @_tls_used], section "llvm.metadata"
 declare ptr @llvm.threadlocal.address.p0(ptr)
-define internal ptr @bolt_executable_random_slot() alwaysinline {
-  %slot = call ptr @llvm.threadlocal.address.p0(ptr @bolt.random.slot)
-  ret ptr %slot
-}
 )ir";
+            tls_directory=true;
+            const std::string slot=random_slot?"@bolt.random.slot":"@bolt.block.slot";
+            o << slot << " = internal thread_local global [" << (random_slot?2:72)
+              << " x i64] zeroinitializer, section \".tls$B\", align 8\n"
+              << "define internal ptr " << sym(e.name) << "() alwaysinline {\n"
+              << "  %slot = call ptr @llvm.threadlocal.address.p0(ptr " << slot << ")\n  ret ptr %slot\n}\n";
             continue;
         }
         if(open_varargs(e))posix_open=&e;
@@ -473,6 +479,7 @@ done:
 )ir";
     }
     std::set<std::string> intrinsic_declarations;
+    bool avx2_probe = false;
     std::set<std::string> memory_wrappers;
     std::set<unsigned> storage_move_strides;
     std::string storage_move_fallback;
@@ -644,6 +651,16 @@ down.byte:
 )";
             }
             o << "done:\n  ret void\n}\n";
+            continue;
+        }
+        if ((f.search_skip || f.sum_int32 || f.text_skip || f.strided_skip) && release && !debug && !m.instrument_budget &&
+            triple.starts_with("x86_64-")) {
+            if (f.search_skip) emit_x86_search_skip(o);
+            else if (f.sum_int32) emit_x86_sum_int32(o);
+            else if (f.strided_skip) emit_x86_strided_skip(o);
+            else emit_x86_text_skip(o);
+            if (!avx2_probe) emit_x86_avx2_probe(o);
+            avx2_probe = true;
             continue;
         }
         if (f.codec_blocks != Function::CodecBlocks::None && release && !debug && !m.instrument_budget &&

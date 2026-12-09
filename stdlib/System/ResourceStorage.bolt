@@ -4,11 +4,72 @@ namespace Bolt.Runtime;
 // without initializing the worker registry or starting a thread.
 static class ResourceStorage {
 public:
+#if BoltExecutableTls && BoltStandaloneCore && Windows && X64
+    // Each thread keeps a few freed blocks of up to 1024 bytes, in classes of
+    // 16 bytes, and reuses them without entering the process heap. Every block
+    // is an ordinary heap block of exactly its class size, so any thread may
+    // free it, cache it or hand it to HeapReAlloc. HeapSize recovers the class.
+    byte* TakeBlock(ulong bytes, bool zero) {
+        void* heap=Bolt.Runtime.Windows.GetProcessHeap();
+        // A zero-byte request wraps and takes the heap path like a large one.
+        if(bytes-1ul>=1024ul)return (byte*)Bolt.Runtime.Windows.HeapAlloc(heap,zero ? 8u : 0u,bytes);
+        ulong index=(bytes-1ul)>>4,size=(index+1ul)<<4;
+        byte* slot=BlockSlot();
+        byte** head=(byte**)&slot[index*8ul];
+        byte* block=*head;
+        if(block==null)return (byte*)Bolt.Runtime.Windows.HeapAlloc(heap,zero ? 8u : 0u,size);
+        *head=*((byte**)block);
+        slot[512ul+index]=(byte)(slot[512ul+index]-1);
+        if(zero){
+            ulong* words=(ulong*)block;
+            for(ulong i=0ul;i<size/8ul;i++)words[i]=0ul;
+        }
+        return block;
+    }
+    void GiveBlock(byte* block) {
+        void* heap=Bolt.Runtime.Windows.GetProcessHeap();
+        ulong size=Bolt.Runtime.Windows.HeapSize(heap,0u,block);
+        if(size-1ul<1024ul && (size&15ul)==0ul){
+            ulong index=(size-1ul)>>4;
+            byte* slot=BlockSlot();
+            byte count=slot[512ul+index];
+            // Smaller blocks are reused more often and cost less to keep.
+            byte limit=size<=128ul ? (byte)32 : (size<=256ul ? (byte)16 : (byte)8);
+            if(count<limit){
+                byte** head=(byte**)&slot[index*8ul];
+                *((byte**)block)=*head;
+                *head=block;
+                slot[512ul+index]=(byte)(count+1);
+                return;
+            }
+        }
+        Bolt.Runtime.Windows.HeapFree(heap,0u,block);
+    }
+    // Returns the calling thread's cached blocks to the heap. A thread runs
+    // this before it ends. The cache stays usable afterwards.
+    void ReleaseBlocks() {
+        void* heap=Bolt.Runtime.Windows.GetProcessHeap();
+        byte* slot=BlockSlot();
+        for(ulong index=0ul;index<64ul;index++){
+            byte** head=(byte**)&slot[index*8ul];
+            byte* block=*head;
+            *head=null;
+            slot[512ul+index]=0;
+            while(block!=null){
+                byte* next=*((byte**)block);
+                Bolt.Runtime.Windows.HeapFree(heap,0u,block);
+                block=next;
+            }
+        }
+    }
+#endif
     byte* Allocate(ulong bytes) {
 #if Android && (ARM32 || X86)
         if(bytes>uint.MaxValue)return null;
 #endif
-#ifdef Windows
+#if BoltExecutableTls && BoltStandaloneCore && Windows && X64
+        return TakeBlock(bytes,true);
+#elif Windows
         return (byte*)Bolt.Runtime.Windows.HeapAlloc(Bolt.Runtime.Windows.GetProcessHeap(),8u,bytes);
 #else
 #if Android && (ARM32 || X86)
@@ -20,7 +81,9 @@ public:
     }
     void Free(byte* data) {
         if(data==null)return;
-#ifdef Windows
+#if BoltExecutableTls && BoltStandaloneCore && Windows && X64
+        GiveBlock(data);
+#elif Windows
         Bolt.Runtime.Windows.HeapFree(Bolt.Runtime.Windows.GetProcessHeap(),0u,data);
 #else
         Bolt.Runtime.Threading.Free(data);

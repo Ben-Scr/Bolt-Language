@@ -101,6 +101,13 @@ public:
             LinkedListEntry<T>* data = &nodes[0];
             for (; i <= count - 16; i += 16)
             {
+                // Value is the first field of each entry.
+                if (Type.IsInteger<T>() && sizeof(T) >= 4) {
+                    T wanted = value;
+                    i = (int)Bolt.Runtime.RecordSearch.SkipStrided((byte*)data, (ulong)i, (ulong)count,
+                        (byte*)&wanted, (ulong)sizeof(T), (ulong)sizeof(LinkedListEntry<T>));
+                    if (i > count - 16) break;
+                }
                 uint matches = 0u;
                 for (int lane = 0; lane < 16; lane++)
                     matches |= Bolt.Runtime.Values.Equal<T>(data[i + lane].Value, value) ? 1u : 0u;

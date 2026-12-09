@@ -14,6 +14,7 @@ bolt = args.bolt.resolve()
 def check(fixture, options, expected):
     result = subprocess.run([str(bolt), 'run', str(root / 'features' / fixture),
                              *options, '--no-timings'], text=True,
+                            encoding='utf-8', errors='replace',  # localized C++ toolchain output
                             capture_output=True, timeout=150)
     assert result.returncode == 0, (fixture, options, result.stdout, result.stderr)
     # Build progress is intentionally outside the program output suffix.

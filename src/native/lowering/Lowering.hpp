@@ -84,6 +84,10 @@ public:
     struct Loop { Label done,again; std::size_t cleanup_start,action_depth; bool switch_scope=false; };
     std::vector<Loop> loops;
     bool frames=true, kernel_body=false, unmetered=false;
+    // Standard-library math kernels whose operands are already validated:
+    // every intermediate is finite and every divisor nonzero, so floating-point
+    // arithmetic needs no per-operation overflow or division check.
+    bool finite_math=false;
     std::unordered_map<Reg,std::string> core_types;
     std::unordered_map<Reg,std::string> core_strings;
     Builder(Lower&,std::string,Type,std::vector<Type>,Location);
@@ -95,6 +99,7 @@ public:
     Reg integer(Type t,std::uint64_t bits){if(width(t)<8&&width(t))bits&=(std::uint64_t(1)<<(8*width(t)))-1;return instruction(Op::Constant,t,{},bits);}
     Reg null(){return integer(Type::Ptr,0);}
     Reg address(const std::string& name){return instruction(Op::Address,Type::Ptr,{},0,name);}
+    Reg static_field(const std::string& owner,const std::string& name);
     Reg offset(Reg base,std::uint64_t n){if(!n)return base;return instruction(Op::Offset,Type::Ptr,{base},n);}
     // Only these compiler-created addresses are known to denote disjoint
     // runtime objects. Arbitrary user and foreign pointers carry no alias tag.

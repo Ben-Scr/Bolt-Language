@@ -421,6 +421,10 @@ public:
     void WriteLine(const string& text) {
         ulong size = 0ul;
         const byte* data = TypedMemory.TextData(text, size);
+        WriteLine(data, size);
+    }
+    void WriteBytes(const byte* data, ulong size) { WriteTextBytes(data, size); }
+    void WriteLine(const byte* data, ulong size) {
         ConsoleBuffer buffer;
         if (resource.State->File && size < (ulong)sizeof(ConsoleBuffer)) {
             byte* line = (byte*)&buffer;
@@ -439,6 +443,12 @@ public:
     }
     StreamView() {}
     StreamView(Stream& source) { Bind(source); }
+    // The caller holds a lease lock and passes the stream state it refers to.
+    void Attach(StreamState* state) {
+        StreamLifetime.Retain(state);
+        StreamLifetime.Release(resource.State);
+        resource.State = state;
+    }
     StreamView(StreamHandle& lease) {
         StreamState* state = lease.State;
         StreamLifetime.Lock(state);

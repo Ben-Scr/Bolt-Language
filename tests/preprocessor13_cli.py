@@ -9,7 +9,8 @@ def check(ok,msg):
  if not ok:raise AssertionError(msg)
  count+=1;print('PASS '+msg,flush=True)
 def run(*args,ok=True,cwd=None):
- r=subprocess.run([B,*map(str,args)],cwd=cwd,text=True,capture_output=True,timeout=180)
+ # Bolt writes UTF-8; a localized C++ toolchain it invokes may not.
+ r=subprocess.run([B,*map(str,args)],cwd=cwd,text=True,encoding='utf-8',errors='replace',capture_output=True,timeout=180)
  if ok and r.returncode:raise AssertionError(str(args)+'\n'+r.stdout+r.stderr)
  return r
 

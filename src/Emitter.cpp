@@ -9,10 +9,12 @@
 #include <bolt/Value.hpp>
 #include <iomanip>
 #include <limits>
+#include <optional>
 #include <sstream>
 #include <map>
 #include <set>
 #include <functional>
+#include <unordered_map>
 namespace bolt {
     namespace {
         std::string quote(const std::string& s) {
@@ -1077,6 +1079,72 @@ namespace bolt {
                 }
                 --indent;line("} // namespace bolt::library");line(generated_namespace());++indent;
             }
+            // Default arguments and in-class field initializers compile inside the class
+            // body, so each record they construct, name or pass by value must be complete
+            // there. Layout order covers only bases, interfaces and by-value fields. Place
+            // those additional records first wherever the layout order permits it.
+            std::vector<std::size_t> declaration_order() const {
+                std::unordered_map<std::string,std::size_t> indices;
+                for(std::size_t i=0;i<program.classes.size();++i)indices.emplace(program.classes[i].name,i);
+                const auto record=[&](std::string type)->std::optional<std::size_t> {
+                    while(is_optional(type))type=element_type(type);
+                    if(is_pointer(type)||is_reference(type)||is_array(type)||is_collection(type))return std::nullopt;
+                    const auto found=indices.find(type);
+                    if(found==indices.end())return std::nullopt;
+                    const auto& c=program.classes[found->second];
+                    if(!c.generic_parameters.empty()||!c.pack_parameter.empty()||!emitted_class(c))return std::nullopt;
+                    return found->second;
+                };
+                const auto layout_records=[&](const Class& c) {
+                    std::vector<std::size_t> result;
+                    const auto add=[&](const std::string& type){if(const auto index=record(type))result.push_back(*index);};
+                    if(!c.base.empty())add(c.base);
+                    for(const auto& i:c.interfaces)add(i);
+                    for(const auto& f:c.fields)if(!f.is_static)add(f.type);
+                    return result;
+                };
+                const auto initializer_records=[&](const Class& c) {
+                    std::vector<std::size_t> result;
+                    const auto add=[&](const std::string& type){if(const auto index=record(type))result.push_back(*index);};
+                    std::function<void(const Expr&)> visit=[&](const Expr& e) {
+                        add(e.type);add(e.owner);add(e.declared_type);
+                        for(const auto& t:e.type_args)add(t);
+                        if(e.arena)visit(*e.arena);
+                        for(const auto& a:e.args)if(a)visit(*a);
+                    };
+                    for(const auto& f:c.fields)if(!f.is_static&&f.initializer)visit(*f.initializer);
+                    for(const auto& m:c.methods)if(concrete(m)&&!m.is_extern)
+                        for(const auto& p:m.parameters)if(p.default_value){add(p.type);visit(*p.default_value);}
+                    return result;
+                };
+                std::vector<unsigned char> state(program.classes.size()); // 1 = open, 2 = placed
+                std::vector<std::size_t> order;
+                order.reserve(program.layout_order.size());
+                // An open record cannot follow a record it contains, so a candidate whose
+                // layout reaches an open record stays in its layout position.
+                std::function<bool(std::size_t,std::vector<unsigned char>&)> reaches_open=[&](std::size_t index,std::vector<unsigned char>& seen) {
+                    if(state[index]==1)return true;
+                    if(state[index]==2||seen[index])return false;
+                    seen[index]=1;
+                    for(const auto next:layout_records(program.classes[index]))if(reaches_open(next,seen))return true;
+                    return false;
+                };
+                std::function<void(std::size_t)> place=[&](std::size_t index) {
+                    if(state[index])return;
+                    state[index]=1;
+                    const auto& c=program.classes[index];
+                    for(const auto next:layout_records(c))place(next);
+                    for(const auto next:initializer_records(c)) {
+                        if(state[next])continue;
+                        std::vector<unsigned char> seen(program.classes.size());
+                        if(!reaches_open(next,seen))place(next);
+                    }
+                    state[index]=2;
+                    order.push_back(index);
+                };
+                for(const auto index:program.layout_order)place(index);
+                return order;
+            }
             std::string parameters(const Method& m,bool defaults=false) {
                 std::string result;
                 for(const auto& p:m.parameters) {
@@ -1463,7 +1531,7 @@ namespace bolt {
                 }
                 // String operators are legal in in-class field initializers. Declare
                 // their static helper (which uses only primitive types) first.
-                auto declarations = program.layout_order;
+                auto declarations = declaration_order();
                 auto strings = std::find_if(declarations.begin(), declarations.end(), [&](auto index) {
                     return program.classes[index].token.at.file == "<bolt-stdlib>/System/PortableStrings.bolt";
                 });

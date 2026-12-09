@@ -1,6 +1,12 @@
 #include "PortableTarget.hpp"
 #include "LLVMObject.hpp"
+#include <algorithm>
+#include <cctype>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <unordered_set>
 #include <cstring>
 #ifdef __FreeBSD__
 #include <filesystem>
@@ -122,6 +128,7 @@ public:
     API(P,LLVMCreateTargetMachineWithOptions,(P,const char*,P));
     API(P,LLVMCreateTargetMachine,(P,const char*,const char*,const char*,int,int,int));
     API(void,LLVMDisposeTargetMachine,(P)); API(void,LLVMSetTarget,(P,const char*));
+    API(char*,LLVMGetHostCPUName,()); API(char*,LLVMGetHostCPUFeatures,());
     API(P,LLVMCreateTargetDataLayout,(P)); API(char*,LLVMCopyStringRepOfTargetData,(P));
     API(void,LLVMSetDataLayout,(P,const char*)); API(void,LLVMDisposeTargetData,(P));
     API(P,LLVMCreatePassBuilderOptions,()); API(void,LLVMDisposePassBuilderOptions,(P));
@@ -202,7 +209,7 @@ public:
         GET(LLVMCreateTargetMachineOptions);GET(LLVMDisposeTargetMachineOptions);GET(LLVMTargetMachineOptionsSetCPU);
         GET(LLVMTargetMachineOptionsSetFeatures);GET(LLVMTargetMachineOptionsSetABI);GET(LLVMTargetMachineOptionsSetCodeGenOptLevel);
         GET(LLVMTargetMachineOptionsSetRelocMode);GET(LLVMCreateTargetMachineWithOptions);
-        GET(LLVMCreateTargetMachine);GET(LLVMDisposeTargetMachine);GET(LLVMSetTarget);GET(LLVMCreateTargetDataLayout);GET(LLVMCopyStringRepOfTargetData);
+        GET(LLVMCreateTargetMachine);GET(LLVMDisposeTargetMachine);GET(LLVMSetTarget);GET(LLVMGetHostCPUName);GET(LLVMGetHostCPUFeatures);GET(LLVMCreateTargetDataLayout);GET(LLVMCopyStringRepOfTargetData);
         GET(LLVMSetDataLayout);GET(LLVMDisposeTargetData);GET(LLVMCreatePassBuilderOptions);GET(LLVMDisposePassBuilderOptions);GET(LLVMRunPasses);
         GET(LLVMGetErrorMessage);GET(LLVMDisposeErrorMessage);GET(LLVMTargetMachineEmitToMemoryBuffer);GET(LLVMGetBufferStart);GET(LLVMGetBufferSize);GET(LLVMDisposeMemoryBuffer);
 #ifdef BOLT_WINDOWS_X64_MCJIT
@@ -235,6 +242,17 @@ public:
     std::string message(char* p) {std::string result=p?p:"unspecified LLVM error";if(p)LLVMDisposeMessage(p);return result;}
 };
 std::mutex llvm_mutex;
+// LLVM CPU name and feature string for Options::cpu; empty selects baseline "generic".
+std::pair<std::string,std::string> machine_cpu(LLVM& api,const Options& opt){
+    if(opt.cpu.empty())return {"generic",""};
+    if(opt.cpu!="native")return {opt.cpu,""};
+    return {api.message(api.LLVMGetHostCPUName()),api.message(api.LLVMGetHostCPUFeatures())};
+}
+std::string cpu_identity(LLVM& api,const Options& opt){
+    if(opt.cpu!="native")return opt.cpu;
+    const auto [cpu,features]=machine_cpu(api,opt);
+    return "native:"+cpu+":"+features;
+}
 LLVM& library(const Options& opt) {
     // Keep the shared library loaded for the process (LLVM owns global target
     // registries), but own and release each C-API bridge at normal shutdown.
@@ -268,8 +286,9 @@ struct Build {
                 api.LLVMDisposeTargetMachineOptions(settings);
             } else {
                 const bool wasm_threads=triple.starts_with("wasm64-") && api.LLVMGetNamedFunction(module,"pthread_create");
-                machine=api.LLVMCreateTargetMachine(target,triple.c_str(),"generic",
-                    wasm_threads?"+atomics,+bulk-memory":"",opt.release?3:0,2,0);
+                const auto [cpu,features]=machine_cpu(api,opt);
+                machine=api.LLVMCreateTargetMachine(target,triple.c_str(),cpu.c_str(),
+                    wasm_threads?"+atomics,+bulk-memory":features.c_str(),opt.release?3:0,2,0);
             }
             if(!machine)throw std::runtime_error("LLVM could not create a target machine for "+triple);
             api.LLVMSetTarget(module,triple.c_str());auto layout=api.LLVMCreateTargetDataLayout(machine);auto dl=api.LLVMCopyStringRepOfTargetData(layout);
@@ -354,11 +373,270 @@ public:
 };
 }
 std::string llvm_version(const Options& opt){std::lock_guard lock(llvm_mutex);return library(opt).version;}
+std::string target_cpu(const std::string& requested,const std::string& triple){
+    if(requested.empty()||requested=="baseline"||requested=="x86-64")return {};
+    if(requested!="native"&&requested!="x86-64-v2"&&requested!="x86-64-v3"&&requested!="x86-64-v4")
+        throw std::runtime_error("--cpu requires baseline, native, x86-64-v2, x86-64-v3 or x86-64-v4");
+    if(!triple.starts_with("x86_64-"))throw std::runtime_error("--cpu "+requested+" requires an x86-64 target; "+triple+" is not one");
+    if(requested=="native"&&triple!=host_target())throw std::runtime_error("--cpu native requires the host target");
+    return requested;
+}
+std::string cpu_identity(const Options& opt){
+    if(opt.cpu!="native")return opt.cpu;
+    std::lock_guard lock(llvm_mutex);return cpu_identity(library(opt),opt);
+}
 std::vector<std::uint8_t> llvm_object(const ir::Module& m,const Options& opt){
     return llvm_object_from_text(ir::llvm_text(m,aot_target(opt.target),opt.debug_symbols,opt.release),opt);
 }
+namespace {
+// Opt-in (--split-runtime): a freestanding Windows x64 release module carries
+// most of the Bolt runtime it reaches. Large runtime functions are usually
+// identical between builds, so they can be compiled into a separate object and
+// reused from a cache keyed by that module's text. Only the program part is
+// optimized each time. Calls into the split runtime are not inlined, which can
+// slow down programs whose hot loops depend on such functions.
+struct SplitFunction { std::string name, text; std::size_t lines = 0; bool internal = false, inline_only = false; };
+std::uint64_t fnv1a(std::string_view text, std::uint64_t hash = 14695981039346656037ull) {
+    for (unsigned char c : text) { hash ^= c; hash *= 1099511628211ull; }
+    return hash;
+}
+std::string hex64(std::uint64_t value) {
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string out(16, '0');
+    for (int i = 15; i >= 0; --i, value >>= 4) out[i] = digits[value & 15];
+    return out;
+}
+bool symbol_char(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '.' || c == '$'; }
+template<class F> void each_symbol(std::string_view text, F&& f) {
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] != '@') continue;
+        std::size_t j = i + 1;
+        while (j < text.size() && symbol_char(text[j])) ++j;
+        if (j > i + 1) f(text.substr(i + 1, j - i - 1), i, j);
+        i = j - 1;
+    }
+}
+std::string rename_symbols(std::string_view text, const std::unordered_map<std::string, std::string>& names) {
+    std::string out;
+    std::size_t copied = 0;
+    each_symbol(text, [&](std::string_view symbol, std::size_t begin, std::size_t end) {
+        const auto found = names.find(std::string(symbol));
+        if (found == names.end()) return;
+        out.append(text.substr(copied, begin + 1 - copied));
+        out += found->second;
+        copied = end;
+    });
+    out.append(text.substr(copied));
+    return out;
+}
+std::string externalize(std::string line) {
+    for (const char* linkage : {"define internal ", "define private "})
+        if (line.starts_with(linkage)) return "define " + line.substr(std::strlen(linkage));
+    for (const char* linkage : {" = internal ", " = private "})
+        if (auto at = line.find(linkage); at != std::string::npos) return line.substr(0, at) + " = " + line.substr(at + std::strlen(linkage));
+    return line;
+}
+// "define internal fastcc i32 @f(ptr %r1, i64 %r2) attrs {" -> "declare fastcc i32 @f(ptr, i64)"
+std::string declaration(const std::string& head) {
+    const auto at = head.find('@');
+    std::string prefix = head.substr(7, at - 7);
+    for (const char* word : {"internal ", "private ", "dso_local "})
+        if (auto p = prefix.find(word); p != std::string::npos) prefix.erase(p, std::strlen(word));
+    const auto open = head.find('(', at);
+    int depth = 0;
+    std::size_t close = open;
+    for (; close < head.size(); ++close) {
+        if (head[close] == '(' || head[close] == '{' || head[close] == '[' || head[close] == '<') ++depth;
+        if (head[close] == ')' || head[close] == '}' || head[close] == ']' || head[close] == '>') if (--depth == 0) break;
+    }
+    std::string params, current;
+    depth = 0;
+    auto flush = [&] {
+        auto value = current;
+        while (!value.empty() && value.front() == ' ') value.erase(value.begin());
+        if (auto space = value.rfind(' '); space != std::string::npos && value[space + 1] == '%') value.resize(space);
+        if (!value.empty()) params += (params.empty() ? "" : ", ") + value;
+        current.clear();
+    };
+    for (std::size_t i = open + 1; i < close; ++i) {
+        const char c = head[i];
+        if (c == '{' || c == '[' || c == '<' || c == '(') ++depth;
+        if (c == '}' || c == ']' || c == '>' || c == ')') --depth;
+        if (c == ',' && depth == 0) flush(); else current += c;
+    }
+    flush();
+    return "declare " + prefix + head.substr(at, open - at) + "(" + params + ")";
+}
+// "@g = internal constant <{ ptr }> <{ ptr @f }>, align 8" -> "@g = external constant <{ ptr }>"
+std::string global_declaration(const std::string& name, const std::string& line) {
+    auto kind = line.find(" constant ");
+    std::string word = "constant";
+    if (const auto g = line.find(" global "); g != std::string::npos && (kind == std::string::npos || g < kind)) { kind = g; word = "global"; }
+    std::size_t i = kind + word.size() + 2, depth = 0, end = i;
+    for (; end < line.size(); ++end) {
+        const char c = line[end];
+        if (c == '[' || c == '{' || c == '<') ++depth;
+        if (c == ']' || c == '}' || c == '>') --depth;
+        if (c == ' ' && depth == 0) break;
+    }
+    return "@" + name + " = external " + word + " " + line.substr(i, end - i);
+}
+bool string_constant(const std::string& line) { return line.find(" constant [") != std::string::npos && line.find(" x i8] c\"") != std::string::npos; }
+
+struct RuntimeSplit { std::string program, runtime; };
+std::optional<RuntimeSplit> split_runtime(std::string_view text, std::size_t min_lines) {
+    std::vector<std::string> other;
+    std::vector<SplitFunction> functions;
+    std::unordered_map<std::string, std::string> globals;
+    std::vector<std::string> global_order;
+    for (std::size_t pos = 0; pos < text.size();) {
+        auto end = text.find('\n', pos);
+        if (end == std::string_view::npos) end = text.size();
+        std::string line(text.substr(pos, end - pos));
+        pos = end + 1;
+        if (line.starts_with("define ")) {
+            SplitFunction f;
+            const auto at = line.find('@');
+            f.name = line.substr(at + 1, line.find('(', at) - at - 1);
+            f.internal = line.starts_with("define internal ") || line.starts_with("define private ");
+            f.inline_only = line.find("alwaysinline") != std::string::npos;
+            f.text = line + "\n";
+            while (pos < text.size()) {
+                auto stop = text.find('\n', pos);
+                if (stop == std::string_view::npos) stop = text.size();
+                const auto body = text.substr(pos, stop - pos);
+                f.text.append(body).push_back('\n');
+                ++f.lines;
+                pos = stop + 1;
+                if (body == "}") break;
+            }
+            functions.push_back(std::move(f));
+        } else if (line.starts_with("@") && line.find(" = ") != std::string::npos) {
+            const auto name = line.substr(1, line.find(" = ") - 1);
+            global_order.push_back(name);
+            globals.emplace(name, std::move(line));
+        } else other.push_back(std::move(line));
+    }
+    std::unordered_map<std::string, std::size_t> index;
+    for (std::size_t i = 0; i < functions.size(); ++i) index.emplace(functions[i].name, i);
+    std::vector<bool> runtime(functions.size(), false);
+    for (std::size_t i = 0; i < functions.size(); ++i) {
+        const auto& f = functions[i];
+        if (!f.internal || f.inline_only || f.lines < min_lines) continue;
+        if (!f.name.starts_with("b_Bolt_2eRuntime_2e") && !f.name.starts_with("b_System_2e")) continue;
+        bool movable = true;
+        each_symbol(f.text, [&](std::string_view symbol, std::size_t, std::size_t) {
+            const auto g = globals.find(std::string(symbol));
+            if (g != globals.end() && (g->second.find("thread_local") != std::string::npos ||
+                                       g->second.find(" section ") != std::string::npos ||
+                                       g->second.find("appending") != std::string::npos)) movable = false;
+        });
+        runtime[i] = movable;
+    }
+    if (std::none_of(runtime.begin(), runtime.end(), [](bool b) { return b; })) return std::nullopt;
+    // Names that cross the module boundary in either direction.
+    std::unordered_set<std::string> from_runtime, from_program;
+    for (std::size_t i = 0; i < functions.size(); ++i)
+        each_symbol(functions[i].text, [&](std::string_view symbol, std::size_t, std::size_t) {
+            (runtime[i] ? from_runtime : from_program).emplace(symbol);
+        });
+    for (const auto& name : global_order)  // a constant in the program can refer to runtime code
+        each_symbol(globals[name], [&](std::string_view symbol, std::size_t, std::size_t) { from_program.emplace(symbol); });
+    RuntimeSplit out;
+    std::string& p = out.program;
+    std::string& r = out.runtime;
+    std::unordered_map<std::string, std::string> renamed;
+    std::vector<std::string> runtime_globals;
+    // The IR parser reads target definitions only at the start of a module.
+    for (const auto& line : other)
+        if (line.starts_with("target ")) { p += line + "\n"; r += line + "\n"; }
+    for (const auto& name : global_order) {
+        const auto& line = globals[name];
+        const bool shared = from_runtime.contains(name);
+        if (shared && string_constant(line)) {
+            const auto value = line.substr(line.find(" = ") + 3);
+            const auto copy = "bolt.rt.str." + hex64(fnv1a(value));
+            if (renamed.emplace(name, copy).second) runtime_globals.push_back("@" + copy + " = linkonce_odr hidden unnamed_addr " + value.substr(value.find("constant")));
+            p += line + "\n";
+        } else if (shared) {
+            p += externalize(line) + "\n";
+            runtime_globals.push_back(global_declaration(name, line));
+        } else p += line + "\n";
+    }
+    for (const auto& line : other) {
+        if (line.starts_with("target ")) continue;
+        if (line.starts_with("module asm")) { p += line + "\n"; continue; }
+        p += line + "\n";
+        r += line + "\n";
+    }
+    std::sort(runtime_globals.begin(), runtime_globals.end());
+    runtime_globals.erase(std::unique(runtime_globals.begin(), runtime_globals.end()), runtime_globals.end());
+    for (const auto& line : runtime_globals) r += line + "\n";
+    std::vector<std::string> runtime_text;
+    for (std::size_t i = 0; i < functions.size(); ++i) {
+        const auto& f = functions[i];
+        const auto head = f.text.substr(0, f.text.find('\n'));
+        if (runtime[i]) {
+            runtime_text.push_back(rename_symbols(externalize(head) + f.text.substr(head.size()), renamed));
+            if (from_program.contains(f.name)) p += declaration(head) + "\n";
+        } else {
+            if (from_runtime.contains(f.name)) {
+                p += externalize(head) + f.text.substr(head.size());
+                r += declaration(head) + "\n";
+            } else p += f.text;
+        }
+    }
+    // Keep a stable order so that the cache key only depends on the functions used.
+    std::sort(runtime_text.begin(), runtime_text.end());
+    for (const auto& f : runtime_text) r += f;
+    return out;
+}
+std::vector<std::uint8_t> emit_object(LLVM& api, std::string_view text, const Options& opt) {
+    Build b(api, text, opt);
+    char* error = nullptr;
+    P buffer = nullptr;
+    if (api.LLVMTargetMachineEmitToMemoryBuffer(b.machine, b.module, 1, &error, &buffer))
+        throw std::runtime_error("LLVM object generation failed: " + api.message(error));
+    const auto* start = reinterpret_cast<const std::uint8_t*>(api.LLVMGetBufferStart(buffer));
+    std::vector<std::uint8_t> bytes(start, start + api.LLVMGetBufferSize(buffer));
+    api.LLVMDisposeMemoryBuffer(buffer);
+    return bytes;
+}
+#ifdef _WIN32
+std::optional<std::vector<std::uint8_t>> split_object(LLVM& api, std::string_view text, const Options& opt) {
+    if (!opt.split_runtime || !opt.extra_objects || !opt.release || opt.debug_symbols) return std::nullopt;
+    if (text.find("\"probe-stack\"=\"bolt_stack_probe\"") == std::string_view::npos) return std::nullopt;
+    // Smaller functions stay with the program, where LLVM can still inline them.
+    constexpr std::size_t min_lines = 40;
+    auto split = split_runtime(text, min_lines);
+    if (!split) return std::nullopt;
+    const auto key = hex64(fnv1a(split->runtime, fnv1a("bolt-runtime-split-v1\n" + api.version + "\n" + aot_target(opt.target) + (opt.cpu.empty() ? std::string{} : "\n" + cpu_identity(api, opt)))));
+    const auto directory = std::filesystem::temp_directory_path() / "bolt-runtime-objects";
+    const auto object = directory / (key + ".obj");
+    std::error_code ignored;
+    if (!std::filesystem::is_regular_file(object, ignored)) {
+        const auto bytes = emit_object(api, split->runtime, opt);
+        std::filesystem::create_directories(directory, ignored);
+        const auto staging = directory / (key + ".tmp" + std::to_string(GetCurrentProcessId()));
+        {
+            std::ofstream file(staging, std::ios::binary);
+            file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            if (!file) throw std::runtime_error("cannot write the runtime object cache");
+        }
+        std::filesystem::rename(staging, object, ignored);
+        if (ignored) std::filesystem::remove(staging, ignored);
+    }
+    opt.extra_objects->push_back(bolt::path_to_utf8(object));
+    return emit_object(api, split->program, opt);
+}
+#endif
+}
 std::vector<std::uint8_t> llvm_object_from_text(std::string_view text,const Options& opt){
-    std::lock_guard lock(llvm_mutex);auto& api=library(opt);Build b(api,text,opt);char* error=nullptr;P buffer=nullptr;
+    std::lock_guard lock(llvm_mutex);auto& api=library(opt);
+#ifdef _WIN32
+    if(auto split=split_object(api,text,opt))return std::move(*split);
+#endif
+    Build b(api,text,opt);char* error=nullptr;P buffer=nullptr;
     if(api.LLVMTargetMachineEmitToMemoryBuffer(b.machine,b.module,1,&error,&buffer))throw std::runtime_error("LLVM object generation failed: "+api.message(error));
     const auto* start=reinterpret_cast<const std::uint8_t*>(api.LLVMGetBufferStart(buffer));auto size=api.LLVMGetBufferSize(buffer);std::vector<std::uint8_t> bytes(start,start+size);api.LLVMDisposeMemoryBuffer(buffer);return bytes;
 }

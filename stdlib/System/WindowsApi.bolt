@@ -33,6 +33,8 @@ extern "C" void* GetProcessHeap();
 extern "C" void* HeapAlloc(void* heap, uint flags, ulong bytes);
 [Header("windows.h"), Native("HeapReAlloc")]
 extern "C" void* HeapReAlloc(void* heap, uint flags, void* memory, ulong bytes);
+[Header("windows.h"), Native("HeapSize")]
+extern "C" ulong HeapSize(void* heap, uint flags, void* memory);
 [Header("windows.h"), Native("HeapFree")]
 extern "C" int HeapFree(void* heap, uint flags, void* memory);
 [Header("windows.h"), Native("WriteConsoleW")]
