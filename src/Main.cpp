@@ -954,7 +954,7 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
         temporary+=".exe";
 #endif
         if(shared)temporary=options.intermediate_dir/"link"/target.filename();
-        for(auto path=temporary;path!=path.root_path();path=path.parent_path())
+        for(auto path=bolt::cli_state::without_system_alias(temporary);path!=path.root_path();path=path.parent_path())
             if(fs::is_symlink(path))throw std::runtime_error("native link staging path must not traverse a symlink");
         protect_sources(program,temporary);
         fs::create_directories(temporary.parent_path());
@@ -1839,7 +1839,7 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
 #endif
         protect_sources(program,target);
         if(project_model){
-            for(auto ancestor=target;ancestor!=ancestor.root_path();ancestor=ancestor.parent_path())
+            for(auto ancestor=bolt::cli_state::without_system_alias(target);ancestor!=ancestor.root_path();ancestor=ancestor.parent_path())
                 if(fs::is_symlink(ancestor))throw std::runtime_error("generated output path must not traverse a symlink");
         }
         if(project_model||((command=="compile"||command=="run")&&backend=="cpp")) {
@@ -2190,7 +2190,7 @@ Runtime.Execute remains interpreted; Runtime.ExecuteJit compiles native code in 
             // Keep that basename while staging, then publish the completed image.
             if(shared)temporary=scratch/"link"/target.filename();
             protect_sources(program,temporary);
-            for(auto ancestor=temporary;ancestor!=ancestor.root_path();ancestor=ancestor.parent_path())
+            for(auto ancestor=bolt::cli_state::without_system_alias(temporary);ancestor!=ancestor.root_path();ancestor=ancestor.parent_path())
                 if(fs::is_symlink(ancestor))throw std::runtime_error("library staging path must not traverse a symlink");
             fs::create_directories(target.parent_path());fs::create_directories(scratch);fs::create_directories(temporary.parent_path());
             fs::remove(temporary);

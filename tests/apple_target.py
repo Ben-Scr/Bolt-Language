@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import tempfile
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -65,7 +66,8 @@ def main():
         configure(['-DCMAKE_SYSTEM_NAME=Darwin','-DCMAKE_OSX_DEPLOYMENT_TARGET=13.2'],expected='minimum=13.2')
         configure(['-DCMAKE_SYSTEM_NAME=Darwin'],expected='minimum=15.0',environment={'MACOSX_DEPLOYMENT_TARGET':'15.0'})
         configure(['-DCMAKE_SYSTEM_NAME=Darwin','-DCMAKE_OSX_DEPLOYMENT_TARGET=13.2'],expected='minimum=13.2',environment={'MACOSX_DEPLOYMENT_TARGET':'15.0'})
-        configure(['-DCMAKE_SYSTEM_NAME=Darwin','-DCMAKE_HOST_APPLE=FALSE'],error='Cross-building for macOS requires')
+        # CMake defines CMAKE_HOST_APPLE itself on a Mac, so -D cannot clear it there.
+        if sys.platform!='darwin':configure(['-DCMAKE_SYSTEM_NAME=Darwin','-DCMAKE_HOST_APPLE=FALSE'],error='Cross-building for macOS requires')
         configure(['-DCMAKE_SYSTEM_NAME=Darwin','-DCMAKE_OSX_DEPLOYMENT_TARGET=bad'],error='numeric macOS version')
         configure(['-DCMAKE_SYSTEM_NAME=Linux','-DCMAKE_HOST_APPLE=FALSE'],expected='minimum=')
     print(f'{count} Apple target format, bounds, SDK and CMake selection checks passed')

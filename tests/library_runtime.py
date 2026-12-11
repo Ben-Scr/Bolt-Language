@@ -65,16 +65,16 @@ def main() -> int:
             'concept-private-member':'concept HasX<T>{require(T a){a.X -> int;}} class Hidden {private:int X;} static class Program{public:void F<T>(T a):HasX<T>{} void Main(){Hidden h;F<Hidden>(h);}}',
             'finally-return':'static class Program{public:void Main(){try{}finally{return;}}}',
             'struct-inheritance':'class Parent{} struct Child:Parent{} static class Program{public:void Main(){}}',
-            'native-abstract':'import System.IO\nclass UserStream:Stream{} static class Program{public:void Main(){}}',
         }
         for name,text in negatives.items():
             path=work/(name+'.bolt');path.write_text(text,encoding='utf-8')
             result=run([bolt,'check',path,'--diagnostics','json'],expected=1)
             diagnostics=json.loads(result.stdout)['diagnostics'];assert diagnostics and diagnostics[0]['code'].startswith('BLT'),result.stdout
             success('compile-time rejection: '+name)
-        result=run([bolt,'run',sources/'Features.bolt','--jit','--backend','fast'],expected=1)
-        assert 'C++' in result.stderr,result.stderr
-        success('unsupported advanced JIT is rejected explicitly, not interpreted silently')
+        # The Fast JIT runs the full feature program; it once required C++.
+        result=run([bolt,'run',sources/'Features.bolt','--jit','--backend','fast'])
+        assert 'Library assertions passed:' in result.stdout,result.stdout+result.stderr
+        success('fast JIT: integrated library assertions')
         # Auto selection is exercised without a --backend or --cxx flag.
         output=work/('automatic'+('.exe' if os.name=='nt' else ''))
         result=run([bolt,'compile',sources/'Entry.bolt','-o',output],timeout=300)

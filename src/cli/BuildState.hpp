@@ -34,6 +34,27 @@ inline fs::path canonical_path(const fs::path& path) {
 inline std::string path_text(const fs::path& path) {
     return bolt::path_to_utf8(canonical_path(path));
 }
+// macOS reaches its temporary folders through the root-owned aliases /tmp and
+// /var (to /private/tmp and /private/var). Map those, as tools/install-posix.py
+// does, so a symlink walk over the result still refuses every other link.
+inline fs::path without_system_alias(const fs::path& path) {
+#ifdef __APPLE__
+    auto component=path.begin();
+    if(component==path.end()||*component!="/")return path;
+    if(++component==path.end()||(*component!="tmp"&&*component!="var"))return path;
+    const auto alias=fs::path("/")/ *component;
+    const auto canonical=fs::path("/private")/ *component;
+    std::error_code error;
+    if(!fs::is_symlink(alias,error))return path;
+    const auto target=fs::read_symlink(alias,error);
+    if(error||(target!=canonical&&target!=canonical.relative_path()))return path;
+    auto mapped=canonical;
+    for(++component;component!=path.end();++component)mapped/=*component;
+    return mapped;
+#else
+    return path;
+#endif
+}
 using bolt::build_paths::hash_text;
 inline Json read_receipt(const fs::path& path) {
     // Bound malformed/corrupt metadata before parsing it; never follow a metadata symlink.

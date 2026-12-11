@@ -37,7 +37,12 @@ public:
                 }
                 if (original != seeds[group]) return false;
                 completed += text;
-            } catch (FormatException& e) {
+            }
+#ifdef BoltCppCompatibility
+            catch (ArgumentException& e) {
+#else
+            catch (FormatException& e) {
+#endif
                 if (group != 1) return false;
                 rejected++;
             }
@@ -135,7 +140,12 @@ public:
                 observed += text.Length;
             }
             return false;
-        } catch (FormatException& e) {}
+        }
+#ifdef BoltCppCompatibility
+        catch (ArgumentException& e) {}
+#else
+        catch (FormatException& e) {}
+#endif
         if (text != "QBQv😀" || text.Length != 5) return false;
         // Both the inner loop and the suspended outer loop own independent state.
         for (int outer = 0; outer < 2; outer++) {

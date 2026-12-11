@@ -42,7 +42,8 @@ jobs:
           - name: macOS arm64
             runner: macos-15
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    # The nightly Windows run needs about an hour for the parity suites alone.
+    timeout-minutes: ${{ github.event_name == 'schedule' && 150 || 90 }}
     env:
       # Push and pull-request runs skip the slow label; nightly and requested runs include it.
       CTEST_LABEL_ARGS: ${{ (github.event_name == 'schedule' || inputs.full) && ' ' || '-LE slow' }}

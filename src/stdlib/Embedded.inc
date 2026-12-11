@@ -18262,7 +18262,10 @@ R"BOLT_LIB(arker()) && hash<ValidUtf8Marker())
     }
 private:
     byte* AllocateText(ulong size,Region* region,bool overwritePayload) {
-        if(size==0ul || size>MemoryOps.MaximumSize()-33ul)return null;
+        // Inline MemoryOps.MaximumSize: error construction reaches this, and the
+        // budgeted JIT meters and fault-checks calls outside the core.
+        ulong maximum=sizeof(byte*)==4 ? 4294967295ul : ulong.MaxValue;
+        if(size==0ul || size>maximum-33ul)return null;
         byte* p=overwritePayload && region==null ? AllocateUninitialized(33ul+size) : Storage(region,33ul+size);
         if(p!=null){
             Put(p,0ul,&p[32ul]);WordSet(p,8ul,size);
@@ -18311,12 +18314,12 @@ public:
         if(size!=0ul && data==null){
             byte* type=Ptr(ctx,88ul);CheckedFailure(ctx,site,type,Ptr(type,48ul));return;
         }
-        // The copy below overwrites the whole payload.
+        // The copy below overwrites the whole)BOLT_LIB"
+R"BOLT_LIB( payload.
         byte* h=AllocateText(size,region,true);
         if(size!=0ul && h==null) { OutOfMemory(ctx,site);return; }
         if(h!=null)Bytes(Ptr(h,0ul),data,size);
-        Mutated(ctx,dest);ReleaseText)BOLT_LIB"
-R"BOLT_LIB((Ptr(dest,0ul));Put(dest,0ul,h);
+        Mutated(ctx,dest);ReleaseText(Ptr(dest,0ul));Put(dest,0ul,h);
     }
     byte* br_string_data(byte* slot,ulong* length) {
         byte* h=Ptr(slot,0ul);
@@ -18394,14 +18397,14 @@ private:
         }else{
             // The copy loop fills every payload byte before this header becomes visible.
             result=AllocateText(size,RegionOf(ctx,dest),true);
-            if(result==null && size!=0ul){OutOfMemory(ctx,site);return null;}
+            if(result==null && size!=0ul){OutO)BOLT_LIB"
+R"BOLT_LIB(fMemory(ctx,site);return null;}
         }
         if(result!=null){
             byte* output=Ptr(result,0ul);
             ulong at=0ul;
             for(ulong i=0ul;i<count;i++){
-                byte* part=parts)BOLT_LIB"
-R"BOLT_LIB([i];
+                byte* part=parts[i];
                 if(part==null)continue;
                 ulong length=Word(part,8ul);
                 // A direct caller can supply overlapping scratch. Its original
@@ -18481,13 +18484,13 @@ public:
     }
     int Compare(byte* ctx,byte* site,byte* type,byte* a,byte* b,int op) {
         if(op==0 || op==1)return TextEqual(a,b)!=(op==1) ? 1 : 0;
-        int order=TextOrder(a,b);
+        int order=TextOrd)BOLT_LIB"
+R"BOLT_LIB(er(a,b);
         bool yes=op==2 ? order<0 : (op==3 ? order<=0 : (op==4 ? order>0 : order>=0));
         return yes ? 1 : 0;
     }
     ulong EncodeScalar(uint c,byte* bytes) {
-        ulong n=c<128u ? 1ul : (c<20)BOLT_LIB"
-R"BOLT_LIB(48u ? 2ul : (c<65536u ? 3ul : 4ul));
+        ulong n=c<128u ? 1ul : (c<2048u ? 2ul : (c<65536u ? 3ul : 4ul));
         if(bytes==null)return n;
         for(ulong i=n-1ul;i>0ul;i--){bytes[i]=(byte)(128u|(c&63u));c=c>>6;}
         bytes[0]=(byte)(c|(n==1ul ? 0u : (n==2ul ? 192u : (n==3ul ? 224u : 240u))));
@@ -18567,11 +18570,11 @@ R"BOLT_LIB(48u ? 2ul : (c<65536u ? 3ul : 4ul));
     }
     void BoxInto(byte* ctx,byte* site,byte* target,byte* dest,byte* source,byte* value,Region* region) {
         byte* box=null;
-        // An interface borrow can address a class directly, including a derived
+        // An interface borrow can address a class directly, including a der)BOLT_LIB"
+R"BOLT_LIB(ived
         // class viewed through its base. Preserve that concrete value on a copy.
         if((Word(source,0ul)==7ul || Word(source,0ul)==13ul || Word(source,0ul)==15ul) && Ptr(value,0ul)!=null){
-          )BOLT_LIB"
-R"BOLT_LIB(  source=Ptr(value,0ul);
+            source=Ptr(value,0ul);
             if(Word(source,0ul)==19ul)value=Ptr(value,(ulong)sizeof(byte*));
         }
         if(Word(source,0ul)==13ul){
@@ -18655,11 +18658,11 @@ public:
         DropFields(type,slot,fields,inherited);
         if(base!=null && Word(base,0ul)==7ul)DropRecord(base,slot,ready);
     }
-    void ReleaseShared(byte* cell) {
+    )BOLT_LIB"
+R"BOLT_LIB(void ReleaseShared(byte* cell) {
         if(cell!=null && AtomicOps.Add(*((ulong*)cell),ulong.MaxValue)==1ul) {
             byte* ctx=ExecutionMemory.Context();
-            br_allocation_owner(ctx,null,cell,0);)BOLT_LIB"
-R"BOLT_LIB(
+            br_allocation_owner(ctx,null,cell,0);
             br_delete(ctx,null,cell);
         }
     }
@@ -18738,11 +18741,11 @@ R"BOLT_LIB(
     void br_array_shape(byte* ctx,byte* site,byte* type,byte* dest,ulong* dims,ulong rank,int initialize) {
         ArrayInto(ctx,site,type,dest,dims,rank,RegionOf(ctx,dest));
     }
-    void ArrayInto(byte* ctx,byte* site,byte* type,byte* dest,ulong* dims,ulong rank,Region* region,bool snapshot=false) {
+    void ArrayInto(byte* ctx,byte* site,byte* type,byte* )BOLT_LIB"
+R"BOLT_LIB(dest,ulong* dims,ulong rank,Region* region,bool snapshot=false) {
         byte* element=Ptr(type,16ul);ulong stride=Word(element,8ul),count=1ul;
         for(ulong i=0ul;i<rank;i++)if(dims[i]==0ul)count=0ul;
-   )BOLT_LIB"
-R"BOLT_LIB(     if(count!=0ul)for(ulong i=0ul;i<rank;i++){
+        if(count!=0ul)for(ulong i=0ul;i<rank;i++){
             if(count>9223372036854775807ul/dims[i]){Error(ctx,site,Ptr(ctx,72ul),null);return;}
             count*=dims[i];
         }
@@ -18814,12 +18817,12 @@ R"BOLT_LIB(     if(count!=0ul)for(ulong i=0ul;i<rank;i++){
             byte* cell=Ptr(source,(ulong)sizeof(byte*));
             if(cell!=null)AtomicOps.Add(*((ulong*)cell),1ul);
             ReleaseShared(Ptr(dest,(ulong)sizeof(byte*)));Bytes(dest,source,Word(type,8ul));return;
-        }
+       )BOLT_LIB"
+R"BOLT_LIB( }
         if(k==13ul){BoxInto(ctx,site,type,dest,type,source,region);return;}
         if(k==23ul){
             ThreadResource* p=(ThreadResource*)Ptr(source,0ul);
-            ThreadKernel.Retain(p);ThreadKerne)BOLT_LIB"
-R"BOLT_LIB(l.Release((ThreadResource*)Ptr(dest,0ul));
+            ThreadKernel.Retain(p);ThreadKernel.Release((ThreadResource*)Ptr(dest,0ul));
             Put(dest,0ul,(byte*)p);return;
         }
         if(k==15ul){CopyException(ctx,site,type,dest,source);return;}
@@ -18895,11 +18898,11 @@ R"BOLT_LIB(l.Release((ThreadResource*)Ptr(dest,0ul));
             return left->Descriptor==right->Descriptor && TextEqual((byte*)&left->Message,(byte*)&right->Message);
         }
         if(kind==3ul)return size==4ul ? *((float*)a)==*((float*)b) : *((double*)a)==*((double*)b);
-        if(kind==17ul)return a[0]==b[0] && (a[0]==0 || EqualValue(Ptr(type,16ul),&a[Word(type,40ul)],&b[Word(type,40ul)]));
+        if(kind==17ul)return a[0]==b[0])BOLT_LIB"
+R"BOLT_LIB( && (a[0]==0 || EqualValue(Ptr(type,16ul),&a[Word(type,40ul)],&b[Word(type,40ul)]));
         if(kind==8ul || kind==9ul){
             byte* x=Ptr(a,0ul),y=Ptr(b,0ul),element=Ptr(type,16ul);
-            if(Count()BOLT_LIB"
-R"BOLT_LIB(x)!=Count(y))return false;
+            if(Count(x)!=Count(y))return false;
             if(kind==8ul)for(ulong d=0ul;d<Word(type,40ul);d++){
                 ulong xn=x==null ? 0ul : Word(x,24ul+8ul*d),yn=y==null ? 0ul : Word(y,24ul+8ul*d);
                 if(xn!=yn)return false;
@@ -18973,13 +18976,13 @@ R"BOLT_LIB(x)!=Count(y))return false;
                 byte* data=Ptr(h,0ul);ulong stride=Word(element,8ul);
                 for(ulong i=0ul;i<Count(h);i++)hash=Mix(hash,ValueHash(element,&data[i*stride]));
             }
-            return hash;
+           )BOLT_LIB"
+R"BOLT_LIB( return hash;
         }
         return ScalarHash(value,size);
     }
     byte* ReserveBuffer(byte* ctx,byte* site,byte* type,byte* slot,ulong required,bool grow,
-                        byte* suffix=null,ulong )BOLT_LIB"
-R"BOLT_LIB(appended=0ul) {
+                        byte* suffix=null,ulong appended=0ul) {
         byte* h=Ptr(slot,0ul);ulong capacity=h==null ? 0ul : Word(h,16ul);
         if(required<=capacity)return h;
         if(required>2147483647ul){Error(ctx,site,Ptr(ctx,72ul),null);return null;}
@@ -19047,11 +19050,11 @@ R"BOLT_LIB(appended=0ul) {
         byte* staged=null;br_array(ctx,site,type,(byte*)&staged,length,0);
         if(staged==null)return;
         byte* values=Ptr(staged,0ul);
-        if(BitwiseElement(element))Bytes(values,input,length*stride);
+        if(Bit)BOLT_LIB"
+R"BOLT_LIB(wiseElement(element))Bytes(values,input,length*stride);
         else for(ulong i=0ul;i<length;i++){
             CopyInto(ctx,site,element,&values[i*stride],&input[i*stride],RegionOf(ctx,slot));
-            if(*)BOLT_LIB"
-R"BOLT_LIB(((int*)ctx)!=0){WordSet(staged,8ul,i);br_drop(type,(byte*)&staged);return;}
+            if(*((int*)ctx)!=0){WordSet(staged,8ul,i);br_drop(type,(byte*)&staged);return;}
         }
         byte* h=ReserveBuffer(ctx,site,type,slot,count+length,true);
         if(h==null){br_drop(type,(byte*)&staged);return;}
@@ -19118,14 +19121,14 @@ R"BOLT_LIB(((int*)ctx)!=0){WordSet(staged,8ul,i);br_drop(type,(byte*)&staged);re
     // readers of that slot even if the original string is assigned back to it.
     void Mutated(byte* ctx,byte* slot) {
         if(ctx==null || Word(ctx,32ul)==0ul)return;
-        byte* r=Ptr(ctx,160ul);
+        byte* r=Ptr(ctx,160ul);)BOLT_LIB"
+R"BOLT_LIB(
         while(r!=null){if(Ptr(r,24ul)==slot)WordSet(r,40ul,1ul);r=Ptr(r,8ul);}
     }
     void EndRange(byte* r) {
         if(r==null)return;
         byte* ctx=Ptr(r,16ul),previous=Ptr(r,0ul),next=Ptr(r,8ul);
- )BOLT_LIB"
-R"BOLT_LIB(       if(previous==null)Put(ctx,160ul,next);else Put(previous,8ul,next);
+        if(previous==null)Put(ctx,160ul,next);else Put(previous,8ul,next);
         if(next!=null)Put(next,0ul,previous);
         WordSet(ctx,32ul,Word(ctx,32ul)-1ul);Free(r);
     }
@@ -19205,13 +19208,13 @@ R"BOLT_LIB(       if(previous==null)Put(ctx,160ul,next);else Put(previous,8ul,ne
         ReleaseText(text);
     }
     void CheckedFailure(byte* ctx,byte* site,byte* type,byte* message) {
-        CheckedFailureBytes(ctx, site, type, message, CLength(message));
+        CheckedFailureBytes(ctx, site, type, mess)BOLT_LIB"
+R"BOLT_LIB(age, CLength(message));
     }
     ulong SiteNumber(byte* site,ulong* offset) {
         ulong n=0ul;
         while(site[*offset]>=48 && site[*offset]<=57){n=n*10ul+(ulong)(site[*offset]-48);*offset+=1ul;}
-      )BOLT_LIB"
-R"BOLT_LIB(  if(site[*offset]==58)*offset+=1ul;
+        if(site[*offset]==58)*offset+=1ul;
         return n;
     }
     int SourceNumber(byte* object,bool column) {

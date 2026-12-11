@@ -388,7 +388,10 @@ public:
     }
 private:
     byte* AllocateText(ulong size,Region* region,bool overwritePayload) {
-        if(size==0ul || size>MemoryOps.MaximumSize()-33ul)return null;
+        // Inline MemoryOps.MaximumSize: error construction reaches this, and the
+        // budgeted JIT meters and fault-checks calls outside the core.
+        ulong maximum=sizeof(byte*)==4 ? 4294967295ul : ulong.MaxValue;
+        if(size==0ul || size>maximum-33ul)return null;
         byte* p=overwritePayload && region==null ? AllocateUninitialized(33ul+size) : Storage(region,33ul+size);
         if(p!=null){
             Put(p,0ul,&p[32ul]);WordSet(p,8ul,size);

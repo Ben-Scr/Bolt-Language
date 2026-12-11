@@ -41,6 +41,13 @@ std::vector<std::uint8_t> elf_object(const Image& image,DwarfSections* debug) {
     }
     auto& strings=sections[6].bytes;strings.u8(0);
     auto& table=sections[5].bytes;table.resize(24);
+    // Call-frame records relocate against this local .text section symbol, so
+    // exported functions of a shared object need no preemptible PC32 relocation.
+    std::uint32_t text_symbol=0;
+    if(image.machine==Machine::X86_64 && !have_debug) {
+        text_symbol=narrow(table.size()/24);
+        table.u32(0);table.u8(3);table.u8(0);table.u16(1);table.u64(0);table.u64(0);++sections[5].info;
+    }
     if(have_debug) {
         // Reference section symbols so linked objects can freely concatenate
         // their .text, .debug_abbrev and .debug_line sections.
@@ -51,6 +58,7 @@ std::vector<std::uint8_t> elf_object(const Image& image,DwarfSections* debug) {
             table.u32(0);table.u8(3);table.u8(0);table.u16(static_cast<std::uint16_t>(section));
             table.u64(0);table.u64(0);++sections[5].info;
         }
+        text_symbol=indices[0];
         auto relocate=[&](const auto& entries,Bytes& bytes) {
             for(const auto& r:entries) {
                 const bool absolute64=r.width==8;
@@ -87,6 +95,32 @@ std::vector<std::uint8_t> elf_object(const Image& image,DwarfSections* debug) {
         else type=r.branch?4u:2u; // R_X86_64_PLT32 for calls, PC32 for local data.
         bytes.u64((std::uint64_t(indices.at(r.symbol))<<32)|type);
         bytes.u64(static_cast<std::uint64_t>(r.addend+(r.kind==RelocKind::Relative32?-4:0)));
+    }
+    if(image.machine==Machine::X86_64) {
+        // Call-frame information lets the system unwinder (backtrace, C++
+        // exceptions passing through) walk Bolt frames. Every x86-64 function
+        // starts with push rbp; mov rbp,rsp and keeps RBP as its frame pointer.
+        Bytes frames,relocations;
+        auto pad=[&](std::size_t start){while((frames.size()-start)%8)frames.u8(0);}; // DW_CFA_nop
+        frames.u32(0);frames.u32(0);frames.u8(1);frames.text("zR");
+        frames.u8(1);frames.u8(0x78);frames.u8(16); // code 1, data -8, return address RIP
+        frames.u8(1);frames.u8(0x1b);               // FDE addresses: pcrel sdata4
+        frames.u8(0x0c);frames.u8(7);frames.u8(8);  // CFA = RSP + 8
+        frames.u8(0x90);frames.u8(1);               // RIP at CFA - 8
+        pad(4);frames.patch(0,frames.size()-4,4);
+        for(const auto& s:image.symbols) {
+            if(s.section!=1 || !s.function || s.size<4)continue;
+            const auto start=frames.size();
+            frames.u32(0);frames.u32(narrow(start+4));
+            relocations.u64(frames.size());relocations.u64((std::uint64_t(text_symbol)<<32)|2u);relocations.u64(s.offset); // R_X86_64_PC32
+            frames.u32(0);frames.u32(narrow(s.size));frames.u8(0);
+            frames.u8(0x41);frames.u8(0x0e);frames.u8(16);frames.u8(0x86);frames.u8(2); // after push: CFA = RSP + 16, RBP at CFA - 16
+            frames.u8(0x43);frames.u8(0x0d);frames.u8(6);                             // after mov: CFA = RBP + 16
+            pad(start+4);frames.patch(start,frames.size()-start-4,4);
+        }
+        const auto index=narrow(sections.size());
+        sections.push_back({".eh_frame",0x70000001u,2,8,0,0,0,std::move(frames),0}); // SHT_X86_64_UNWIND, SHF_ALLOC
+        sections.push_back({".rela.eh_frame",4,0,8,24,5,index,std::move(relocations),0});
     }
     auto& names=sections[7].bytes;names.u8(0);std::vector<std::uint32_t> name_offsets(sections.size());
     for(std::size_t i=1;i<sections.size();++i){name_offsets[i]=narrow(names.size());names.text(sections[i].name);}

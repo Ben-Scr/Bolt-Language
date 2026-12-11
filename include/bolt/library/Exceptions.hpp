@@ -12,12 +12,14 @@
 
 namespace bolt::library {
     class Exception : public std::runtime_error {
+        // what() stops at the first NUL; Bolt messages may contain one.
+        std::string message_;
         std::string file_;
         int line_=0, column_=0;
         std::vector<std::string> frames_;
         public:
         explicit Exception(std::string_view message= {
-        }) : std::runtime_error(std::string(message)) {
+        }) : std::runtime_error(std::string(message)), message_(message) {
         }
         virtual std::uint8_t* BoltDescriptor() const { return native::erased_descriptor<Exception>(); }
         [[noreturn]] virtual void BoltThrowCopy() const { throw *this; }
@@ -25,7 +27,7 @@ namespace bolt::library {
             return "Exception";
         }
         native::String Message() const {
-            return what();
+            return message_;
         }
         native::String SourceFile() const {
             return file_;
@@ -53,7 +55,7 @@ namespace bolt::library {
             return s;
         }
         virtual native::String ToString() const {
-            std::string s=std::string(TypeName())+": "+what();
+            std::string s=std::string(TypeName())+": "+message_;
             if(!file_.empty())s+="\n"+file_+":"+std::to_string(line_)+":"+std::to_string(column_);
             if(!frames_.empty())s+="\n"+static_cast<std::string>(StackTrace());
             return s;
@@ -67,7 +69,7 @@ namespace bolt::library {
         std::size_t BoltHash() const {
             return std::hash<std::string> {
             }
-            (std::string(TypeName())+what());
+            (std::string(TypeName())+message_);
         }
     };
 #define BOLT_EXCEPTION(Name, Base) class Name : public Base { public: using Base::Base; std::uint8_t* BoltDescriptor() const override { return native::erased_descriptor<Name>(); } void BoltThrowCopy() const override { throw *this; } const char* TypeName() const noexcept override {return #Name;} };

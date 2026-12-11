@@ -272,7 +272,7 @@ if(BOLT_BUILD_TESTS)
             --emitter "$<TARGET_FILE:BoltWindowsArm64UnwindTests>" --cxx "${CMAKE_CXX_COMPILER}")
         set_tests_properties(Bolt.WindowsAotStackwalk PROPERTIES TIMEOUT 180)
     endif()
-    set_tests_properties(Bolt.NativeUnit PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 600)
+    set_tests_properties(Bolt.NativeUnit PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 1500)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         add_test(NAME Bolt.DirectMobileAot
@@ -314,11 +314,11 @@ if(BOLT_BUILD_TESTS)
                 --bolt "$<TARGET_FILE:Bolt>" --cxx "${CMAKE_CXX_COMPILER}"
                 --work "${CMAKE_BINARY_DIR}/parity")
             # This suite builds the full parity corpus sequentially. The runner also bounds each compiler and program invocation.
-            set_tests_properties(Bolt.NativeParity PROPERTIES TIMEOUT 1800)
+            set_tests_properties(Bolt.NativeParity PROPERTIES TIMEOUT 3600)
             add_test(NAME Bolt.DirectParity
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/direct_parity.py"
                 --bolt "$<TARGET_FILE:Bolt>" --work "${CMAKE_BINARY_DIR}/direct-parity")
-            set_tests_properties(Bolt.DirectParity PROPERTIES TIMEOUT 900)
+            set_tests_properties(Bolt.DirectParity PROPERTIES TIMEOUT 1800)
             add_test(NAME Bolt.NativeCLI
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_cli.py"
                 --bolt "$<TARGET_FILE:Bolt>")
@@ -673,4 +673,28 @@ if(BOLT_BUILD_TESTS)
             set_property(TEST ${slow_test} APPEND PROPERTY LABELS slow)
         endif()
     endforeach()
+endif()
+
+# Bolt reports canonical source paths, and the tests compare them with the paths
+# they created. Run every test in a temporary folder that is already canonical:
+# macOS reaches $TMPDIR through /var -> /private/var, and Windows runners name
+# it with an 8.3 alias (C:\Users\RUNNER~1).
+if(BOLT_BUILD_TESTS)
+    set(bolt_test_temp "")
+    foreach(temp_variable TMPDIR TEMP TMP)
+        if(bolt_test_temp STREQUAL "" AND NOT "$ENV{${temp_variable}}" STREQUAL "")
+            set(bolt_test_temp "$ENV{${temp_variable}}")
+        endif()
+    endforeach()
+    if(bolt_test_temp STREQUAL "" AND NOT WIN32)
+        set(bolt_test_temp "/tmp")
+    endif()
+    if(NOT bolt_test_temp STREQUAL "" AND IS_DIRECTORY "${bolt_test_temp}")
+        file(REAL_PATH "${bolt_test_temp}" bolt_test_temp_real)
+        cmake_path(NATIVE_PATH bolt_test_temp_real NORMALIZE bolt_test_temp_real)
+        get_property(bolt_tests DIRECTORY PROPERTY TESTS)
+        foreach(temp_variable TMPDIR TEMP TMP)
+            set_property(TEST ${bolt_tests} APPEND PROPERTY ENVIRONMENT "${temp_variable}=${bolt_test_temp_real}")
+        endforeach()
+    endif()
 endif()

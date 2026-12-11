@@ -337,7 +337,7 @@
   {
     "name": "malformed-native-text",
     "file": "tests/native/malformed-native-text.bolt",
-    "interpreter_unavailable": "native type Bolt.Runtime.NativeString",
+    "interpreter_unavailable": "raw string storage",
     "stdout": ""
   },
   {
